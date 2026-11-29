@@ -631,6 +631,7 @@ public final class OverlayController {
         switch purpose {
         case .text: String(localized: "Drag over text to copy it, or press Space to choose a window.", bundle: .module)
         case .annotate: String(localized: "Drag over an area to mark it up, or press Space to choose a window.", bundle: .module)
+        case .screenshot where isAllInOne && allInOneAreaOnly: String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)
         case .screenshot where isAllInOne: String(localized: "All-In-One. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         case .screenshot: String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module)
         case .color: String(localized: "Click or press Return to copy the color under the crosshair. The arrow keys move it a pixel.", bundle: .module)
@@ -1253,7 +1254,7 @@ public final class OverlayController {
             active.panel.makeFirstResponder(active.view)
             let announcement = mode == .window
                 ? String(localized: "Click a window to capture it, or press Space to select an area.", bundle: .module)
-                : String(localized: "Selection cleared. Drag over an area, or press Space to choose a window.", bundle: .module)
+                : self.announcement
             VoiceOver.announce(announcement, from: active.view)
         }
         if presentsPanels {
@@ -1893,7 +1894,11 @@ extension OverlayController: OverlayViewDelegate {
         if drag != nil {
             drag?.spaceHeld = true
         } else if !isRepeat {
-            overlayView(view, didSwitchTo: view.mode == .area ? .window : .area)
+            if isAllInOne, view.mode == .area {
+                setAllInOneSelection(areaOnly: !allInOneAreaOnly, purpose: allInOneMode, from: view)
+            } else {
+                overlayView(view, didSwitchTo: view.mode == .area ? .window : .area)
+            }
         }
     }
 
@@ -1927,27 +1932,35 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didChooseMode choice: AllInOneChoice) {
-        guard isAllInOne, drag == nil else { return }
-        let next: AllInOneChoice?
         if case .screenshot = choice {
-            let wasAreaOnly = allInOneAreaOnly && view.mode == .area
-            allInOneAreaOnly = !wasAreaOnly
-            next = nil
-            if view.mode != .area { overlayView(view, didSwitchTo: .area) }
+            setAllInOneSelection(areaOnly: true, purpose: nil, from: view, returnsToArea: true)
         } else {
-            next = choice == allInOneMode ? nil : choice
-            guard next != allInOneMode else { return }
+            setAllInOneSelection(areaOnly: allInOneAreaOnly, purpose: choice == allInOneMode ? nil : choice, from: view)
         }
+    }
+
+    func overlayViewDidRequestAutomaticSelection(_ view: OverlayView) {
+        setAllInOneSelection(areaOnly: false, purpose: allInOneMode, from: view, returnsToArea: true)
+    }
+
+    private func setAllInOneSelection(
+        areaOnly: Bool, purpose next: AllInOneChoice?, from view: OverlayView, returnsToArea: Bool = false
+    ) {
+        guard isAllInOne, drag == nil else { return }
+        let leavesWindowMode = returnsToArea && view.mode == .window
+        guard leavesWindowMode || areaOnly != allInOneAreaOnly || next != allInOneMode else { return }
+        allInOneAreaOnly = areaOnly
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
         for entry in entries.values { entry.view.setSelectedWindows([]) }
         allInOneMode = next
+        if leavesWindowMode { overlayView(view, didSwitchTo: .area) }
         let mark = next.flatMap(AllInOneBar.Choice.init(purpose:))
         for entry in entries.values { entry.view.markPurpose(mark) }
         loadHoverWindows()
         updateHover(at: pointer ?? NSEvent.mouseLocation)
         let announcement = switch next {
-        case nil where allInOneAreaOnly: String(localized: "Area only. Press A again for automatic selection.", bundle: .module)
+        case nil where allInOneAreaOnly: String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)
         case .text?: String(localized: "Text. Drag over text to copy it.", bundle: .module)
         case .scroll?: String(localized: "Scrolling capture. Drag over the part that scrolls.", bundle: .module)
         case .record?: String(localized: "Record. Drag over an area to record it.", bundle: .module)
@@ -1998,10 +2011,6 @@ extension OverlayController: OverlayViewDelegate {
     func overlayViewDidRequestWindowPicker(_ view: OverlayView) {
         guard isActive, windowPicker == nil, drag == nil, !isAnnotating,
               purpose == .screenshot || purpose == .record else { return }
-        if let mode = allInOneMode, mode != .record {
-            overlayView(view, didSwitchTo: .window)
-            return
-        }
         showWindowPicker(on: view.display, returningTo: view.mode == .area ? .area : .window)
     }
 
