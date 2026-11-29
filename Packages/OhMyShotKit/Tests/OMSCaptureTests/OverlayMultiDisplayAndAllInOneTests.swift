@@ -44,12 +44,96 @@ struct OverlayMultiDisplayAndAllInOneTests {
     }
 
     private func key(
-        _ character: String, code: UInt16, type: NSEvent.EventType = .keyDown, repeating: Bool = false
+        _ character: String, code: UInt16, type: NSEvent.EventType = .keyDown, repeating: Bool = false,
+        modifiers: NSEvent.ModifierFlags = []
     ) throws -> NSEvent {
         try #require(NSEvent.keyEvent(
-            with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
             characters: character, charactersIgnoringModifiers: character, isARepeat: repeating, keyCode: code
         ))
+    }
+
+    @Test(arguments: ["o", "s"], [false, true])
+    func textAndScrollingConfirmAnOnScreenWindow(character: String, clicksChip: Bool) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        var result: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { result = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let isText = character == "o"
+        view.keyDown(with: try key(character, code: isText ? 31 : 1))
+        #expect(view.debugToolbarChoices.contains(isText ? .text : .scroll))
+        if clicksChip {
+            view.debugClickToolbar(.window)
+        } else {
+            view.keyDown(with: try key("w", code: 13))
+        }
+        #expect(controller.activeWindowPicker == nil)
+        try #require(view.mode == .window)
+
+        let frame = Self.displayA.frame.insetBy(dx: 100, dy: 100)
+        view.setHoveredWindow(WindowTarget(id: 81, frame: frame, ownerName: "Example", title: nil))
+        view.keyDown(with: try key("\r", code: 36))
+        guard case .allInOne(let choice, let area, let display, _) = result else {
+            Issue.record("Expected a visible-region All-In-One outcome")
+            return
+        }
+        #expect(choice == (isText ? .text : .scroll))
+        #expect(area == frame)
+        #expect(display.id == Self.displayA.id)
+    }
+
+    @Test func toolbarDoesNotBlockKeyboardWindowSelection() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let display = Self.displayA
+        let view = try #require(controller.overlayView(for: display.id))
+        let toolbar = view.debugToolbarFrame
+        let point = CGPoint(x: display.frame.minX + toolbar.midX, y: display.frame.minY + toolbar.midY)
+        try #require(view.wantsSystemCursor(at: point))
+        let front = WindowTarget(id: 81, frame: display.frame, ownerName: "Front", title: nil)
+        let back = WindowTarget(id: 82, frame: display.frame, ownerName: "Back", title: nil)
+        controller.injectHoverWindows([front, back])
+
+        controller.overlayView(view, didMovePointerTo: point)
+        #expect(view.highlightedWindow == nil)
+        view.keyDown(with: try key("\t", code: 48))
+        #expect(view.highlightedWindow?.window == front)
+        view.keyDown(with: try key("\t", code: 48, modifiers: .shift))
+        #expect(view.highlightedWindow?.window == back)
+        view.keyDown(with: try key("\r", code: 36))
+        #expect(controller.allInOneSetup?.area == back.frame)
+    }
+
+    @Test func clickingAtTheInitialPointerKeepsTheKeyboardHighlight() throws {
+        let point = NSEvent.mouseLocation
+        let origin = CGPoint(x: point.x - 400, y: point.y - 300)
+        let display = DisplayInfo(
+            id: Self.displayA.id, name: "Test", frame: CGRect(origin: origin, size: Self.displayA.frame.size),
+            pixelSize: Self.displayA.pixelSize, backingScale: 2, maximumPotentialEDR: 1
+        )
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: [display]) },
+            capturer: ScreenCapturer(content: ShareableContentCache())
+        )
+        defer { controller.cancel() }
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let view = try #require(controller.overlayView(for: display.id))
+        let front = WindowTarget(id: 81, frame: display.frame.insetBy(dx: 100, dy: 100), ownerName: "Front", title: nil)
+        let back = WindowTarget(id: 82, frame: display.frame.insetBy(dx: 140, dy: 140), ownerName: "Back", title: nil)
+        controller.injectHoverWindows([front, back])
+        view.keyDown(with: try key("\t", code: 48))
+        view.keyDown(with: try key("\t", code: 48))
+        #expect(view.highlightedWindow?.window == back)
+
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: [])
+        #expect(controller.allInOneSetup?.area == back.frame)
     }
 
     @Test func automaticWindowIntentLocksToAreaAndNeverReturnsWithinTheSameDrag() throws {
@@ -154,14 +238,14 @@ struct OverlayMultiDisplayAndAllInOneTests {
     }
 
     @Test(arguments: [false, true])
-    func windowShortcutAndChipOpenPickerWithAnActivePurpose(clicksChip: Bool) throws {
+    func windowShortcutAndChipOpenTheRecordingChooser(clicksChip: Bool) throws {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = false
         controller.begin(options: .init(allInOne: .init())) { _ in }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
-        view.keyDown(with: try key("o", code: 31))
-        #expect(view.debugToolbarChoices.contains(.text))
+        view.keyDown(with: try key("r", code: 15))
+        #expect(view.debugToolbarChoices.contains(.record))
         if clicksChip {
             view.debugClickToolbar(.window)
         } else {
@@ -171,7 +255,7 @@ struct OverlayMultiDisplayAndAllInOneTests {
         let back = try #require(picker.onBack)
         back()
         let restored = try #require(controller.overlayView(for: Self.displayA.id))
-        #expect(restored.debugToolbarChoices.contains(.text))
+        #expect(restored.debugToolbarChoices.contains(.record))
     }
 
     @Test(arguments: [false, true])
