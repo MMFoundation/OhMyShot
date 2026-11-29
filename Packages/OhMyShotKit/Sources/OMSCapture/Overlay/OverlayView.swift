@@ -343,16 +343,7 @@ final class OverlayView: NSView {
         if mode == .window {
             help = String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         } else {
-            help = switch purpose {
-            case .text: String(localized: "Drag over text to copy it. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
-            case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to choose a window instead. Press Escape to cancel.", bundle: .module)
-            case .screenshot where isAllInOne: String(localized: "Drag to select an area. In Auto, you can also click a window. Press W to choose a window, F to capture the whole screen, O to copy text, S for a scrolling capture, R to record, or M to measure. Press Escape to cancel.", bundle: .module)
-            case .screenshot: String(localized: "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to capture a window instead. Press Escape to cancel.", bundle: .module)
-            case .color: String(localized: "Click or press Return to copy the color under the crosshair; with Option, see it in every notation. Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift. Press Escape to cancel.", bundle: .module)
-            case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement, Return copies it and closes, F captures the screen with the measurement on it, and Tab switches between points and pixels. T cycles edge tolerance; plus and minus adjust it. The arrow keys move a pixel. Press Escape to cancel.", bundle: .module)
-            case .record: String(localized: "Drag over an area to record it, or click to record the whole screen. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
-            case .scroll: String(localized: "Drag over the part that scrolls to capture all of it as one long picture. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
-            }
+            help = areaSelectionHelp
             if snapsToText {
                 help = Sentences.joined(help, String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module))
             }
@@ -367,6 +358,19 @@ final class OverlayView: NSView {
             help = Sentences.joined(help, String(localized: "Press D or 1–5 to change the Self-Timer delay for this capture.", bundle: .module))
         }
         setAccessibilityHelp(help)
+    }
+
+    private var areaSelectionHelp: String {
+        switch purpose {
+        case .text: String(localized: "Drag over text to copy it. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
+        case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to choose a window instead. Press Escape to cancel.", bundle: .module)
+        case .screenshot where isAllInOne: String(localized: "Drag to select an area. In Auto, you can also click a window. Press W to choose a window, F to capture the whole screen, O to copy text, S for a scrolling capture, R to record, or M to measure. Press Escape to cancel.", bundle: .module)
+        case .screenshot: String(localized: "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to capture a window instead. Press Escape to cancel.", bundle: .module)
+        case .color: String(localized: "Click or press Return to copy the color under the crosshair; with Option, see it in every notation. Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift. Press Escape to cancel.", bundle: .module)
+        case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement, Return copies it and closes, F captures the screen with the measurement on it, and Tab switches between points and pixels. T cycles edge tolerance; plus and minus adjust it. The arrow keys move a pixel. Press Escape to cancel.", bundle: .module)
+        case .record: String(localized: "Drag over an area to record it, or click to record the whole screen. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
+        case .scroll: String(localized: "Drag over the part that scrolls to capture all of it as one long picture. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
+        }
     }
 
     /// Hands the view this display's captured frame, which the magnifier enlarges. In freeze mode the
@@ -1191,30 +1195,7 @@ final class OverlayView: NSView {
     }
 
     private func confirmSelection(with event: NSEvent) {
-        if mode == .area, isAllInOne, purpose == .screenshot, !isDraggingSelection, !selectedWindows.isEmpty {
-            delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: event.modifierFlags.subtracting(.shift))
-            return
-        }
-        if mode == .area, isAllInOne, !isDraggingSelection,
-           delegate?.overlayView(self, confirmAutomaticWindowWith: event.modifierFlags) == true { return }
-        if mode == .window {
-            if !selectedWindows.isEmpty {
-                if selectedWindows.count == 1 {
-                    delegate?.overlayView(self, didSelectWindow: selectedWindows[0], modifiers: event.modifierFlags)
-                } else {
-                    delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: event.modifierFlags)
-                }
-                return
-            }
-            if let element = pickedElement {
-                delegate?.overlayView(self, didSelectElement: element.frame, modifiers: event.modifierFlags)
-                return
-            }
-            if let hoveredWindow {
-                delegate?.overlayView(self, didSelectWindow: hoveredWindow, modifiers: event.modifierFlags)
-                return
-            }
-        }
+        if confirmAutomaticSelection(with: event.modifierFlags) || confirmWindowSelection(with: event.modifierFlags) { return }
         switch purpose {
         case .color:
             if let pointer { delegate?.overlayView(self, didPickColorAt: global(pointer), modifiers: event.modifierFlags, keyboard: true) }
@@ -1223,6 +1204,31 @@ final class OverlayView: NSView {
         case .screenshot, .text, .annotate, .record, .scroll:
             super.keyDown(with: event)
         }
+    }
+
+    private func confirmAutomaticSelection(with modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard mode == .area, isAllInOne, !isDraggingSelection else { return false }
+        if purpose == .screenshot, !selectedWindows.isEmpty {
+            delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: modifiers.subtracting(.shift))
+            return true
+        }
+        return delegate?.overlayView(self, confirmAutomaticWindowWith: modifiers) == true
+    }
+
+    private func confirmWindowSelection(with modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard mode == .window else { return false }
+        if selectedWindows.count == 1 {
+            delegate?.overlayView(self, didSelectWindow: selectedWindows[0], modifiers: modifiers)
+        } else if !selectedWindows.isEmpty {
+            delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: modifiers)
+        } else if let element = pickedElement {
+            delegate?.overlayView(self, didSelectElement: element.frame, modifiers: modifiers)
+        } else if let hoveredWindow {
+            delegate?.overlayView(self, didSelectWindow: hoveredWindow, modifiers: modifiers)
+        } else {
+            return false
+        }
+        return true
     }
 
     /// ⌘C copies the ruler's measurement; the overlay stays for the next one. Any ⌘ key first puts away the keys ? showed,

@@ -136,6 +136,44 @@ struct OverlayMultiDisplayAndAllInOneTests {
         #expect(controller.allInOneSetup?.area == back.frame)
     }
 
+    @Test func autoAndAreaOnlyStayInSyncAcrossDisplays() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let left = try #require(controller.overlayView(for: Self.displayA.id))
+        let right = try #require(controller.overlayView(for: Self.displayB.id))
+        let point = CGPoint(x: 100_200, y: 300)
+        let window = WindowTarget(id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "App", title: nil)
+        controller.injectHoverWindows([window])
+
+        controller.overlayView(left, didMovePointerTo: point)
+        #expect(left.debugToolbarChoices == [.auto, .window])
+        #expect(right.debugToolbarChoices == [.auto, .window])
+        controller.overlayView(right, didMovePointerTo: CGPoint(x: 101_100, y: 450))
+        #expect(left.debugToolbarChoices == [.auto])
+        #expect(right.debugToolbarChoices == [.auto])
+        controller.overlayView(left, didMovePointerTo: point)
+
+        left.keyDown(with: try key(" ", code: 49))
+        left.keyDown(with: try key(" ", code: 49, repeating: true))
+        #expect(left.mode == .area)
+        #expect(right.mode == .area)
+        #expect(left.debugAreaOnly)
+        #expect(right.debugAreaOnly)
+        #expect(left.debugToolbarChoices == [.area])
+        #expect(right.debugToolbarChoices == [.area])
+        #expect(left.accessibilityHelp()?.contains("Press Space or click Auto") == true)
+        controller.overlayView(left, didPressAt: point)
+        controller.overlayView(left, didReleaseWith: [])
+        #expect(controller.allInOneSetup == nil)
+
+        left.keyDown(with: try key(" ", code: 49))
+        #expect(!left.debugAreaOnly)
+        #expect(!right.debugAreaOnly)
+        #expect(left.debugToolbarChoices == [.auto, .window])
+    }
+
     @Test func automaticWindowIntentLocksToAreaAndNeverReturnsWithinTheSameDrag() throws {
         let controller = try makeController()
         defer { controller.cancel() }
@@ -148,25 +186,6 @@ struct OverlayMultiDisplayAndAllInOneTests {
         controller.injectHoverWindows([window])
 
         controller.overlayView(left, didMovePointerTo: point)
-        #expect(left.debugToolbarChoices == [.auto, .window] && right.debugToolbarChoices == [.auto, .window])
-        controller.overlayView(right, didMovePointerTo: CGPoint(x: 101_100, y: 450))
-        #expect(left.debugToolbarChoices == [.auto] && right.debugToolbarChoices == [.auto])
-        controller.overlayView(left, didMovePointerTo: point)
-
-        left.keyDown(with: try key(" ", code: 49))
-        left.keyDown(with: try key(" ", code: 49, repeating: true))
-        #expect(left.mode == .area && right.mode == .area)
-        #expect(left.debugAreaOnly && right.debugAreaOnly)
-        #expect(left.debugToolbarChoices == [.area] && right.debugToolbarChoices == [.area])
-        #expect(left.accessibilityHelp()?.contains("Press Space or click Auto") == true)
-        controller.overlayView(left, didPressAt: point)
-        controller.overlayView(left, didReleaseWith: [])
-        #expect(controller.allInOneSetup == nil)
-
-        left.keyDown(with: try key(" ", code: 49))
-        #expect(!left.debugAreaOnly && !right.debugAreaOnly)
-        #expect(left.debugToolbarChoices == [.auto, .window])
-
         controller.overlayView(left, didPressAt: point)
         controller.overlayView(left, didReleaseWith: [.shift])
         controller.overlayView(left, didPressAt: point)
