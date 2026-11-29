@@ -565,10 +565,13 @@ struct AreaSetupSharedBehaviorTests {
 struct AllInOneBarTests {
     @Test func theWindowAndThePurposeAreMarkedTogether() {
         let bar = AllInOneBar()
+        #expect(bar.onChoices == [.area])
         bar.showModes(true)
         bar.select(.window)
         bar.markPurpose(.text)
         #expect(bar.onChoices == [.window, .text])
+        bar.select(.area)
+        #expect(bar.onChoices == [.area, .text])
         bar.select(.area)
         #expect(bar.onChoices == [.area, .text])
         bar.markPurpose(nil)

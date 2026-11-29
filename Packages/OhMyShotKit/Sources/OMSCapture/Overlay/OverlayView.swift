@@ -30,6 +30,8 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayView(_ view: OverlayView, didChangeSelectedWindows targets: [WindowTarget])
     /// Keyboard cycling changed the hovered window; the controller mirrors it across all displays and moves focus.
     func overlayView(_ view: OverlayView, didCycleWindow target: WindowTarget?)
+    func overlayView(_ view: OverlayView, cycleAutomaticWindowBackward backward: Bool) -> Bool
+    func overlayView(_ view: OverlayView, confirmAutomaticWindowWith modifiers: NSEvent.ModifierFlags) -> Bool
     func overlayView(_ view: OverlayView, didSwitchTo mode: OverlayView.Mode)
     func overlayViewDidRequestWindowPicker(_ view: OverlayView)
     func overlayViewDidCancel(_ view: OverlayView)
@@ -79,6 +81,8 @@ extension OverlayViewDelegate {
     }
     func overlayView(_ view: OverlayView, didChangeSelectedWindows targets: [WindowTarget]) {}
     func overlayView(_ view: OverlayView, didCycleWindow target: WindowTarget?) {}
+    func overlayView(_ view: OverlayView, cycleAutomaticWindowBackward backward: Bool) -> Bool { false }
+    func overlayView(_ view: OverlayView, confirmAutomaticWindowWith modifiers: NSEvent.ModifierFlags) -> Bool { false }
     func overlayView(_ view: OverlayView, didChangeColorFormat format: ColorFormat) {}
     func overlayViewDidRequestWindowPicker(_ view: OverlayView) {}
     func overlayViewDidRequestLastArea(_ view: OverlayView) {}
@@ -288,6 +292,7 @@ final class OverlayView: NSView {
         // The bars first: the size reading and hint pill steer clear of them.
         toolbar.isHidden = !showsToolbar
         toolbar.alphaValue = 1
+        toolbar.markAreaOnly(false)
         toolbar.showModes(isAllInOne)
         let takesW = purpose == .screenshot || purpose == .record
         toolbar.usesWindowPreview(takesW, takesW: takesW)
@@ -345,6 +350,12 @@ final class OverlayView: NSView {
             if snapsToText {
                 help = Sentences.joined(help, String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module))
             }
+        }
+        if isAllInOne, mode == .area {
+            let selectionKeys = toolbar.areaOnly
+                ? String(localized: "Area only. Press A again for automatic selection.", bundle: .module)
+                : String(localized: "Press A for area only, or use Tab to cycle windows and Return to choose.", bundle: .module)
+            help = Sentences.joined(help, selectionKeys)
         }
         if selfTimerDelay != nil {
             help = Sentences.joined(help, String(localized: "Press D or 1–5 to change the Self-Timer delay for this capture.", bundle: .module))
@@ -508,6 +519,8 @@ final class OverlayView: NSView {
     }
 
     var debugToolbarFrame: CGRect { toolbar.frame }
+    var debugToolbarChoices: Set<AllInOneBar.Choice> { toolbar.onChoices }
+    var debugAreaOnly: Bool { toolbar.areaOnly }
 
     var debugSelfTimerBarFrame: CGRect? {
         (!selfTimerBar.isHidden && selfTimerBar.alphaValue > 0) ? selfTimerBar.frame : nil
@@ -1130,6 +1143,8 @@ final class OverlayView: NSView {
                 delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: event.modifierFlags.subtracting(.shift))
                 return
             }
+            if mode == .area, isAllInOne, !isDraggingSelection,
+               delegate?.overlayView(self, confirmAutomaticWindowWith: event.modifierFlags) == true { return }
             if mode == .window {
                 if !selectedWindows.isEmpty {
                     if selectedWindows.count == 1 {
@@ -1167,6 +1182,10 @@ final class OverlayView: NSView {
             if let measure { delegate?.overlayView(self, didChangeUnit: measure.unit.toggled) }
         case 48 where mode == .window && !windows.isEmpty:
             cycleWindow(backward: event.modifierFlags.contains(.shift))
+        case 48 where mode == .area && isAllInOne && !isDraggingSelection:
+            if delegate?.overlayView(self, cycleAutomaticWindowBackward: event.modifierFlags.contains(.shift)) != true {
+                super.keyDown(with: event)
+            }
         case 48 where mode == .area && purpose.opensSizeControl(allInOne: isAllInOne):
             // Tab frames the area for a size typed and a shape kept; the drag itself needs none of this.
             delegate?.overlayViewDidRequestSizing(self)
@@ -1182,7 +1201,7 @@ final class OverlayView: NSView {
                 if let imprint = measure?.imprint { delegate?.overlayView(self, didCaptureMeasurement: imprint.measurement, of: imprint.frame) }
             } else if isAllInOne, !event.modifierFlags.contains(.command), let choice = character.flatMap(AllInOneBar.Choice.init(key:)) {
                 // All-In-One's letters, before an area is chosen: A, W, and F, O, S, R, and M, as the bar has them.
-                toolbarChose(choice)
+                if choice != .area || !event.isARepeat { toolbarChose(choice) }
             } else if character == "l", !event.modifierFlags.contains(.command), mode == .area, !isDraggingSelection,
                       purpose.recallsLastArea {
                 delegate?.overlayViewDidRequestLastArea(self)
@@ -1309,6 +1328,15 @@ final class OverlayView: NSView {
         }
     }
 
+    func markSelection(window: Bool, areaOnly: Bool) {
+        toolbar.select(mode == .window || window ? .window : .area)
+        let locksArea = areaOnly && mode == .area
+        if locksArea != toolbar.areaOnly {
+            toolbar.markAreaOnly(locksArea)
+            updateHelp()
+        }
+    }
+
     /// Highlights All-In-One's window under the pointer on this display, or nil for none.
     func highlight(_ window: OverlayController.HoveredWindow?) {
         guard window != highlightedWindow else { return }
@@ -1349,7 +1377,6 @@ final class OverlayView: NSView {
         switch choice {
         case .area where isAllInOne:
             // All-In-One's Area is a plain capture of an area: whatever the next area was for is let go.
-            if mode != .area { delegate?.overlayView(self, didSwitchTo: .area) }
             delegate?.overlayView(self, didChooseMode: .screenshot(nil))
         case .area where mode != .area:
             delegate?.overlayView(self, didSwitchTo: .area)

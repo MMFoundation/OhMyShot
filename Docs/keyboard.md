@@ -65,13 +65,15 @@ After Space, or in a purpose that starts on windows:
 
 ## All-In-One
 
-Before an area is chosen:
+Before a selection is made, All-In-One automatically highlights the window under the pointer. Click to frame it as an independent window, or drag to frame the visible screen area.
 
 | Key | What it does |
 | --- | --- |
-| A | Area: a plain capture, and lets go of Text, Scrolling, or Record. |
+| A | Locks selection to a plain area and lets go of Text, Scrolling, or Record. Press A or click Area again to return to automatic selection. |
 | W | Opens the window chooser. |
-| Space | Points at a window to capture. |
+| Space | Points at a window to capture. Press again to go back to dragging an area. |
+| Tab, Shift-Tab | Cycle windows on the active display in automatic selection. |
+| Return | Frames the highlighted window or the windows selected with Shift-click. |
 | F | Captures the whole screen. |
 | O | Text: the next area is read and its text copied. |
 | S | Scrolling: the next area becomes a scrolling capture. |

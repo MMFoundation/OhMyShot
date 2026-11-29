@@ -136,7 +136,7 @@ final class AllInOneBar: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(String(localized: "Capture modes", bundle: .module))
-        applyAppearance()
+        restyle()
     }
 
     @available(*, unavailable)
@@ -217,8 +217,21 @@ final class AllInOneBar: NSView {
     /// Marks how the next capture is chosen: an area or a window (the screen is taken at once, never held).
     func select(_ choice: Choice) {
         guard choice == .area || choice == .window else { return }
+        guard choice != selected || buttons[choice]?.state != .on else { return }
         selected = choice
         restyle()
+    }
+
+    private(set) var areaOnly = false
+
+    func markAreaOnly(_ locked: Bool) {
+        guard locked != areaOnly, let button = buttons[.area] else { return }
+        areaOnly = locked
+        let symbol = locked ? "lock" : "rectangle.dashed"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        setHelp(locked ? String(localized: "Area only. Press A again for automatic selection.", bundle: .module)
+            : String(localized: "Drag to capture an area (A)", bundle: .module), for: .area)
     }
 
     /// Marks what All-In-One's next area is for (text, scrolling, recording), apart from how it is chosen; nil for
@@ -343,6 +356,7 @@ final class AllInOneBar: NSView {
     @objc private func clicked(_ sender: NSButton) {
         guard let choice = buttons.first(where: { $0.value === sender })?.key else { return }
         onSelect?(choice)
+        restyle()
     }
 }
 
