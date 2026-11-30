@@ -52,6 +52,7 @@ public final class ScreenCapturer {
         private let loadWindows: () async throws -> [SCWindow]
         private var cachedWindows: ShareableWindows?
         private var fetchingWindows: Task<ShareableWindows, Error>?
+        private var fetchingWindowsIsRefresh = false
         private var didRefreshOnMiss = false
 
         init(
@@ -72,22 +73,27 @@ public final class ScreenCapturer {
         private func windows(refreshing: Bool = false) async throws -> [SCWindow] {
             try Task.checkCancellation()
             if let fetchingWindows {
+                let currentFetchIsRefresh = fetchingWindowsIsRefresh
                 let result = await fetchingWindows.result
                 // The producer belongs to every waiter. Check this caller before returning its result
                 // or starting another enumeration for an explicit refresh.
                 try Task.checkCancellation()
-                if refreshing { return try await windows(refreshing: true) }
+                if refreshing && !currentFetchIsRefresh { return try await windows(refreshing: true) }
                 return try result.get().windows
             }
             if !refreshing, let cachedWindows { return cachedWindows.windows }
 
             let task = Task {
-                defer { fetchingWindows = nil }
+                defer {
+                    fetchingWindows = nil
+                    fetchingWindowsIsRefresh = false
+                }
                 let loaded = ShareableWindows(try await loadWindows())
                 cachedWindows = loaded
                 return loaded
             }
             fetchingWindows = task
+            fetchingWindowsIsRefresh = refreshing
             let result = await task.result
             try Task.checkCancellation()
             return try result.get().windows

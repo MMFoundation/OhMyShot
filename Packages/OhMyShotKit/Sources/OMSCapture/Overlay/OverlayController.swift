@@ -467,6 +467,7 @@ public final class OverlayController {
             mode: mode, purpose: purpose, options: options, includingOwnWindowID: includingOwnWindowID,
             transientCaptureWantsHDR: transientCaptureWantsHDR, completion: completion
         )
+        transientCaptureSnapshots = handoff
         allInOneMode = restoringAllInOneMode
         allInOneAreaOnly = restoringAllInOneAreaOnly
 
@@ -2908,6 +2909,12 @@ extension OverlayController: OverlayViewDelegate {
         clearSelectionSnapshots()
         for entry in entries.values { entry.view.setSelectedWindows([]) }
         allInOneMode = next
+        if !leavesWindowMode, entries.values.contains(where: { $0.view.mode == .window }) {
+            windows = windowSelectionTargets(in: currentLayout)
+            for entry in entries.values where entry.view.mode == .window {
+                entry.view.switchMode(to: .window, windows: windows)
+            }
+        }
         if leavesWindowMode { overlayView(view, didSwitchTo: .area) }
         let mark = next.flatMap(AllInOneBar.Choice.init(purpose:))
         for entry in entries.values { entry.view.markPurpose(mark) }
@@ -3273,8 +3280,8 @@ extension OverlayController: OverlayViewDelegate {
         allInOneSelectedWindows = []
         clearSelectionSnapshots()
         showHover()
-        if mode == .window, windows.isEmpty {
-            windows = windowSnapshot(currentLayout, windowsExcluded)
+        if mode == .window {
+            windows = windowSelectionTargets(in: currentLayout)
         }
         for entry in entries.values {
             entry.view.switchMode(to: mode, windows: windows)

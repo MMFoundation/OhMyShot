@@ -808,15 +808,24 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         defer { controller.cancel() }
         var outcome: OverlayController.Outcome?
         controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
-        let hover = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
-        let preview = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
-        let later = try Self.solidFrame(on: Self.displayA, red: 0, green: 1, blue: 0)
+        func windowImage(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGImage {
+            let context = CGContext(
+                data: nil, width: 596, height: 456, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 596, height: 456))
+            return context.makeImage()!
+        }
+        let hover = windowImage(red: 1, green: 0, blue: 0)
+        let preview = windowImage(red: 0, green: 0, blue: 1)
+        let later = windowImage(red: 0, green: 1, blue: 0)
         final class Source {
             var image: CGImage
             var captureCount = 0
             init(image: CGImage) { self.image = image }
         }
-        let source = Source(image: hover.image)
+        let source = Source(image: hover)
         controller.injectWindowSnapshots { sessionID, target in
             source.captureCount += 1
             let windowPixels = CapturedFrame(image: source.image, hdrImage: nil, displayID: Self.displayA.id, frame: target.frame)
@@ -834,17 +843,18 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         try await waitUntil(200, interval: .milliseconds(2)) { source.captureCount != 0 }
         #expect(source.captureCount == 1)
 
-        source.image = preview.image
+        source.image = preview
         controller.overlayView(view, didPressAt: point)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
         try await waitUntil(100, interval: .milliseconds(2)) { source.captureCount >= 2 }
-        source.image = later.image
+        source.image = later
         _ = setup.debugAct(action)
         try await waitUntil(100, interval: .milliseconds(2)) { outcome != nil }
         #expect(source.captureCount == 2)
-        #expect(setup.barSummary.hasPrefix("500 × 360"))
-        assertLiveWindowOutcome(outcome, action: action, target: target, frame: frame, preview: preview)
+        #expect(setup.barSummary.hasPrefix("596 × 456"))
+        let previewFrame = CapturedFrame(image: preview, hdrImage: nil, displayID: Self.displayA.id, frame: frame)
+        assertLiveWindowOutcome(outcome, action: action, target: target, frame: frame, preview: previewFrame)
     }
 
     private func assertLiveWindowOutcome(

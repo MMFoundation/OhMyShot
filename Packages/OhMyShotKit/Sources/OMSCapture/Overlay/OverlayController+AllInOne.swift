@@ -121,7 +121,7 @@ extension OverlayController {
             finishWindowSnapshotCapture(choice, area: area, display: display, setup: setup)
             return
         }
-        let frozen = holdsStill ? frozenArea(area, on: [display]) : nil
+        let frozen = holdsStill && !(choice == .text && !captureWindows.isEmpty) ? frozenArea(area, on: [display]) : nil
         Log.capture.notice("All-In-One \(String(describing: choice), privacy: .public) on \(NSStringFromRect(area), privacy: .public)")
         if captureWindows.isEmpty {
             end(.allInOne(choice, area, display: display, frozen: frozen), scrollingWindowID: scrollingWindowID)

@@ -375,7 +375,7 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
                 else { fetched = try await load() }
                 guard !hasClosed, !Task.isCancelled, generation == self.generation else { return }
                 if let panel = window as? WindowPickerPanel {
-                    let highest = fetched.lazy.filter(\.isOnScreen).map(\.layer).max() ?? 0
+                    let highest = fetched.lazy.filter { $0.isOnScreen && !$0.target.isOnScreenPopup }.map(\.layer).max() ?? 0
                     panel.minimumLevel = NSWindow.Level(rawValue: min(highest, Int(CGWindowLevelForKey(.maximumWindow)) - 1) + 1)
                     panel.level = OverlayPanel.annotationLevel
                 }
