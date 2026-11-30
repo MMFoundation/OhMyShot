@@ -182,15 +182,13 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
         viewA.mouseUp(with: shiftClick)
-        #expect(viewA.selectedWindows == [winA] && viewB.selectedWindows == [winA])
-        #expect(viewA.debugSelectedWindowBadges == ["1"] && viewB.debugSelectedWindowBadges.isEmpty)
+        expectSelectedWindows([winA], badgesOnA: ["1"], badgesOnB: [], viewA: viewA, viewB: viewB)
 
         // Move onto Display B and Shift-click Window B.
         controller.overlayView(viewA, didMovePointerTo: CGPoint(x: 101_050, y: 200))
         #expect(viewB.hoveredWindow == winB)
         viewB.mouseUp(with: shiftClick)
-        #expect(viewA.selectedWindows == [winA, winB] && viewB.selectedWindows == [winA, winB])
-        #expect(viewA.debugSelectedWindowBadges == ["1"] && viewB.debugSelectedWindowBadges == ["2"])
+        expectSelectedWindows([winA, winB], badgesOnA: ["1"], badgesOnB: ["2"], viewA: viewA, viewB: viewB)
 
         controller.injectHoverWindows([winA, winB])
         #expect(controller.orderedForComposition([winA, winB]) == [winB, winA])
@@ -201,12 +199,26 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
         viewB.mouseUp(with: confirmClick)
-        #expect(!controller.isActive && outcomes.count == 1)
-        if case .windows(let targets, _) = outcomes.first {
-            #expect(targets == [winA, winB])
-        } else {
-            Issue.record("Expected .windows([winA, winB]), got \(String(describing: outcomes.first))")
+        #expect(!controller.isActive)
+        #expect(outcomes.count == 1)
+        expectWindowOutcome(outcomes, targets: [winA, winB])
+    }
+
+    private func expectSelectedWindows(
+        _ windows: [WindowTarget], badgesOnA: [String], badgesOnB: [String], viewA: OverlayView, viewB: OverlayView
+    ) {
+        #expect(viewA.selectedWindows == windows)
+        #expect(viewB.selectedWindows == windows)
+        #expect(viewA.debugSelectedWindowBadges == badgesOnA)
+        #expect(viewB.debugSelectedWindowBadges == badgesOnB)
+    }
+
+    private func expectWindowOutcome(_ outcomes: [OverlayController.Outcome], targets: [WindowTarget]) {
+        guard let outcome = outcomes.first, case .windows(let selected, _) = outcome else {
+            Issue.record("Expected .windows(\(targets)), got \(String(describing: outcomes.first))")
+            return
         }
+        #expect(selected == targets)
     }
 
 }

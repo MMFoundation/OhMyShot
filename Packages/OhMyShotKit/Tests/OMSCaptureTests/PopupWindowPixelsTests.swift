@@ -3,13 +3,32 @@ import Foundation
 import Testing
 @testable import OMSCapture
 
+private struct PixelCoordinate: Sendable {
+    let x: Int
+    let y: Int
+}
+
+private struct MenuPixelFixture: Sendable {
+    let scale: Int
+    let menuAlpha: UInt8
+}
+
+private struct ImageFixture: Sendable {
+    var width = 20
+    var height = 20
+    var hasAlpha = true
+    var usesBGRA = false
+}
+
 @MainActor
 struct PopupWindowPixelsTests {
-    @Test(arguments: [1, 2], [UInt8(255), UInt8(120)])
-    func smallMenuWithWideShadow(scale: Int, menuAlpha: UInt8) throws {
+    @Test(arguments: [MenuPixelFixture(scale: 1, menuAlpha: 255), MenuPixelFixture(scale: 2, menuAlpha: 120)])
+    func smallMenuWithWideShadow(_ fixture: MenuPixelFixture) throws {
         let pictureFrame = CGRect(x: -300, y: 50, width: 166, height: 168)
-        let image = try makeImage(width: 166 * scale, height: 168 * scale, usesBGRA: scale == 2) { x, y in
-            alphaForMenuPixel(x: x, y: y, scale: scale, menuAlpha: menuAlpha)
+        let image = try makeImage(
+            .init(width: 166 * fixture.scale, height: 168 * fixture.scale, usesBGRA: fixture.scale == 2)
+        ) { pixel in
+            alphaForMenuPixel(pixel, fixture: fixture)
         }
 
         let expected = CGRect(x: -226, y: 132, width: 11, height: 9)
@@ -19,63 +38,63 @@ struct PopupWindowPixelsTests {
         let snapshot = WindowSnapshot(
             sessionID: UUID(), target: target,
             frame: CapturedFrame(image: image, hdrImage: image, displayID: 3, frame: pictureFrame.insetBy(dx: 5, dy: 5)),
-            pictureFrame: pictureFrame, pixelsPerPoint: CGFloat(scale), capturedAt: Date()
+            pictureFrame: pictureFrame, pixelsPerPoint: CGFloat(fixture.scale), capturedAt: Date()
         )
         let cropped = try #require(PopupWindowPixels.croppedSnapshot(snapshot))
         #expect(cropped.pictureFrame == expected)
         #expect(cropped.frame.frame == expected)
-        #expect(cropped.frame.image.width == 11 * scale)
-        #expect(cropped.frame.image.height == 9 * scale)
-        #expect(cropped.frame.hdrImage?.width == 11 * scale)
-        #expect(cropped.frame.hdrImage?.height == 9 * scale)
+        #expect(cropped.frame.image.width == 11 * fixture.scale)
+        #expect(cropped.frame.image.height == 9 * fixture.scale)
+        #expect(cropped.frame.hdrImage?.width == 11 * fixture.scale)
+        #expect(cropped.frame.hdrImage?.height == 9 * fixture.scale)
         #expect(cropped.frame.displayID == snapshot.frame.displayID)
         #expect(cropped.sessionID == snapshot.sessionID)
         #expect(cropped.target == target)
         #expect(cropped.capturedAt == snapshot.capturedAt)
         #expect(cropped.pixelsPerPoint == snapshot.pixelsPerPoint)
-        #expect(try alpha(atX: 0, y: 0, in: cropped.frame.image) == 39)
-        #expect(try alpha(atX: 1, y: 0, in: cropped.frame.image) == menuAlpha)
+        #expect(try alpha(at: PixelCoordinate(x: 0, y: 0), in: cropped.frame.image) == 39)
+        #expect(try alpha(at: PixelCoordinate(x: 1, y: 0), in: cropped.frame.image) == fixture.menuAlpha)
     }
 
-    private func alphaForMenuPixel(x: Int, y: Int, scale: Int, menuAlpha: UInt8) -> UInt8 {
-        if isRoundedMenuCorner(x: x, y: y, scale: scale) { return 39 }
-        if isMenuPixel(x: x, y: y, scale: scale) { return menuAlpha }
-        if isStrayPixelOrStreak(x: x, y: y) { return 255 }
-        if isTransparentEdge(x: x, y: y) { return 0 }
+    private func alphaForMenuPixel(_ pixel: PixelCoordinate, fixture: MenuPixelFixture) -> UInt8 {
+        if isRoundedMenuCorner(pixel, fixture: fixture) { return 39 }
+        if isMenuPixel(pixel, fixture: fixture) { return fixture.menuAlpha }
+        if isStrayPixelOrStreak(pixel) { return 255 }
+        if isTransparentEdge(pixel) { return 0 }
         return 119
     }
 
-    private func isMenuPixel(x: Int, y: Int, scale: Int) -> Bool {
-        let horizontal = (74 * scale..<85 * scale)
-        guard horizontal.contains(x) else { return false }
-        return (77 * scale..<86 * scale).contains(y)
+    private func isMenuPixel(_ pixel: PixelCoordinate, fixture: MenuPixelFixture) -> Bool {
+        let horizontal = (74 * fixture.scale..<85 * fixture.scale)
+        guard horizontal.contains(pixel.x) else { return false }
+        return (77 * fixture.scale..<86 * fixture.scale).contains(pixel.y)
     }
 
-    private func isRoundedMenuCorner(x: Int, y: Int, scale: Int) -> Bool {
-        guard x == 74 * scale else { return false }
-        return y == 77 * scale
+    private func isRoundedMenuCorner(_ pixel: PixelCoordinate, fixture: MenuPixelFixture) -> Bool {
+        guard pixel.x == 74 * fixture.scale else { return false }
+        return pixel.y == 77 * fixture.scale
     }
 
-    private func isStrayPixelOrStreak(x: Int, y: Int) -> Bool {
-        if x == 1 { return y == 3 }
-        guard x == 3 else { return false }
-        guard y > 10 else { return false }
-        return y < 22
+    private func isStrayPixelOrStreak(_ pixel: PixelCoordinate) -> Bool {
+        if pixel.x == 1 { return pixel.y == 3 }
+        guard pixel.x == 3 else { return false }
+        guard pixel.y > 10 else { return false }
+        return pixel.y < 22
     }
 
-    private func isTransparentEdge(x: Int, y: Int) -> Bool {
-        if x < 10 { return true }
-        return y < 10
+    private func isTransparentEdge(_ pixel: PixelCoordinate) -> Bool {
+        if pixel.x < 10 { return true }
+        return pixel.y < 10
     }
 
     @Test func rejectsImagesWithoutReliableCropBounds() throws {
         let frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        let opaque = try makeImage(hasAlpha: false) { _, _ in 255 }
-        let belowThreshold = try makeImage { _, _ in 119 }
-        let fullFrame = try makeImage { _, _ in 255 }
-        let sparse = try makeImage { x, y in
-            let first = (2..<5).contains(x) && (2..<5).contains(y)
-            let second = (15..<18).contains(x) && (15..<18).contains(y)
+        let opaque = try makeImage(.init(hasAlpha: false)) { _ in 255 }
+        let belowThreshold = try makeImage { _ in 119 }
+        let fullFrame = try makeImage { _ in 255 }
+        let sparse = try makeImage { pixel in
+            let first = (2..<5).contains(pixel.x) && (2..<5).contains(pixel.y)
+            let second = (15..<18).contains(pixel.x) && (15..<18).contains(pixel.y)
             return first || second ? 255 : 0
         }
         for image in [opaque, belowThreshold, fullFrame, sparse] {
@@ -84,7 +103,9 @@ struct PopupWindowPixelsTests {
     }
 
     @Test func selectionProcessesNativeRetryAndKeepsFallbackMapping() async throws {
-        let image = try makeImage { x, y in (5..<15).contains(x) && (5..<15).contains(y) ? 180 : 10 }
+        let image = try makeImage { pixel in
+            (5..<15).contains(pixel.x) && (5..<15).contains(pixel.y) ? 180 : 10
+        }
         let frame = CGRect(x: -40, y: 60, width: 20, height: 20)
         var menu = WindowTarget(id: 31, frame: frame, ownerName: "Menu", title: nil, pid: 10)
         menu.isPopupMenu = true
@@ -118,34 +139,35 @@ struct PopupWindowPixelsTests {
     }
 
     private func makeImage(
-        width: Int = 20, height: Int = 20, hasAlpha: Bool = true, usesBGRA: Bool = false,
-        alpha: (Int, Int) -> UInt8
+        _ fixture: ImageFixture = ImageFixture(), alpha: (PixelCoordinate) -> UInt8
     ) throws -> CGImage {
-        var bytes = Data(count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                bytes[(y * width + x) * 4 + 3] = alpha(x, y)
+        var bytes = Data(count: fixture.width * fixture.height * 4)
+        for y in 0..<fixture.height {
+            for x in 0..<fixture.width {
+                bytes[(y * fixture.width + x) * 4 + 3] = alpha(PixelCoordinate(x: x, y: y))
             }
         }
         let provider = try #require(CGDataProvider(data: bytes as CFData))
-        let alphaInfo: CGImageAlphaInfo = hasAlpha ? (usesBGRA ? .premultipliedFirst : .premultipliedLast) : .noneSkipLast
-        let byteOrder: CGBitmapInfo = usesBGRA ? .byteOrder32Little : .byteOrder32Big
+        let alphaInfo: CGImageAlphaInfo = fixture.hasAlpha
+            ? (fixture.usesBGRA ? .premultipliedFirst : .premultipliedLast) : .noneSkipLast
+        let byteOrder: CGBitmapInfo = fixture.usesBGRA ? .byteOrder32Little : .byteOrder32Big
         return try #require(CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            width: fixture.width, height: fixture.height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: fixture.width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: alphaInfo.rawValue | byteOrder.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         ))
     }
 
-    private func alpha(atX x: Int, y: Int, in image: CGImage) throws -> UInt8 {
-        let pixel = try #require(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+    private func alpha(at pixel: PixelCoordinate, in image: CGImage) throws -> UInt8 {
+        let cropped = try #require(image.cropping(to: CGRect(x: pixel.x, y: pixel.y, width: 1, height: 1)))
         let context = try #require(CGContext(
             data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ))
-        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let data = try #require(context.data)
         return data.assumingMemoryBound(to: UInt8.self)[3]
     }

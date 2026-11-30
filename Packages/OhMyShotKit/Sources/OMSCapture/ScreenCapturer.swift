@@ -128,17 +128,7 @@ public final class ScreenCapturer {
             _ target: WindowTarget, showsCursor: Bool, refreshing: Bool, geometryRetry: Int
         ) async throws -> WindowSnapshot {
             try Task.checkCancellation()
-            let matches: (SCWindow) -> Bool = {
-                Self.matches(target, id: $0.windowID, pid: $0.owningApplication?.processID)
-            }
-            var window = try await windows(refreshing: refreshing).first(where: matches)
-            try Task.checkCancellation()
-            if window == nil, !refreshing {
-                // An automatic refresh is bounded for the session. Explicit chooser reloads have their own budget.
-                let refresh = !didRefreshOnMiss
-                window = try await windows(refreshing: refresh).first(where: matches)
-                if refresh { didRefreshOnMiss = true }
-            }
+            let window = try await matchingWindow(for: target, refreshing: refreshing)
             try Task.checkCancellation()
             guard let window else { throw CaptureError.windowNotFound(target.id) }
 
@@ -150,14 +140,15 @@ public final class ScreenCapturer {
                 window, target: target, filter: filter, shadow: shadow && !target.hasPaddedPopupBounds, layout: layout,
                 showsCursor: showsCursor, currentBounds: currentBounds
             )
-            let refreshed = try await windows(refreshing: true).first(where: matches)
+            let refreshed = try await matchingWindow(for: target, refreshing: true)
             let boundsAfterCapture = try Self.currentBounds(
                 of: target, expectedPID: target.pid ?? window.owningApplication?.processID
             )
             guard let refreshed, Self.sameGeometry(window.frame, refreshed.frame),
                   currentBounds == boundsAfterCapture else {
-                guard geometryRetry == 0 else { throw CaptureError.emptyResult }
-                return try await capture(target, showsCursor: showsCursor, refreshing: true, geometryRetry: 1)
+                return try await retryAfterGeometryChange(
+                    target, showsCursor: showsCursor, geometryRetry: geometryRetry
+                )
             }
             let capturedAt = Date()
             try Task.checkCancellation()
@@ -167,6 +158,29 @@ public final class ScreenCapturer {
             return WindowSnapshot(
                 sessionID: sessionID, target: target, frame: frame, pictureFrame: pictureFrame,
                 pixelsPerPoint: pixelsPerPoint, capturedAt: capturedAt
+            )
+        }
+
+        private func matchingWindow(for target: WindowTarget, refreshing: Bool) async throws -> SCWindow? {
+            let matches: (SCWindow) -> Bool = {
+                Self.matches(target, id: $0.windowID, pid: $0.owningApplication?.processID)
+            }
+            var window = try await windows(refreshing: refreshing).first(where: matches)
+            try Task.checkCancellation()
+            guard window == nil, !refreshing else { return window }
+            // An automatic refresh is bounded for the session. Explicit chooser reloads have their own budget.
+            let refresh = !didRefreshOnMiss
+            window = try await windows(refreshing: refresh).first(where: matches)
+            if refresh { didRefreshOnMiss = true }
+            return window
+        }
+
+        private func retryAfterGeometryChange(
+            _ target: WindowTarget, showsCursor: Bool, geometryRetry: Int
+        ) async throws -> WindowSnapshot {
+            guard geometryRetry == 0 else { throw CaptureError.emptyResult }
+            return try await capture(
+                target, showsCursor: showsCursor, refreshing: true, geometryRetry: geometryRetry + 1
             )
         }
 

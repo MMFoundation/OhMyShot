@@ -32,29 +32,34 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         controller.injectHoverWindows([target])
         view.setHoveredWindow(target)
         view.keyDown(with: try key("\r", code: 36))
-        if isText { expectIsolatedText(result, window: target, windowID: windowID) }
-        else { expectVisibleScrolling(result, window: target, windowID: windowID) }
+        expectWindowConfirmation(result, isText: isText, window: target, windowID: windowID)
     }
 
-    private func expectIsolatedText(_ result: OverlayController.Outcome?, window target: WindowTarget, windowID: CGWindowID?) {
-        guard case .allInOneWindows(let choice, let windows, let area, let display, _) = result else {
-            Issue.record("Expected window-isolated All-In-One outcome for Text")
-            return
+    private func expectWindowConfirmation(
+        _ result: OverlayController.Outcome?, isText: Bool, window target: WindowTarget, windowID: CGWindowID?
+    ) {
+        let area: CGRect
+        let display: DisplayInfo
+        if isText {
+            guard case .allInOneWindows(let choice, let windows, let confirmedArea, let confirmedDisplay, _) = result else {
+                Issue.record("Expected window-isolated All-In-One outcome for Text")
+                return
+            }
+            #expect(choice == .text)
+            #expect(windows == [target])
+            #expect(windowID == nil)
+            area = confirmedArea
+            display = confirmedDisplay
+        } else {
+            guard case .allInOne(let choice, let confirmedArea, let confirmedDisplay, _) = result else {
+                Issue.record("Expected a visible-region All-In-One outcome for Scrolling")
+                return
+            }
+            #expect(choice == .scroll)
+            #expect(windowID == target.id)
+            area = confirmedArea
+            display = confirmedDisplay
         }
-        #expect(choice == .text)
-        #expect(windows == [target])
-        #expect(windowID == nil)
-        #expect(area == target.frame)
-        #expect(display.id == Self.displayA.id)
-    }
-
-    private func expectVisibleScrolling(_ result: OverlayController.Outcome?, window target: WindowTarget, windowID: CGWindowID?) {
-        guard case .allInOne(let choice, let area, let display, _) = result else {
-            Issue.record("Expected a visible-region All-In-One outcome for Scrolling")
-            return
-        }
-        #expect(choice == .scroll)
-        #expect(windowID == target.id)
         #expect(area == target.frame)
         #expect(display.id == Self.displayA.id)
     }

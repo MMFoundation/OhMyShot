@@ -2412,7 +2412,13 @@ extension OverlayController {
     private func isolatedTextPregrabs(for targets: [WindowTarget]) -> [CGWindowID: WindowSnapshot]? {
         var snapshotsByID: [CGWindowID: WindowSnapshot] = [:]
         for target in targets {
-            guard let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop else {
+            let setupSnapshot = setupSnapshots?.first {
+                $0.target.id == target.id && $0.target.pid == target.pid
+                    && ($0.target.frame == target.frame || $0.frame.frame == target.frame)
+                    && !$0.isFrozenDisplayCrop
+            }
+            guard let snapshot = setupSnapshot ?? pregrabbedWindow(for: target),
+                  !snapshot.isFrozenDisplayCrop else {
                 if target.isPopupMenu || target.isFocusSensitive { return nil }
                 continue
             }
