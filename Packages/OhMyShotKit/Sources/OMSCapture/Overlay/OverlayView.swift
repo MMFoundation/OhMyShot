@@ -385,9 +385,9 @@ final class OverlayView: NSView {
         }
     }
 
-    func showTransientContent(from snapshots: [TransientCaptureSnapshot]) {
+    func showTransientContent(from snapshots: [TransientCaptureSnapshot], showsInWindowMode: Bool = false) {
         clearTransientContent()
-        transientContent.isHidden = mode != .area
+        transientContent.isHidden = mode != .area && !showsInWindowMode
         for snapshot in snapshots {
             for region in snapshot.regions {
                 guard let patch = snapshot.frame.cropped(to: region.intersection(display.frame)) else { continue }
