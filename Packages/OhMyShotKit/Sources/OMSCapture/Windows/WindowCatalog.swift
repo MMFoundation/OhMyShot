@@ -77,41 +77,53 @@ public enum WindowCatalog {
 
     static func choices(from windows: [SCWindow], layout: DisplayLayout) -> [Choice] {
         let order = Dictionary(uniqueKeysWithValues: snapshot(layout: layout, excludingPID: getpid()).enumerated().map { ($0.element.id, $0.offset) })
-        return windows.compactMap { window -> Choice? in
-            guard let app = window.owningApplication, app.processID != getpid(),
-                  window.windowLayer >= 0 else { return nil }
-            // Existing picker eligibility includes elevated full-screen windows. On-screen menus and
-            // accessory panels also use the catalog's level and size checks.
-            let fillsDisplay = layout.displays.contains {
-                let screen = layout.flipped($0.frame)
-                return window.frame.insetBy(dx: -1, dy: -1).contains(screen)
-            }
-            let policy = NSRunningApplication(processIdentifier: app.processID)?.activationPolicy
-            let isMenu = window.isOnScreen && isMenuLevel(
-                window.windowLayer, width: window.frame.width, height: window.frame.height
-            )
-            let isPanel = window.isOnScreen && policy == .accessory && isAccessoryPanelLevel(window.windowLayer)
-                && window.frame.width >= 80 && window.frame.height >= 56
-            let standardSize = window.frame.width >= 100 && window.frame.height >= 80
-            guard isMenu || isPanel || (standardSize && Self.isSelectableWindow(
-                layer: window.windowLayer,
-                isOnScreen: window.isOnScreen,
-                isRegularApplication: policy == .regular,
-                ownerName: app.applicationName,
-                fillsDisplay: fillsDisplay,
-                pickerAllowsHighLayerFullscreenRegularApplication: true
-            )) else { return nil }
-            var target = WindowTarget(
-                id: window.windowID, frame: layout.flipped(window.frame),
-                ownerName: app.applicationName, title: window.title, pid: app.processID
-            )
-            target.isPopupMenu = isMenu
-            target.hasPaddedPopupBounds = isMenu && window.windowLayer == Int(CGWindowLevelForKey(.popUpMenuWindow))
-            return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen)
-        }.sorted {
+        return windows.compactMap { choice(from: $0, layout: layout) }.sorted {
             let lhs = order[$0.target.id] ?? Int.max, rhs = order[$1.target.id] ?? Int.max
             if lhs != rhs { return lhs < rhs }
             return $0.target.frame.width * $0.target.frame.height > $1.target.frame.width * $1.target.frame.height
+        }
+    }
+
+    private static func choice(from window: SCWindow, layout: DisplayLayout) -> Choice? {
+        guard let app = window.owningApplication, app.processID != getpid(), window.windowLayer >= 0 else { return nil }
+        let policy = NSRunningApplication(processIdentifier: app.processID)?.activationPolicy
+        let isMenu = window.isOnScreen && isMenuLevel(
+            window.windowLayer, width: window.frame.width, height: window.frame.height
+        )
+        let isPanel = window.isOnScreen && policy == .accessory && isAccessoryPanelLevel(window.windowLayer)
+            && window.frame.width >= 80 && window.frame.height >= 56
+        let fillsDisplay = fillsDisplay(window.frame, in: layout)
+        guard isMenu || isPanel || isStandardPickerChoice(
+            window, applicationName: app.applicationName, policy: policy, fillsDisplay: fillsDisplay
+        ) else { return nil }
+
+        var target = WindowTarget(
+            id: window.windowID, frame: layout.flipped(window.frame),
+            ownerName: app.applicationName, title: window.title, pid: app.processID
+        )
+        target.isPopupMenu = isMenu
+        target.hasPaddedPopupBounds = isMenu && window.windowLayer == Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen)
+    }
+
+    private static func isStandardPickerChoice(
+        _ window: SCWindow, applicationName: String, policy: NSApplication.ActivationPolicy?, fillsDisplay: Bool
+    ) -> Bool {
+        guard window.frame.width >= 100, window.frame.height >= 80 else { return false }
+        return isSelectableWindow(
+            layer: window.windowLayer,
+            isOnScreen: window.isOnScreen,
+            isRegularApplication: policy == .regular,
+            ownerName: applicationName,
+            fillsDisplay: fillsDisplay,
+            pickerAllowsHighLayerFullscreenRegularApplication: true
+        )
+    }
+
+    private static func fillsDisplay(_ frame: CGRect, in layout: DisplayLayout) -> Bool {
+        layout.displays.contains { display in
+            let screen = layout.flipped(display.frame)
+            return frame.insetBy(dx: -1, dy: -1).contains(screen)
         }
     }
 
@@ -132,6 +144,103 @@ public enum WindowCatalog {
             let currentIDs = Set(targets.map(\.id))
             let dismissed = captured.filter { !currentIDs.contains($0.id) }
             return Self(targets: dismissed + targets, unobscured: unobscured)
+        }
+    }
+
+    nonisolated private struct SceneBuilder {
+        let layout: DisplayLayout
+        let ownPID: pid_t
+        let excludingPID: pid_t?
+        let excludingOccluders: Set<CGWindowID>
+        let collectsFallback: Bool
+        var targets: [WindowTarget] = []
+        var unobscured: [WindowTarget] = []
+        private var foreground: [CGRect] = []
+        private var seen: Set<CGWindowID> = []
+        private var policies: [pid_t: NSApplication.ActivationPolicy] = [:]
+
+        mutating func append(_ info: [String: Any], activationPolicy: (pid_t) -> NSApplication.ActivationPolicy?) {
+            guard let window = SceneWindow(info: info, layout: layout), seen.insert(window.id).inserted,
+                  window.alpha > 0 else { return }
+            let policy = policies[window.pid] ?? activationPolicy(window.pid) ?? .prohibited
+            policies[window.pid] = policy
+            appendTarget(from: window, policy: policy)
+            appendOccluder(from: window)
+        }
+
+        private mutating func appendTarget(from window: SceneWindow, policy: NSApplication.ActivationPolicy) {
+            guard let target = window.target(ownPID: ownPID, excludingPID: excludingPID, policy: policy, layout: layout) else { return }
+            targets.append(target)
+            guard collectsFallback, !target.hasPaddedPopupBounds, !target.isElevatedDisplayCovering,
+                  window.canUseFrozenFallback(ownPID: ownPID, behind: foreground, layout: layout) else { return }
+            unobscured.append(target)
+        }
+
+        private mutating func appendOccluder(from window: SceneWindow) {
+            guard collectsFallback, !excludingOccluders.contains(window.id) else { return }
+            foreground.append(window.frame.insetBy(dx: -80, dy: -80))
+        }
+
+        func finish() -> CaptureScene {
+            CaptureScene(targets: targets, unobscured: unobscured)
+        }
+    }
+
+    nonisolated private struct SceneWindow {
+        let id: CGWindowID
+        let pid: pid_t
+        let frame: CGRect
+        let layer: Int
+        let alpha: CGFloat
+        let reportedAlpha: CGFloat?
+        let ownerName: String
+        let title: String?
+        let info: [String: Any]
+
+        init?(info: [String: Any], layout: DisplayLayout) {
+            guard let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"],
+                  x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0,
+                  let layer = info[kCGWindowLayer as String] as? Int else { return nil }
+            self.id = id
+            self.pid = pid
+            frame = layout.flipped(CGRect(x: x, y: y, width: width, height: height))
+            self.layer = layer
+            reportedAlpha = info[kCGWindowAlpha as String] as? CGFloat
+            alpha = reportedAlpha ?? 1
+            ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
+            title = info[kCGWindowName as String] as? String
+            self.info = info
+        }
+
+        func target(ownPID: pid_t, excludingPID: pid_t?, policy: NSApplication.ActivationPolicy,
+                    layout: DisplayLayout) -> WindowTarget? {
+            guard alpha > 0.01, pid != excludingPID else { return nil }
+            let popup = pid != ownPID && WindowCatalog.isMenuLevel(layer, width: frame.width, height: frame.height)
+            let eligible = popup || WindowCatalog.isSelectableWindow(
+                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID
+            ) || WindowCatalog.isAccessoryPanel(info, isAccessory: policy == .accessory, isOwnApplication: pid == ownPID)
+            guard eligible else { return nil }
+
+            var target = WindowTarget(id: id, frame: frame, ownerName: ownerName, title: title, pid: pid)
+            target.isPopupMenu = popup
+            target.isFocusSensitive = pid != ownPID && (
+                popup || (layer > 0 && WindowCatalog.isAccessoryPanelLevel(layer)) || (layer == 0 && policy == .accessory)
+            )
+            target.hasPaddedPopupBounds = popup && layer == Int(CGWindowLevelForKey(.popUpMenuWindow))
+            target.isElevatedDisplayCovering = layer > 0 && layout.displays.contains {
+                frame.insetBy(dx: -1, dy: -1).contains($0.frame)
+            }
+            return target
+        }
+
+        func canUseFrozenFallback(ownPID: pid_t, behind foreground: [CGRect], layout: DisplayLayout) -> Bool {
+            guard pid != ownPID, reportedAlpha == 1,
+                  !foreground.contains(where: { $0.intersects(frame) }),
+                  layout.displays.contains(where: { $0.frame.contains(frame) }) else { return false }
+            return true
         }
     }
 
@@ -157,57 +266,14 @@ public enum WindowCatalog {
         excludingOccluders: Set<CGWindowID> = [], collectsFallback: Bool = true,
         activationPolicy: (pid_t) -> NSApplication.ActivationPolicy?
     ) -> CaptureScene {
-        var targets: [WindowTarget] = []
-        var unobscured: [WindowTarget] = []
-        var foreground: [CGRect] = []
-        var seen: Set<CGWindowID> = []
-        var policies: [pid_t: NSApplication.ActivationPolicy] = [:]
+        var scene = SceneBuilder(
+            layout: layout, ownPID: ownPID, excludingPID: excludingPID,
+            excludingOccluders: excludingOccluders, collectsFallback: collectsFallback
+        )
         for info in list {
-            guard let id = info[kCGWindowNumber as String] as? CGWindowID,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
-                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"],
-                  x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0,
-                  let layer = info[kCGWindowLayer as String] as? Int, seen.insert(id).inserted else { continue }
-            let reportedAlpha = info[kCGWindowAlpha as String] as? CGFloat
-            let alpha = reportedAlpha ?? 1
-            guard alpha > 0 else { continue }
-            let frame = layout.flipped(CGRect(x: x, y: y, width: width, height: height))
-            let owner = info[kCGWindowOwnerName as String]
-            let policy = policies[pid] ?? activationPolicy(pid) ?? .prohibited
-            policies[pid] = policy
-            let popup = pid != ownPID && isMenuLevel(layer, width: width, height: height)
-            let eligible = popup || isSelectableWindow(
-                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID
-            ) || isAccessoryPanel(info, isAccessory: policy == .accessory, isOwnApplication: pid == ownPID)
-            if alpha > 0.01, pid != excludingPID, eligible {
-                var target = WindowTarget(
-                    id: id, frame: frame, ownerName: owner as? String ?? "",
-                    title: info[kCGWindowName as String] as? String, pid: pid
-                )
-                target.isPopupMenu = popup
-                target.isFocusSensitive = pid != ownPID && (
-                    popup || (layer > 0 && isAccessoryPanelLevel(layer)) || (layer == 0 && policy == .accessory)
-                )
-                target.hasPaddedPopupBounds = popup && layer == Int(CGWindowLevelForKey(.popUpMenuWindow))
-                target.isElevatedDisplayCovering = layer > 0 && layout.displays.contains {
-                    frame.insetBy(dx: -1, dy: -1).contains($0.frame)
-                }
-                targets.append(target)
-
-                // A rectangular desktop crop is only safe for a known window footprint. Even windows
-                // that are not selectable can occlude it, including their shadows.
-                if collectsFallback, pid != ownPID, !target.hasPaddedPopupBounds, !target.isElevatedDisplayCovering,
-                   reportedAlpha == 1, !foreground.contains(where: { $0.intersects(frame) }),
-                   layout.displays.contains(where: { $0.frame.contains(frame) }) {
-                    unobscured.append(target)
-                }
-            }
-            if collectsFallback, !excludingOccluders.contains(id) {
-                foreground.append(frame.insetBy(dx: -80, dy: -80))
-            }
+            scene.append(info, activationPolicy: activationPolicy)
         }
-        return CaptureScene(targets: targets, unobscured: unobscured)
+        return scene.finish()
     }
 
     nonisolated static func isMenuLevel(_ layer: Int, width: CGFloat, height: CGFloat) -> Bool {
