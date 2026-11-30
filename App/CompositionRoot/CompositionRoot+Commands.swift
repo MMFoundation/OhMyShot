@@ -506,6 +506,7 @@ extension CompositionRoot {
                 history.delete(entry)
                 throw CocoaError(.fileReadCorruptFile)
             }
+            files.prepareHandOver(item.fileURL, scale: entry.pixelsPerPoint, output: outputProfile(for: entry)?.output)
             quickAccess.add(item)
             retention.removeExpired()
         } catch {

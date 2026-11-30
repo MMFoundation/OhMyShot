@@ -53,15 +53,18 @@ final class ScreenshotFiles {
     /// for a full-screen capture (Docs/perf.md › Main-thread work after a capture). Nothing to do while Settings leave
     /// captures as they are.
     func prepareHandOver(_ url: URL, scale: Double?, output overrideOutput: ScreenshotOutput? = nil) {
-        let output = overrideOutput ?? output
-        guard !output.isUnchanged, ExportedFiles.isPicture(url) else { return }
-        // A copy is made for every capture now, dragged or not: the old ones go as they do after a drag.
+        let output = overrideOutput ?? history.item(forFileAt: url).flatMap(captureProfile)?.output ?? output
+        let converts = !output.isUnchanged && ExportedFiles.isPicture(url)
         sweepConvertedCopies()
         Task(priority: .utility) {
             do {
-                _ = try await ExportedFiles.fileOffMain(for: url, pixelsPerPoint: scale, output: output)
+                if converts {
+                    _ = try await ExportedFiles.fileOffMain(for: url, pixelsPerPoint: scale, output: output)
+                } else {
+                    _ = try await ExportedFiles.stagedCopyOffMain(of: url)
+                }
             } catch {
-                Log.capture.notice("Converting \(url.lastPathComponent, privacy: .private) ahead of a drag failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
+                Log.capture.notice("Staging \(url.lastPathComponent, privacy: .private) ahead of a drag failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             }
         }
     }
@@ -88,7 +91,7 @@ final class ScreenshotFiles {
 
     private nonisolated static func stagedHandover(_ url: URL, scale: Double?, output: ScreenshotOutput) throws -> URL {
         let export = try ExportedFiles.file(for: url, pixelsPerPoint: scale, output: output)
-        return export == url ? try ExportedFiles.disposableCopy(of: export) : export
+        return export == url ? try ExportedFiles.stagedCopy(of: export) : export
     }
 
     /// A picture in memory, and the extended-range copy of it when the capture has one.

@@ -302,4 +302,20 @@ struct SharingAndHistoryAuditTests {
         #expect(try Data(contentsOf: pdf) == good)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path()).allSatisfy { !$0.hasPrefix(".ohmyshot-export-") })
     }
+
+    @Test func stagedCopyPreStagesOffMainReusesByRevisionAndSurvivesSourceDeletion() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appending(path: "clip.mov"), cache = folder.appending(path: "Cache")
+        try Data([1, 2, 3, 4]).write(to: movie)
+        let first = try await ExportedFiles.stagedCopyOffMain(of: movie, in: cache)
+        let reused = try ExportedFiles.stagedCopy(of: movie, in: cache)
+        #expect(reused == first)
+        try Data([5, 6, 7, 8, 9]).write(to: movie)
+        let updated = try ExportedFiles.stagedCopy(of: movie, in: cache)
+        #expect(updated != first)
+        #expect(try Data(contentsOf: updated) == Data([5, 6, 7, 8, 9]))
+        try FileManager.default.removeItem(at: movie)
+        #expect(try Data(contentsOf: updated) == Data([5, 6, 7, 8, 9]))
+    }
 }

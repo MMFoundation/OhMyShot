@@ -39,6 +39,7 @@ extension CompositionRoot {
     func didCapture(_ item: QuickAccessItem, forceQuickAccess: Bool? = nil) {
         let showsCard = forceQuickAccess ?? settings.afterCapture(for: item.kind).showsQuickAccess
         if showsCard {
+            if item.kind == .recording { files.prepareHandOver(item.fileURL, scale: nil) }
             quickAccess.add(item)
         } else {
             // With history off and no card, nothing else may hold on to it: a screenshot already went to the clipboard

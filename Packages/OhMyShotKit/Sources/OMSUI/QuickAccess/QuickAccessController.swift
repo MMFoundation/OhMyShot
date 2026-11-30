@@ -698,7 +698,8 @@ public final class QuickAccessController {
     func handover(_ item: QuickAccessItem, forDrag: Bool, in folder: URL = ExportedFiles.standardFolder) -> URL? {
         do {
             let file = try actions.fileToHandOver(item).get()
-            let result = forDrag ? try ExportedFiles.disposableCopy(of: file, in: folder) : file
+            let needsCopy = forDrag && file.standardizedFileURL == item.fileURL.standardizedFileURL
+            let result = needsCopy ? try ExportedFiles.stagedCopy(of: file, in: folder) : file
             clearHandOverFailure(for: item.id)
             return result
         } catch {
