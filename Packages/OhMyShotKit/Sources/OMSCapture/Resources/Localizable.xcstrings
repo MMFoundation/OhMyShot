@@ -7607,6 +7607,40 @@
         }
       }
     },
+    "This window is too large to capture. Resize it or choose a smaller window." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ventana es demasiado grande para capturarla. Cambia su tamaño o elige una ventana más pequeña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette fenêtre est trop grande pour être capturée. Redimensionnez-la ou choisissez une fenêtre plus petite."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウインドウは大きすぎるためキャプチャできません。サイズを変更するか、より小さいウインドウを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此窗口太大，无法截图。请缩小窗口或选择较小的窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此視窗太大，無法擷取。請縮小視窗或選擇較小的視窗。"
+          }
+        }
+      }
+    },
     "Tolerance: %@ · T / + / −" : {
       "extractionState" : "stale",
       "localizations" : {

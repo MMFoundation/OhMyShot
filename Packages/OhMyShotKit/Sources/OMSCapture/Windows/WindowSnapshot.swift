@@ -27,6 +27,34 @@ nonisolated public struct WindowSnapshot: Sendable {
     }
 }
 
+extension WindowSnapshot {
+    /// The sharpest selected window sets the output resolution.
+    public static func outputScale(_ snapshots: [Self]) -> CGFloat {
+        snapshots.map(\.pixelsPerPoint).max() ?? 1
+    }
+
+    static func capturePixelSize(_ snapshots: [Self]) -> CGSize? {
+        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.frame.frame) }
+        return ScreenCapturer.windowCanvasSize(bounds, scale: outputScale(snapshots), limitsCanvas: false)
+    }
+
+    static func fitsCompositeCanvas(_ snapshots: [Self]) -> Bool {
+        guard snapshots.count > 1 else { return true }
+        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
+        return ScreenCapturer.windowCanvasSize(bounds, scale: outputScale(snapshots)) != nil
+    }
+
+    /// Joins already captured pixels in drawing order, without looking at the desktop again.
+    public static func composite(_ snapshots: [Self]) -> CapturedFrame? {
+        guard let sharpest = snapshots.reversed().max(by: { $0.pixelsPerPoint < $1.pixelsPerPoint }) else { return nil }
+        if snapshots.count == 1 { return sharpest.frame }
+        return ScreenCapturer.compositeWindowPictures(
+            snapshots.map { ($0.frame.image, $0.frame.frame, $0.pictureFrame) },
+            scale: sharpest.pixelsPerPoint, displayID: sharpest.frame.displayID
+        )
+    }
+}
+
 @MainActor
 final class WindowSnapshotStore {
     enum Priority {

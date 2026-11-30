@@ -374,7 +374,8 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
                 if refreshing, let refreshWindowList { fetched = try await refreshWindowList() }
                 else { fetched = try await load() }
                 guard !hasClosed, !Task.isCancelled, generation == self.generation else { return }
-                model.replace(fetched, preferredProcessID: preferredProcessID)
+                let eligible = recordingBar == nil ? fetched : fetched.filter { !$0.target.isOnScreenPopup }
+                model.replace(eligible, preferredProcessID: preferredProcessID)
             } catch {
                 guard !hasClosed, !Task.isCancelled, generation == self.generation else { return }
                 model.replace([], preferredProcessID: nil)
@@ -455,7 +456,7 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
             } catch {
                 guard !hasClosed, !Task.isCancelled, revision == previewGeneration else { return }
                 let message = (error as? WindowSnapshotStore.StoreError) == .budgetExceeded
-                    ? String(localized: "Window capture exceeds the memory budget. Choose fewer or smaller windows.", bundle: .module)
+                    ? String(localized: "This window is too large to capture. Resize it or choose a smaller window.", bundle: .module)
                     : String(localized: "This window is not available. Try another window or refresh.", bundle: .module)
                 showStatus(message, canRetry: true)
             }

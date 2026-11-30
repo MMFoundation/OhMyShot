@@ -210,7 +210,7 @@ public enum WindowCatalog {
         return CaptureScene(targets: targets, unobscured: unobscured)
     }
 
-    nonisolated private static func isMenuLevel(_ layer: Int, width: CGFloat, height: CGFloat) -> Bool {
+    nonisolated static func isMenuLevel(_ layer: Int, width: CGFloat, height: CGFloat) -> Bool {
         if layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) { return width >= 20 && height >= 20 }
         return layer == Int(CGWindowLevelForKey(.statusWindow)) && width >= 80 && height >= 56
     }

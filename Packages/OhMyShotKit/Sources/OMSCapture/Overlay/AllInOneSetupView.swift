@@ -9,6 +9,13 @@ public enum AllInOneChoice: Equatable, Sendable {
     case text
     case scroll
     case record
+
+    var usesWindowSnapshots: Bool {
+        switch self {
+        case .screenshot, .text: true
+        case .scroll, .record: false
+        }
+    }
 }
 
 /// What All-In-One shows once an area is chosen: the area framed on the dimmed screen with its corners and edges to
@@ -57,6 +64,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     private let kind: Kind
     private let annotates: Bool
     private var windowFrames: [CGRect]
+    private var windowPixelSize: CGSize?
     private var windowSnapshotStatus: String?
 
     func setWindowSnapshotStatus(_ status: String?) {
@@ -66,7 +74,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     }
 
     @discardableResult
-    func updateConfirmedWindowGeometry(_ frames: [CGRect]) -> Bool {
+    func updateConfirmedWindowGeometry(_ frames: [CGRect], outputPixelSize: CGSize? = nil) -> Bool {
         guard !windowFrames.isEmpty else { return false }
         let visibleFrames = frames.compactMap { frame -> CGRect? in
             let clipped = frame.intersection(display.frame)
@@ -74,6 +82,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         }
         guard let first = visibleFrames.first else { return false }
         windowFrames = frames
+        windowPixelSize = outputPixelSize
         area = visibleFrames.dropFirst().reduce(first) { $0.union($1) }
         update()
         return true
@@ -148,6 +157,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         self.area = area
         if !windowFrames.isEmpty {
             windowFrames = []
+            windowPixelSize = nil
             onAreaAdjusted?(area)
         }
         update()
@@ -164,7 +174,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// The area's size in pixels, as it will be captured.
     private var pixelReading: String {
-        AreaFrame.pixelReading(area.size, pixelsPerPoint: display.pixelsPerPoint)
+        AreaFrame.pixelReading(pixelSize, pixelsPerPoint: 1)
     }
 
     /// What the bar shows of the size and the shape, for tests.
@@ -178,8 +188,11 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// The area's size in pixels.
     private var pixelSize: CGSize {
+        if let windowPixelSize { return windowPixelSize }
+        let bounds = windowFrames.reduce(CGRect.null) { $0.union($1) }
+        let size = bounds.isNull ? area.size : bounds.size
         let scale = display.pixelsPerPoint
-        return CGSize(width: (area.width * scale).rounded(), height: (area.height * scale).rounded())
+        return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
     }
 
     private func update() {

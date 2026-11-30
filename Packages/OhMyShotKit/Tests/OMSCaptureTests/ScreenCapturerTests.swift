@@ -50,6 +50,48 @@ struct ScreenCapturerTests {
         #expect(loads == 3)
     }
 
+    @Test func cancelledRefreshDoesNotRestartSharedInitialEnumeration() async throws {
+        let initialStarted = AsyncStream<Void>.makeStream()
+        let refreshStarted = AsyncStream<Void>.makeStream()
+        var releaseInitial: CheckedContinuation<Void, Never>?
+        var loads = 0
+        let source = ScreenCapturer.WindowSnapshotSource(
+            sessionID: UUID(), layout: DisplayLayout(displays: []), shadow: true, showsCursor: false
+        ) {
+            loads += 1
+            if loads == 1 {
+                await withCheckedContinuation {
+                    releaseInitial = $0
+                    initialStarted.continuation.yield(())
+                }
+            }
+            return []
+        }
+
+        let prefetch = Task { try await source.availableWindows() }
+        for await _ in initialStarted.stream { break }
+        let initialLoad = Task { try await source.availableWindows() }
+        let refresh = Task {
+            refreshStarted.continuation.yield(())
+            return try await source.availableWindows(refreshing: true)
+        }
+        for await _ in refreshStarted.stream { break }
+        refresh.cancel()
+        releaseInitial?.resume()
+
+        do {
+            _ = try await refresh.value
+            Issue.record("The cancelled refresh should throw")
+        } catch is CancellationError {}
+        let prefetched = try await prefetch.value
+        let loaded = try await initialLoad.value
+        #expect(prefetched.isEmpty && loaded.isEmpty)
+        #expect(loads == 1)
+
+        _ = try await source.availableWindows(refreshing: true)
+        #expect(loads == 2)
+    }
+
     @Test func explicitSnapshotCatalogRefreshRecoversAfterFailedLoad() async throws {
         enum LoadError: Error { case unavailable }
         var loads = 0
@@ -65,8 +107,11 @@ struct ScreenCapturerTests {
             _ = try await source.availableWindows()
             Issue.record("The initial load should fail")
         } catch LoadError.unavailable {}
+        try await source.refreshWindowCatalog()
         let reloaded = try await source.availableWindows()
         #expect(reloaded.isEmpty)
+        let target = WindowTarget(id: 42, frame: .zero, ownerName: "Test", title: nil)
+        await #expect(throws: CaptureError.windowNotFound(target.id)) { try await source.capture(target) }
         #expect(loads == 2)
     }
 
