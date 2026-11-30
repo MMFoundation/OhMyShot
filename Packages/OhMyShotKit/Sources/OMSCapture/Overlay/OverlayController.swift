@@ -467,7 +467,6 @@ public final class OverlayController {
             mode: mode, purpose: purpose, options: options, includingOwnWindowID: includingOwnWindowID,
             transientCaptureWantsHDR: transientCaptureWantsHDR, completion: completion
         )
-        transientCaptureSnapshots = handoff
         allInOneMode = restoringAllInOneMode
         allInOneAreaOnly = restoringAllInOneAreaOnly
 
@@ -1321,7 +1320,7 @@ public final class OverlayController {
             guard let frame = frozenWindowSnapshot(for: target)?.frame, frame.displayID == view.display.id else { return nil }
             return TransientCaptureSnapshot(frame: frame, regions: [frame.frame])
         } ?? []
-        view.showTransientContent(from: patches, showsInWindowMode: true)
+        view.showTransientContent(from: transientCaptureSnapshots + patches, showsInWindowMode: true)
     }
 
     /// Whether every display's frame has arrived, for scripted checks.
@@ -2890,6 +2889,9 @@ extension OverlayController: OverlayViewDelegate {
             windows = windowSelectionTargets(in: currentLayout)
             for entry in entries.values where entry.view.mode == .window {
                 entry.view.switchMode(to: .window, windows: windows)
+                if windowCaptureScene?.targets.contains(where: \.isFocusSensitive) == true {
+                    showPreservedTransientWindows(on: entry.view)
+                }
             }
         }
         if leavesWindowMode { overlayView(view, didSwitchTo: .area) }
@@ -3263,11 +3265,7 @@ extension OverlayController: OverlayViewDelegate {
         for entry in entries.values {
             entry.view.switchMode(to: mode, windows: windows)
             if !holdsStill, windowCaptureScene?.targets.contains(where: \.isFocusSensitive) == true {
-                if mode == .window {
-                    showPreservedTransientWindows(on: entry.view)
-                } else {
-                    entry.view.showTransientContent(from: transientCaptureSnapshots)
-                }
+                showPreservedTransientWindows(on: entry.view)
             }
         }
         let point = pointer ?? NSEvent.mouseLocation
