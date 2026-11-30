@@ -6,7 +6,7 @@ import Testing
 
 #if DEBUG
 @MainActor
-struct OverlayAllInOneTests: OverlayControllerTestSupport {
+struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
     @Test func dismissedPopupTextUsesOnlyItsIsolatedPregrab() throws {
         let controller = try makeController()
         defer { controller.cancel() }
@@ -285,6 +285,10 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         #expect(capturedArea == area)
     }
 
+}
+
+@MainActor
+struct OverlayAllInOneWindowSelectionTests: OverlayControllerTestSupport {
     @Test(arguments: [false, true])
     func automaticWindowSetupPassesAnExplicitTargetAndEditsConvertItToRegion(adjustsArea: Bool) throws {
         let controller = try makeController()
@@ -445,6 +449,10 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         #expect(snapshots.first?.frame.image === cursor.image)
     }
 
+}
+
+@MainActor
+struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
     @Test func oversizedNativeCompositeKeepsTheSetupOpen() async throws {
         let controller = try makeController()
         defer { controller.cancel() }

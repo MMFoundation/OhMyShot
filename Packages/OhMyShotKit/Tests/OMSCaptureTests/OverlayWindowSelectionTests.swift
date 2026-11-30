@@ -40,25 +40,23 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     ) {
         let area: CGRect
         let display: DisplayInfo
-        if isText {
-            guard case .allInOneWindows(let choice, let windows, let confirmedArea, let confirmedDisplay, _) = result else {
-                Issue.record("Expected window-isolated All-In-One outcome for Text")
-                return
-            }
+        switch result {
+        case let .some(.allInOneWindows(choice, windows, confirmedArea, confirmedDisplay, _)):
+            #expect(isText)
             #expect(choice == .text)
             #expect(windows == [target])
             #expect(windowID == nil)
             area = confirmedArea
             display = confirmedDisplay
-        } else {
-            guard case .allInOne(let choice, let confirmedArea, let confirmedDisplay, _) = result else {
-                Issue.record("Expected a visible-region All-In-One outcome for Scrolling")
-                return
-            }
+        case let .some(.allInOne(choice, confirmedArea, confirmedDisplay, _)):
+            #expect(!isText)
             #expect(choice == .scroll)
             #expect(windowID == target.id)
             area = confirmedArea
             display = confirmedDisplay
+        default:
+            Issue.record("Expected a window-isolated Text or visible-region Scrolling outcome")
+            return
         }
         #expect(area == target.frame)
         #expect(display.id == Self.displayA.id)

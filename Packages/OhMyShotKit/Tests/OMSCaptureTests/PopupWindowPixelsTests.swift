@@ -8,7 +8,7 @@ private struct PixelCoordinate: Sendable {
     let y: Int
 }
 
-private struct MenuPixelFixture: Sendable {
+struct MenuPixelFixture: Sendable {
     let scale: Int
     let menuAlpha: UInt8
 }
@@ -22,7 +22,12 @@ private struct ImageFixture: Sendable {
 
 @MainActor
 struct PopupWindowPixelsTests {
-    @Test(arguments: [MenuPixelFixture(scale: 1, menuAlpha: 255), MenuPixelFixture(scale: 2, menuAlpha: 120)])
+    @Test(arguments: [
+        MenuPixelFixture(scale: 1, menuAlpha: 255),
+        MenuPixelFixture(scale: 1, menuAlpha: 120),
+        MenuPixelFixture(scale: 2, menuAlpha: 255),
+        MenuPixelFixture(scale: 2, menuAlpha: 120)
+    ])
     func smallMenuWithWideShadow(_ fixture: MenuPixelFixture) throws {
         let pictureFrame = CGRect(x: -300, y: 50, width: 166, height: 168)
         let image = try makeImage(

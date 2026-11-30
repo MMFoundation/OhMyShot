@@ -501,8 +501,10 @@ public final class OverlayController {
         hasInput = false
         chosenAhead = initialChosenArea(mode: mode, explicit: area, pointer: pointer, on: pointerDisplay).flatMap(choose)
         let firstDisplay = holdsStill ? chosenAhead?.display ?? pointerDisplay : pointerDisplay
-        let others = purpose == .text && !freezesScreen ? [] : layout.displays.filter { $0.id != firstDisplay?.id }
-        let ordered = [firstDisplay].compactMap(\.self) + others
+        let ordered = orderedCaptureDisplays(
+            from: layout.displays, prioritizing: firstDisplay,
+            includesOtherDisplays: purpose != .text || freezesScreen
+        )
         let requestedOwnWindowID = captureOwnWindowID
         let transientWindows = snapshotLiveTransientWindows(layout: layout, mode: mode, holdsStill: holdsStill)
         let capturesTransients = Self.shouldCaptureLiveTransientContent(
@@ -541,6 +543,14 @@ public final class OverlayController {
             self?.watchdog(session: session)
         }
         beginning.end()
+    }
+
+    private func orderedCaptureDisplays(
+        from displays: [DisplayInfo], prioritizing firstDisplay: DisplayInfo?, includesOtherDisplays: Bool
+    ) -> [DisplayInfo] {
+        let prioritized = [firstDisplay].compactMap(\.self)
+        guard includesOtherDisplays else { return prioritized }
+        return prioritized + displays.filter { $0.id != firstDisplay?.id }
     }
 
     private func preFocusDisplays(fallback: DisplayInfo?) -> Set<CGDirectDisplayID> {
