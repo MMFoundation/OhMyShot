@@ -938,7 +938,7 @@ final class CaptureCoordinator {
                     throw CaptureError.emptyResult
                 }
                 frame = CapturedFrame(image: clipped.image, hdrImage: clipped.hdrImage, displayID: clipTo.id, frame: clipped.frame)
-                pictureFrame = clipTo.frame
+                pictureFrame = clipped.frame
             }
             probe.end()
             let background = await windowBackground(

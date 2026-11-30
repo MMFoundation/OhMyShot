@@ -34,7 +34,10 @@ extension WindowSnapshot {
     }
 
     static func capturePixelSize(_ snapshots: [Self]) -> CGSize? {
-        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.frame.frame) }
+        if snapshots.count == 1, let image = snapshots.first?.frame.image {
+            return CGSize(width: image.width, height: image.height)
+        }
+        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
         return ScreenCapturer.windowCanvasSize(bounds, scale: outputScale(snapshots), limitsCanvas: false)
     }
 

@@ -34,7 +34,10 @@ extension OverlayController {
         guard !holdsStill, !targets.isEmpty else { return true }
         let visible = windowSnapshot(currentLayout, windowsExcluded)
         guard targets.allSatisfy({ target in
-            visible.contains { $0.id == target.id && $0.frame == target.frame && (target.pid == nil || $0.pid == target.pid) }
+            visible.contains { current in
+                guard current.id == target.id, target.pid == nil || current.pid == target.pid else { return false }
+                return current.frame == target.frame || (target.isOnScreenPopup && current.frame.insetBy(dx: -1, dy: -1).contains(target.frame))
+            }
         }) else {
             previousApp = nil
             cancel()
@@ -58,7 +61,9 @@ extension OverlayController {
         let targetDisplay = target.display(in: currentLayout) ?? view.display
         if isAllInOne, let mode = allInOneMode {
             switch mode {
-            case .record: setUpRecording(on: targetDisplay, target: .window(target))
+            case .record:
+                guard !target.isOnScreenPopup else { return }
+                setUpRecording(on: targetDisplay, target: .window(target))
             case .scroll, .text, .screenshot:
                 finishVisibleWindows(mode, in: target.frame, on: targetDisplay, targets: [target], windowID: target.id)
             }

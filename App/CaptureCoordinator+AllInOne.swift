@@ -125,6 +125,10 @@ extension CaptureCoordinator {
         if windows.isEmpty {
             return readAllInOneArea(area, frozen: frozen, context: context)
         }
+        if let frozen, let allInOneTextWithPolicy {
+            allInOneTextWithPolicy(area, frozen, windows, context.copiesToClipboard, context.allowsCloud)
+            return
+        }
         if let onCaptureWindowsTextWithPolicy {
             onCaptureWindowsTextWithPolicy(windows, context.copiesToClipboard, context.allowsCloud)
         } else if context.allowsCloud, let onCaptureWindowsText {

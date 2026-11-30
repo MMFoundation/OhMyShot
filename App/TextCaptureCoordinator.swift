@@ -285,7 +285,7 @@ final class TextCaptureCoordinator {
                 let place = windows.isEmpty ? Self.place(of: frame) : Self.place(of: frame, windows: windows)
                 await recognize(
                     frame.image, selection: rect, place: place, joinLines: joinLines, copiesToClipboard: copiesToClipboard,
-                    allowsCloud: allowsCloud, done: done
+                    allowsCloud: allowsCloud, capturedScale: Self.scale(of: frame), done: done
                 )
             } catch {
                 guard !Task.isCancelled else { done?(nil); return }

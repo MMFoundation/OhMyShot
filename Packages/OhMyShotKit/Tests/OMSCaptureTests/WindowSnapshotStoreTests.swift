@@ -27,6 +27,24 @@ struct WindowSnapshotStoreTests {
         )
     }
 
+    @Test func capturePixelSizeIncludesSnapshotShadows() {
+        let session = UUID()
+        let firstTarget = target(1)
+        let secondTarget = target(2)
+        let first = WindowSnapshot(
+            sessionID: session, target: firstTarget,
+            frame: CapturedFrame(image: Self.image, hdrImage: nil, displayID: 1, frame: firstTarget.frame),
+            pictureFrame: CGRect(x: 0, y: 0, width: 6, height: 5), pixelsPerPoint: 1, capturedAt: Date()
+        )
+        let second = WindowSnapshot(
+            sessionID: session, target: secondTarget,
+            frame: CapturedFrame(image: Self.image, hdrImage: nil, displayID: 1, frame: secondTarget.frame),
+            pictureFrame: CGRect(x: 5, y: 0, width: 6, height: 5), pixelsPerPoint: 1, capturedAt: Date()
+        )
+        #expect(WindowSnapshot.capturePixelSize([first]) == CGSize(width: 4, height: 4))
+        #expect(WindowSnapshot.capturePixelSize([first, second]) == CGSize(width: 11, height: 5))
+    }
+
     @Test func cacheUsesWindowIDAndPIDAndRefreshesLRUOnRead() async throws {
         let session = UUID()
         let bytes = Self.image.bytesPerRow * Self.image.height

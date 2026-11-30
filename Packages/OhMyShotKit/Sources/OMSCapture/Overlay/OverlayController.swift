@@ -493,7 +493,7 @@ public final class OverlayController {
         }
 
         // Standard window targets are read only for window mode; live area screenshots check for transient panels separately.
-        windows = mode == .window ? windowSnapshot(layout, windowsExcluded) : []
+        windows = mode == .window ? windowSelectionTargets(in: layout) : []
         selectedWindows = []
         let viewMode: OverlayView.Mode = mode == .window ? .window : .area
         let holdsStill = holdsStill
@@ -1048,7 +1048,9 @@ public final class OverlayController {
     static func filterWindowSelectionTargets(
         _ targets: [WindowTarget], purpose: Purpose, allInOneMode: AllInOneChoice?
     ) -> [WindowTarget] {
-        targets.filter { !(purpose == .record || allInOneMode == .record) || !$0.isOnScreenPopup }
+        targets.filter {
+            !($0.isOnScreenPopup && (purpose == .record || purpose == .scroll || allInOneMode == .record || allInOneMode == .scroll))
+        }
     }
 
     static func previewSnapshot(
@@ -1059,6 +1061,7 @@ public final class OverlayController {
             do {
                 let captured = try await cursorStore.snapshot(for: target, priority: .selection)
                 try Task.checkCancellation()
+                try cursorStore.pin(captured)
                 cursorSnapshot = captured
             } catch is CancellationError {
                 throw CancellationError()
@@ -1067,7 +1070,6 @@ public final class OverlayController {
                 cursorSnapshot = nil
             }
             if let cursorSnapshot {
-                try cursorStore.pin(cursorSnapshot)
                 return cursorSnapshot
             }
         }

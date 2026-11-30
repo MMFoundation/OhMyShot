@@ -124,8 +124,8 @@ public final class ScreenCapturer {
             if window == nil, !refreshing {
                 // An automatic refresh is bounded for the session. Explicit chooser reloads have their own budget.
                 let refresh = !didRefreshOnMiss
-                didRefreshOnMiss = true
                 window = try await windows(refreshing: refresh).first(where: matches)
+                if refresh { didRefreshOnMiss = true }
             }
             try Task.checkCancellation()
             guard let window else { throw CaptureError.windowNotFound(target.id) }

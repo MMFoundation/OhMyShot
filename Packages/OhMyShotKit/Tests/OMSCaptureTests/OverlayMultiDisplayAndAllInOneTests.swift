@@ -257,6 +257,10 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             [popup, ordinary], purpose: .screenshot, allInOneMode: .record
         )
         #expect(filtered.map(\.id) == [ordinary.id])
+        let scrolling = OverlayController.filterWindowSelectionTargets(
+            [popup, ordinary], purpose: .scroll, allInOneMode: nil
+        )
+        #expect(scrolling.map(\.id) == [ordinary.id])
     }
 
     @Test func cursorPreviewFallsBackToOrdinarySnapshotAfterCaptureFailure() async throws {
