@@ -60,24 +60,38 @@ nonisolated public enum PopupWindowPixels {
     }
 
     private static func contentPixelBounds(in image: CGImage) -> CGRect? {
-        switch image.alphaInfo {
-        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly:
-            break
-        default:
-            return nil
-        }
-
+        guard hasReliableAlpha(image.alphaInfo) else { return nil }
         let width = image.width
         let height = image.height
-        guard width >= 3, height >= 3,
-              let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-              ), let data = context.data else { return nil }
+        guard width >= 3 else { return nil }
+        guard height >= 3 else { return nil }
+        guard let context = alphaContext(for: image, width: width, height: height) else { return nil }
+        return contentPixelBounds(in: context, width: width, height: height)
+    }
 
+    private static func hasReliableAlpha(_ info: CGImageAlphaInfo) -> Bool {
+        switch info {
+        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func alphaContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return nil }
+        guard context.data != nil else { return nil }
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context
+    }
+
+    private static func contentPixelBounds(in context: CGContext, width: Int, height: Int) -> CGRect? {
+        guard let data = context.data else { return nil }
         let bytes = data.assumingMemoryBound(to: UInt8.self)
         let stride = context.bytesPerRow
         let threshold: UInt8 = 120

@@ -40,26 +40,45 @@ struct OverlayFrozenStartupTests {
         defer { resume.finish() }
         controller.injectedDisplayCapture = { display in
             #expect(display.id == frame.displayID)
-            if captureSuspends {
-                for await _ in release {}
-            }
-            return frame
+            return await startupFrame(frame, waitsForRelease: captureSuspends, release: release)
         }
         controller.begin(mode: .window) { _ in }
         let panel = try #require(controller.debugPanel(for: display.id))
         if captureSuspends {
-            for _ in 0..<100 where !panel.ignoresMouseEvents {
-                try await Task.sleep(for: .milliseconds(1))
-            }
+            try await waitForCaptureToSuspend(panel)
             #expect(panel.ignoresMouseEvents)
             #expect(!controller.hasFrames)
             resume.finish()
         }
-        for _ in 0..<100 where !controller.hasFrames || panel.ignoresMouseEvents {
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitForFrame(controller, panel: panel)
         #expect(controller.hasFrames)
         #expect(!panel.ignoresMouseEvents)
+    }
+
+    private func startupFrame(
+        _ frame: CapturedFrame, waitsForRelease: Bool, release: AsyncStream<Void>
+    ) async -> CapturedFrame {
+        if waitsForRelease {
+            for await _ in release {}
+        }
+        return frame
+    }
+
+    private func waitForCaptureToSuspend(_ panel: OverlayPanel) async throws {
+        for _ in 0..<100 where !panel.ignoresMouseEvents {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private func waitForFrame(_ controller: OverlayController, panel: OverlayPanel) async throws {
+        for _ in 0..<100 where !hasInteractiveFrame(controller, panel: panel) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private func hasInteractiveFrame(_ controller: OverlayController, panel: OverlayPanel) -> Bool {
+        guard controller.hasFrames else { return false }
+        return !panel.ignoresMouseEvents
     }
 
     @Test(arguments: [false, true], [(false, false), (false, true), (true, false), (true, true)])

@@ -81,31 +81,50 @@ struct WindowSnapshotStoreTests {
         let oldSession = UUID()
         let window = target(1)
         let wrongPID = target(1, pid: 200)
-        var attempts = 0
+        let state = RetryCaptureState()
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) {
-            attempts += 1
-            switch attempts {
-            case 1: throw TestError.captureFailed
-            case 2: return Self.snapshot($0, session: oldSession, serial: attempts)
-            case 3: return Self.snapshot(wrongPID, session: session, serial: attempts)
-            default: return Self.snapshot($0, session: session, serial: attempts)
-            }
+            state.attempts += 1
+            return try Self.snapshotForRetry(
+                $0, attempt: state.attempts, session: session, oldSession: oldSession, wrongPID: wrongPID
+            )
         }
         await #expect(throws: TestError.captureFailed) { try await store.snapshot(for: window, priority: .selection) }
-        for _ in 0..<2 {
-            await #expect(throws: WindowSnapshotStore.StoreError.invalidSnapshot) {
-                try await store.snapshot(for: window, priority: .selection)
-            }
-        }
+        await expectInvalidSnapshot(from: store, for: window)
+        await expectInvalidSnapshot(from: store, for: window)
         #expect(store.cached(window) == nil)
         #expect(throws: WindowSnapshotStore.StoreError.invalidSnapshot) {
             try store.pin(Self.snapshot(window, session: oldSession, serial: 0))
         }
         _ = try await store.snapshot(for: window, priority: .selection)
-        #expect(attempts == 4)
+        #expect(state.attempts == 4)
         store.close()
         #expect(store.cached(window) == nil)
         await #expect(throws: CancellationError.self) { try await store.snapshot(for: window, priority: .selection) }
+    }
+
+    private final class RetryCaptureState {
+        var attempts = 0
+    }
+
+    private static func snapshotForRetry(
+        _ target: WindowTarget, attempt: Int, session: UUID, oldSession: UUID, wrongPID: WindowTarget
+    ) throws -> WindowSnapshot {
+        switch attempt {
+        case 1:
+            throw TestError.captureFailed
+        case 2:
+            return snapshot(target, session: oldSession, serial: attempt)
+        case 3:
+            return snapshot(wrongPID, session: session, serial: attempt)
+        default:
+            return snapshot(target, session: session, serial: attempt)
+        }
+    }
+
+    private func expectInvalidSnapshot(from store: WindowSnapshotStore, for target: WindowTarget) async {
+        await #expect(throws: WindowSnapshotStore.StoreError.invalidSnapshot) {
+            try await store.snapshot(for: target, priority: .selection)
+        }
     }
 
     private final class CaptureGate {

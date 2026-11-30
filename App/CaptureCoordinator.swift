@@ -189,8 +189,8 @@ final class CaptureCoordinator {
 
     // MARK: All-In-One
 
-    /// All-In-One's area's text, with the area as it was frozen when the screen held still.
-    var allInOneText: ((CGRect, CapturedFrame?) -> Void)?
+    /// All-In-One's area's text, with selected windows for app attribution and the area as frozen when held still.
+    var allInOneText: ((CGRect, CapturedFrame?, [WindowTarget]) -> Void)?
     /// A scrolling capture of All-In-One's area, started at once.
     var allInOneScroll: ((CGRect) -> Void)?
     /// All-In-One about to turn into Measure, with whether its session may touch the clipboard.
@@ -284,21 +284,10 @@ final class CaptureCoordinator {
 
     private func handleAllInOneDirectOutcome(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext) {
         switch outcome {
-        case .window(let target, let modifiers):
-            Task { await captureWindow(target, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp, modifiers: modifiers) }
-        case .windows(let targets, let modifiers):
-            Task { await captureWindows(targets, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp, modifiers: modifiers) }
-        case .allInOneWindowSnapshots(let snapshots, let action, let area, let display, let attribution, let modifiers):
-            if let area {
-                noteLastArea(area)
-                if let display { remember(area, on: display) }
-            }
-            Task {
-                await deliverWindowSnapshots(
-                    snapshots, attribution: attribution, modifiers: modifiers, copiesToClipboard: context.copiesToClipboard,
-                    followUp: CaptureFollowUp(action: action, options: context.followUp.options)
-                )
-            }
+        case .window, .windows:
+            handleDirectWindowOutcome(outcome, context: context)
+        case .allInOneWindowSnapshots:
+            handleAllInOneWindowSnapshots(outcome, context: context)
         case .record(let target, let display, let choices):
             finishAllInOneRecord(target, on: display, choices: choices, app: context.app)
         case .color(let color, let point, _, let modifiers, let keyboard):
@@ -307,6 +296,33 @@ final class CaptureCoordinator {
             if overlay.didSetUpRecording { recordingSetupCancelled?() }
         case .region, .annotated, .scroll, .allInOne, .allInOneWindows:
             break
+        }
+    }
+
+    private func handleDirectWindowOutcome(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext) {
+        switch outcome {
+        case .window(let target, let modifiers):
+            Task { await captureWindow(target, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp, modifiers: modifiers) }
+        case .windows(let targets, let modifiers):
+            Task { await captureWindows(targets, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp, modifiers: modifiers) }
+        default:
+            break
+        }
+    }
+
+    private func handleAllInOneWindowSnapshots(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext) {
+        guard case .allInOneWindowSnapshots(let snapshots, let action, let area, let display, let attribution, let modifiers) = outcome else {
+            return
+        }
+        if let area {
+            noteLastArea(area)
+            if let display { remember(area, on: display) }
+        }
+        Task {
+            await deliverWindowSnapshots(
+                snapshots, attribution: attribution, modifiers: modifiers, copiesToClipboard: context.copiesToClipboard,
+                followUp: CaptureFollowUp(action: action, options: context.followUp.options)
+            )
         }
     }
 
@@ -348,7 +364,7 @@ final class CaptureCoordinator {
             }
         case .text:
             desktopHide?.release()
-            allInOneText?(area, frozen)
+            allInOneText?(area, frozen, windows)
         case .scroll:
             desktopHide?.release()
             allInOneScroll?(area)
@@ -855,19 +871,8 @@ final class CaptureCoordinator {
         transientSnapshots: [TransientCaptureSnapshot], desktopHide: TemporaryDesktopHide?
     ) {
         switch outcome {
-        case .region(let rect, _, _, let frozen?):
-            // The screen was held still: the selection is kept as it was seen.
-            desktopHide?.release()
-            previousArea = rect
-            Task { await deliver(frozen, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp) }
-        case .region(let rect, _, _, nil):
-            previousArea = rect
-            Task {
-                await captureArea(
-                    rect, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard,
-                    followUp: context.followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
-                )
-            }
+        case .region(let rect, _, _, let frozen):
+            handleRegionOutcome(rect, frozen: frozen, context: context, transientSnapshots: transientSnapshots, desktopHide: desktopHide)
         case .window(let target, let modifiers):
             // A window is captured on its own, frozen or not: with its shadow and its transparent
             // corners, which the frozen screen does not have.
@@ -890,6 +895,24 @@ final class CaptureCoordinator {
         case .annotated, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
             desktopHide?.release()
             context.followUp.finish(nil)
+        }
+    }
+
+    private func handleRegionOutcome(
+        _ rect: CGRect, frozen: CapturedFrame?, context: OverlayCaptureContext,
+        transientSnapshots: [TransientCaptureSnapshot], desktopHide: TemporaryDesktopHide?
+    ) {
+        previousArea = rect
+        if let frozen {
+            desktopHide?.release()
+            Task { await deliver(frozen, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp) }
+        } else {
+            Task {
+                await captureArea(
+                    rect, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard,
+                    followUp: context.followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
+                )
+            }
         }
     }
 
@@ -919,8 +942,9 @@ final class CaptureCoordinator {
             let frame: CapturedFrame
             let scale: CGFloat
             let pictureFrame: CGRect?
-            if target.isOnScreenPopup || pregrab != nil || fallback != nil {
-                let snapshot = try await captureSelectionSnapshot(target, pregrab: pregrab, fallback: fallback, effective: effective)
+            if let snapshot = try await captureSelectionSnapshotIfAvailable(
+                target, pregrab: pregrab, fallback: fallback, effective: effective
+            ) {
                 frame = snapshot.frame
                 scale = snapshot.pixelsPerPoint
                 pictureFrame = snapshot.pictureFrame
@@ -949,6 +973,19 @@ final class CaptureCoordinator {
             reportCaptureFailure()
             followUp.finish(nil)
         }
+    }
+
+    private func captureSelectionSnapshotIfAvailable(
+        _ target: WindowTarget, pregrab: WindowSnapshot?, fallback: WindowSnapshot?, effective: ResolvedCaptureOptions
+    ) async throws -> WindowSnapshot? {
+        if target.isOnScreenPopup {
+            return try await captureSelectionSnapshot(target, pregrab: pregrab, fallback: fallback, effective: effective)
+        }
+        if pregrab != nil {
+            return try await captureSelectionSnapshot(target, pregrab: pregrab, fallback: fallback, effective: effective)
+        }
+        guard fallback != nil else { return nil }
+        return try await captureSelectionSnapshot(target, pregrab: pregrab, fallback: fallback, effective: effective)
     }
 
     private func captureSelectionSnapshot(

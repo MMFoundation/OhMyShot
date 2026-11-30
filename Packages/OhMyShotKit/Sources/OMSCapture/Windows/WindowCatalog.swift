@@ -96,6 +96,9 @@ public enum WindowCatalog {
             ownerName: app.applicationName, title: window.title, pid: app.processID
         )
         target.isPopupMenu = isMenu
+        target.isFocusSensitive = isFocusSensitiveTarget(
+            layer: window.windowLayer, policy: policy, isPopup: isMenu
+        )
         target.hasPaddedPopupBounds = isMenu && window.windowLayer == Int(CGWindowLevelForKey(.popUpMenuWindow))
         return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen)
     }
@@ -242,8 +245,8 @@ public enum WindowCatalog {
         ) -> WindowTarget {
             var target = WindowTarget(id: id, frame: frame, ownerName: ownerName, title: title, pid: pid)
             target.isPopupMenu = popup
-            target.isFocusSensitive = pid != ownPID && (
-                popup || (layer > 0 && WindowCatalog.isAccessoryPanelLevel(layer)) || (layer == 0 && policy == .accessory)
+            target.isFocusSensitive = pid != ownPID && WindowCatalog.isFocusSensitiveTarget(
+                layer: layer, policy: policy, isPopup: popup
             )
             target.hasPaddedPopupBounds = popup && layer == Int(CGWindowLevelForKey(.popUpMenuWindow))
             target.isElevatedDisplayCovering = layer > 0 && layout.displays.contains {
@@ -307,6 +310,12 @@ public enum WindowCatalog {
     nonisolated static func isMenuLevel(_ layer: Int, width: CGFloat, height: CGFloat) -> Bool {
         if layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) { return width >= 20 && height >= 20 }
         return layer == Int(CGWindowLevelForKey(.statusWindow)) && width >= 80 && height >= 56
+    }
+
+    nonisolated static func isFocusSensitiveTarget(
+        layer: Int, policy: NSApplication.ActivationPolicy?, isPopup: Bool
+    ) -> Bool {
+        isPopup || (layer > 0 && isAccessoryPanelLevel(layer)) || (layer == 0 && policy == .accessory)
     }
 
     nonisolated static func isAccessoryPanel(_ info: [String: Any], isAccessory: Bool, isOwnApplication: Bool) -> Bool {

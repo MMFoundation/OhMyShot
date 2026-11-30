@@ -9,13 +9,7 @@ struct PopupWindowPixelsTests {
     func smallMenuWithWideShadow(scale: Int, menuAlpha: UInt8) throws {
         let pictureFrame = CGRect(x: -300, y: 50, width: 166, height: 168)
         let image = try makeImage(width: 166 * scale, height: 168 * scale, usesBGRA: scale == 2) { x, y in
-            let menu = (74 * scale..<85 * scale).contains(x) && (77 * scale..<86 * scale).contains(y)
-            // A rounded corner inside the crop keeps its original low alpha.
-            if menu && x == 74 * scale && y == 77 * scale { return 39 }
-            if menu { return menuAlpha }
-            // A stray high-alpha pixel and a thin streak cannot pull out the bounds.
-            if (x == 1 && y == 3) || (x == 3 && y > 10 && y < 22) { return 255 }
-            return x < 10 || y < 10 ? 0 : 119
+            alphaForMenuPixel(x: x, y: y, scale: scale, menuAlpha: menuAlpha)
         }
 
         let expected = CGRect(x: -226, y: 132, width: 11, height: 9)
@@ -41,6 +35,37 @@ struct PopupWindowPixelsTests {
         #expect(cropped.pixelsPerPoint == snapshot.pixelsPerPoint)
         #expect(try alpha(atX: 0, y: 0, in: cropped.frame.image) == 39)
         #expect(try alpha(atX: 1, y: 0, in: cropped.frame.image) == menuAlpha)
+    }
+
+    private func alphaForMenuPixel(x: Int, y: Int, scale: Int, menuAlpha: UInt8) -> UInt8 {
+        if isRoundedMenuCorner(x: x, y: y, scale: scale) { return 39 }
+        if isMenuPixel(x: x, y: y, scale: scale) { return menuAlpha }
+        if isStrayPixelOrStreak(x: x, y: y) { return 255 }
+        if isTransparentEdge(x: x, y: y) { return 0 }
+        return 119
+    }
+
+    private func isMenuPixel(x: Int, y: Int, scale: Int) -> Bool {
+        let horizontal = (74 * scale..<85 * scale)
+        guard horizontal.contains(x) else { return false }
+        return (77 * scale..<86 * scale).contains(y)
+    }
+
+    private func isRoundedMenuCorner(x: Int, y: Int, scale: Int) -> Bool {
+        guard x == 74 * scale else { return false }
+        return y == 77 * scale
+    }
+
+    private func isStrayPixelOrStreak(x: Int, y: Int) -> Bool {
+        if x == 1 { return y == 3 }
+        guard x == 3 else { return false }
+        guard y > 10 else { return false }
+        return y < 22
+    }
+
+    private func isTransparentEdge(x: Int, y: Int) -> Bool {
+        if x < 10 { return true }
+        return y < 10
     }
 
     @Test func rejectsImagesWithoutReliableCropBounds() throws {

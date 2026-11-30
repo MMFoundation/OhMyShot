@@ -404,7 +404,7 @@ extension DebugHooks {
         let remembered = settings.allInOneArea
         let text = captures.allInOneText, scroll = captures.allInOneScroll
         var handed: String?
-        captures.allInOneText = { area, frozen in handed = "text of \(NSStringFromRect(area)) from \(frozen.map { "the frozen \($0.image.width)x\($0.image.height)" } ?? "the live screen")" }
+        captures.allInOneText = { area, frozen, _ in handed = "text of \(NSStringFromRect(area)) from \(frozen.map { "the frozen \($0.image.width)x\($0.image.height)" } ?? "the live screen")" }
         captures.allInOneScroll = { area in handed = "scrolling capture of \(NSStringFromRect(area))" }
         defer {
             if !keepsArea { settings.allInOneArea = remembered }

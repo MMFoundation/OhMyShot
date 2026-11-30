@@ -122,9 +122,16 @@ final class WindowSnapshotStore {
         guard !isClosed else { throw CancellationError() }
         if let snapshot = cached(target) { return snapshot }
 
+        let snapshot = try await requestSnapshot(for: target, priority: priority)
+        try Task.checkCancellation()
+        guard !isClosed else { throw CancellationError() }
+        return snapshot
+    }
+
+    private func requestSnapshot(for target: WindowTarget, priority: Priority) async throws -> WindowSnapshot {
         let key = WindowKey(target)
         let waiterID = UUID()
-        let snapshot = try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let waiter = Waiter(priority: priority, continuation: continuation)
                 if let request = requests[key] {
@@ -148,9 +155,6 @@ final class WindowSnapshotStore {
         } onCancel: {
             Task { @MainActor in self.cancelWaiter(waiterID, for: key) }
         }
-        try Task.checkCancellation()
-        guard !isClosed else { throw CancellationError() }
-        return snapshot
     }
 
     func cached(_ target: WindowTarget) -> WindowSnapshot? {

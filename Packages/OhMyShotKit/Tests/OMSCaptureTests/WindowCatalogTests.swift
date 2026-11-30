@@ -38,6 +38,16 @@ struct WindowCatalogTests {
         ))
     }
 
+    @Test func popupAndAccessoryTargetsAreFocusSensitive() {
+        #expect(WindowCatalog.isFocusSensitiveTarget(
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow)), policy: .regular, isPopup: true
+        ))
+        #expect(WindowCatalog.isFocusSensitiveTarget(
+            layer: Int(CGWindowLevelForKey(.floatingWindow)), policy: .accessory, isPopup: false
+        ))
+        #expect(!WindowCatalog.isFocusSensitiveTarget(layer: 0, policy: .regular, isPopup: false))
+    }
+
     @Test func menusAndWindowsShareWindowServerOrder() {
         let display = DisplayInfo(
             id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
