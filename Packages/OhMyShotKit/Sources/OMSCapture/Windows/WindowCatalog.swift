@@ -67,6 +67,7 @@ public enum WindowCatalog {
         let target: WindowTarget
         let processID: pid_t
         let isOnScreen: Bool
+        var layer = 0
 
         func matches(_ query: String) -> Bool {
             query.split(whereSeparator: \.isWhitespace).allSatisfy {
@@ -100,7 +101,7 @@ public enum WindowCatalog {
             layer: window.windowLayer, policy: policy, isPopup: isMenu
         )
         target.hasPaddedPopupBounds = isMenu && window.windowLayer == Int(CGWindowLevelForKey(.popUpMenuWindow))
-        return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen)
+        return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen, layer: window.windowLayer)
     }
 
     private static func pickerChoiceKind(
@@ -174,6 +175,17 @@ public enum WindowCatalog {
         private var foreground: [CGRect] = []
         private var seen: Set<CGWindowID> = []
         private var policies: [pid_t: NSApplication.ActivationPolicy] = [:]
+
+        init(
+            layout: DisplayLayout, ownPID: pid_t, excludingPID: pid_t?,
+            excludingOccluders: Set<CGWindowID>, collectsFallback: Bool
+        ) {
+            self.layout = layout
+            self.ownPID = ownPID
+            self.excludingPID = excludingPID
+            self.excludingOccluders = excludingOccluders
+            self.collectsFallback = collectsFallback
+        }
 
         mutating func append(_ info: [String: Any], activationPolicy: (pid_t) -> NSApplication.ActivationPolicy?) {
             guard let window = SceneWindow(info: info, layout: layout), seen.insert(window.id).inserted,
