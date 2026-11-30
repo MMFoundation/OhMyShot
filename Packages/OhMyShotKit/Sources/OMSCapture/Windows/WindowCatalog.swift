@@ -87,15 +87,9 @@ public enum WindowCatalog {
     private static func choice(from window: SCWindow, layout: DisplayLayout) -> Choice? {
         guard let app = window.owningApplication, app.processID != getpid(), window.windowLayer >= 0 else { return nil }
         let policy = NSRunningApplication(processIdentifier: app.processID)?.activationPolicy
-        let isMenu = window.isOnScreen && isMenuLevel(
-            window.windowLayer, width: window.frame.width, height: window.frame.height
-        )
-        let isPanel = window.isOnScreen && policy == .accessory && isAccessoryPanelLevel(window.windowLayer)
-            && window.frame.width >= 80 && window.frame.height >= 56
         let fillsDisplay = fillsDisplay(window.frame, in: layout)
-        guard isMenu || isPanel || isStandardPickerChoice(
-            window, applicationName: app.applicationName, policy: policy, fillsDisplay: fillsDisplay
-        ) else { return nil }
+        guard let isMenu = pickerChoiceKind(window, policy: policy, applicationName: app.applicationName,
+                                            fillsDisplay: fillsDisplay) else { return nil }
 
         var target = WindowTarget(
             id: window.windowID, frame: layout.flipped(window.frame),
@@ -104,6 +98,25 @@ public enum WindowCatalog {
         target.isPopupMenu = isMenu
         target.hasPaddedPopupBounds = isMenu && window.windowLayer == Int(CGWindowLevelForKey(.popUpMenuWindow))
         return Choice(target: target, processID: app.processID, isOnScreen: window.isOnScreen)
+    }
+
+    private static func pickerChoiceKind(
+        _ window: SCWindow, policy: NSApplication.ActivationPolicy?, applicationName: String, fillsDisplay: Bool
+    ) -> Bool? {
+        let isMenu = window.isOnScreen && isMenuLevel(
+            window.windowLayer, width: window.frame.width, height: window.frame.height
+        )
+        if isMenu { return true }
+        if isAccessoryPickerChoice(window, policy: policy) { return false }
+        guard isStandardPickerChoice(window, applicationName: applicationName, policy: policy, fillsDisplay: fillsDisplay) else {
+            return nil
+        }
+        return false
+    }
+
+    private static func isAccessoryPickerChoice(_ window: SCWindow, policy: NSApplication.ActivationPolicy?) -> Bool {
+        window.isOnScreen && policy == .accessory && isAccessoryPanelLevel(window.windowLayer)
+            && window.frame.width >= 80 && window.frame.height >= 56
     }
 
     private static func isStandardPickerChoice(
@@ -218,11 +231,8 @@ public enum WindowCatalog {
         func target(ownPID: pid_t, excludingPID: pid_t?, policy: NSApplication.ActivationPolicy,
                     layout: DisplayLayout) -> WindowTarget? {
             guard alpha > 0.01, pid != excludingPID else { return nil }
-            let popup = pid != ownPID && WindowCatalog.isMenuLevel(layer, width: frame.width, height: frame.height)
-            let eligible = popup || WindowCatalog.isSelectableWindow(
-                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID
-            ) || WindowCatalog.isAccessoryPanel(info, isAccessory: policy == .accessory, isOwnApplication: pid == ownPID)
-            guard eligible else { return nil }
+            let popup = isPopup(ownPID: ownPID)
+            guard popup || isEligible(policy: policy, ownPID: ownPID) else { return nil }
 
             var target = WindowTarget(id: id, frame: frame, ownerName: ownerName, title: title, pid: pid)
             target.isPopupMenu = popup
@@ -234,6 +244,18 @@ public enum WindowCatalog {
                 frame.insetBy(dx: -1, dy: -1).contains($0.frame)
             }
             return target
+        }
+
+        private func isPopup(ownPID: pid_t) -> Bool {
+            pid != ownPID && WindowCatalog.isMenuLevel(layer, width: frame.width, height: frame.height)
+        }
+
+        private func isEligible(policy: NSApplication.ActivationPolicy, ownPID: pid_t) -> Bool {
+            WindowCatalog.isSelectableWindow(
+                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID
+            ) || WindowCatalog.isAccessoryPanel(
+                self.info, isAccessory: policy == .accessory, isOwnApplication: pid == ownPID
+            )
         }
 
         func canUseFrozenFallback(ownPID: pid_t, behind foreground: [CGRect], layout: DisplayLayout) -> Bool {
