@@ -1496,47 +1496,22 @@ public final class OverlayController {
     ) async {
         guard isActive, session == self.session, windowPicker == nil else { return }
         let showsCursor = Self.framesShowPointer(options.overrides.showsPointer ?? showsPointer, purpose: purpose, holdsStill: holdsStill, allInOne: isAllInOne, recaptured: options.recapturesLive)
-        for (index, display) in displays.enumerated() {
-            guard isActive, session == self.session, windowPicker == nil else { return }
-            if index > 0, !needsFrame(on: display.id) { continue }
-            do {
-                let frame: CapturedFrame
-                let capturing = index == 0 ? LatencyProbe("overlay.capture") : nil
-                #if DEBUG
-                frame = try await Self.captureFrame(injected: injectedFrames?[display.id]) {
-                    try await capturer.captureDisplay(display, showsCursor: showsCursor, includingOwnWindowID: includingOwnWindowID)
-                }
-                #else
-                frame = try await capturer.captureDisplay(display, showsCursor: showsCursor, includingOwnWindowID: includingOwnWindowID)
-                #endif
-                capturing?.end()
-                guard isActive, session == self.session, windowPicker == nil else { return }
-                if index > 0, !needsFrame(on: display.id) { continue }
-                let previewFrame = transientCaptureSnapshots.isEmpty
-                    ? frame
-                    : frame.restoringTransientContent(from: transientCaptureSnapshots) ?? frame
-                entries[display.id]?.view.show(previewFrame, frozen: holdsStill)
-                frameLeases[display.id] = ActiveResources.shared.acquire(.frameBuffer)
-                if index == 0 {
-                    firstFrameArrived = true
-                    probe.end()
-                    onFirstFrame()
-                }
-                // After the frame is shown and the overlay has the input, and not waited for: the next display's
-                // frame does not wait for this one's text.
-                findTextBlocks(in: frame, on: display, session: session)
-                if let pending = pendingAnnotation, pending.display == display.id {
-                    pendingAnnotation = nil
-                    startAnnotating(on: display.id, area: pending.area)
-                }
-            } catch {
-                Log.capture.error("Overlay frame for display \(display.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-                if cancelsOnFirstFailure, index == 0, isActive, session == self.session, windowPicker == nil {
-                    end(.cancelled)
-                    return
-                }
-                if index == 0 { return }
-                continue
+        let focusIndex = displays.lastIndex { preFocusDisplays.contains($0.id) } ?? 0
+        let earlyCaptures = startEarlyFrameCaptures(
+            for: displays, through: focusIndex, showsCursor: showsCursor,
+            includingOwnWindowID: includingOwnWindowID, session: session
+        )
+        var focusDeadline: Task<Void, Never>?
+        func acceptInput() {
+            acceptFrameInputIfCurrent(
+                focusDeadline: focusDeadline, session: session, probe: probe, onFirstFrame: onFirstFrame
+            )
+        }
+        func scheduleFocusDeadline() {
+            focusDeadline = Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                acceptInput()
             }
         }
         defer {
@@ -1545,6 +1520,7 @@ public final class OverlayController {
         }
         for (index, display) in displays.enumerated() {
             guard canLoadFrame(index: index, session: session) else { return }
+            if index > 0, !needsFrame(on: display.id) { continue }
             guard let frame = await captureFrameForLoading(
                 display, index: index, earlyCaptures: earlyCaptures, showsCursor: showsCursor,
                 includingOwnWindowID: includingOwnWindowID
@@ -1556,6 +1532,7 @@ public final class OverlayController {
                 continue
             }
             guard canLoadFrame(index: index, session: session) else { return }
+            if index > 0, !needsFrame(on: display.id) { continue }
             presentLoadedFrame(
                 frame, on: display, index: index, focusIndex: focusIndex, session: session,
                 acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
