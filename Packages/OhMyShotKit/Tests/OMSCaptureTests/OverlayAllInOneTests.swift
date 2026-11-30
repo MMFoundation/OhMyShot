@@ -41,6 +41,7 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = false
+        controller.presentsPanels = true
         controller.injectedDisplayCapture = { display in
             try Self.solidFrame(on: display, red: 0, green: 0, blue: 0)
         }
@@ -70,7 +71,87 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
             controller.allInOneSetup?.display.id == Self.displayB.id
         }
         #expect(controller.overlayView(for: Self.displayB.id)?.frame()?.frame == Self.displayB.frame)
+        #expect(controller.overlayView(for: Self.displayB.id)?.window?.isVisible == true)
         #expect(controller.allInOneSetup?.area == movedFrame)
+    }
+
+    @Test func mixedPopupTextLoadsOrdinarySnapshotsAndKeepsSelectionOrder() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        let normalFrame = CGRect(x: 100_150, y: 220, width: 250, height: 180)
+        let normal = WindowTarget(id: 72, frame: normalFrame, ownerName: "App", title: nil)
+        let ordinaryPixels = try #require(Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0).cropped(to: normalFrame))
+        controller.injectWindowSnapshots { sessionID, target in
+            WindowSnapshot(
+                sessionID: sessionID, target: target, frame: ordinaryPixels, pictureFrame: normalFrame,
+                pixelsPerPoint: 2, capturedAt: Date()
+            )
+        }
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        var popup = WindowTarget(id: 71, frame: normalFrame.offsetBy(dx: 30, dy: 0), ownerName: "Menu", title: nil)
+        popup.isPopupMenu = true
+        popup.isFocusSensitive = true
+        let popupPixels = try #require(Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1).cropped(to: popup.frame))
+        controller.injectPregrabbedWindow(WindowSnapshot(
+            sessionID: UUID(), target: popup, frame: popupPixels, pictureFrame: popup.frame,
+            pixelsPerPoint: 2, capturedAt: Date()
+        ))
+
+        controller.endAllInOne(.text, normalFrame, on: Self.displayA, targets: [normal, popup])
+
+        try await waitUntil(200, interval: .milliseconds(2)) { outcome != nil }
+        guard case .allInOneWindows(.text, let targets, _, _, let pixels) = outcome else {
+            Issue.record("Expected text capture from ordinary and isolated popup snapshots")
+            return
+        }
+        #expect(targets.map(\.id) == [normal.id, popup.id])
+        #expect(pixels != nil)
+    }
+
+    @Test func confirmedSetupGeometryPreservesSelectionOrderForTextAttribution() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        var outcome: OverlayController.Outcome?
+        let firstFrame = CGRect(x: 100_150, y: 220, width: 180, height: 120)
+        let secondFrame = CGRect(x: 100_450, y: 250, width: 180, height: 120)
+        let first = WindowTarget(id: 71, frame: firstFrame, ownerName: "App A", title: nil)
+        let second = WindowTarget(id: 72, frame: secondFrame, ownerName: "App B", title: nil)
+        let confirmedFrames: [CGWindowID: CGRect] = [
+            first.id: firstFrame.offsetBy(dx: 8, dy: 0), second.id: secondFrame.offsetBy(dx: -8, dy: 0)
+        ]
+        let pixels = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
+        controller.injectWindowSnapshots { sessionID, selected in
+            let frame = confirmedFrames[selected.id] ?? selected.frame
+            var target = WindowTarget(
+                id: selected.id, frame: frame, ownerName: selected.ownerName,
+                title: selected.title, pid: selected.pid
+            )
+            target.isPopupMenu = selected.isPopupMenu
+            target.isFocusSensitive = selected.isFocusSensitive
+            let image = try #require(pixels.cropped(to: frame))
+            return WindowSnapshot(
+                sessionID: sessionID, target: target, frame: image, pictureFrame: frame,
+                pixelsPerPoint: 2, capturedAt: Date()
+            )
+        }
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.injectHoverWindows([first, second])
+        controller.overlayView(view, didSelectWindows: [first, second], modifiers: [])
+        let confirmedArea = confirmedFrames.values.reduce(CGRect.null) { $0.union($1) }
+        try await waitUntil(200, interval: .milliseconds(2)) {
+            controller.allInOneSetup?.area == confirmedArea
+        }
+
+        controller.endAllInOne(.text, confirmedArea, on: Self.displayA)
+
+        guard case .allInOneWindows(.text, let targets, _, _, _) = outcome else {
+            Issue.record("Expected setup text capture")
+            return
+        }
+        #expect(targets.map(\.id) == [first.id, second.id])
     }
 
     @Test func dismissedPopupTextFailsClosedWithoutAnIsolatedPregrab() throws {
@@ -91,6 +172,14 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
         #expect(controller.isActive)
         #expect(snapshotErrors == 1)
         #expect(outcome == nil)
+
+        let area = CGRect(x: 100_400, y: 300, width: 120, height: 80)
+        controller.endAllInOne(.text, area, on: Self.displayA)
+        guard case .allInOne(.text, let capturedArea, _, _) = outcome else {
+            Issue.record("Expected the next area text capture to use the dragged region")
+            return
+        }
+        #expect(capturedArea == area)
     }
 
     @Test(arguments: [false, true])

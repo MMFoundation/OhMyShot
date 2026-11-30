@@ -117,22 +117,12 @@ extension OverlayController {
         allInOneCaptureWindows = captureWindows
         let selectedID = windowID ?? (captureWindows.count == 1 ? captureWindows[0].id : nil)
         let scrollingWindowID = choice == .scroll ? selectedID : nil
-        if choice == .text, captureWindows.contains(where: { $0.isPopupMenu || $0.isFocusSensitive }) {
-            let targets = orderedForComposition(captureWindows)
-            let snapshots = targets.compactMap { target -> WindowSnapshot? in
-                guard let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop else { return nil }
-                return snapshot
-            }
-            guard snapshots.count == targets.count, let frozen = compositeWindowTextFrame(from: snapshots) else {
-                if let onWindowSnapshotError { onWindowSnapshotError(area) }
-                else { end(.cancelled) }
-                return
-            }
-            end(.allInOneWindows(.text, targets, area, display: display, frozen: frozen))
-            return
-        }
         if let setup = setupForWindowSnapshotCapture(choice) {
             finishWindowSnapshotCapture(choice, area: area, display: display, setup: setup)
+            return
+        }
+        if choice == .text, captureWindows.contains(where: { $0.isPopupMenu || $0.isFocusSensitive }) {
+            captureAllInOneTextWithFocusSensitiveTargets(captureWindows, area: area, display: display)
             return
         }
         let frozen = holdsStill && !(choice == .text && !captureWindows.isEmpty) ? frozenArea(area, on: [display]) : nil

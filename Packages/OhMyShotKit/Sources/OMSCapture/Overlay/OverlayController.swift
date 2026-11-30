@@ -565,7 +565,7 @@ public final class OverlayController {
             showPanels(probe: probes.visible, acceptingInput: true)
             takeInput(pointerDisplay: pointerDisplay)
             Task { [weak self] in
-                let prioritized = injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
+                let prioritized = self?.injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
                 await self?.loadFrames(for: ordered, session: session, probe: probes.frozen, preFocusDisplays: prioritized) {}
             }
         }
@@ -577,7 +577,7 @@ public final class OverlayController {
         // follow on the turn after, letting the pointer through, and the overlay takes the keyboard
         // and the pointer once the pointer's display is captured.
         Task { [weak self] in
-            let prioritized = injectedPreFocusDisplays ?? Set(firstDisplay.map { [$0.id] } ?? [])
+            let prioritized = self?.injectedPreFocusDisplays ?? Set(firstDisplay.map { [$0.id] } ?? [])
             await self?.loadFrames(
                 for: ordered, session: session, probe: probes.frozen, includingOwnWindowID: requestedOwnWindowID,
                 preFocusDisplays: prioritized
@@ -1504,7 +1504,7 @@ public final class OverlayController {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         }
         Task { [weak self] in
-            let prioritized = injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
+            let prioritized = self?.injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
             await self?.loadFrames(for: displays, session: session, probe: probe, preFocusDisplays: prioritized) {}
         }
     }
@@ -2259,6 +2259,9 @@ extension OverlayController {
         guard WindowSnapshot.fitsCompositeCanvas(snapshots) else { throw WindowSnapshotStore.StoreError.budgetExceeded }
         let frames = snapshots.map(\.frame.frame)
         let outputPixelSize = WindowSnapshot.capturePixelSize(snapshots)
+        let selectionOrder = Dictionary(
+            uniqueKeysWithValues: allInOneCaptureWindows.enumerated().map { ($1.id, $0) }
+        )
         allInOneCaptureWindows = snapshots.map { snapshot in
             let original = snapshot.target
             var target = WindowTarget(
@@ -2269,6 +2272,8 @@ extension OverlayController {
             target.isFocusSensitive = original.isFocusSensitive
             target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
             return target
+        }.sorted {
+            (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)
         }
         if !setup.updateConfirmedWindowGeometry(frames, outputPixelSize: outputPixelSize) {
             let confirmedArea = frames.reduce(CGRect.null) { $0.union($1) }
@@ -2294,6 +2299,10 @@ extension OverlayController {
             }
             setup.removeFromSuperview()
             keepOnly(entry)
+            if presentsPanels {
+                entry.panel.orderFrontRegardless()
+                entry.panel.makeKey()
+            }
             setup.move(to: display)
             configureReturnToSelection(for: setup, on: display)
             configureSelectionAction(for: setup, on: display, sizing: false)
@@ -2327,6 +2336,69 @@ extension OverlayController {
         return composite.cropped(
             to: contentBounds, mappedFrom: pictureBounds, pixelsPerPoint: WindowSnapshot.outputScale(snapshots)
         )
+    }
+
+    func captureAllInOneTextWithFocusSensitiveTargets(
+        _ selectedTargets: [WindowTarget], area: CGRect, display: DisplayInfo
+    ) {
+        let ordered = orderedForComposition(selectedTargets)
+        var snapshotsByID: [CGWindowID: WindowSnapshot] = [:]
+        for target in selectedTargets {
+            if let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop {
+                snapshotsByID[target.id] = snapshot
+            } else if target.isPopupMenu || target.isFocusSensitive {
+                failAllInOneTextSnapshot(at: area)
+                return
+            }
+        }
+
+        let missing = ordered.filter { snapshotsByID[$0.id] == nil }
+        guard !missing.isEmpty else {
+            guard let frame = compositeWindowTextFrame(from: ordered.compactMap { snapshotsByID[$0.id] }) else {
+                failAllInOneTextSnapshot(at: area)
+                return
+            }
+            end(.allInOneWindows(.text, selectedTargets, area, display: display, frozen: frame))
+            return
+        }
+        guard let store = snapshotStore else {
+            failAllInOneTextSnapshot(at: area)
+            return
+        }
+
+        let session = self.session
+        let cachedSnapshotsByID = snapshotsByID
+        selectionSnapshotTask = Task { [weak self] in
+            do {
+                let snapshots = try await Self.loadSetupSnapshots(
+                    missing, store: store, cursorStore: nil, cursorTarget: nil
+                )
+                try Task.checkCancellation()
+                guard let self, self.isActive, self.session == session, store === self.snapshotStore else { return }
+                var resolvedSnapshotsByID = cachedSnapshotsByID
+                for snapshot in snapshots { resolvedSnapshotsByID[snapshot.target.id] = snapshot }
+                let orderedSnapshots = ordered.compactMap { resolvedSnapshotsByID[$0.id] }
+                guard orderedSnapshots.count == ordered.count,
+                      let frame = self.compositeWindowTextFrame(from: orderedSnapshots) else {
+                    self.failAllInOneTextSnapshot(at: area)
+                    return
+                }
+                self.end(.allInOneWindows(.text, selectedTargets, area, display: display, frozen: frame))
+            } catch {
+                guard let self, self.isActive, self.session == session, !Task.isCancelled else { return }
+                self.failAllInOneTextSnapshot(at: area)
+            }
+        }
+    }
+
+    private func failAllInOneTextSnapshot(at area: CGRect) {
+        allInOneCaptureWindows = []
+        allInOneSelectedWindows = []
+        selectedWindows = []
+        for entry in entries.values { entry.view.setSelectedWindows([]) }
+        clearSelectionSnapshots()
+        if let onWindowSnapshotError { onWindowSnapshotError(area) }
+        else { end(.cancelled) }
     }
 
     private func endWithSetupSnapshots(
