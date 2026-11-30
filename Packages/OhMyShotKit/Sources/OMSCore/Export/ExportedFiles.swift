@@ -71,6 +71,25 @@ public enum ExportedFiles {
 
     // MARK: Handing over
 
+    /// An independent, disposable file for an editable or deferred consumer, never the original or a reusable export.
+    public static func disposableCopy(of source: URL, in folder: URL = standardFolder) throws -> URL {
+        let manager = FileManager.default, original = source.resolvingSymlinksInPath()
+        guard source.isFileURL, try original.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let directory = folder.appending(path: "Handoffs", directoryHint: .isDirectory).appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            let copy = directory.appending(path: source.lastPathComponent)
+            try manager.copyItem(at: original, to: copy)
+            try manager.setAttributes([.modificationDate: Date.now], ofItemAtPath: copy.path(percentEncoded: false))
+            return copy
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
+    }
+
     /// The file to hand over for the capture at `source`, as `file(for:…)` makes it, or why the copy Settings ask for
     /// could not be made. The capture itself goes only when nothing is asked of it, never in place of a copy that failed:
     /// one asked for with a watermark, in another format, at 1×, in sRGB, or with a border must not leave without them.
