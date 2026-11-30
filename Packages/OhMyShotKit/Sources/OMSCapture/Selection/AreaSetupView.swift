@@ -16,7 +16,7 @@ import OMSDesign
 class AreaSetupView<Bar: NSView>: NSView {
     var onCancel: (() -> Void)?
 
-    let display: DisplayInfo
+    private(set) var display: DisplayInfo
     let chrome = SelectionChromeView()
     let bar: Bar
     /// The drag adjusting the frame, while one goes on.
@@ -59,6 +59,10 @@ class AreaSetupView<Bar: NSView>: NSView {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.layoutArea)
+    }
+
+    func move(to display: DisplayInfo) {
+        self.display = display
     }
 
     @available(*, unavailable)

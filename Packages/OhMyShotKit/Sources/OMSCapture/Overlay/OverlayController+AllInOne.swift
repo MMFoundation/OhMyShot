@@ -46,7 +46,7 @@ extension OverlayController {
         return true
     }
 
-    private func configureReturnToSelection(for setup: AllInOneSetupView, on display: DisplayInfo) {
+    func configureReturnToSelection(for setup: AllInOneSetupView, on display: DisplayInfo) {
         setup.onReturnToSelection = { [weak self, weak setup] target in
             guard let self else { return }
             setup?.removeFromSuperview()
@@ -65,7 +65,7 @@ extension OverlayController {
         }
     }
 
-    private func configureSelectionAction(for setup: AllInOneSetupView, on display: DisplayInfo, sizing: Bool) {
+    func configureSelectionAction(for setup: AllInOneSetupView, on display: DisplayInfo, sizing: Bool) {
         setup.onChoose = { [weak self, weak setup] choice, area, wholeDisplay in
             guard let self else { return }
             guard prepareAllInOneChoice(wholeDisplay: wholeDisplay) else { return }
@@ -117,6 +117,20 @@ extension OverlayController {
         allInOneCaptureWindows = captureWindows
         let selectedID = windowID ?? (captureWindows.count == 1 ? captureWindows[0].id : nil)
         let scrollingWindowID = choice == .scroll ? selectedID : nil
+        if choice == .text, captureWindows.contains(where: { $0.isPopupMenu || $0.isFocusSensitive }) {
+            let targets = orderedForComposition(captureWindows)
+            let snapshots = targets.compactMap { target -> WindowSnapshot? in
+                guard let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop else { return nil }
+                return snapshot
+            }
+            guard snapshots.count == targets.count, let frozen = compositeWindowTextFrame(from: snapshots) else {
+                if let onWindowSnapshotError { onWindowSnapshotError(area) }
+                else { end(.cancelled) }
+                return
+            }
+            end(.allInOneWindows(.text, targets, area, display: display, frozen: frozen))
+            return
+        }
         if let setup = setupForWindowSnapshotCapture(choice) {
             finishWindowSnapshotCapture(choice, area: area, display: display, setup: setup)
             return

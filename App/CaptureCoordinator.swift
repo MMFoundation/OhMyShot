@@ -875,31 +875,43 @@ final class CaptureCoordinator {
     func captureWindowOutcome(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext, desktopHide: TemporaryDesktopHide?) -> Bool {
         switch outcome {
         case .window(let target, let modifiers):
-            // A window is captured on its own, frozen or not: with its shadow and its transparent
-            // corners, which the frozen screen does not have.
-            desktopHide?.release()
-            let pregrab = overlay.pregrabbedWindow(for: target)
-            let fallback = overlay.frozenWindowSnapshot(for: target)
-            runCaptureTask(for: context.followUp) { [self] in
-                await captureWindow(
-                    target, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
-                    modifiers: modifiers, pregrab: pregrab, fallback: fallback
-                )
-            }
+            captureSingleWindowOutcome(target, modifiers: modifiers, context: context, desktopHide: desktopHide)
         case .windows(let targets, let modifiers):
-            desktopHide?.release()
-            let ordered = overlay.orderedForComposition(targets)
-            let pregrabs = targets.compactMap { overlay.pregrabbedWindow(for: $0) }
-            let fallbacks = targets.compactMap { overlay.frozenWindowSnapshot(for: $0) }
-            runCaptureTask(for: context.followUp) { [self] in
-                await captureWindows(
-                    ordered, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
-                    modifiers: modifiers, selectionPixels: (pregrabs, fallbacks), attribution: targets.first
-                )
-            }
+            captureMultipleWindowsOutcome(targets, modifiers: modifiers, context: context, desktopHide: desktopHide)
         default: return false
         }
         return true
+    }
+
+    private func captureSingleWindowOutcome(
+        _ target: WindowTarget, modifiers: NSEvent.ModifierFlags, context: OverlayCaptureContext,
+        desktopHide: TemporaryDesktopHide?
+    ) {
+        desktopHide?.release()
+        let pregrab = overlay.pregrabbedWindow(for: target)
+        let fallback = overlay.frozenWindowSnapshot(for: target)
+        runCaptureTask(for: context.followUp) { [self] in
+            await captureWindow(
+                target, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
+                modifiers: modifiers, pregrab: pregrab, fallback: fallback
+            )
+        }
+    }
+
+    private func captureMultipleWindowsOutcome(
+        _ targets: [WindowTarget], modifiers: NSEvent.ModifierFlags, context: OverlayCaptureContext,
+        desktopHide: TemporaryDesktopHide?
+    ) {
+        desktopHide?.release()
+        let ordered = overlay.orderedForComposition(targets)
+        let pregrabs = targets.compactMap { overlay.pregrabbedWindow(for: $0) }
+        let fallbacks = targets.compactMap { overlay.frozenWindowSnapshot(for: $0) }
+        runCaptureTask(for: context.followUp) { [self] in
+            await captureWindows(
+                ordered, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
+                modifiers: modifiers, selectionPixels: (pregrabs, fallbacks), attribution: targets.first
+            )
+        }
     }
 
     /// Captures a window on its own, with its shadow while Settings keep it, on the background Settings choose for

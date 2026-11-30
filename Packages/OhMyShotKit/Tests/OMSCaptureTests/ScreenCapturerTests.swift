@@ -133,6 +133,13 @@ struct ScreenCapturerTests {
         #expect(!ScreenCapturer.WindowSnapshotSource.matches(target, id: 43, pid: 17))
     }
 
+    @Test func snapshotGeometryMustStayStableAcrossCapture() {
+        let initial = CGRect(x: -240, y: 80, width: 640, height: 480)
+        #expect(ScreenCapturer.WindowSnapshotSource.sameGeometry(initial, initial.offsetBy(dx: 0.25, dy: -0.25)))
+        #expect(!ScreenCapturer.WindowSnapshotSource.sameGeometry(initial, initial.offsetBy(dx: 1, dy: 0)))
+        #expect(!ScreenCapturer.WindowSnapshotSource.sameGeometry(initial, CGRect(x: -240, y: 80, width: 641, height: 480)))
+    }
+
     @Test func snapshotGeometryUsesCurrentBoundsOnlyForTheVerifiedOwner() throws {
         let target = WindowTarget(id: 42, frame: .zero, ownerName: "Test", title: nil, pid: 17)
         let entry: [String: Any] = [

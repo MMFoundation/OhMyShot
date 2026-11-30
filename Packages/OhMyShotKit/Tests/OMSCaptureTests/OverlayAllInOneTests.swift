@@ -1,0 +1,382 @@
+import AppKit
+import CoreGraphics
+import OMSCore
+import Testing
+@testable import OMSCapture
+
+#if DEBUG
+@MainActor
+struct OverlayAllInOneTests: OverlayControllerTestSupport {
+    @Test func dismissedPopupTextUsesOnlyItsIsolatedPregrab() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        var popup = WindowTarget(
+            id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "Menu", title: nil
+        )
+        popup.isPopupMenu = true
+        popup.isFocusSensitive = true
+        let displayPixels = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
+        let pixels = try #require(displayPixels.cropped(to: popup.frame))
+        let snapshot = WindowSnapshot(
+            sessionID: UUID(), target: popup, frame: pixels, pictureFrame: popup.frame,
+            pixelsPerPoint: 2, capturedAt: Date()
+        )
+        controller.injectPregrabbedWindow(snapshot)
+
+        controller.endAllInOne(.text, popup.frame, on: Self.displayA, targets: [popup])
+
+        guard case .allInOneWindows(.text, let targets, _, _, let isolated) = outcome else {
+            Issue.record("Expected text capture from the isolated popup snapshot")
+            return
+        }
+        guard let isolated else { Issue.record("Expected isolated popup pixels"); return }
+        #expect(targets == [popup])
+        #expect(isolated.frame == popup.frame)
+        #expect(samplePixel(isolated.image, x: isolated.image.width / 2, y: isolated.image.height / 2) == [0, 0, 255, 255])
+    }
+
+    @Test func setupRehostsAfterAConfirmedWindowMovesDisplays() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        controller.injectedDisplayCapture = { display in
+            try Self.solidFrame(on: display, red: 0, green: 0, blue: 0)
+        }
+        let sourceFrame = CGRect(x: 100_200, y: 220, width: 250, height: 180)
+        let movedFrame = sourceFrame.offsetBy(dx: 900, dy: 0)
+        let target = WindowTarget(id: 71, frame: sourceFrame, ownerName: "App", title: nil)
+        let image = try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1).image
+        controller.injectWindowSnapshots { sessionID, selected in
+            var confirmed = WindowTarget(
+                id: selected.id, frame: movedFrame, ownerName: selected.ownerName,
+                title: selected.title, pid: selected.pid
+            )
+            confirmed.isPopupMenu = selected.isPopupMenu
+            confirmed.isFocusSensitive = selected.isFocusSensitive
+            let pixels = CapturedFrame(image: image, hdrImage: nil, displayID: Self.displayB.id, frame: movedFrame)
+            return WindowSnapshot(
+                sessionID: sessionID, target: confirmed, frame: pixels, pictureFrame: movedFrame,
+                pixelsPerPoint: 2, capturedAt: Date()
+            )
+        }
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.injectHoverWindows([target])
+        controller.overlayView(view, didSelectWindows: [target], modifiers: [])
+
+        try await waitUntil(200, interval: .milliseconds(2)) {
+            controller.allInOneSetup?.display.id == Self.displayB.id
+        }
+        #expect(controller.overlayView(for: Self.displayB.id)?.frame()?.frame == Self.displayB.frame)
+        #expect(controller.allInOneSetup?.area == movedFrame)
+    }
+
+    @Test func dismissedPopupTextFailsClosedWithoutAnIsolatedPregrab() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        var snapshotErrors = 0
+        controller.onWindowSnapshotError = { _ in snapshotErrors += 1 }
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        var popup = WindowTarget(
+            id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "Menu", title: nil
+        )
+        popup.isPopupMenu = true
+        popup.isFocusSensitive = true
+
+        controller.endAllInOne(.text, popup.frame, on: Self.displayA, targets: [popup])
+
+        #expect(controller.isActive)
+        #expect(snapshotErrors == 1)
+        #expect(outcome == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func automaticWindowSetupPassesAnExplicitTargetAndEditsConvertItToRegion(adjustsArea: Bool) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let point = CGPoint(x: 100_200, y: 300)
+        let frame = CGRect(x: 100_150, y: 220, width: 250, height: 180)
+        let front = WindowTarget(id: 71, frame: frame, ownerName: "Front", title: nil)
+        let back = WindowTarget(id: 72, frame: frame, ownerName: "Back", title: nil)
+        controller.injectHoverWindows([front, back])
+        controller.overlayView(view, didMovePointerTo: point)
+        #expect(controller.overlayView(view, cycleAutomaticWindowBackward: false))
+
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: [])
+        let setup = try #require(controller.allInOneSetup)
+        #expect(setup.area == frame)
+        #expect(setup.setArea(AreaFrame.local(frame, on: Self.displayA)))
+        if adjustsArea {
+            _ = setup.debugAct("right")
+            _ = setup.debugAct("left")
+            #expect(setup.area == frame)
+        }
+        _ = setup.debugAct("return")
+
+        switch outcome {
+        case .allInOneWindows(_, let targets, let area, _, _) where !adjustsArea:
+            #expect(targets == [back])
+            #expect(area == frame)
+        case .allInOne(_, let area, _, _) where adjustsArea:
+            #expect(area == frame)
+        default:
+            Issue.record("Unexpected capture target")
+        }
+    }
+
+    @Test(arguments: ["return", "o"])
+    func liveWindowSelectionTakesFreshPixelsAndConfirmationKeepsThem(_ action: String) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        func windowImage(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGImage {
+            let context = CGContext(
+                data: nil, width: 596, height: 456, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 596, height: 456))
+            context.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
+            context.fill(CGRect(x: 48, y: 48, width: 500, height: 360))
+            return context.makeImage()!
+        }
+        let hover = windowImage(red: 1, green: 0, blue: 0)
+        let preview = windowImage(red: 0, green: 0, blue: 1)
+        let later = windowImage(red: 0, green: 1, blue: 0)
+        final class Source {
+            var image: CGImage
+            var captureCount = 0
+            init(image: CGImage) { self.image = image }
+        }
+        let source = Source(image: hover)
+        controller.injectWindowSnapshots { sessionID, target in
+            source.captureCount += 1
+            let windowPixels = CapturedFrame(image: source.image, hdrImage: nil, displayID: Self.displayA.id, frame: target.frame)
+            return WindowSnapshot(
+                sessionID: sessionID, target: target, frame: windowPixels,
+                pictureFrame: target.frame.insetBy(dx: -24, dy: -24), pixelsPerPoint: 2, capturedAt: Date()
+            )
+        }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let point = CGPoint(x: 100_720, y: 300)
+        let frame = CGRect(x: 100_700, y: 220, width: 250, height: 180)
+        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
+        controller.injectHoverWindows([target])
+        controller.overlayView(view, didMovePointerTo: point)
+        try await waitUntil(200, interval: .milliseconds(2)) { source.captureCount != 0 }
+        #expect(source.captureCount == 1)
+
+        source.image = preview
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: [])
+        let setup = try #require(controller.allInOneSetup)
+        try await waitUntil(100, interval: .milliseconds(2)) { source.captureCount >= 2 }
+        source.image = later
+        _ = setup.debugAct(action)
+        try await waitUntil(100, interval: .milliseconds(2)) { outcome != nil }
+        #expect(source.captureCount == 2)
+        #expect(setup.barSummary.hasPrefix("596 × 456"))
+        let previewFrame = CapturedFrame(image: preview, hdrImage: nil, displayID: Self.displayA.id, frame: frame)
+        assertLiveWindowOutcome(outcome, action: action, target: target, frame: frame, preview: previewFrame)
+    }
+
+    private func assertLiveWindowOutcome(
+        _ outcome: OverlayController.Outcome?, action: String, target: WindowTarget, frame: CGRect, preview: CapturedFrame
+    ) {
+        let expectedArea = frame.intersection(Self.displayA.frame)
+        switch outcome {
+        case .allInOneWindowSnapshots(let snapshots, _, let area, _, let attribution, _) where action == "return":
+            #expect(snapshots.count == 1 && snapshots.first?.frame.image === preview.image)
+            #expect(snapshots.first?.pictureFrame == frame.insetBy(dx: -24, dy: -24))
+            #expect(area == expectedArea)
+            #expect(snapshots.first?.frame.frame == frame)
+            #expect(attribution == target)
+        case .allInOneWindows(.text, let targets, let area, _, let pixels) where action == "o":
+            guard let pixels else { Issue.record("Expected cropped text pixels"); return }
+            #expect(area == expectedArea)
+            #expect(pixels.frame == expectedArea)
+            #expect(pixels.image.width == Int(expectedArea.width * 2))
+            #expect(pixels.image.height == Int(expectedArea.height * 2))
+            #expect(samplePixel(pixels.image, x: pixels.image.width / 2, y: pixels.image.height / 2) == [0, 0, 255, 255])
+            #expect(samplePixel(pixels.image, x: 1, y: 1) == [0, 0, 255, 255])
+            #expect(samplePixel(pixels.image, x: pixels.image.width - 2, y: pixels.image.height - 2) == [0, 0, 255, 255])
+            #expect(targets == [target])
+        default:
+            Issue.record("Expected the selected window pixels for \(action)")
+        }
+    }
+
+    @Test func windowChooserExportsTheCursorPreviewItDisplayed() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let cursor = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
+        let target = WindowTarget(id: 71, frame: Self.displayA.frame, ownerName: "App", title: "Window", pid: 123)
+        var refreshes: [Bool] = []
+        controller.injectWindowSnapshotChoices { refreshing in
+            refreshes.append(refreshing)
+            return [.init(target: target, processID: 123, isOnScreen: true)]
+        }
+        controller.injectWindowSnapshots { _, _ in
+            Issue.record("The chooser requested a cursorless preview")
+            throw CaptureError.emptyResult
+        }
+        var cursorCaptures = 0
+        controller.injectWindowSnapshots(includesCursor: true) { sessionID, target in
+            cursorCaptures += 1
+            return WindowSnapshot(sessionID: sessionID, target: target, frame: cursor, pictureFrame: target.frame,
+                                  pixelsPerPoint: 2, capturedAt: Date())
+        }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.overlayViewDidRequestWindowPicker(view)
+        let picker = try #require(controller.activeWindowPicker)
+        await picker.reload().value
+        #expect(refreshes == [false])
+        #expect(picker.confirmedSnapshot?.frame.image === cursor.image)
+        picker.window?.contentView?.keyDown(with: try key("\r", code: 36))
+
+        guard case .allInOneWindowSnapshots(let snapshots, _, _, _, _, _) = outcome else {
+            Issue.record("Expected the cursor-bearing preview")
+            return
+        }
+        #expect(cursorCaptures == 1)
+        #expect(snapshots.first?.frame.image === cursor.image)
+    }
+
+    @Test func oversizedNativeCompositeKeepsTheSetupOpen() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let image = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0).image
+        let frame = CGRect(x: 100_100, y: 220, width: 250, height: 180)
+        let left = WindowTarget(id: 71, frame: frame, ownerName: "Left", title: nil)
+        let far = WindowTarget(id: 72, frame: frame.offsetBy(dx: 9_000, dy: 0), ownerName: "Far", title: nil)
+        controller.injectWindowSnapshots { sessionID, target in
+            let capture = CapturedFrame(image: image, hdrImage: nil, displayID: Self.displayA.id, frame: target.frame)
+            return WindowSnapshot(sessionID: sessionID, target: target, frame: capture, pictureFrame: target.frame,
+                                  pixelsPerPoint: 2, capturedAt: Date())
+        }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.overlayView(view, didSelectWindows: [left, far], modifiers: [])
+        let setup = try #require(controller.allInOneSetup)
+        _ = setup.debugAct("return")
+
+        let loading = setup.accessibilityValue() as? String
+        for _ in 0..<100 where setup.accessibilityValue() as? String == loading { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(setup.accessibilityValue() as? String != loading)
+        #expect(controller.allInOneSetup === setup)
+        #expect(outcome == nil)
+    }
+
+    /// `U-02`: Choosing multiple windows while All-In-One is in Record mode enters recording setup for their
+    /// union area instead of ending and dropping the session.
+    @Test func allInOneRecordWithMultipleWindowsEntersRecordingSetup() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+
+        var outcomes: [OverlayController.Outcome] = []
+        var willSetUpCount = 0
+        controller.onWillSetUpRecording = { willSetUpCount += 1 }
+        controller.begin(mode: .area, purpose: .screenshot, options: .init(allInOne: .init())) { outcomes.append($0) }
+
+        let viewA = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.overlayView(viewA, didChooseMode: .record)
+
+        let first = WindowTarget(id: 1, frame: CGRect(x: 100_100, y: 100, width: 200, height: 150), ownerName: "AppA", title: "One")
+        let second = WindowTarget(id: 2, frame: CGRect(x: 100_250, y: 200, width: 200, height: 150), ownerName: "AppB", title: "Two")
+        let expectedUnion = first.frame.union(second.frame)
+        controller.injectHoverWindows([first, second])
+
+        controller.overlayView(viewA, didSelectWindows: [first, second], modifiers: [])
+
+        #expect(controller.isActive)
+        #expect(outcomes.isEmpty)
+        #expect(willSetUpCount == 1)
+        #expect(controller.didSetUpRecording)
+        let setup = try #require(controller.recordingSetup)
+        #expect(setup.target == .area(expectedUnion))
+
+        // Confirming Record completes with `.record(.area(expectedUnion), ...)`.
+        setup.debugRecord()
+        #expect(!controller.isActive)
+        #expect(outcomes.count == 1)
+        if case .record(let target, let display, _) = outcomes.first {
+            #expect(target == .area(expectedUnion))
+            #expect(display == Self.displayA)
+        } else {
+            Issue.record("Expected .record outcome, got \(String(describing: outcomes.first))")
+        }
+    }
+
+    /// `F-01`: Pressing Delete/Backspace, Space, or W in All-In-One's framed setup exits back into area
+    /// selection, direct window selection, or the window picker without ending the session.
+    @Test func allInOneSetupBackspaceSpaceAndWReturnToSelectionModes() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+
+        let initialArea = CGRect(x: 100_100, y: 120, width: 320, height: 200)
+        var outcomes: [OverlayController.Outcome] = []
+        controller.freezesScreen = false
+        controller.begin(mode: .area, purpose: .screenshot, options: .init(allInOne: .init()), choosing: initialArea) { outcomes.append($0) }
+
+        let setup1 = try #require(controller.allInOneSetup)
+        #expect(controller.isActive && outcomes.isEmpty)
+
+        // Backspace clears the framed area and returns to free area selection across both displays.
+        _ = setup1.debugAct("backspace")
+        #expect(controller.isActive)
+        #expect(outcomes.isEmpty)
+        #expect(controller.allInOneSetup == nil)
+        let viewA = try #require(controller.overlayView(for: Self.displayA.id))
+        let viewB = try #require(controller.overlayView(for: Self.displayB.id))
+        #expect(viewA.mode == .area && !viewA.isAnnotating)
+        #expect(viewB.mode == .area && !viewB.isAnnotating)
+        #expect(controller.keyDisplayID == Self.displayA.id)
+        #expect(controller.firstResponder(on: Self.displayA.id) === viewA)
+
+        // Frame an area again, then press Space to enter direct window selection mode.
+        controller.simulateSelection(initialArea)
+        let setup2 = try #require(controller.allInOneSetup)
+        _ = setup2.debugAct("space")
+        #expect(controller.isActive && outcomes.isEmpty)
+        #expect(controller.allInOneSetup == nil)
+        #expect(viewA.mode == .window && !viewA.isAnnotating)
+        #expect(viewB.mode == .window && !viewB.isAnnotating)
+
+        // Switch back to area, frame again, then press W to open the Window Picker.
+        controller.overlayView(viewA, didSwitchTo: .area)
+        controller.simulateSelection(initialArea)
+        let setup3 = try #require(controller.allInOneSetup)
+        _ = setup3.debugAct("w")
+        #expect(controller.isActive && outcomes.isEmpty)
+        #expect(controller.allInOneSetup == nil)
+        #expect(controller.activeWindowPicker != nil)
+    }
+
+}
+
+private func samplePixel(_ image: CGImage, x: Int, y: Int) -> [UInt8]? {
+    guard let colorSpace = image.colorSpace else { return nil }
+    var bytes = [UInt8](repeating: 0, count: 4)
+    let context = bytes.withUnsafeMutableBytes { buffer in
+        CGContext(
+            data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    }
+    guard let context else { return nil }
+    context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+    return bytes
+}
+#endif

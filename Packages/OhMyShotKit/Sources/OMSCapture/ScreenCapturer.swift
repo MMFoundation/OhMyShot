@@ -121,6 +121,12 @@ public final class ScreenCapturer {
         }
 
         func capture(_ target: WindowTarget, showsCursor: Bool, refreshing: Bool = false) async throws -> WindowSnapshot {
+            try await capture(target, showsCursor: showsCursor, refreshing: refreshing, geometryRetry: 0)
+        }
+
+        private func capture(
+            _ target: WindowTarget, showsCursor: Bool, refreshing: Bool, geometryRetry: Int
+        ) async throws -> WindowSnapshot {
             try Task.checkCancellation()
             let matches: (SCWindow) -> Bool = {
                 Self.matches(target, id: $0.windowID, pid: $0.owningApplication?.processID)
@@ -144,6 +150,15 @@ public final class ScreenCapturer {
                 window, target: target, filter: filter, shadow: shadow && !target.hasPaddedPopupBounds, layout: layout,
                 showsCursor: showsCursor, currentBounds: currentBounds
             )
+            let refreshed = try await windows(refreshing: true).first(where: matches)
+            let boundsAfterCapture = try Self.currentBounds(
+                of: target, expectedPID: target.pid ?? window.owningApplication?.processID
+            )
+            guard let refreshed, Self.sameGeometry(window.frame, refreshed.frame),
+                  currentBounds == boundsAfterCapture else {
+                guard geometryRetry == 0 else { throw CaptureError.emptyResult }
+                return try await capture(target, showsCursor: showsCursor, refreshing: true, geometryRetry: 1)
+            }
             let capturedAt = Date()
             try Task.checkCancellation()
             let scale = CGFloat(filter.pointPixelScale)
@@ -176,6 +191,11 @@ public final class ScreenCapturer {
 
         nonisolated static func matches(_ target: WindowTarget, id: CGWindowID, pid: pid_t?) -> Bool {
             target.id == id && (target.pid == nil || target.pid == pid)
+        }
+
+        nonisolated static func sameGeometry(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+            abs(lhs.minX - rhs.minX) <= 0.25 && abs(lhs.minY - rhs.minY) <= 0.25
+                && abs(lhs.maxX - rhs.maxX) <= 0.25 && abs(lhs.maxY - rhs.maxY) <= 0.25
         }
     }
 
