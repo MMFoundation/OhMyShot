@@ -234,6 +234,12 @@ public enum WindowCatalog {
             let popup = isPopup(ownPID: ownPID)
             guard popup || isEligible(policy: policy, ownPID: ownPID) else { return nil }
 
+            return makeTarget(popup: popup, ownPID: ownPID, policy: policy, layout: layout)
+        }
+
+        private func makeTarget(
+            popup: Bool, ownPID: pid_t, policy: NSApplication.ActivationPolicy, layout: DisplayLayout
+        ) -> WindowTarget {
             var target = WindowTarget(id: id, frame: frame, ownerName: ownerName, title: title, pid: pid)
             target.isPopupMenu = popup
             target.isFocusSensitive = pid != ownPID && (
