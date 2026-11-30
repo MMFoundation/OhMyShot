@@ -60,6 +60,26 @@ extension OverlayControllerTestSupport {
         return controller
     }
 
+    func key(
+        _ character: String, code: UInt16, type: NSEvent.EventType = .keyDown, repeating: Bool = false,
+        modifiers: NSEvent.ModifierFlags = []
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: character, charactersIgnoringModifiers: character, isARepeat: repeating, keyCode: code
+        ))
+    }
+
+    func waitUntil(_ attempts: Int, interval: Duration, predicate: () -> Bool) async throws {
+        for _ in 0..<attempts where !predicate() {
+            try await Task.sleep(for: interval)
+        }
+    }
+}
+
+@MainActor
+struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
+
     @Test(arguments: [false, true])
     func switchingSpacesCancelsOnlyTheLiveOverlay(frozen: Bool) throws {
         let notifications = NotificationCenter()
@@ -181,21 +201,6 @@ extension OverlayControllerTestSupport {
         #expect(outcome?.takenArea?.size == CGSize(width: 8, height: 8.5))
     }
 
-    func key(
-        _ character: String, code: UInt16, type: NSEvent.EventType = .keyDown, repeating: Bool = false,
-        modifiers: NSEvent.ModifierFlags = []
-    ) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: character, charactersIgnoringModifiers: character, isARepeat: repeating, keyCode: code
-        ))
-    }
-
-    func waitUntil(_ attempts: Int, interval: Duration, predicate: () -> Bool) async throws {
-        for _ in 0..<attempts where !predicate() {
-            try await Task.sleep(for: interval)
-        }
-    }
 }
 
 @MainActor

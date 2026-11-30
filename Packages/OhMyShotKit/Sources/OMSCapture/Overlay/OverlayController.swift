@@ -543,6 +543,13 @@ public final class OverlayController {
         beginning.end()
     }
 
+    private func preFocusDisplays(fallback: DisplayInfo?) -> Set<CGDirectDisplayID> {
+        #if DEBUG
+        if let injectedPreFocusDisplays { return injectedPreFocusDisplays }
+        #endif
+        return Set(fallback.map { [$0.id] } ?? [])
+    }
+
     private func startSessionFrameLoading(
         holdsStill: Bool, capturesTransients: Bool, ordered: [DisplayInfo], transientWindows: [TransientWindow],
         pointerDisplay: DisplayInfo?, firstDisplay: DisplayInfo?, session: Int,
@@ -564,8 +571,8 @@ public final class OverlayController {
         } else {
             showPanels(probe: probes.visible, acceptingInput: true)
             takeInput(pointerDisplay: pointerDisplay)
+            let prioritized = preFocusDisplays(fallback: pointerDisplay)
             Task { [weak self] in
-                let prioritized = self?.injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
                 await self?.loadFrames(for: ordered, session: session, probe: probes.frozen, preFocusDisplays: prioritized) {}
             }
         }
@@ -576,8 +583,8 @@ public final class OverlayController {
         // The capture request goes out on the next turn, ahead of the panels' first flush; the panels
         // follow on the turn after, letting the pointer through, and the overlay takes the keyboard
         // and the pointer once the pointer's display is captured.
+        let prioritized = preFocusDisplays(fallback: firstDisplay)
         Task { [weak self] in
-            let prioritized = self?.injectedPreFocusDisplays ?? Set(firstDisplay.map { [$0.id] } ?? [])
             await self?.loadFrames(
                 for: ordered, session: session, probe: probes.frozen, includingOwnWindowID: requestedOwnWindowID,
                 preFocusDisplays: prioritized
@@ -1503,8 +1510,8 @@ public final class OverlayController {
         for entry in entries.values {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         }
+        let prioritized = preFocusDisplays(fallback: pointerDisplay)
         Task { [weak self] in
-            let prioritized = self?.injectedPreFocusDisplays ?? Set(pointerDisplay.map { [$0.id] } ?? [])
             await self?.loadFrames(for: displays, session: session, probe: probe, preFocusDisplays: prioritized) {}
         }
     }
@@ -1560,24 +1567,39 @@ public final class OverlayController {
     ) async {
         for (index, display) in displays.enumerated() {
             guard canLoadFrame(index: index, session: session) else { return }
-            if index > 0, !needsFrame(on: display.id) { continue }
-            guard let frame = await captureFrameForLoading(
+            guard !shouldSkipFrame(index: index, displayID: display.id) else { continue }
+            if let frame = await captureFrameForLoading(
                 display, index: index, earlyCaptures: earlyCaptures, showsCursor: showsCursor,
                 includingOwnWindowID: includingOwnWindowID
-            ) else {
-                guard continueAfterFrameFailure(
+            ) {
+                guard presentLoadedFrameIfCurrent(
+                    frame, on: display, index: index, focusIndex: focusIndex, session: session,
+                    acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
+                ) else { return }
+            } else if !continueAfterFrameFailure(
                     index: index, focusIndex: focusIndex, session: session,
                     cancelsOnFirstFailure: cancelsOnFirstFailure, acceptInput: acceptInput
-                ) else { return }
-                continue
+            ) {
+                return
             }
-            guard canLoadFrame(index: index, session: session) else { return }
-            if index > 0, !needsFrame(on: display.id) { continue }
-            presentLoadedFrame(
-                frame, on: display, index: index, focusIndex: focusIndex, session: session,
-                acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
-            )
         }
+    }
+
+    private func shouldSkipFrame(index: Int, displayID: CGDirectDisplayID) -> Bool {
+        index > 0 && !needsFrame(on: displayID)
+    }
+
+    private func presentLoadedFrameIfCurrent(
+        _ frame: CapturedFrame, on display: DisplayInfo, index: Int, focusIndex: Int, session: Int,
+        acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
+    ) -> Bool {
+        guard canLoadFrame(index: index, session: session) else { return false }
+        guard !shouldSkipFrame(index: index, displayID: display.id) else { return true }
+        presentLoadedFrame(
+            frame, on: display, index: index, focusIndex: focusIndex, session: session,
+            acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
+        )
+        return true
     }
 
     private func canLoadFrame(index: Int, session: Int) -> Bool {
@@ -2276,10 +2298,11 @@ extension OverlayController {
             (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)
         }
         if !setup.updateConfirmedWindowGeometry(frames, outputPixelSize: outputPixelSize) {
-            let confirmedArea = frames.reduce(CGRect.null) { $0.union($1) }
             func overlap(_ display: DisplayInfo) -> CGFloat {
-                let intersection = confirmedArea.intersection(display.frame)
-                return intersection.isNull ? 0 : intersection.width * intersection.height
+                frames.reduce(0) { total, frame in
+                    let intersection = frame.intersection(display.frame)
+                    return total + (intersection.isNull ? 0 : intersection.width * intersection.height)
+                }
             }
             guard let display = currentLayout.displays.max(by: { overlap($0) < overlap($1) }), overlap(display) > 0,
                   display.id != setup.display.id else {
@@ -2342,19 +2365,14 @@ extension OverlayController {
         _ selectedTargets: [WindowTarget], area: CGRect, display: DisplayInfo
     ) {
         let ordered = orderedForComposition(selectedTargets)
-        var snapshotsByID: [CGWindowID: WindowSnapshot] = [:]
-        for target in selectedTargets {
-            if let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop {
-                snapshotsByID[target.id] = snapshot
-            } else if target.isPopupMenu || target.isFocusSensitive {
-                failAllInOneTextSnapshot(at: area)
-                return
-            }
+        guard let cachedSnapshotsByID = isolatedTextPregrabs(for: selectedTargets) else {
+            failAllInOneTextSnapshot(at: area)
+            return
         }
 
-        let missing = ordered.filter { snapshotsByID[$0.id] == nil }
+        let missing = ordered.filter { cachedSnapshotsByID[$0.id] == nil }
         guard !missing.isEmpty else {
-            guard let frame = compositeWindowTextFrame(from: ordered.compactMap { snapshotsByID[$0.id] }) else {
+            guard let frame = compositeWindowTextFrame(from: ordered.compactMap { cachedSnapshotsByID[$0.id] }) else {
                 failAllInOneTextSnapshot(at: area)
                 return
             }
@@ -2367,7 +2385,7 @@ extension OverlayController {
         }
 
         let session = self.session
-        let cachedSnapshotsByID = snapshotsByID
+        selectionSnapshotTask?.cancel()
         selectionSnapshotTask = Task { [weak self] in
             do {
                 let snapshots = try await Self.loadSetupSnapshots(
@@ -2389,6 +2407,18 @@ extension OverlayController {
                 self.failAllInOneTextSnapshot(at: area)
             }
         }
+    }
+
+    private func isolatedTextPregrabs(for targets: [WindowTarget]) -> [CGWindowID: WindowSnapshot]? {
+        var snapshotsByID: [CGWindowID: WindowSnapshot] = [:]
+        for target in targets {
+            guard let snapshot = pregrabbedWindow(for: target), !snapshot.isFrozenDisplayCrop else {
+                if target.isPopupMenu || target.isFocusSensitive { return nil }
+                continue
+            }
+            snapshotsByID[target.id] = snapshot
+        }
+        return snapshotsByID
     }
 
     private func failAllInOneTextSnapshot(at area: CGRect) {
@@ -3266,152 +3296,6 @@ extension OverlayController: OverlayViewDelegate {
         picker.previewSnapshot = { target in
             try await Self.previewSnapshot(for: target, store: store, cursorStore: cursorStore)
         }
-    }
-
-    func overlayView(_ view: OverlayView, didSelectWindow target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
-        let targetDisplay = target.display(in: currentLayout) ?? view.display
-        if isAllInOne, let mode = allInOneMode,
-           handleAllInOneSingleWindowSelection(target, mode: mode, on: targetDisplay) { return }
-        selectSingleWindow(target, modifiers: modifiers, on: targetDisplay)
-    }
-
-    private func handleAllInOneSingleWindowSelection(
-        _ target: WindowTarget, mode: AllInOneChoice, on display: DisplayInfo
-    ) -> Bool {
-        switch mode {
-        case .record:
-            guard !target.isOnScreenPopup else { return true }
-            setUpRecording(on: display, target: .window(target))
-        case .scroll, .text, .screenshot:
-            let area = target.frame.intersection(display.frame)
-            if !area.isNull, area.width >= 1, area.height >= 1 {
-                endAllInOne(mode, area, on: display)
-            }
-        }
-        return true
-    }
-
-    private func selectSingleWindow(
-        _ target: WindowTarget, modifiers: NSEvent.ModifierFlags, on display: DisplayInfo
-    ) {
-        switch purpose {
-        case .record:
-            startRecordingSetup(on: display, target: .window(target))
-        case .scroll:
-            // A window's frame where it is on screen: its title bar and toolbar stay put, as a header does.
-            startScrollingSetup(on: display, area: target.frame)
-        case .annotate:
-            // A window is annotated where it is on the frozen screen.
-            let area = target.frame.intersection(display.frame)
-            if !area.isNull, area.width >= 1, area.height >= 1 { startAnnotating(on: display.id, area: area) }
-        case .screenshot where isAllInOne && snapshotStore != nil:
-            capturePointedWindowSnapshot(target, modifiers: modifiers)
-        case .screenshot, .text, .color, .measure:
-            end(.window(target, modifiers: modifiers))
-        }
-    }
-
-    func overlayView(_ view: OverlayView, didSelectWindows targets: [WindowTarget], modifiers: NSEvent.ModifierFlags) {
-        guard let first = targets.first else { return }
-        let unionFrame = targets.dropFirst().reduce(first.frame) { $0.union($1.frame) }
-        if shouldOpenAllInOneSetupForWindowSelection {
-            openAllInOneSetupForWindowSelection(targets, unionFrame: unionFrame)
-            return
-        }
-        if targets.count == 1 {
-            overlayView(view, didSelectWindow: first, modifiers: modifiers)
-            return
-        }
-        if isAllInOne {
-            if let mode = allInOneMode {
-                handleAllInOneWindowSelection(
-                    mode, targets: targets, unionFrame: unionFrame, view: view, modifiers: modifiers
-                )
-                return
-            }
-        }
-        if purpose == .annotate {
-            annotateWindowSelection(targets, unionFrame: unionFrame, on: view.display)
-            return
-        }
-        end(.windows(targets, modifiers: modifiers))
-    }
-
-    private var shouldOpenAllInOneSetupForWindowSelection: Bool {
-        guard isAllInOne else { return false }
-        guard allInOneMode == nil else { return false }
-        return purpose == .screenshot
-    }
-
-    private func openAllInOneSetupForWindowSelection(_ targets: [WindowTarget], unionFrame: CGRect) {
-        guard let display = Self.displayForSetup(targets: targets, in: currentLayout) else { return }
-        startAllInOneSetup(on: display, area: unionFrame.intersection(display.frame), targets: targets)
-    }
-
-    private func handleAllInOneWindowSelection(
-        _ mode: AllInOneChoice, targets: [WindowTarget], unionFrame: CGRect,
-        view: OverlayView, modifiers: NSEvent.ModifierFlags
-    ) {
-        let targetDisplay = Self.displayForSetup(targets: targets, in: currentLayout) ?? view.display
-        switch mode {
-        case .record:
-            startRecordingForWindowSelection(unionFrame, targetDisplay: targetDisplay, viewDisplay: view.display)
-        case .scroll, .text, .screenshot:
-            finishAllInOneWindowSelection(mode, unionFrame: unionFrame, on: targetDisplay)
-        }
-    }
-
-    private func startRecordingForWindowSelection(
-        _ unionFrame: CGRect, targetDisplay: DisplayInfo, viewDisplay: DisplayInfo
-    ) {
-        let display = AreaFrame.fitted(unionFrame, in: viewDisplay.frame) != nil
-            ? viewDisplay
-            : (startDisplay(of: unionFrame) ?? targetDisplay)
-        guard let fitted = AreaFrame.fitted(unionFrame, in: display.frame) else {
-            setUpRecording(on: display, target: .display)
-            return
-        }
-        setUpRecording(on: display, target: fitted == display.frame ? .display : .area(fitted))
-    }
-
-    private func finishAllInOneWindowSelection(
-        _ mode: AllInOneChoice, unionFrame: CGRect, on display: DisplayInfo
-    ) {
-        let area = unionFrame.intersection(display.frame)
-        guard !area.isNull else { return }
-        guard area.width >= 1 else { return }
-        guard area.height >= 1 else { return }
-        endAllInOne(mode, area, on: display)
-    }
-
-    private func annotateWindowSelection(_ targets: [WindowTarget], unionFrame: CGRect, on viewDisplay: DisplayInfo) {
-        let display = Self.displayForSetup(targets: targets, in: currentLayout) ?? viewDisplay
-        let area = unionFrame.intersection(display.frame)
-        guard !area.isNull else { return }
-        guard area.width >= 1 else { return }
-        guard area.height >= 1 else { return }
-        startAnnotating(on: display.id, area: area)
-    }
-
-    func overlayView(_ view: OverlayView, cycleAutomaticWindowBackward backward: Bool) -> Bool {
-        guard canSelectAutomaticWindow else { return false }
-        let point = pointer ?? NSEvent.mouseLocation
-        let candidates = hoverWindows.filter { AreaFrame.fitted($0.frame, in: view.display.frame) != nil }
-        guard let target = WindowCatalog.cycledTarget(
-            from: hovered?.window, at: point, in: candidates, backward: backward
-        ),
-              let area = AreaFrame.fitted(target.frame, in: view.display.frame) else { return false }
-        pointer = point
-        hovered = HoveredWindow(window: target, area: area, display: view.display)
-        showHover()
-        view.announceValue()
-        return true
-    }
-
-    func overlayView(_ view: OverlayView, confirmAutomaticWindowWith modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard canSelectAutomaticWindow, let hovered, hovered.display.id == view.display.id else { return false }
-        frameWindow(hovered, modifiers: modifiers)
-        return true
     }
 
     func overlayView(_ view: OverlayView, didCycleWindow target: WindowTarget?) {

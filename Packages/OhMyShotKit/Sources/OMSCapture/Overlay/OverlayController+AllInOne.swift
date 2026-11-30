@@ -117,12 +117,12 @@ extension OverlayController {
         allInOneCaptureWindows = captureWindows
         let selectedID = windowID ?? (captureWindows.count == 1 ? captureWindows[0].id : nil)
         let scrollingWindowID = choice == .scroll ? selectedID : nil
-        if let setup = setupForWindowSnapshotCapture(choice) {
-            finishWindowSnapshotCapture(choice, area: area, display: display, setup: setup)
-            return
-        }
         if choice == .text, captureWindows.contains(where: { $0.isPopupMenu || $0.isFocusSensitive }) {
             captureAllInOneTextWithFocusSensitiveTargets(captureWindows, area: area, display: display)
+            return
+        }
+        if let setup = setupForWindowSnapshotCapture(choice) {
+            finishWindowSnapshotCapture(choice, area: area, display: display, setup: setup)
             return
         }
         let frozen = holdsStill && !(choice == .text && !captureWindows.isEmpty) ? frozenArea(area, on: [display]) : nil

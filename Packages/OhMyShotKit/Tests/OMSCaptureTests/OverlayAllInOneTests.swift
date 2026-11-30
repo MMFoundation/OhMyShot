@@ -106,7 +106,13 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
             return
         }
         #expect(targets.map(\.id) == [normal.id, popup.id])
-        #expect(pixels != nil)
+        let composite = try #require(pixels)
+        let scale = CGFloat(composite.image.width) / composite.frame.width
+        let y = composite.image.height / 2
+        let normalOnlyX = Int((normalFrame.minX + 10 - composite.frame.minX) * scale)
+        let overlapX = Int((normalFrame.maxX - 10 - composite.frame.minX) * scale)
+        #expect(samplePixel(composite.image, x: normalOnlyX, y: y) == [255, 0, 0, 255])
+        #expect(samplePixel(composite.image, x: overlapX, y: y) == [0, 0, 255, 255])
     }
 
     @Test func confirmedSetupGeometryPreservesSelectionOrderForTextAttribution() async throws {
@@ -458,14 +464,13 @@ struct OverlayAllInOneTests: OverlayControllerTestSupport {
 private func samplePixel(_ image: CGImage, x: Int, y: Int) -> [UInt8]? {
     guard let colorSpace = image.colorSpace else { return nil }
     var bytes = [UInt8](repeating: 0, count: 4)
-    let context = bytes.withUnsafeMutableBytes { buffer in
-        CGContext(
+    return bytes.withUnsafeMutableBytes { buffer in
+        guard let context = CGContext(
             data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+        return Array(buffer.bindMemory(to: UInt8.self))
     }
-    guard let context else { return nil }
-    context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-    return bytes
 }
 #endif
