@@ -697,8 +697,8 @@ public final class OverlayController {
                 )
             }
         } else {
-            showPanels(probe: probes.visible, acceptingInput: true)
-            takeInput(pointerDisplay: pointerDisplay)
+            showPanels(probe: probes.visible, acceptingInput: false)
+            takeInputAfterTransientPregrab(pointerDisplay: pointerDisplay, session: session)
             let prioritized = preFocusDisplays(fallback: pointerDisplay)
             frameLoadingTask = Task { [weak self] in
                 await self?.loadFrames(
@@ -720,7 +720,7 @@ public final class OverlayController {
                 for: ordered, session: session, probe: probes.frozen, includingOwnWindowID: requestedOwnWindowID,
                 preFocusDisplays: prioritized
             ) { [weak self] in
-                self?.takeInput(pointerDisplay: firstDisplay)
+                self?.takeInputAfterTransientPregrab(pointerDisplay: firstDisplay, session: session)
             }
         }
         Task { [weak self] in
@@ -895,7 +895,7 @@ public final class OverlayController {
     private func completeInputHandoff(pointer: CGPoint) {
         // All-In-One highlights the window under the pointer until something is chosen; an area given to `begin` is chosen now.
         if chosenAhead == nil {
-            loadHoverWindows()
+            loadHoverWindows(prefetchingOn: currentLayout.display(at: pointer), near: pointer)
             if isAllInOne { updateHover(at: pointer) }
         }
         // An area given to `begin` is framed now: its bar takes the keyboard and pointer from the overlay.
@@ -2100,6 +2100,7 @@ public final class OverlayController {
                 showsToolbar: id == pointerDisplay.id && purpose.showsModeBar,
                 pointer: pointer
             )
+            if mode == .window { showPreservedTransientWindows(on: entry.view) }
             entry.view.markPurpose(nil)
             if presentsPanels, !entry.panel.isVisible {
                 entry.panel.orderFrontRegardless()
@@ -2719,8 +2720,7 @@ extension OverlayController {
             let hasUnsafeFallback = snapshots.contains {
                 $0.isFrozenDisplayCrop && ($0.target.isPopupMenu || $0.target.isFocusSensitive)
             }
-            guard !hasUnsafeFallback, let content = compositeWindowTextFrame(from: snapshots),
-                  let frame = content.frame == area ? content : content.cropped(to: area) else {
+            guard !hasUnsafeFallback, let frame = compositeWindowTextFrame(from: snapshots) else {
                 if let setup = allInOneSetup {
                     showSetupSnapshotFailure(CaptureError.emptyResult, in: setup)
                 }

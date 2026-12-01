@@ -61,6 +61,24 @@ struct PopupWindowPixelsTests {
         #expect(try alpha(at: PixelCoordinate(x: 1, y: 0), in: cropped.frame.image) == fixture.menuAlpha)
     }
 
+    @Test func croppingPreservesFrozenDisplayFallbackProvenance() throws {
+        let pictureFrame = CGRect(x: 20, y: 30, width: 166, height: 168)
+        let fixture = MenuPixelFixture(scale: 1, menuAlpha: 255)
+        let image = try makeImage(.init(width: 166, height: 168)) { pixel in
+            alphaForMenuPixel(pixel, fixture: fixture)
+        }
+        let target = WindowTarget(id: 21, frame: pictureFrame, ownerName: "Menu", title: nil, pid: 10)
+        let snapshot = WindowSnapshot(
+            sessionID: UUID(), target: target,
+            frame: CapturedFrame(image: image, hdrImage: nil, displayID: 3, frame: pictureFrame),
+            pictureFrame: pictureFrame, pixelsPerPoint: 1, capturedAt: Date(), isFrozenDisplayCrop: true
+        )
+
+        let cropped = try #require(PopupWindowPixels.croppedSnapshot(snapshot))
+
+        #expect(cropped.isFrozenDisplayCrop)
+    }
+
     private func alphaForMenuPixel(_ pixel: PixelCoordinate, fixture: MenuPixelFixture) -> UInt8 {
         if isRoundedMenuCorner(pixel, fixture: fixture) { return 39 }
         if isMenuPixel(pixel, fixture: fixture) { return fixture.menuAlpha }

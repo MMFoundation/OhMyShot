@@ -39,7 +39,8 @@ nonisolated public enum PopupWindowPixels {
         return WindowSnapshot(
             sessionID: snapshot.sessionID, target: snapshot.target,
             frame: CapturedFrame(image: image, hdrImage: hdrImage, displayID: source.displayID, frame: frame),
-            pictureFrame: frame, pixelsPerPoint: snapshot.pixelsPerPoint, capturedAt: snapshot.capturedAt
+            pictureFrame: frame, pixelsPerPoint: snapshot.pixelsPerPoint, capturedAt: snapshot.capturedAt,
+            isFrozenDisplayCrop: snapshot.isFrozenDisplayCrop
         )
     }
 

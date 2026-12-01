@@ -614,7 +614,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             }
             #expect(targets == [target])
             #expect(area == frame.intersection(Self.displayA.frame))
-            #expect(frozen?.frame == frame.intersection(Self.displayA.frame))
+            #expect(frozen?.frame == frame)
             #expect((frozen?.color(atPixel: 0, 0)?.red ?? 0) > 0.99)
             #expect(captureCount == 1)
             return

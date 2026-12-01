@@ -140,6 +140,7 @@ public enum WindowCatalog {
             isRegularApplication: policy == .regular,
             ownerName: applicationName,
             fillsDisplay: fillsDisplay,
+            allowsVisibleHelperWindows: true,
             pickerAllowsHighLayerFullscreenRegularApplication: true
         )
     }
@@ -280,7 +281,8 @@ public enum WindowCatalog {
 
         private func isEligible(policy: NSApplication.ActivationPolicy, ownPID: pid_t) -> Bool {
             WindowCatalog.isSelectableWindow(
-                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID
+                info: info, isRegularApplication: policy == .regular, isOwnApplication: pid == ownPID,
+                allowsVisibleHelperWindows: true
             ) || WindowCatalog.isAccessoryPanel(
                 self.info, isAccessory: policy == .accessory, isOwnApplication: pid == ownPID
             )
@@ -384,7 +386,7 @@ public enum WindowCatalog {
                     && isSelectableWindow(
                         info: info,
                         isRegularApplication: NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular,
-                        isOwnApplication: pid == getpid()
+                        isOwnApplication: pid == getpid(), allowsVisibleHelperWindows: true
                     )
             ) else { return nil }
             return WindowTarget(
@@ -508,9 +510,8 @@ public enum WindowCatalog {
         return (bounds["Width"] ?? 0) >= 20 && (bounds["Height"] ?? 0) >= 20
     }
 
-    /// A window that can be selected from the live overlay or the window picker. Layer zero includes ordinary
-    /// application windows and visible helper-owned dialogs. Higher layers below the screen-saver level include
-    /// visible or display-filling panels from other apps; the picker can also admit display-filling regular apps above it.
+    /// A window that can be selected from the live overlay or the window picker. Visible helper-owned windows remain
+    /// eligible at application and panel levels while system chrome and transient menu levels stay excluded.
     nonisolated static func isSelectableWindow(
         layer: Int,
         isOnScreen: Bool,
@@ -518,6 +519,7 @@ public enum WindowCatalog {
         ownerName: String,
         fillsDisplay: Bool = false,
         isOwnApplication: Bool = false,
+        allowsVisibleHelperWindows: Bool = false,
         pickerAllowsHighLayerFullscreenRegularApplication: Bool = false
     ) -> Bool {
         let isPickerFullscreenApplication = pickerAllowsHighLayerFullscreenRegularApplication
@@ -532,15 +534,15 @@ public enum WindowCatalog {
               layer != Int(CGWindowLevelForKey(.popUpMenuWindow)),
               layer != Int(CGWindowLevelForKey(.helpWindow))
         else { return false }
-        let isQuickLook = isQuickLookOwner(ownerName)
-        if layer == 0 { return isOnScreen || isRegularApplication || (fillsDisplay && isQuickLook) }
+        if layer == 0 { return isOnScreen || isRegularApplication || (fillsDisplay && allowsVisibleHelperWindows) }
         guard !isOwnApplication else { return false }
         guard isOnScreen || fillsDisplay else { return false }
-        return isRegularApplication || isQuickLook
+        return isRegularApplication || isQuickLookOwner(ownerName) || allowsVisibleHelperWindows
     }
 
     nonisolated static func isSelectableWindow(
-        info: [String: Any], isRegularApplication: Bool, isOwnApplication: Bool
+        info: [String: Any], isRegularApplication: Bool, isOwnApplication: Bool,
+        allowsVisibleHelperWindows: Bool = false
     ) -> Bool {
         guard
             let layer = info[kCGWindowLayer as String] as? Int,
@@ -555,13 +557,13 @@ public enum WindowCatalog {
             isOnScreen: true,
             isRegularApplication: isRegularApplication,
             ownerName: ownerName,
-            isOwnApplication: isOwnApplication
+            isOwnApplication: isOwnApplication,
+            allowsVisibleHelperWindows: allowsVisibleHelperWindows
         )
     }
 
     nonisolated private static func isQuickLookOwner(_ ownerName: String) -> Bool {
-        let normalized = ownerName.replacingOccurrences(of: " ", with: "").lowercased()
-        return normalized.contains("quicklook")
+        ownerName.replacingOccurrences(of: " ", with: "").localizedLowercase.contains("quicklook")
     }
 
     /// The process a window belongs to, read from the window list now; nil once the window is gone.

@@ -62,6 +62,7 @@ class AreaSetupView<Bar: NSView>: NSView {
     }
 
     func move(to display: DisplayInfo) {
+        if adjustment != nil { cancelAdjustment() }
         self.display = display
     }
 

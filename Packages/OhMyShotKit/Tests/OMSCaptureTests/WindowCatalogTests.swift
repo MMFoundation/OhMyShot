@@ -36,6 +36,13 @@ struct WindowCatalogTests {
             isRegularApplication: false,
             ownerName: "QuickLookUIService"
         ))
+        #expect(WindowCatalog.isSelectableWindow(
+            layer: Int(CGWindowLevelForKey(.floatingWindow)),
+            isOnScreen: true,
+            isRegularApplication: false,
+            ownerName: "Independent Helper Surface",
+            allowsVisibleHelperWindows: true
+        ))
     }
 
     @Test func popupAndAccessoryTargetsAreFocusSensitive() {

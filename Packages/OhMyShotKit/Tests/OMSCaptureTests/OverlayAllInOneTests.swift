@@ -406,16 +406,13 @@ struct OverlayAllInOneWindowSelectionTests: OverlayControllerTestSupport {
             #expect(snapshots.first?.frame.frame == frame)
             #expect(attribution == target)
         case .allInOneWindows(.text, let targets, let area, _, let pixels) where action == "o":
-            guard let pixels else { Issue.record("Expected cropped text pixels"); return }
+            guard let pixels else { Issue.record("Expected composed text pixels"); return }
             #expect(area == expectedArea)
-            #expect(pixels.frame == expectedArea)
-            #expect(pixels.image.width == Int(expectedArea.width * 2))
-            #expect(pixels.image.height == Int(expectedArea.height * 2))
+            #expect(pixels.frame == frame)
+            #expect(pixels.image.width == Int(frame.width * 2))
+            #expect(pixels.image.height == Int(frame.height * 2))
             #expect(samplePixel(pixels.image, x: pixels.image.width / 2, y: pixels.image.height / 2)
                     == samplePixel(preview.image, x: pixels.image.width / 2 + 48, y: pixels.image.height / 2 + 48))
-            #expect(samplePixel(pixels.image, x: 1, y: 1) == samplePixel(preview.image, x: 49, y: 49))
-            #expect(samplePixel(pixels.image, x: pixels.image.width - 2, y: pixels.image.height - 2)
-                    == samplePixel(preview.image, x: pixels.image.width - 2 + 48, y: pixels.image.height - 2 + 48))
             #expect(targets == [target])
         default:
             Issue.record("Expected the selected window pixels for \(action)")

@@ -907,10 +907,11 @@ final class CaptureCoordinator {
         let ordered = overlay.orderedForComposition(targets)
         let pregrabs = targets.compactMap { overlay.pregrabbedWindow(for: $0) }
         let fallbacks = targets.compactMap { overlay.frozenWindowSnapshot(for: $0) }
+        let selectionPixels = pregrabs.isEmpty && fallbacks.isEmpty ? nil : (pregrabs, fallbacks)
         runCaptureTask(for: context.followUp) { [self] in
             await captureWindows(
                 ordered, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
-                modifiers: modifiers, selectionPixels: (pregrabs, fallbacks), attribution: targets.first
+                modifiers: modifiers, selectionPixels: selectionPixels, attribution: targets.first
             )
         }
     }
