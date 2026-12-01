@@ -534,10 +534,10 @@ public enum WindowCatalog {
               layer != Int(CGWindowLevelForKey(.popUpMenuWindow)),
               layer != Int(CGWindowLevelForKey(.helpWindow))
         else { return false }
-        if layer == 0 { return isOnScreen || isRegularApplication || (fillsDisplay && allowsVisibleHelperWindows) }
+        if layer == 0 { return isOnScreen || isRegularApplication || (fillsDisplay && isQuickLookOwner(ownerName)) }
         guard !isOwnApplication else { return false }
         guard isOnScreen || fillsDisplay else { return false }
-        return isRegularApplication || isQuickLookOwner(ownerName) || allowsVisibleHelperWindows
+        return isRegularApplication || isQuickLookOwner(ownerName) || (allowsVisibleHelperWindows && isOnScreen)
     }
 
     nonisolated static func isSelectableWindow(

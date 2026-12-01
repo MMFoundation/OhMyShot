@@ -43,6 +43,14 @@ struct WindowCatalogTests {
             ownerName: "Independent Helper Surface",
             allowsVisibleHelperWindows: true
         ))
+        #expect(!WindowCatalog.isSelectableWindow(
+            layer: Int(CGWindowLevelForKey(.floatingWindow)),
+            isOnScreen: false,
+            isRegularApplication: false,
+            ownerName: "Independent Helper Surface",
+            fillsDisplay: true,
+            allowsVisibleHelperWindows: true
+        ))
     }
 
     @Test func popupAndAccessoryTargetsAreFocusSensitive() {

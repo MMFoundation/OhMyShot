@@ -356,7 +356,10 @@ struct AutoScrollDestination {
                   let id = window[kCGWindowNumber as String] as? CGWindowID,
                   frontmost == nil || id == windowID,
                   let app = application(pid),
-                  WindowCatalog.isSelectableWindow(info: window, isRegularApplication: app.activationPolicy == .regular, isOwnApplication: false)
+                  WindowCatalog.isSelectableWindow(
+                    info: window, isRegularApplication: app.activationPolicy == .regular,
+                    isOwnApplication: false, allowsVisibleHelperWindows: true
+                  )
             else { continue }
             let destination = Self(application: app, windowID: id, location: location, frame: frame)
             if windowID == nil || id == windowID { return destination }

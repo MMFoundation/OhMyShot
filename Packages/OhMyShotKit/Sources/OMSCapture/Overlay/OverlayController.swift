@@ -697,7 +697,7 @@ public final class OverlayController {
                 )
             }
         } else {
-            showPanels(probe: probes.visible, acceptingInput: false)
+            showPanels(probe: probes.visible, acceptingInput: false, suppressingInputUntilComparison: true)
             takeInputAfterTransientPregrab(pointerDisplay: pointerDisplay, session: session)
             let prioritized = preFocusDisplays(fallback: pointerDisplay)
             frameLoadingTask = Task { [weak self] in
@@ -1491,6 +1491,11 @@ public final class OverlayController {
         view.showTransientContent(from: visiblePatches, showsInWindowMode: true)
     }
 
+    private func showPreservedTransientWindows(on view: OverlayView, whenReturningTo mode: OverlayView.Mode) {
+        guard mode == .window else { return }
+        showPreservedTransientWindows(on: view)
+    }
+
     static func mergingTransientCaptureSnapshots(
         _ snapshots: [TransientCaptureSnapshot], with additions: [TransientCaptureSnapshot]
     ) -> [TransientCaptureSnapshot] {
@@ -2100,7 +2105,7 @@ public final class OverlayController {
                 showsToolbar: id == pointerDisplay.id && purpose.showsModeBar,
                 pointer: pointer
             )
-            if mode == .window { showPreservedTransientWindows(on: entry.view) }
+            showPreservedTransientWindows(on: entry.view, whenReturningTo: mode)
             entry.view.markPurpose(nil)
             if presentsPanels, !entry.panel.isVisible {
                 entry.panel.orderFrontRegardless()
