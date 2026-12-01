@@ -94,6 +94,12 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         #expect(merged.first?.compositing == .replace)
         let partial = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea.insetBy(dx: 1, dy: 1)])
         #expect(OverlayController.mergingTransientCaptureSnapshots([partial], with: [popup]).count == 2)
+        let truncatedFrame = CapturedFrame(
+            image: displayFrame.image, hdrImage: nil, displayID: Self.displayA.id,
+            frame: popupArea.insetBy(dx: 1, dy: 1)
+        )
+        let incomplete = TransientCaptureSnapshot(frame: truncatedFrame, regions: [popupArea])
+        #expect(OverlayController.mergingTransientCaptureSnapshots([incomplete], with: [popup]).count == 2)
         #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 1)
     }
 
