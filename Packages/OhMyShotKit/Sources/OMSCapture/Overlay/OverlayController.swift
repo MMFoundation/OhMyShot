@@ -1481,10 +1481,10 @@ public final class OverlayController {
                 )
                 let visible = snapshot.frame.frame.intersection(view.display.frame)
                 guard !visible.isEmpty else { return nil }
-                return TransientCaptureSnapshot(frame: frame, regions: [visible], compositing: .over)
+                return TransientCaptureSnapshot(frame: frame, regions: [visible], compositing: .over, windowID: target.id)
             }
             guard let frame = frozenWindowSnapshot(for: target)?.frame, frame.displayID == view.display.id else { return nil }
-            return TransientCaptureSnapshot(frame: frame, regions: [frame.frame])
+            return TransientCaptureSnapshot(frame: frame, regions: [frame.frame], windowID: target.id)
         } ?? []
         let visiblePatches = Self.mergingTransientCaptureSnapshots(transientCaptureSnapshots, with: patches)
         if !holdsStill { transientCaptureSnapshots = visiblePatches }
@@ -1503,7 +1503,7 @@ public final class OverlayController {
         for addition in additions {
             let repeats = merged.contains {
                 $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
-                    && $0.compositing == addition.compositing
+                    && $0.compositing == addition.compositing && $0.windowID == addition.windowID
             }
             guard !repeats else { continue }
             // A desktop patch already contains the popup composited with the desktop.
@@ -1515,7 +1515,9 @@ public final class OverlayController {
                 }
             }
             guard !visible.isEmpty else { continue }
-            merged.append(TransientCaptureSnapshot(frame: addition.frame, regions: visible, compositing: addition.compositing))
+            merged.append(TransientCaptureSnapshot(
+                frame: addition.frame, regions: visible, compositing: addition.compositing, windowID: addition.windowID
+            ))
         }
         return merged
     }

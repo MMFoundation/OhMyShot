@@ -754,11 +754,16 @@ final class CaptureCoordinator {
         let drawsCursor = !transientSnapshots.isEmpty && cursor != nil
         let capturedShowsCursor = effective.showsPointer && !drawsCursor
         do {
+            let visibleBefore = Set(WindowCatalog.snapshot(layout: displays.layout, excludingPID: getpid()).map(\.id))
             let captured = try await capturer.captureArea(
                 rect, in: displays.layout, wantsHDR: effective.wantsHDR, showsCursor: capturedShowsCursor, includedWindowIDs: includedWindowIDs
             )
             try Task.checkCancellation()
-            let restored = captured.restoringTransientContent(from: transientSnapshots, cursor: drawsCursor ? cursor : nil)
+            let visibleAfter = Set(WindowCatalog.snapshot(layout: displays.layout, excludingPID: getpid()).map(\.id))
+            let patchesToRestore = transientSnapshots.filter {
+                $0.needsRestoration(visibleBefore: visibleBefore, visibleAfter: visibleAfter)
+            }
+            let restored = captured.restoringTransientContent(from: patchesToRestore, cursor: drawsCursor ? cursor : nil)
             let frame: CapturedFrame
             if let restored {
                 frame = restored

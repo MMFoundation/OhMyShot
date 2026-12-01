@@ -5,6 +5,14 @@ import Testing
 @testable import OMSCapture
 
 struct CapturedFrameTests {
+    @Test func visibleTransientWindowDoesNotNeedItsPregrabRestored() {
+        let captured = frame()
+        let snapshot = TransientCaptureSnapshot(frame: captured, regions: [captured.frame], windowID: 42)
+        #expect(!snapshot.needsRestoration(visibleBefore: [42], visibleAfter: [42]))
+        #expect(snapshot.needsRestoration(visibleBefore: [], visibleAfter: [42]))
+        #expect(snapshot.needsRestoration(visibleBefore: [42], visibleAfter: []))
+    }
+
     /// A display 400 × 300 points at 2×, left of and above the origin, in Display P3: white, with a black
     /// block 20 points square at (100, 50) points from its top-left corner, which is (-300, 330) in
     /// global space.
@@ -179,8 +187,9 @@ struct CapturedFrameTests {
 
         let hdrLive = CapturedFrame(image: live.image, hdrImage: live.image, displayID: live.displayID, frame: display)
         let hdrFallback = try #require(hdrLive.restoringTransientContent(from: [snapshot]))
-        #expect(hdrFallback.hdrImage == nil)
+        #expect(hdrFallback.hdrImage != nil)
         #expect(pixel(hdrFallback.image, x: 60, y: 136) == [0, 0, 255, 255])
+        #expect(pixel(try #require(hdrFallback.hdrImage), x: 60, y: 136) == [0, 0, 255, 255])
     }
 
     @Test func fractionalMixedScaleEmptyCropDoesNotDiscardOtherDisplayRegions() throws {
@@ -280,6 +289,15 @@ struct CapturedFrameTests {
         #expect(abs(restoredHighlight - transientHighlight) < 0.01)
         #expect(restoredHighlight > 1.4)
         #expect(abs(background - 0.25) < 0.01)
+
+        let sdrPopup = solid(0, 1, 0, frame: display, scale: 1, id: 1)
+        let restoredWithSDRPopup = try #require(live.restoringTransientContent(
+            from: [TransientCaptureSnapshot(frame: sdrPopup, regions: [CGRect(x: 2, y: 2, width: 3, height: 3)])]
+        ))
+        #expect(restoredWithSDRPopup.hdrImage?.bitsPerComponent == 16)
+        let restoredPopupHDR = try #require(restoredWithSDRPopup.hdrImage)
+        #expect(abs(try halfFloatComponent(restoredPopupHDR, x: 0, y: 0, component: 1) - 0.25) < 0.01)
+        #expect(try halfFloatComponent(restoredPopupHDR, x: 3, y: 3, component: 1) > 0.95)
     }
 
     @Test func croppedMixedScaleDisplaySnapshotsRestoreAcrossANegativeOriginArea() throws {
