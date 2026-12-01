@@ -102,10 +102,11 @@ extension CaptureCoordinator {
                 await deliver(frozen, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard, followUp: followUp)
             }
         } else {
+            let transientSnapshots = overlay.transientCaptureSnapshots
             runCaptureTask(for: followUp, desktopHide: desktopHide) { [self, followUp] in
                 await captureArea(
                     area, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard,
-                    followUp: followUp, desktopHide: desktopHide
+                    followUp: followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
                 )
             }
         }

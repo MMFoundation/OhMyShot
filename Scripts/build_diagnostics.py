@@ -9,6 +9,19 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 GENERATED_DIRECTORIES = {".build", "build", "DerivedData"}
 
 
+def repository_source_path(raw_path: str, root: Path) -> Path | None:
+    source_path = Path(raw_path)
+    if not source_path.is_absolute():
+        source_path = root / source_path
+    try:
+        relative_path = source_path.resolve().relative_to(root)
+    except ValueError:
+        return None
+    if any(part in GENERATED_DIRECTORIES for part in relative_path.parts):
+        return None
+    return relative_path
+
+
 def source_diagnostics(log_path: Path, repository_root: Path) -> list[str]:
     root = repository_root.resolve()
     if not log_path.is_file():
@@ -22,14 +35,8 @@ def source_diagnostics(log_path: Path, repository_root: Path) -> list[str]:
             if not match:
                 continue
 
-            source_path = Path(match.group("path"))
-            if not source_path.is_absolute():
-                source_path = root / source_path
-            try:
-                relative_path = source_path.resolve().relative_to(root)
-            except ValueError:
-                continue
-            if any(part in GENERATED_DIRECTORIES for part in relative_path.parts):
+            relative_path = repository_source_path(match.group("path"), root)
+            if relative_path is None:
                 continue
 
             message = match.group("message").strip()
