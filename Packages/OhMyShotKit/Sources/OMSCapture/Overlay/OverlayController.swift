@@ -1426,7 +1426,7 @@ public final class OverlayController {
                     displayID: snapshot.frame.displayID, frame: snapshot.pictureFrame
                 )
                 guard target.frame.intersects(view.display.frame) else { return nil }
-                return TransientCaptureSnapshot(frame: frame, regions: [snapshot.frame.frame])
+                return TransientCaptureSnapshot(frame: frame, regions: [snapshot.frame.frame], compositing: .over)
             }
             guard let frame = frozenWindowSnapshot(for: target)?.frame, frame.displayID == view.display.id else { return nil }
             return TransientCaptureSnapshot(frame: frame, regions: [frame.frame])
@@ -1441,6 +1441,7 @@ public final class OverlayController {
         var merged = snapshots
         for addition in additions where !merged.contains(where: {
             $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
+                && $0.compositing == addition.compositing
         }) {
             merged.append(addition)
         }

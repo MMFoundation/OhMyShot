@@ -130,6 +130,25 @@ struct CapturedFrameTests {
         #expect(pixel(restored.image, x: 10, y: 10) == [255, 0, 0, 255])
     }
 
+    @Test func alphaTransientPatchesBlendWithLivePixels() throws {
+        let display = CGRect(x: 0, y: 0, width: 10, height: 10)
+        let live = solid(0, 0, 1, frame: display, scale: 1, id: 1)
+        let context = CGContext(
+            data: nil, width: 10, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )!
+        context.clear(CGRect(x: 0, y: 0, width: 10, height: 10))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        let popup = CapturedFrame(image: context.makeImage()!, hdrImage: nil, displayID: 1, frame: display)
+        let snapshot = TransientCaptureSnapshot(frame: popup, regions: [display], compositing: .over)
+
+        let restored = try #require(live.restoringTransientContent(from: [snapshot]))
+        let blended = pixel(restored.image, x: 5, y: 5)
+        #expect(blended[0] > 0 && blended[2] > 0 && blended[3] == 255)
+    }
+
     @Test func emptyTransientSnapshotsLeaveTheLiveCaptureAlone() throws {
         let live = solid(1, 0, 0, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 2, id: 1)
         let restored = try #require(live.restoringTransientContent(from: []))

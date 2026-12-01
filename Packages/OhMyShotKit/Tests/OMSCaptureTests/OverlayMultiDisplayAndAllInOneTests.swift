@@ -86,7 +86,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             image: displayFrame.image, hdrImage: nil, displayID: Self.displayA.id, frame: popupArea
         )
         let captured = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea])
-        let popup = TransientCaptureSnapshot(frame: popupFrame, regions: [popupArea])
+        let popup = TransientCaptureSnapshot(frame: popupFrame, regions: [popupArea], compositing: .over)
 
         let merged = OverlayController.mergingTransientCaptureSnapshots([captured], with: [popup])
 
