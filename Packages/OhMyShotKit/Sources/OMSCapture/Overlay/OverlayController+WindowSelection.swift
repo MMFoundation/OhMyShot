@@ -146,6 +146,7 @@ extension OverlayController {
         guard let target = WindowCatalog.cycledTarget(from: hovered?.window, at: point, in: candidates, backward: backward),
               let area = AreaFrame.fitted(target.frame, in: view.display.frame) else { return false }
         pointer = point
+        pointerSelectionWasCycled = true
         hovered = HoveredWindow(window: target, area: area, display: view.display)
         showHover()
         view.announceValue()
@@ -159,6 +160,7 @@ extension OverlayController {
     }
 
     func overlayView(_ view: OverlayView, didCycleWindow target: WindowTarget?) {
+        pointerSelectionWasCycled = true
         for entry in entries.values where entry.view !== view {
             entry.view.setHoveredWindow(target)
         }
