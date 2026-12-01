@@ -18,7 +18,10 @@ struct AutoScrollerTests {
             window(4, .normalWindow, "Preview", frame: full.offsetBy(dx: 300, dy: 0)),
         ]
         func resolve(_ id: CGWindowID?) -> AutoScrollDestination? {
-            AutoScrollDestination.at(point, windowID: id, in: windows) { _ in .current }
+            AutoScrollDestination.at(
+                point, windowID: id, in: windows, application: { _ in .current },
+                activationPolicy: { _ in .accessory }
+            )
         }
         #expect(resolve(nil)?.windowID == 3)
         #expect(resolve(2)?.windowID == 2)

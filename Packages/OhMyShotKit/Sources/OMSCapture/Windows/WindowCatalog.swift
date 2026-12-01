@@ -522,22 +522,47 @@ public enum WindowCatalog {
         allowsVisibleHelperWindows: Bool = false,
         pickerAllowsHighLayerFullscreenRegularApplication: Bool = false
     ) -> Bool {
-        let isPickerFullscreenApplication = pickerAllowsHighLayerFullscreenRegularApplication
+        guard layer >= 0 else { return false }
+        guard !isSystemChromeLevel(layer) else { return false }
+        return isSelectableApplicationWindow(
+            layer: layer, isOnScreen: isOnScreen, isRegularApplication: isRegularApplication,
+            ownerName: ownerName, fillsDisplay: fillsDisplay, isOwnApplication: isOwnApplication,
+            allowsVisibleHelperWindows: allowsVisibleHelperWindows,
+            pickerAllowsHighLayerFullscreenRegularApplication: pickerAllowsHighLayerFullscreenRegularApplication
+        )
+    }
+
+    nonisolated private static func isSelectableApplicationWindow(
+        layer: Int, isOnScreen: Bool, isRegularApplication: Bool, ownerName: String,
+        fillsDisplay: Bool, isOwnApplication: Bool, allowsVisibleHelperWindows: Bool,
+        pickerAllowsHighLayerFullscreenRegularApplication: Bool
+    ) -> Bool {
+        let pickerFullscreen = pickerAllowsHighLayerFullscreenRegularApplication
             && fillsDisplay && isRegularApplication
-        guard layer >= 0,
-              layer < Int(CGWindowLevelForKey(.screenSaverWindow)) || isPickerFullscreenApplication
-        else { return false }
-        let systemChromeLevels = Set([
-            .desktopWindow, .desktopIconWindow, .dockWindow, .mainMenuWindow, .statusWindow,
-        ].map { Int(CGWindowLevelForKey($0)) })
-        guard !systemChromeLevels.contains(layer),
-              layer != Int(CGWindowLevelForKey(.popUpMenuWindow)),
-              layer != Int(CGWindowLevelForKey(.helpWindow))
-        else { return false }
-        if layer == 0 { return isOnScreen || isRegularApplication || (fillsDisplay && isQuickLookOwner(ownerName)) }
+        guard layer < Int(CGWindowLevelForKey(.screenSaverWindow)) || pickerFullscreen else { return false }
+        if layer == 0 {
+            return isSelectableBaseLayerWindow(
+                isOnScreen: isOnScreen, isRegularApplication: isRegularApplication,
+                fillsDisplay: fillsDisplay, ownerName: ownerName
+            )
+        }
         guard !isOwnApplication else { return false }
         guard isOnScreen || fillsDisplay else { return false }
         return isRegularApplication || isQuickLookOwner(ownerName) || (allowsVisibleHelperWindows && isOnScreen)
+    }
+
+    nonisolated private static func isSystemChromeLevel(_ layer: Int) -> Bool {
+        let excludedLevels: [CGWindowLevelKey] = [
+            .desktopWindow, .desktopIconWindow, .dockWindow, .mainMenuWindow, .statusWindow,
+            .popUpMenuWindow, .helpWindow,
+        ]
+        return excludedLevels.contains { layer == Int(CGWindowLevelForKey($0)) }
+    }
+
+    nonisolated private static func isSelectableBaseLayerWindow(
+        isOnScreen: Bool, isRegularApplication: Bool, fillsDisplay: Bool, ownerName: String
+    ) -> Bool {
+        isOnScreen || isRegularApplication || (fillsDisplay && isQuickLookOwner(ownerName))
     }
 
     nonisolated static func isSelectableWindow(
