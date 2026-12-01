@@ -317,9 +317,10 @@ final class CaptureCoordinator {
         }
         var followUp = context.followUp
         followUp.action = action
+        let layout = displays.layout
         runCaptureTask(for: followUp) { [self] in
             await deliverWindowSnapshots(
-                snapshots, attribution: attribution, modifiers: modifiers,
+                snapshots, layout: layout, attribution: attribution, modifiers: modifiers,
                 copiesToClipboard: context.copiesToClipboard, followUp: followUp
             )
         }
@@ -327,15 +328,15 @@ final class CaptureCoordinator {
 
 
     private func deliverWindowSnapshots(
-        _ snapshots: [WindowSnapshot], attribution: WindowTarget, modifiers: NSEvent.ModifierFlags,
+        _ snapshots: [WindowSnapshot], layout: DisplayLayout, attribution: WindowTarget, modifiers: NSEvent.ModifierFlags,
         copiesToClipboard: Bool, followUp: CaptureFollowUp
     ) async {
-        guard let frame = WindowSnapshot.composite(snapshots) else {
+        guard let frame = WindowSnapshot.composite(snapshots, in: layout) else {
             Log.capture.error("Window snapshot composition failed for \(attribution.ownerName, privacy: .private)")
             reportCaptureFailure()
             return followUp.finish(nil)
         }
-        let pictureFrame = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
+        let pictureFrame = WindowSnapshot.outputPictureFrame(snapshots, in: layout)
         let scale = WindowSnapshot.outputScale(snapshots)
         let background = await windowBackground(
             for: frame, optionHeld: modifiers.contains(.option), pixelsPerPoint: scale, pictureFrame: pictureFrame, options: followUp.options

@@ -66,6 +66,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     private var windowFrames: [CGRect]
     private var windowPixelSize: CGSize?
     private var windowSnapshotStatus: String?
+    private var windowOutputPixelSize: CGSize?
 
     func setWindowSnapshotStatus(_ status: String?) {
         windowSnapshotStatus = status
@@ -571,6 +572,7 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
     private let widthFill = CALayer()
     private let heightFill = CALayer()
     private var shown = CGSize.zero
+    private var fieldValues = CGSize.zero
 
     init() {
         super.init(frame: .zero)
@@ -703,8 +705,15 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
     /// The area's size in pixels; a field being typed in keeps what is typed unless `typedOver`.
     func show(_ size: CGSize, typedOver: Bool = false) {
         shown = size
-        if typedOver || !width.isEditing { width.stringValue = String(Int(size.width)) }
-        if typedOver || !height.isEditing { height.stringValue = String(Int(size.height)) }
+        // Keep the comparison value in sync with each editor, even if a snapshot changes the displayed size.
+        if typedOver || !width.isEditing {
+            fieldValues.width = size.width
+            width.stringValue = String(Int(size.width))
+        }
+        if typedOver || !height.isEditing {
+            fieldValues.height = size.height
+            height.stringValue = String(Int(size.height))
+        }
         let widths = (
             width: width.isEditing && !typedOver ? capsuleWidths.width : capsuleWidth(for: width),
             height: height.isEditing && !typedOver ? capsuleWidths.height : capsuleWidth(for: height)
@@ -774,8 +783,8 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
     /// too small, the smallest area, or a shape kept may have changed.
     private func commit(_ field: NSControl) {
         if let value = Int(Self.digits(in: field.stringValue)), value > 0 {
-            if field === width, CGFloat(value) != shown.width { onSize?(value, nil) }
-            if field === height, CGFloat(value) != shown.height { onSize?(nil, value) }
+            if field === width, CGFloat(value) != fieldValues.width { onSize?(value, nil) }
+            if field === height, CGFloat(value) != fieldValues.height { onSize?(nil, value) }
         }
         show(shown, typedOver: true)
     }

@@ -35,6 +35,7 @@ extension OverlayController {
             self?.allInOneCaptureWindows = []
             self?.framed = nil
             self?.clearAllInOneSetupSnapshots()
+            if let setup { self?.updateSecondaryWindowOutlines([], excluding: setup.display.id) }
             setup?.setWindowSnapshotStatus(nil)
         }
         setup.codeFinder = codes
@@ -68,7 +69,7 @@ extension OverlayController {
     func configureSelectionAction(for setup: AllInOneSetupView, on display: DisplayInfo, sizing: Bool) {
         setup.onChoose = { [weak self, weak setup] choice, area, wholeDisplay in
             guard let self else { return }
-            guard prepareAllInOneChoice(wholeDisplay: wholeDisplay) else { return }
+            guard prepareAllInOneChoice(choice, wholeDisplay: wholeDisplay) else { return }
             if sizing {
                 // Taken as the drag would have taken it. In-place annotation hosts its interface in the overlay's view,
                 // which the frame no longer covers.
@@ -85,8 +86,10 @@ extension OverlayController {
         }
     }
 
-    private func prepareAllInOneChoice(wholeDisplay: Bool) -> Bool {
-        guard wholeDisplay else { return validateLiveTargets(allInOneCaptureWindows) }
+    private func prepareAllInOneChoice(_ choice: AllInOneChoice, wholeDisplay: Bool) -> Bool {
+        guard wholeDisplay else {
+            return setupForWindowSnapshotCapture(choice) != nil || validateLiveTargets(allInOneCaptureWindows)
+        }
         framed = nil
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []

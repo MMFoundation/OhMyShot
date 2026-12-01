@@ -25,6 +25,37 @@ nonisolated public struct WindowSnapshot: Sendable {
         self.capturedAt = capturedAt
         self.isFrozenDisplayCrop = isFrozenDisplayCrop
     }
+
+    // A full-screen window is selected at its display bounds. Its live geometry can change as
+    // the system's top bar appears during a capture, while the selection scene still uses the catalog frame.
+    func selectionFrame(in layout: DisplayLayout) -> CGRect {
+        let initial = target.frame
+        let live = frame.frame
+        guard abs(initial.width - live.width) <= 1, abs(initial.height - live.height) <= 64,
+              abs(initial.minX - live.minX) <= 1, abs(initial.maxY - live.maxY) <= 64 else { return live }
+        return target.fillsDisplay(in: layout) ? initial : live
+    }
+
+    public func selectionPictureFrame(in layout: DisplayLayout) -> CGRect {
+        // ScreenCaptureKit can include the full-screen titlebar in a display-sized bitmap even though
+        // the catalog and filter rect both describe only the content window below it.
+        if let display = layout.displays.first(where: matchesDisplayBitmap) {
+            return display.frame
+        }
+        let window = selectionFrame(in: layout)
+        return pictureFrame.offsetBy(dx: window.minX - frame.frame.minX, dy: window.maxY - frame.frame.maxY)
+    }
+
+    private func matchesDisplayBitmap(_ display: DisplayInfo) -> Bool {
+        let bounds = display.frame
+        let window = frame.frame
+        let topInset = bounds.maxY - window.maxY
+        return !isFrozenDisplayCrop && topInset > 1 && window.height >= bounds.height * 0.75
+            && abs(window.minX - bounds.minX) <= 1 && abs(window.maxX - bounds.maxX) <= 1
+            && abs(window.minY - bounds.minY) <= 1
+            && abs(CGFloat(frame.image.width) - bounds.width * pixelsPerPoint) <= 1
+            && abs(CGFloat(frame.image.height) - bounds.height * pixelsPerPoint) <= 1
+    }
 }
 
 extension WindowSnapshot {
@@ -33,26 +64,42 @@ extension WindowSnapshot {
         snapshots.map(\.pixelsPerPoint).max() ?? 1
     }
 
-    static func capturePixelSize(_ snapshots: [Self]) -> CGSize? {
+    public static func outputPictureFrame(_ snapshots: [Self], in layout: DisplayLayout? = nil) -> CGRect {
+        snapshots.reduce(CGRect.null) { bounds, snapshot in
+            bounds.union(layout.map { snapshot.selectionPictureFrame(in: $0) } ?? snapshot.pictureFrame)
+        }
+    }
+
+    static func capturePixelSize(_ snapshots: [Self], in layout: DisplayLayout? = nil) -> CGSize? {
         if snapshots.count == 1, let image = snapshots.first?.frame.image {
             return CGSize(width: image.width, height: image.height)
         }
-        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
-        return ScreenCapturer.windowCanvasSize(bounds, scale: outputScale(snapshots), limitsCanvas: false)
+        return ScreenCapturer.windowCanvasSize(
+            outputPictureFrame(snapshots, in: layout), scale: outputScale(snapshots), limitsCanvas: false
+        )
     }
 
-    static func fitsCompositeCanvas(_ snapshots: [Self]) -> Bool {
+    static func fitsCompositeCanvas(_ snapshots: [Self], in layout: DisplayLayout? = nil) -> Bool {
         guard snapshots.count > 1 else { return true }
-        let bounds = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
-        return ScreenCapturer.windowCanvasSize(bounds, scale: outputScale(snapshots)) != nil
+        return ScreenCapturer.windowCanvasSize(outputPictureFrame(snapshots, in: layout), scale: outputScale(snapshots)) != nil
     }
 
     /// Joins already captured pixels in drawing order, without looking at the desktop again.
-    public static func composite(_ snapshots: [Self]) -> CapturedFrame? {
+    public static func composite(_ snapshots: [Self], in layout: DisplayLayout? = nil) -> CapturedFrame? {
         guard let sharpest = snapshots.reversed().max(by: { $0.pixelsPerPoint < $1.pixelsPerPoint }) else { return nil }
-        if snapshots.count == 1 { return sharpest.frame }
+        if snapshots.count == 1 {
+            guard let layout else { return sharpest.frame }
+            return CapturedFrame(
+                image: sharpest.frame.image, hdrImage: sharpest.frame.hdrImage, displayID: sharpest.frame.displayID,
+                frame: sharpest.selectionFrame(in: layout)
+            )
+        }
         return ScreenCapturer.compositeWindowPictures(
-            snapshots.map { ($0.frame.image, $0.frame.frame, $0.pictureFrame) },
+            snapshots.map { snapshot in
+                let content = layout.map { snapshot.selectionFrame(in: $0) } ?? snapshot.frame.frame
+                let picture = layout.map { snapshot.selectionPictureFrame(in: $0) } ?? snapshot.pictureFrame
+                return (snapshot.frame.image, content, picture)
+            },
             scale: sharpest.pixelsPerPoint, displayID: sharpest.frame.displayID
         )
     }

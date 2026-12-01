@@ -1,6 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 import CoreGraphics
+import CoreImage
 import OMSCore
 import OMSDesign
 import OSLog
@@ -322,6 +323,8 @@ public final class OverlayController {
     var pointerSelectionWasCycled = false
     private var loadSnapshotChoices: ((Bool) async throws -> [WindowCatalog.Choice])?
     private var hoverSnapshotTask: Task<Void, Never>?
+    private var previewBlurJobs: [CGWindowID: Task<Void, Never>] = [:]
+    private var previewBlurImages: [CGWindowID: (source: ObjectIdentifier, image: CGImage?)] = [:]
     private var startupSnapshotTask: Task<Void, Never>?
     private var hoverSnapshotTarget: WindowTarget?
     private var selectionSnapshotTask: Task<Void, Never>?
@@ -1897,17 +1900,34 @@ public final class OverlayController {
     /// is the system's again (for the frame's resize cursors; marks need the arrow, the I-beam, and the resize
     /// cursors), only this display stays (the others would start selections of their own), and the overlay's own
     /// selection, readings, crosshair, and bar step aside, since what is set up draws its own.
-    func keepOnly(_ entry: Entry) {
+    func keepOnly(_ entry: Entry, windowFrames: [CGRect] = []) {
         cursorVisibility.end()
-        for (id, other) in entries where id != entry.view.display.id {
-            other.panel.orderOut(nil)
-            other.view.clear()
-            frameLeases[id] = nil
+        if windowFrames.isEmpty {
+            for (id, other) in entries where id != entry.view.display.id {
+                other.panel.orderOut(nil)
+                other.view.clear()
+                frameLeases[id] = nil
+            }
+        } else {
+            updateSecondaryWindowOutlines(windowFrames, excluding: entry.view.display.id)
         }
         entry.view.enterAnnotation()
         entry.panel.level = OverlayPanel.annotationLevel
         keyDisplayID = entry.view.display.id
         if presentsPanels { entry.panel.makeKey() }
+    }
+
+    func updateSecondaryWindowOutlines(_ frames: [CGRect], excluding setupDisplay: CGDirectDisplayID) {
+        for (id, entry) in entries where id != setupDisplay {
+            guard frames.contains(where: { $0.intersects(entry.view.display.frame) }) else {
+                entry.panel.orderOut(nil)
+                continue
+            }
+            entry.panel.configureInput(acceptingInput: false, suppressingInputUntilComparison: false)
+            entry.view.enterAnnotation()
+            entry.view.showConfirmedWindowOutlines(frames)
+            if presentsPanels, !entry.panel.isVisible { entry.panel.orderFrontRegardless() }
+        }
     }
 
     /// Puts `setup` over `entry`'s display, which `keepOnly` has handed over, and gives it the keyboard; Escape there
@@ -2260,21 +2280,83 @@ extension OverlayController {
     }
 
     private func updateHoverSnapshot(for target: WindowTarget?) {
+        renderWindowPreviews(hovering: target)
         guard hoverSnapshotTarget != target else { return }
         cancelHoverSnapshot()
         guard let target, let snapshotStore else { return }
         hoverSnapshotTarget = target
+        guard snapshotStore.cached(target) == nil else { return }
         hoverSnapshotTask = Task {
             let probe = LatencyProbe("overlay.window-hover-ready")
             do {
                 try await Task.sleep(for: .milliseconds(120))
                 _ = try await snapshotStore.snapshot(for: target, priority: .prefetch)
                 try Task.checkCancellation()
+                guard hoverSnapshotTarget == target, windowPicker == nil, allInOneSetup == nil else { return }
+                renderWindowPreviews(hovering: target)
                 probe.end()
             } catch {
                 // An explicit selection retries unavailable hover frames at selection priority.
             }
         }
+    }
+
+    private func renderWindowPreviews(hovering target: WindowTarget?) {
+        guard allInOneSetup == nil else { return }
+        var selected = allInOneSelectedWindows
+        if let target, !selected.contains(target) { selected.append(target) }
+        let targets = orderedForComposition(selected)
+        let catalog = hoverWindows.isEmpty ? windows : hoverWindows
+        let snapshots = targets.compactMap { snapshotStore?.cached($0) ?? pregrabbedWindow(for: $0) }
+        let renderedIDs = Set(snapshots.map(\.target.id))
+        let occlusion = Dictionary(uniqueKeysWithValues: snapshots.compactMap { snapshot -> (CGWindowID, [CGRect])? in
+            guard let index = catalog.firstIndex(where: { $0.id == snapshot.target.id }) else { return nil }
+            let picture = snapshot.selectionPictureFrame(in: currentLayout)
+            let overlaps = catalog[..<index].compactMap { front -> CGRect? in
+                // Display-sized overlays may be transparent across almost all their bounds.
+                guard !front.isElevatedDisplayCovering, !renderedIDs.contains(front.id) else { return nil }
+                let overlap = front.frame.intersection(picture)
+                return overlap.isEmpty ? nil : overlap
+            }
+            return overlaps.isEmpty ? nil : (snapshot.target.id, overlaps)
+        })
+        let activeIDs = Set(occlusion.keys)
+        for id in Array(previewBlurJobs.keys) where !activeIDs.contains(id) {
+            previewBlurJobs.removeValue(forKey: id)?.cancel()
+        }
+        previewBlurImages = previewBlurImages.filter { activeIDs.contains($0.key) }
+        for snapshot in snapshots where activeIDs.contains(snapshot.target.id) {
+            prepareOccludedPreview(for: snapshot)
+        }
+        let blurred = previewBlurImages.compactMapValues(\.image)
+        for entry in entries.values {
+            entry.view.showWindowPreviews(snapshots, occlusion: occlusion, blurred: blurred)
+        }
+    }
+
+    private func prepareOccludedPreview(for snapshot: WindowSnapshot) {
+        let id = snapshot.target.id
+        let image = snapshot.frame.image
+        let key = ObjectIdentifier(image)
+        guard previewBlurImages[id]?.source != key, previewBlurJobs[id] == nil else { return }
+        previewBlurImages[id] = nil
+        previewBlurJobs[id] = Task { [weak self] in
+            let blurred = await Task.detached(priority: .userInitiated) {
+                Self.blurOccludedPreview(image, pixelsPerPoint: snapshot.pixelsPerPoint)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            previewBlurJobs[id] = nil
+            previewBlurImages[id] = (key, blurred)
+            renderWindowPreviews(hovering: hoverSnapshotTarget)
+        }
+    }
+
+    nonisolated static func blurOccludedPreview(_ image: CGImage, pixelsPerPoint: CGFloat) -> CGImage? {
+        let scale = min(1, 640 / CGFloat(max(image.width, image.height)))
+        let reduced = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let blurred = reduced.clampedToExtent()
+            .applyingGaussianBlur(sigma: max(1, 9 * pixelsPerPoint * scale))
+        return CIContext(options: [.cacheIntermediates: false]).createCGImage(blurred, from: reduced.extent.integral)
     }
 
     private func clearSelectionSnapshots(retaining targets: [WindowTarget] = []) {
@@ -2283,7 +2365,11 @@ extension OverlayController {
         setupSnapshots = nil
         deferredCapture = nil
         cursorSnapshotStore?.discardUnpinned()
+        for job in previewBlurJobs.values { job.cancel() }
+        previewBlurJobs.removeAll()
+        previewBlurImages.removeAll()
         snapshotStore?.retainPins(for: targets)
+        for entry in entries.values { entry.view.showWindowPreviews([]) }
     }
 
     private func acquireShiftSelectionSnapshots(_ targets: [WindowTarget]) {
@@ -2302,6 +2388,7 @@ extension OverlayController {
             }
             guard !Task.isCancelled else { return }
             self?.selectionSnapshotTask = nil
+            self?.renderWindowPreviews(hovering: self?.hoverSnapshotTarget)
         }
     }
 
@@ -2377,9 +2464,12 @@ extension OverlayController {
     }
 
     private func showReadySetupSnapshots(_ snapshots: [WindowSnapshot], in setup: AllInOneSetupView) async throws {
-        guard WindowSnapshot.fitsCompositeCanvas(snapshots) else { throw WindowSnapshotStore.StoreError.budgetExceeded }
-        let frames = snapshots.map(\.frame.frame)
-        let outputPixelSize = WindowSnapshot.capturePixelSize(snapshots)
+        let layout = currentLayout
+        guard WindowSnapshot.fitsCompositeCanvas(snapshots, in: layout) else {
+            throw WindowSnapshotStore.StoreError.budgetExceeded
+        }
+        let frames = snapshots.map { $0.selectionFrame(in: layout) }
+        let outputPixelSize = WindowSnapshot.capturePixelSize(snapshots, in: layout)
         let selectionOrder = Dictionary(
             uniqueKeysWithValues: allInOneCaptureWindows.enumerated().map { ($1.id, $0) }
         )
@@ -2420,7 +2510,7 @@ extension OverlayController {
                 throw CaptureError.emptyResult
             }
             setup.removeFromSuperview()
-            keepOnly(entry)
+            keepOnly(entry, windowFrames: frames)
             if presentsPanels {
                 entry.panel.orderFrontRegardless()
                 entry.panel.makeKey()
@@ -2435,6 +2525,8 @@ extension OverlayController {
         }
         selectionSnapshotTask = nil
         setupSnapshots = snapshots
+        updateSecondaryWindowOutlines(frames, excluding: setup.display.id)
+        for entry in entries.values { entry.view.showWindowPreviews(snapshots) }
         setup.setWindowSnapshotStatus(nil)
         if let choice = deferredCapture {
             endWithSetupSnapshots(snapshots, choice: choice, area: setup.area, display: setup.display)
@@ -2452,9 +2544,11 @@ extension OverlayController {
     }
 
     func compositeWindowTextFrame(from snapshots: [WindowSnapshot]) -> CapturedFrame? {
-        let contentBounds = snapshots.reduce(CGRect.null) { $0.union($1.frame.frame) }
-        let pictureBounds = snapshots.reduce(CGRect.null) { $0.union($1.pictureFrame) }
-        guard let composite = WindowSnapshot.composite(snapshots) else { return nil }
+        let layout = currentLayout
+        let contentBounds = snapshots.reduce(CGRect.null) { $0.union($1.selectionFrame(in: layout)) }
+        let pictureBounds = WindowSnapshot.outputPictureFrame(snapshots, in: layout)
+        guard let composite = WindowSnapshot.composite(snapshots, in: layout) else { return nil }
+        if contentBounds == pictureBounds { return composite }
         return composite.cropped(
             to: contentBounds, mappedFrom: pictureBounds, pixelsPerPoint: WindowSnapshot.outputScale(snapshots)
         )
@@ -2702,7 +2796,7 @@ extension OverlayController {
         let syncSelection = isAllInOne && allInOneMode == nil && entries.values.allSatisfy { $0.view.mode == .area }
         let pointsAtWindow = shown != nil || (syncSelection && !allInOneSelectedWindows.isEmpty)
         updateHoverHighlights(shown: shown, pointsAtWindow: pointsAtWindow, syncingSelection: syncSelection)
-        updateHoverSnapshot(for: drag == nil && allInOneMode == nil && windowPicker == nil ? hovered?.window : nil)
+        updateHoverSnapshot(for: allInOneMode == nil && windowPicker == nil ? shown?.window : nil)
     }
 
     private func updateHoverHighlights(
