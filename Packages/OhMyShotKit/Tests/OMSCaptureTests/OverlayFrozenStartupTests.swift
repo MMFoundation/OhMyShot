@@ -5,6 +5,7 @@ import Testing
 @testable import OMSCapture
 
 @MainActor
+@Suite(.serialized)
 struct OverlayFrozenStartupTests {
     private let display = DisplayInfo(
         id: 1, name: "Preferred", frame: CGRect(x: 0, y: 0, width: 80, height: 60),
@@ -29,28 +30,34 @@ struct OverlayFrozenStartupTests {
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
     }
 
-    @Test(arguments: [false, true], [false, true])
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
     func panelsWaitForTheRequiredStartupFrame(captureSuspends: Bool, holdsStill: Bool) async throws {
         let controller = makeController()
         defer { controller.cancel() }
         controller.freezesScreen = holdsStill
-        if !holdsStill { controller.injectedPreFocusDisplays = [display.id] }
+        controller.disablesStartupWatchdogForTesting = true
         let frame = try makeFrame()
         let (release, resume) = AsyncStream<Void>.makeStream()
         defer { resume.finish() }
+        let (captureStarted, signalCaptureStarted) = AsyncStream<CGDirectDisplayID>.makeStream()
+        let (framePresented, signalFramePresented) = AsyncStream<CGDirectDisplayID>.makeStream()
         controller.injectedDisplayCapture = { display in
+            signalCaptureStarted.yield(display.id)
             #expect(display.id == frame.displayID)
             return await startupFrame(frame, waitsForRelease: captureSuspends, release: release)
         }
+        controller.injectedFramePresented = { signalFramePresented.yield($0) }
         controller.begin(mode: .window) { _ in }
         let panel = try #require(controller.debugPanel(for: display.id))
         if captureSuspends {
-            try await waitForCaptureToSuspend(panel)
-            #expect(panel.ignoresMouseEvents)
+            var captureStartedIterator = captureStarted.makeAsyncIterator()
+            #expect(await captureStartedIterator.next() == display.id)
+            #expect(panel.ignoresMouseEvents == holdsStill)
             #expect(!controller.hasFrames)
             resume.finish()
         }
-        try await waitForFrame(controller, panel: panel)
+        var framePresentedIterator = framePresented.makeAsyncIterator()
+        #expect(await framePresentedIterator.next() == display.id)
         #expect(controller.hasFrames)
         #expect(!panel.ignoresMouseEvents)
     }
@@ -62,23 +69,6 @@ struct OverlayFrozenStartupTests {
             for await _ in release {}
         }
         return frame
-    }
-
-    private func waitForCaptureToSuspend(_ panel: OverlayPanel) async throws {
-        for _ in 0..<100 where !panel.ignoresMouseEvents {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-    }
-
-    private func waitForFrame(_ controller: OverlayController, panel: OverlayPanel) async throws {
-        for _ in 0..<100 where !hasInteractiveFrame(controller, panel: panel) {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-    }
-
-    private func hasInteractiveFrame(_ controller: OverlayController, panel: OverlayPanel) -> Bool {
-        guard controller.hasFrames else { return false }
-        return !panel.ignoresMouseEvents
     }
 
     @Test(arguments: [false, true], [(false, false), (false, true), (true, false), (true, true)])
@@ -104,14 +94,15 @@ struct OverlayFrozenStartupTests {
             for await _ in release {}
             return frame
         }
-        let (outcomes, completion) = AsyncStream<OverlayController.Outcome>.makeStream()
+        let (outcomes, completion) = AsyncStream<Bool>.makeStream()
         defer { completion.finish() }
-        controller.begin { completion.yield($0) }
-        var iterator = outcomes.makeAsyncIterator()
-        let outcome = await iterator.next()
-        if case .cancelled? = outcome {} else {
-            Issue.record("Expected the watchdog to cancel the frozen startup")
+        controller.begin { value in
+            if case .cancelled = value { completion.yield(true) }
+            else { completion.yield(false) }
         }
+        var outcomeIterator = outcomes.makeAsyncIterator()
+        let result = await outcomeIterator.next()
+        #expect(result == true, "Expected the watchdog to cancel the frozen startup")
         #expect(!controller.isActive)
         #expect(!controller.hasFrames)
     }

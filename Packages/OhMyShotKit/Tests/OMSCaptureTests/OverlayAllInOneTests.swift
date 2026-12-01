@@ -115,6 +115,7 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         }
         #expect(controller.overlayView(for: Self.displayB.id)?.frame()?.frame == Self.displayB.frame)
         #expect(controller.overlayView(for: Self.displayB.id)?.window?.isVisible == true)
+        #expect(controller.debugPanel(for: Self.displayB.id)?.ignoresMouseEvents == false)
         #expect(controller.allInOneSetup?.area == movedFrame)
     }
 
@@ -402,9 +403,11 @@ struct OverlayAllInOneWindowSelectionTests: OverlayControllerTestSupport {
             #expect(pixels.frame == expectedArea)
             #expect(pixels.image.width == Int(expectedArea.width * 2))
             #expect(pixels.image.height == Int(expectedArea.height * 2))
-            #expect(samplePixel(pixels.image, x: pixels.image.width / 2, y: pixels.image.height / 2) == [0, 0, 255, 255])
-            #expect(samplePixel(pixels.image, x: 1, y: 1) == [0, 0, 255, 255])
-            #expect(samplePixel(pixels.image, x: pixels.image.width - 2, y: pixels.image.height - 2) == [0, 0, 255, 255])
+            #expect(samplePixel(pixels.image, x: pixels.image.width / 2, y: pixels.image.height / 2)
+                    == samplePixel(preview.image, x: pixels.image.width / 2 + 48, y: pixels.image.height / 2 + 48))
+            #expect(samplePixel(pixels.image, x: 1, y: 1) == samplePixel(preview.image, x: 49, y: 49))
+            #expect(samplePixel(pixels.image, x: pixels.image.width - 2, y: pixels.image.height - 2)
+                    == samplePixel(preview.image, x: pixels.image.width - 2 + 48, y: pixels.image.height - 2 + 48))
             #expect(targets == [target])
         default:
             Issue.record("Expected the selected window pixels for \(action)")
@@ -462,18 +465,22 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
         let frame = CGRect(x: 100_100, y: 220, width: 250, height: 180)
         let left = WindowTarget(id: 71, frame: frame, ownerName: "Left", title: nil)
         let far = WindowTarget(id: 72, frame: frame.offsetBy(dx: 9_000, dy: 0), ownerName: "Far", title: nil)
+        var captureCount = 0
         controller.injectWindowSnapshots { sessionID, target in
+            captureCount += 1
             let capture = CapturedFrame(image: image, hdrImage: nil, displayID: Self.displayA.id, frame: target.frame)
             return WindowSnapshot(sessionID: sessionID, target: target, frame: capture, pictureFrame: target.frame,
                                   pixelsPerPoint: 2, capturedAt: Date())
         }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.injectHoverWindows([left, far])
         controller.overlayView(view, didSelectWindows: [left, far], modifiers: [])
         let setup = try #require(controller.allInOneSetup)
         _ = setup.debugAct("return")
 
         let loading = setup.accessibilityValue() as? String
         for _ in 0..<100 where setup.accessibilityValue() as? String == loading { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(captureCount == 2)
         #expect(setup.accessibilityValue() as? String != loading)
         #expect(controller.allInOneSetup === setup)
         #expect(outcome == nil)

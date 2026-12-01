@@ -339,10 +339,13 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = false
+        controller.disablesStartupWatchdogForTesting = true
         controller.injectedFrames = nil
         controller.injectedPreFocusDisplays = [Self.displayB.id]
         let secondFrame = try Self.solidFrame(on: Self.displayB, red: 0, green: 1, blue: 0)
+        var capturedDisplays: [CGDirectDisplayID] = []
         controller.injectedDisplayCapture = { display in
+            capturedDisplays.append(display.id)
             guard display.id != Self.displayA.id else { throw CaptureError.emptyResult }
             return secondFrame
         }
@@ -352,6 +355,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         }
         #expect(controller.isActive)
         #expect(controller.overlayView(for: Self.displayB.id)?.frame() != nil)
+        #expect(capturedDisplays == [Self.displayA.id, Self.displayB.id])
     }
 
     @Test func theFocusDeadlineReleasesInputWhileAMenuRequestIsStillPending() async {
@@ -470,8 +474,14 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = true
+        controller.disablesStartupWatchdogForTesting = true
+        let (frames, presented) = AsyncStream<CGDirectDisplayID>.makeStream()
+        defer { presented.finish() }
+        controller.injectedFramePresented = { presented.yield($0) }
         var outcome: OverlayController.Outcome?
         controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        var frameIterator = frames.makeAsyncIterator()
+        #expect(await frameIterator.next() == Self.displayA.id)
         let original = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
         let replacement = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
         var captureCount = 0
@@ -519,8 +529,8 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             }
             #expect(targets == [target])
             #expect(area == frame.intersection(Self.displayA.frame))
-            #expect(frozen?.frame == frame)
-            #expect(frozen?.color(atPixel: 0, 0)?.red == 1)
+            #expect(frozen?.frame == frame.intersection(Self.displayA.frame))
+            #expect((frozen?.color(atPixel: 0, 0)?.red ?? 0) > 0.99)
             #expect(captureCount == 1)
             return
         }

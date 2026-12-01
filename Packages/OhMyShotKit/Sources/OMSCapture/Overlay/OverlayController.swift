@@ -286,6 +286,8 @@ public final class OverlayController {
     private var frozenWindowDisplays: [CGDirectDisplayID: (frame: CapturedFrame, targets: [WindowTarget], capturedAt: Date)] = [:]
     private var transientWindowSnapshots: [CGWindowID: WindowSnapshot] = [:]
     private var transientWindowTask: Task<Void, Never>?
+    private var frameLoadingTask: Task<Void, Never>?
+    private var startupWatchdog: Task<Void, Never>?
     private var confirmedPickerSnapshot: WindowSnapshot?
     private var pickerHandoff: [WindowSnapshot] = []
     private var frozenWindowSnapshots: [CGWindowID: WindowSnapshot] = [:]
@@ -382,6 +384,8 @@ public final class OverlayController {
     public var injectedFrames: [CGDirectDisplayID: CapturedFrame]?
     var injectedDisplayCapture: ((DisplayInfo) async throws -> CapturedFrame)?
     var injectedPreFocusDisplays: Set<CGDirectDisplayID>?
+    var injectedFramePresented: ((CGDirectDisplayID) -> Void)?
+    var disablesStartupWatchdogForTesting = false
     func debugPanel(for displayID: CGDirectDisplayID) -> OverlayPanel? { entries[displayID]?.panel }
     #endif
 
@@ -545,9 +549,21 @@ public final class OverlayController {
             transientWindows: transientWindows, pointerDisplay: pointerDisplay, firstDisplay: firstDisplay,
             session: session, requestedOwnWindowID: requestedOwnWindowID, probes: (visible, frozen)
         )
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            self?.watchdog(session: session)
+        #if DEBUG
+        let shouldScheduleWatchdog = !disablesStartupWatchdogForTesting
+        #else
+        let shouldScheduleWatchdog = true
+        #endif
+        if shouldScheduleWatchdog {
+            startupWatchdog = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                    try Task.checkCancellation()
+                    self?.watchdog(session: session)
+                } catch {
+                    // The session ended before its deadline.
+                }
+            }
         }
         beginning.end()
     }
@@ -563,9 +579,11 @@ public final class OverlayController {
         let source = capturer.windowSnapshotSource(sessionID: sessionID, layout: layout, shadow: false, showsCursor: false)
         // Hit testing must leave export pixels and export scheduling alone.
         let store = WindowSnapshotStore(
-            sessionID: sessionID, scheduler: pointerSnapshotScheduler, budgetBytes: 128 * 1024 * 1024,
-            capture: source.capture
-        )
+            sessionID: sessionID, scheduler: pointerSnapshotScheduler, budgetBytes: 128 * 1024 * 1024
+        ) { target in
+            let snapshot = try await source.capture(target)
+            return PopupWindowPixels.processingNativeSnapshot(snapshot)
+        }
         let options = windowSnapshotOptions
         let cleanExportStore = options?.shadow == false && options?.showsCursor == false ? snapshotStore : nil
         pointerHitTester = WindowPointerHitTester(store: store, cachedSnapshot: { [weak self] target in
@@ -661,7 +679,7 @@ public final class OverlayController {
             )
         } else if capturesTransients {
             showPanels(probe: probes.visible, acceptingInput: false, suppressingInputUntilComparison: true)
-            Task { [weak self] in
+            frameLoadingTask = Task { [weak self] in
                 await self?.captureTransientFrames(
                     transientWindows, displays: ordered, pointerDisplay: pointerDisplay,
                     session: session, probe: probes.frozen, requestedOwnWindowID: requestedOwnWindowID
@@ -671,8 +689,11 @@ public final class OverlayController {
             showPanels(probe: probes.visible, acceptingInput: true)
             takeInput(pointerDisplay: pointerDisplay)
             let prioritized = preFocusDisplays(fallback: pointerDisplay)
-            Task { [weak self] in
-                await self?.loadFrames(for: ordered, session: session, probe: probes.frozen, preFocusDisplays: prioritized) {}
+            frameLoadingTask = Task { [weak self] in
+                await self?.loadFrames(
+                    for: ordered, session: session, probe: probes.frozen,
+                    cancelsOnFirstFailure: holdsStill, preFocusDisplays: prioritized
+                ) {}
             }
         }
     }
@@ -683,7 +704,7 @@ public final class OverlayController {
         // follow on the turn after, letting the pointer through, and the overlay takes the keyboard
         // and the pointer once the pointer's display is captured.
         let prioritized = preFocusDisplays(fallback: firstDisplay)
-        Task { [weak self] in
+        frameLoadingTask = Task { [weak self] in
             await self?.loadFrames(
                 for: ordered, session: session, probe: probes.frozen, includingOwnWindowID: requestedOwnWindowID,
                 preFocusDisplays: prioritized
@@ -805,7 +826,7 @@ public final class OverlayController {
         CATransaction.flush()
         for entry in entries.values {
             entry.panel.configureInput(
-                acceptingInput: acceptingInput,
+                acceptingInput: acceptingInput || hasInput,
                 suppressingInputUntilComparison: suppressingInputUntilComparison
             )
             if presentsPanels { entry.panel.orderFrontRegardless() }
@@ -936,7 +957,7 @@ public final class OverlayController {
                 windows = sceneTargets
             } else {
                 windows = await Task.detached(priority: .userInitiated) {
-                    WindowCatalog.snapshot(layout: layout, excludingPID: getpid())
+                    snapshot(layout, getpid())
                 }.value
             }
             probe.end()
@@ -1217,6 +1238,7 @@ public final class OverlayController {
         var tight = WindowTarget(id: target.id, frame: snapshot.frame.frame, ownerName: target.ownerName,
                                  title: target.title, pid: target.pid)
         tight.isPopupMenu = target.isPopupMenu
+        tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
         tight.isFocusSensitive = target.isFocusSensitive
         tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
         return tight
@@ -1610,8 +1632,12 @@ public final class OverlayController {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         }
         let prioritized = preFocusDisplays(fallback: pointerDisplay)
-        Task { [weak self] in
-            await self?.loadFrames(for: displays, session: session, probe: probe, preFocusDisplays: prioritized) {}
+        frameLoadingTask?.cancel()
+        frameLoadingTask = Task { [weak self] in
+            await self?.loadFrames(
+                for: displays, session: session, probe: probe, cancelsOnFirstFailure: false,
+                preFocusDisplays: prioritized
+            ) {}
         }
     }
 
@@ -1634,7 +1660,10 @@ public final class OverlayController {
             includingOwnWindowID: includingOwnWindowID, session: session
         )
         var focusDeadline: Task<Void, Never>?
+        var didAcceptInput = false
         func acceptInput() {
+            guard !didAcceptInput else { return }
+            didAcceptInput = true
             acceptFrameInputIfCurrent(
                 focusDeadline: focusDeadline, session: session, probe: probe, onFirstFrame: onFirstFrame
             )
@@ -1665,7 +1694,7 @@ public final class OverlayController {
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) async {
         for (index, display) in displays.enumerated() {
-            guard canLoadFrame(index: index, session: session) else { return }
+            guard canLoadFrame(index: index, on: display, session: session) else { return }
             guard !shouldSkipFrame(index: index, displayID: display.id) else { continue }
             if let frame = await captureFrameForLoading(
                 display, index: index, earlyCaptures: earlyCaptures, showsCursor: showsCursor,
@@ -1692,7 +1721,7 @@ public final class OverlayController {
         _ frame: CapturedFrame, on display: DisplayInfo, index: Int, focusIndex: Int, session: Int,
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) -> Bool {
-        guard canLoadFrame(index: index, session: session) else { return false }
+        guard canLoadFrame(index: index, on: display, session: session) else { return false }
         guard !shouldSkipFrame(index: index, displayID: display.id) else { return true }
         presentLoadedFrame(
             frame, on: display, index: index, focusIndex: focusIndex, session: session,
@@ -1701,11 +1730,15 @@ public final class OverlayController {
         return true
     }
 
-    private func canLoadFrame(index: Int, session: Int) -> Bool {
+    private func canLoadFrame(index: Int, on display: DisplayInfo, session: Int) -> Bool {
+        guard !Task.isCancelled else { return false }
         guard isActive else { return false }
         guard session == self.session else { return false }
         guard windowPicker == nil else { return false }
         guard index > 0 else { return true }
+        if let setup = setup as? AllInOneSetupView {
+            return holdsStill && setup.display.id == display.id && needsFrame(on: display.id)
+        }
         guard setup == nil else { return false }
         return !isAnnotating
     }
@@ -1735,6 +1768,7 @@ public final class OverlayController {
     private func continueAfterFrameFailure(
         index: Int, focusIndex: Int, session: Int, cancelsOnFirstFailure: Bool, acceptInput: () -> Void
     ) -> Bool {
+        guard !Task.isCancelled else { return false }
         guard !cancelForFirstFrameFailure(index: index, session: session, cancelsOnFirstFailure: cancelsOnFirstFailure) else {
             return false
         }
@@ -1786,6 +1820,9 @@ public final class OverlayController {
         } else if index == 0 {
             scheduleFocusDeadline()
         }
+        #if DEBUG
+        injectedFramePresented?(display.id)
+        #endif
         // The next display's frame does not wait for text detection on this one.
         findTextBlocks(in: frame, on: display, session: session)
         if let pending = pendingAnnotation, pending.display == display.id {
@@ -1912,6 +1949,7 @@ public final class OverlayController {
             updateSecondaryWindowOutlines(windowFrames, excluding: entry.view.display.id)
         }
         entry.view.enterAnnotation()
+        entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         entry.panel.level = OverlayPanel.annotationLevel
         keyDisplayID = entry.view.display.id
         if presentsPanels { entry.panel.makeKey() }
@@ -1950,6 +1988,7 @@ public final class OverlayController {
 
     /// Frames what is to be recorded on its display, with the recording bar under it.
     func startRecordingSetup(on display: DisplayInfo, target: RecordingTarget) {
+        if case .window(let window) = target, window.isOnScreenPopup { return }
         guard let entry = entries[display.id] else { return }
         keepOnly(entry)
         let setup = RecordingSetupView(display: display, target: target, choices: recordingChoices)
@@ -2128,6 +2167,10 @@ public final class OverlayController {
         windowPicker = nil
         transientWindowTask?.cancel()
         transientWindowTask = nil
+        frameLoadingTask?.cancel()
+        frameLoadingTask = nil
+        startupWatchdog?.cancel()
+        startupWatchdog = nil
         cancelHoverSnapshot()
         cancelStartupSnapshots()
         clearSelectionSnapshots()
@@ -2305,7 +2348,7 @@ extension OverlayController {
         guard allInOneSetup == nil else { return }
         var selected = allInOneSelectedWindows
         if let target, !selected.contains(target) { selected.append(target) }
-        let targets = orderedForComposition(selected)
+        let targets = selected.count > 1 ? orderedForComposition(selected) : selected
         let catalog = hoverWindows.isEmpty ? windows : hoverWindows
         let snapshots = targets.compactMap { snapshotStore?.cached($0) ?? pregrabbedWindow(for: $0) }
         let renderedIDs = Set(snapshots.map(\.target.id))
@@ -2480,6 +2523,7 @@ extension OverlayController {
                 title: original.title, pid: original.pid
             )
             target.isPopupMenu = original.isPopupMenu
+            target.hasPaddedPopupBounds = original.hasPaddedPopupBounds
             target.isFocusSensitive = original.isFocusSensitive
             target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
             return target
@@ -2640,8 +2684,14 @@ extension OverlayController {
                 snapshots, action: action, area: area, display: display, attribution: attribution, modifiers: []
             ))
         case .text:
-            guard let frame = compositeWindowTextFrame(from: snapshots) else {
-                deferredCapture = nil
+            let hasUnsafeFallback = snapshots.contains {
+                $0.isFrozenDisplayCrop && ($0.target.isPopupMenu || $0.target.isFocusSensitive)
+            }
+            guard !hasUnsafeFallback, let content = compositeWindowTextFrame(from: snapshots),
+                  let frame = content.frame == area ? content : content.cropped(to: area) else {
+                if let setup = allInOneSetup {
+                    showSetupSnapshotFailure(CaptureError.emptyResult, in: setup)
+                }
                 onWindowSnapshotError?(area)
                 return
             }
