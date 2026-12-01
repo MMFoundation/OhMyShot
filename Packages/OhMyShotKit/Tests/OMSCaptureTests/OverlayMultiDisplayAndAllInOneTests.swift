@@ -79,6 +79,25 @@ extension OverlayControllerTestSupport {
 
 @MainActor
 struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
+    @Test func transientPopupSnapshotsKeepWindowOwnershipForRestorationChecks() throws {
+        let frame = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
+        let firstRegion = CGRect(x: 100_100, y: 120, width: 220, height: 140)
+        let secondRegion = CGRect(x: 100_400, y: 120, width: 220, height: 140)
+        let windows = [
+            TransientWindow(id: 42, ownerPID: 1, frame: firstRegion, keepsWhenPresent: false),
+            TransientWindow(id: 43, ownerPID: 2, frame: secondRegion, keepsWhenPresent: false),
+        ]
+
+        let snapshots = OverlayController.transientCaptureSnapshots(for: windows, capturedFrames: [frame])
+
+        #expect(snapshots.count == 2)
+        #expect(snapshots.map(\.windowID) == [42, 43])
+        #expect(snapshots.map(\.regions) == [[firstRegion], [secondRegion]])
+        #expect(!snapshots[0].needsRestoration(visibleBefore: [42], visibleAfter: [42]))
+        #expect(snapshots[0].needsRestoration(visibleBefore: [], visibleAfter: [42]))
+        #expect(snapshots[1].needsRestoration(visibleBefore: [43], visibleAfter: []))
+    }
+
     @Test func transientPopupPatchesJoinCaptureSnapshotsWithoutDuplicates() throws {
         let displayFrame = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
         let popupArea = CGRect(x: 100_100, y: 120, width: 220, height: 140)

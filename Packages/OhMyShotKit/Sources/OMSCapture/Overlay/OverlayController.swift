@@ -1665,10 +1665,7 @@ public final class OverlayController {
             visibleOwners = WindowCatalog.onScreenWindowOwners()
         }
         let retainedWindows = WindowCatalog.transientWindowsToRestore(candidates, onScreenOwners: visibleOwners)
-        let snapshots = capturedFrames.compactMap { frame -> TransientCaptureSnapshot? in
-            let regions = retainedWindows.filter { $0.frame.intersects(frame.frame) }.map(\.frame)
-            return regions.isEmpty ? nil : TransientCaptureSnapshot(frame: frame, regions: regions)
-        }
+        let snapshots = Self.transientCaptureSnapshots(for: retainedWindows, capturedFrames: capturedFrames)
         transientProbe.end()
         guard isActive, session == self.session else { return }
         transientCaptureSnapshots = Self.mergingTransientCaptureSnapshots(snapshots, with: transientCaptureSnapshots)
@@ -1683,6 +1680,18 @@ public final class OverlayController {
                 for: displays, session: session, probe: probe, cancelsOnFirstFailure: false,
                 preFocusDisplays: prioritized
             ) {}
+        }
+    }
+
+    static func transientCaptureSnapshots(
+        for windows: [TransientWindow], capturedFrames: [CapturedFrame]
+    ) -> [TransientCaptureSnapshot] {
+        capturedFrames.flatMap { frame in
+            windows.compactMap { window in
+                let region = window.frame.intersection(frame.frame)
+                guard !region.isNull, !region.isEmpty else { return nil }
+                return TransientCaptureSnapshot(frame: frame, regions: [region], windowID: window.id)
+            }
         }
     }
 
