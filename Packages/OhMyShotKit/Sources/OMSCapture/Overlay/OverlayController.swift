@@ -1443,6 +1443,13 @@ public final class OverlayController {
             $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
                 && $0.compositing == addition.compositing
         }) {
+            let alreadyRestored = addition.compositing == .over && merged.contains { existing in
+                existing.compositing == .replace && existing.frame.displayID == addition.frame.displayID
+                    && addition.regions.allSatisfy { region in
+                        existing.regions.contains(where: { $0.contains(region) })
+                    }
+            }
+            guard !alreadyRestored else { continue }
             merged.append(addition)
         }
         return merged

@@ -178,7 +178,9 @@ struct CapturedFrameTests {
         #expect(pixel(restored.image, x: 10, y: 10) == [255, 0, 0, 255])
 
         let hdrLive = CapturedFrame(image: live.image, hdrImage: live.image, displayID: live.displayID, frame: display)
-        #expect(hdrLive.restoringTransientContent(from: [snapshot]) == nil)
+        let hdrFallback = try #require(hdrLive.restoringTransientContent(from: [snapshot]))
+        #expect(hdrFallback.hdrImage == nil)
+        #expect(pixel(hdrFallback.image, x: 60, y: 136) == [0, 0, 255, 255])
     }
 
     @Test func fractionalMixedScaleEmptyCropDoesNotDiscardOtherDisplayRegions() throws {
