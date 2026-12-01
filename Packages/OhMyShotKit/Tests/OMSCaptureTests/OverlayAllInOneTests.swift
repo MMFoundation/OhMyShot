@@ -258,13 +258,15 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         #expect(targets.map(\.id) == [first.id, second.id])
     }
 
-    @Test func failedPopupTextKeepsWindowSelectionForRetry() throws {
+    @Test func failedPopupTextRetriesSelectionAndAllowsExplicitArea() throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var outcome: OverlayController.Outcome?
         var snapshotErrors = 0
         controller.onWindowSnapshotError = { _ in snapshotErrors += 1 }
         controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.overlayView(view, didChooseMode: .text)
         var popup = WindowTarget(
             id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "Menu", title: nil
         )
@@ -284,6 +286,12 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         #expect(snapshotErrors == 2)
         #expect(controller.allInOneCaptureWindows.map(\.id) == [popup.id])
         #expect(outcome == nil)
+
+        controller.selectAllInOne(area, on: Self.displayA, targets: [], scrollingWindowID: nil)
+        #expect(!controller.isActive)
+        #expect(controller.allInOneCaptureWindows.isEmpty)
+        #expect(snapshotErrors == 2)
+        #expect(outcome != nil)
     }
 
 }

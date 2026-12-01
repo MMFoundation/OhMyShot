@@ -105,7 +105,7 @@ extension OverlayController {
             endAllInOne(
                 mode, rect, on: display,
                 windowID: scrollingWindowID ?? (targets.count == 1 ? targets[0].id : nil),
-                targets: mode == .text && !targets.isEmpty ? targets : nil
+                targets: targets
             )
         case nil: startAllInOneSetup(on: display, area: rect, targets: targets)
         }
@@ -116,7 +116,7 @@ extension OverlayController {
         _ choice: AllInOneChoice, _ area: CGRect, on display: DisplayInfo,
         windowID: CGWindowID? = nil, targets explicitTargets: [WindowTarget]? = nil
     ) {
-        let captureWindows = explicitTargets?.isEmpty == false ? explicitTargets! : allInOneCaptureWindows
+        let captureWindows = explicitTargets ?? allInOneCaptureWindows
         allInOneCaptureWindows = captureWindows
         let selectedID = windowID ?? (captureWindows.count == 1 ? captureWindows[0].id : nil)
         let scrollingWindowID = choice == .scroll ? selectedID : nil

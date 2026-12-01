@@ -96,7 +96,10 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         #expect(last.frame.frame == popupArea)
         #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 2)
         let desktopWithPopup = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea])
-        #expect(OverlayController.mergingTransientCaptureSnapshots([desktopWithPopup], with: [popup]).count == 1)
+        let alreadyRestored = OverlayController.mergingTransientCaptureSnapshots([desktopWithPopup], with: [popup])
+        #expect(alreadyRestored.count == 1 && alreadyRestored.first?.compositing == .replace)
+        let partial = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea.insetBy(dx: 1, dy: 1)])
+        #expect(OverlayController.mergingTransientCaptureSnapshots([partial], with: [popup]).count == 2)
     }
 
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {

@@ -111,10 +111,14 @@ public struct CapturedFrame: Sendable {
         ) else { return nil }
         let restoredHDR: CGImage?
         if let hdrImage {
-            guard let image = Self.restoringTransientContent(
+            let missingHDRPatch = snapshots.contains { snapshot in
+                snapshot.frame.hdrImage == nil && snapshot.regions.contains {
+                    !$0.intersection(frame).intersection(snapshot.frame.frame).isEmpty
+                }
+            }
+            restoredHDR = missingHDRPatch ? nil : Self.restoringTransientContent(
                 in: hdrImage, frame: frame, snapshots: snapshots, cursor: cursor, usesHDR: true
-            ) else { return nil }
-            restoredHDR = image
+            )
         } else {
             restoredHDR = nil
         }
