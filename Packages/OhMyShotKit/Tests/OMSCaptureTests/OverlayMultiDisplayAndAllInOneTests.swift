@@ -102,19 +102,23 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
+        controller.disablesStartupWatchdogForTesting = true
         controller.begin(options: .init()) { _ in }
         let frame = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
         let started = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         let task = Task { @MainActor in
             _ = started.continuation.yield(())
-            _ = await release.stream.first(where: { _ in true })
+            var releaseIterator = release.stream.makeAsyncIterator()
+            _ = await releaseIterator.next()
             return controller.presentLoadedFrameIfCurrent(
                 frame, on: Self.displayA, index: 0, focusIndex: 0, session: 1,
                 acceptInput: {}, scheduleFocusDeadline: {}
             )
         }
-        _ = await started.stream.first(where: { _ in true })
+        var startedIterator = started.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        #expect(controller.isActive)
         task.cancel()
         _ = release.continuation.yield(())
 
