@@ -618,19 +618,30 @@ public final class OverlayController {
         }
         refreshSnapshotCatalog = { try await source.refreshWindowCatalog() }
         loadSnapshotChoices = { [weak self] refreshing in
-            let visible = self?.windowCaptureScene?.targets.filter { target in
-                target.isFocusSensitive && (!refreshing || self?.pregrabbedWindow(for: target) != nil
-                    || self?.frozenWindowSnapshot(for: target) != nil)
-            }.map { self?.resolvedWindowTarget($0) ?? $0 } ?? []
-            do {
-                let choices = try await source.availableWindows(refreshing: refreshing)
-                return WindowCatalog.mergingVisible(visible, with: choices)
-            } catch {
-                try Task.checkCancellation()
-                guard !visible.isEmpty else { throw error }
-                return WindowCatalog.mergingVisible(visible, with: [])
-            }
+            guard let self else { return [] }
+            return try await self.loadWindowSnapshotChoices(from: source, refreshing: refreshing)
         }
+    }
+
+    private func loadWindowSnapshotChoices(
+        from source: ScreenCapturer.WindowSnapshotSource, refreshing: Bool
+    ) async throws -> [WindowCatalog.Choice] {
+        let visible = visibleWindowSnapshotChoices(refreshing: refreshing)
+        do {
+            let choices = try await source.availableWindows(refreshing: refreshing)
+            return WindowCatalog.mergingVisible(visible, with: choices)
+        } catch {
+            try Task.checkCancellation()
+            guard !visible.isEmpty else { throw error }
+            return WindowCatalog.mergingVisible(visible, with: [])
+        }
+    }
+
+    private func visibleWindowSnapshotChoices(refreshing: Bool) -> [WindowTarget] {
+        windowCaptureScene?.targets.filter { target in
+            target.isFocusSensitive && (!refreshing || pregrabbedWindow(for: target) != nil
+                || frozenWindowSnapshot(for: target) != nil)
+        }.map { resolvedWindowTarget($0) } ?? []
     }
 
     private func beginWindowPickerIfNeeded(
@@ -1468,13 +1479,40 @@ public final class OverlayController {
                     image: snapshot.frame.image, hdrImage: snapshot.frame.hdrImage,
                     displayID: snapshot.frame.displayID, frame: snapshot.pictureFrame
                 )
-                guard target.frame.intersects(view.display.frame) else { return nil }
-                return TransientCaptureSnapshot(frame: frame, regions: [snapshot.frame.frame])
+                let visible = snapshot.frame.frame.intersection(view.display.frame)
+                guard !visible.isEmpty else { return nil }
+                return TransientCaptureSnapshot(frame: frame, regions: [visible], compositing: .over)
             }
             guard let frame = frozenWindowSnapshot(for: target)?.frame, frame.displayID == view.display.id else { return nil }
             return TransientCaptureSnapshot(frame: frame, regions: [frame.frame])
         } ?? []
-        view.showTransientContent(from: transientCaptureSnapshots + patches, showsInWindowMode: true)
+        let visiblePatches = Self.mergingTransientCaptureSnapshots(transientCaptureSnapshots, with: patches)
+        if !holdsStill { transientCaptureSnapshots = visiblePatches }
+        view.showTransientContent(from: visiblePatches, showsInWindowMode: true)
+    }
+
+    static func mergingTransientCaptureSnapshots(
+        _ snapshots: [TransientCaptureSnapshot], with additions: [TransientCaptureSnapshot]
+    ) -> [TransientCaptureSnapshot] {
+        var merged = snapshots
+        for addition in additions {
+            let repeats = merged.contains {
+                $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
+                    && $0.compositing == addition.compositing
+            }
+            guard !repeats else { continue }
+            // A desktop patch already contains the popup composited with the desktop.
+            // Blending the same translucent pixels over it would increase their opacity.
+            let visible = addition.regions.filter { region in
+                addition.compositing == .replace || !merged.contains { snapshot in
+                    snapshot.compositing == .replace && snapshot.frame.frame.contains(region)
+                        && snapshot.regions.contains { $0.contains(region) }
+                }
+            }
+            guard !visible.isEmpty else { continue }
+            merged.append(TransientCaptureSnapshot(frame: addition.frame, regions: visible, compositing: addition.compositing))
+        }
+        return merged
     }
 
     /// Whether every display's frame has arrived, for scripted checks.
@@ -1626,8 +1664,8 @@ public final class OverlayController {
         }
         transientProbe.end()
         guard isActive, session == self.session else { return }
-        transientCaptureSnapshots = snapshots
-        for entry in entries.values { entry.view.showTransientContent(from: snapshots) }
+        transientCaptureSnapshots = Self.mergingTransientCaptureSnapshots(snapshots, with: transientCaptureSnapshots)
+        for entry in entries.values { entry.view.showTransientContent(from: transientCaptureSnapshots) }
         for entry in entries.values {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         }
@@ -1717,7 +1755,7 @@ public final class OverlayController {
         index > 0 && !needsFrame(on: displayID)
     }
 
-    private func presentLoadedFrameIfCurrent(
+    func presentLoadedFrameIfCurrent(
         _ frame: CapturedFrame, on display: DisplayInfo, index: Int, focusIndex: Int, session: Int,
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) -> Bool {
@@ -2664,11 +2702,6 @@ extension OverlayController {
     }
 
     private func failAllInOneTextSnapshot(at area: CGRect) {
-        allInOneCaptureWindows = []
-        allInOneSelectedWindows = []
-        selectedWindows = []
-        for entry in entries.values { entry.view.setSelectedWindows([]) }
-        clearSelectionSnapshots()
         if let onWindowSnapshotError { onWindowSnapshotError(area) }
         else { end(.cancelled) }
     }

@@ -258,7 +258,7 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         #expect(targets.map(\.id) == [first.id, second.id])
     }
 
-    @Test func dismissedPopupTextFailsClosedWithoutAnIsolatedPregrab() throws {
+    @Test func failedPopupTextKeepsWindowSelectionForRetry() throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var outcome: OverlayController.Outcome?
@@ -276,14 +276,14 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         #expect(controller.isActive)
         #expect(snapshotErrors == 1)
         #expect(outcome == nil)
+        #expect(controller.allInOneCaptureWindows.map(\.id) == [popup.id])
 
         let area = CGRect(x: 100_400, y: 300, width: 120, height: 80)
         controller.endAllInOne(.text, area, on: Self.displayA)
-        guard case .allInOne(.text, let capturedArea, _, _) = outcome else {
-            Issue.record("Expected the next area text capture to use the dragged region")
-            return
-        }
-        #expect(capturedArea == area)
+        #expect(controller.isActive)
+        #expect(snapshotErrors == 2)
+        #expect(controller.allInOneCaptureWindows.map(\.id) == [popup.id])
+        #expect(outcome == nil)
     }
 
 }
@@ -472,6 +472,7 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
             return WindowSnapshot(sessionID: sessionID, target: target, frame: capture, pictureFrame: target.frame,
                                   pixelsPerPoint: 2, capturedAt: Date())
         }
+        controller.injectHoverWindows([left, far])
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.injectHoverWindows([left, far])
         controller.overlayView(view, didSelectWindows: [left, far], modifiers: [])

@@ -79,6 +79,48 @@ extension OverlayControllerTestSupport {
 
 @MainActor
 struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
+    @Test func transientPopupPatchesJoinCaptureSnapshotsWithoutDuplicates() throws {
+        let displayFrame = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
+        let popupArea = CGRect(x: 100_100, y: 120, width: 220, height: 140)
+        let popupFrame = CapturedFrame(
+            image: displayFrame.image, hdrImage: nil, displayID: Self.displayA.id, frame: popupArea
+        )
+        let otherArea = CGRect(x: 100_400, y: 120, width: 220, height: 140)
+        let captured = TransientCaptureSnapshot(frame: displayFrame, regions: [otherArea])
+        let popup = TransientCaptureSnapshot(frame: popupFrame, regions: [popupArea], compositing: .over)
+
+        let merged = OverlayController.mergingTransientCaptureSnapshots([captured], with: [popup])
+
+        #expect(merged.count == 2)
+        let last = try #require(merged.last)
+        #expect(last.frame.frame == popupArea)
+        #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 2)
+        let desktopWithPopup = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea])
+        #expect(OverlayController.mergingTransientCaptureSnapshots([desktopWithPopup], with: [popup]).count == 1)
+    }
+
+    @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.begin(options: .init()) { _ in }
+        let frame = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let task = Task { @MainActor in
+            _ = started.continuation.yield(())
+            _ = await release.stream.first(where: { _ in true })
+            return controller.presentLoadedFrameIfCurrent(
+                frame, on: Self.displayA, index: 0, focusIndex: 0, session: 1,
+                acceptInput: {}, scheduleFocusDeadline: {}
+            )
+        }
+        _ = await started.stream.first(where: { _ in true })
+        task.cancel()
+        _ = release.continuation.yield(())
+
+        #expect(await task.value == false)
+    }
+
 
     @Test(arguments: [false, true])
     func switchingSpacesCancelsOnlyTheLiveOverlay(frozen: Bool) throws {
@@ -131,6 +173,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             await Task.yield()
         }
         try #require(view.isFrozen)
+        #expect(controller.keyDisplayID == (choosesAhead ? Self.displayB.id : Self.displayA.id))
         let setup = try #require(controller.allInOneSetup)
         #expect(setup.display.id == Self.displayB.id)
         _ = setup.debugAct("return")

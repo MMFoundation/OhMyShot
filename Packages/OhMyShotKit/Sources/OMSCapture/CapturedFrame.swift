@@ -2,12 +2,16 @@ import CoreGraphics
 import OMSCore
 
 nonisolated public struct TransientCaptureSnapshot: Sendable {
+    public enum Compositing: Sendable, Equatable { case replace, over }
+
     public let frame: CapturedFrame
     public let regions: [CGRect]
+    public let compositing: Compositing
 
-    public init(frame: CapturedFrame, regions: [CGRect]) {
+    public init(frame: CapturedFrame, regions: [CGRect], compositing: Compositing = .replace) {
         self.frame = frame
         self.regions = regions
+        self.compositing = compositing
     }
 }
 
@@ -174,7 +178,7 @@ public struct CapturedFrame: Sendable {
                 context.clip(to: bitmap)
                 context.clip(to: clip)
                 context.interpolationQuality = abs(sourceScale - scale) < 0.001 ? .none : .high
-                context.setBlendMode(.copy)
+                context.setBlendMode(snapshot.compositing == .replace ? .copy : .normal)
                 context.draw(source, in: destination)
                 context.restoreGState()
                 changed = true
