@@ -358,7 +358,7 @@ struct AutoScrollDestination {
                   let app = application(pid),
                   WindowCatalog.isSelectableWindow(
                     info: window, isRegularApplication: app.activationPolicy == .regular,
-                    isOwnApplication: false, allowsVisibleHelperWindows: true
+                    isOwnApplication: false, allowsVisibleHelperWindows: windowID == id
                   )
             else { continue }
             let destination = Self(application: app, windowID: id, location: location, frame: frame)
