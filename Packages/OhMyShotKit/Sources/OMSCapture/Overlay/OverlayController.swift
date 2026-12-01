@@ -1443,17 +1443,52 @@ public final class OverlayController {
             $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
                 && $0.compositing == addition.compositing
         }) {
-            let alreadyRestored = addition.compositing == .over && merged.contains { existing in
-                existing.compositing == .replace && existing.frame.displayID == addition.frame.displayID
-                    && addition.regions.allSatisfy { region in
-                        existing.frame.frame.contains(region)
-                            && existing.regions.contains(where: { $0.contains(region) })
-                    }
+            if addition.compositing == .replace {
+                merged = merged.compactMap { existing in
+                    guard existing.compositing == .over else { return existing }
+                    let regions = transientRegionsUncovered(from: existing.regions, by: [addition])
+                    guard !regions.isEmpty else { return nil }
+                    return TransientCaptureSnapshot(frame: existing.frame, regions: regions, compositing: .over)
+                }
+                merged.append(addition)
+            } else {
+                let regions = transientRegionsUncovered(from: addition.regions, by: merged)
+                guard !regions.isEmpty else { continue }
+                merged.append(TransientCaptureSnapshot(frame: addition.frame, regions: regions, compositing: .over))
             }
-            guard !alreadyRestored else { continue }
-            merged.append(addition)
         }
         return merged
+    }
+
+    private static func transientRegionsUncovered(
+        from regions: [CGRect], by snapshots: [TransientCaptureSnapshot]
+    ) -> [CGRect] {
+        snapshots.filter { $0.compositing == .replace }.reduce(regions) { remaining, snapshot in
+            snapshot.regions.reduce(remaining) { uncovered, region in
+                let coverage = snapshot.frame.frame.intersection(region)
+                guard !coverage.isNull, coverage.width > 0, coverage.height > 0 else { return uncovered }
+                return uncovered.flatMap { transientRegion($0, subtracting: coverage) }
+            }
+        }
+    }
+
+    private static func transientRegion(_ region: CGRect, subtracting coverage: CGRect) -> [CGRect] {
+        let overlap = region.intersection(coverage)
+        guard !overlap.isNull, overlap.width > 0, overlap.height > 0 else { return [region] }
+        var remaining: [CGRect] = []
+        if region.minY < overlap.minY {
+            remaining.append(CGRect(x: region.minX, y: region.minY, width: region.width, height: overlap.minY - region.minY))
+        }
+        if overlap.maxY < region.maxY {
+            remaining.append(CGRect(x: region.minX, y: overlap.maxY, width: region.width, height: region.maxY - overlap.maxY))
+        }
+        if region.minX < overlap.minX {
+            remaining.append(CGRect(x: region.minX, y: overlap.minY, width: overlap.minX - region.minX, height: overlap.height))
+        }
+        if overlap.maxX < region.maxX {
+            remaining.append(CGRect(x: overlap.maxX, y: overlap.minY, width: region.maxX - overlap.maxX, height: overlap.height))
+        }
+        return remaining
     }
 
     /// Whether every display's frame has arrived, for scripted checks.

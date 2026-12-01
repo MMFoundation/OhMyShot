@@ -103,6 +103,32 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 1)
     }
 
+    @Test func crossDisplayReplacementCoverageRemovesNativePopupOverlap() throws {
+        let popupArea = CGRect(x: 100_100, y: 120, width: 220, height: 140)
+        let leftArea = CGRect(x: popupArea.minX, y: popupArea.minY, width: 110, height: popupArea.height)
+        let rightArea = CGRect(x: popupArea.midX, y: popupArea.minY, width: 110, height: popupArea.height)
+        let leftPixels = try #require(Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0).cropped(to: leftArea))
+        let rightPixels = try #require(Self.solidFrame(on: Self.displayA, red: 0, green: 1, blue: 0).cropped(to: rightArea))
+        let right = CapturedFrame(image: rightPixels.image, hdrImage: nil, displayID: Self.displayB.id, frame: rightArea)
+        let displayPixels = try #require(Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 0).cropped(to: popupArea))
+        let nativePopup = TransientCaptureSnapshot(
+            frame: displayPixels, regions: [popupArea], compositing: .over
+        )
+        let replacements = [
+            TransientCaptureSnapshot(frame: leftPixels, regions: [popupArea]),
+            TransientCaptureSnapshot(frame: right, regions: [popupArea]),
+        ]
+
+        let merged = OverlayController.mergingTransientCaptureSnapshots(replacements, with: [nativePopup])
+
+        #expect(merged.count == 2)
+        #expect(merged.allSatisfy { $0.compositing == .replace })
+        let base = try #require(Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 0).cropped(to: popupArea))
+        let restored = try #require(base.restoringTransientContent(from: merged))
+        #expect(samplePixel(restored.image, x: 10, y: 10) == [255, 0, 0, 255])
+        #expect(samplePixel(restored.image, x: 330, y: 10) == [0, 255, 0, 255])
+    }
+
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
