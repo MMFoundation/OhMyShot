@@ -15,7 +15,7 @@ struct OverlayFrozenStartupTests {
     private func makeController() -> OverlayController {
         let controller = OverlayController(
             layoutProvider: { DisplayLayout(displays: [display]) },
-            capturer: ScreenCapturer(content: ShareableContentCache())
+            capturer: ScreenCapturer(content: ShareableContentCache()), spaceNotifications: NotificationCenter()
         )
         controller.presentsPanels = false
         controller.freezesScreen = true

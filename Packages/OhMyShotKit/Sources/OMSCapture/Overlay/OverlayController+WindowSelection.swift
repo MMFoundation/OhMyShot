@@ -34,7 +34,9 @@ extension OverlayController {
         guard !holdsStill, !targets.isEmpty else { return true }
         let visible = windowSnapshot(currentLayout, windowsExcluded)
         guard targets.allSatisfy({ target in
-            visible.contains { current in
+            if purpose == .screenshot, allInOneMode != .record, allInOneMode != .scroll,
+               target.isFocusSensitive, pregrabbedWindow(for: target) != nil { return true }
+            return visible.contains { current in
                 guard current.id == target.id, target.pid == nil || current.pid == target.pid else { return false }
                 return current.frame == target.frame || (target.isOnScreenPopup && current.frame.insetBy(dx: -1, dy: -1).contains(target.frame))
             }
@@ -143,7 +145,9 @@ extension OverlayController {
         guard canSelectAutomaticWindow else { return false }
         let point = pointer ?? NSEvent.mouseLocation
         let candidates = hoverWindows.filter { AreaFrame.fitted($0.frame, in: view.display.frame) != nil }
-        guard let target = WindowCatalog.cycledTarget(from: hovered?.window, at: point, in: candidates, backward: backward),
+        guard let target = WindowCatalog.cycledTarget(
+            from: hovered?.window, at: point, in: candidates, backward: backward, hits: pointerHitsWindow
+        ),
               let area = AreaFrame.fitted(target.frame, in: view.display.frame) else { return false }
         pointer = point
         pointerSelectionWasCycled = true

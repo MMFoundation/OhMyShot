@@ -127,6 +127,36 @@ struct WindowPointerHitTesterTests {
         #expect(tester.hits(menu, at: edge) == !isTrimmed)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func displaySizedBitmapUsesTheSameFullscreenOriginForPreviewAndHitTesting() async {
+        let displayBounds = CGRect(x: 2560, y: -378, width: 100, height: 100)
+        let display = DisplayInfo(id: 5, name: "Fullscreen", frame: displayBounds,
+                                  pixelSize: displayBounds.size, backingScale: 1, maximumPotentialEDR: 1)
+        let frame = CGRect(origin: displayBounds.origin, size: CGSize(width: 100, height: 80))
+        var target = WindowTarget(id: 1, frame: frame, ownerName: "Fullscreen fixture", title: nil)
+        target.isElevatedDisplayCovering = true
+        let fixture = image(width: 100, height: 100) { x, y in x == 3 && y == 23 ? 255 : 0 }
+        let session = UUID()
+        let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
+            WindowSnapshot(
+                sessionID: session, target: target,
+                frame: CapturedFrame(image: fixture, hdrImage: nil, displayID: display.id, frame: frame),
+                pictureFrame: displayBounds.offsetBy(dx: 0, dy: -10), pixelsPerPoint: 1, capturedAt: Date()
+            )
+        }
+        let (updates, resolved) = AsyncStream<Void>.makeStream()
+        defer { resolved.finish() }
+        let tester = WindowPointerHitTester(store: store, layout: DisplayLayout(displays: [display])) { resolved.yield(()) }
+        defer { tester.close() }
+        let visible = CGPoint(x: displayBounds.minX + 3.5, y: displayBounds.maxY - 23.5)
+        let transparent = CGPoint(x: visible.x, y: visible.y - 20)
+        #expect(!tester.hits(target, at: visible))
+        var iterator = updates.makeAsyncIterator()
+        _ = await iterator.next()
+        #expect(tester.hits(target, at: visible))
+        #expect(!tester.hits(target, at: transparent))
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_TEST_CODEX_OVERLAY"] == "1"))
     func liveCodexOverlayOnDesktop() async throws {
         #expect(CGPreflightScreenCaptureAccess())

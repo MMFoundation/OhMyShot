@@ -143,6 +143,41 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         #expect(frozen?.image.width == Int(area.width * Self.displayB.pixelsPerPoint))
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func frozenSetupReceivesItsFrameAfterSkippingAnUnrelatedDisplay() async throws {
+        let middle = DisplayInfo(
+            id: 103, name: "Middle", frame: Self.displayA.frame.offsetBy(dx: 0, dy: 600),
+            pixelSize: Self.displayA.pixelSize, backingScale: 2, maximumPotentialEDR: 1
+        )
+        let layout = DisplayLayout(displays: [Self.displayA, middle, Self.displayB])
+        let controller = OverlayController(
+            layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: NotificationCenter()
+        )
+        defer { controller.cancel() }
+        controller.presentsPanels = false
+        controller.freezesScreen = true
+        controller.disablesStartupWatchdogForTesting = true
+        controller.injectedPreFocusDisplays = [Self.displayA.id]
+        let (frames, presented) = AsyncStream<CGDirectDisplayID>.makeStream()
+        defer { presented.finish() }
+        var requested: [CGDirectDisplayID] = []
+        controller.injectedFramePresented = { presented.yield($0) }
+        controller.injectedDisplayCapture = { display in
+            requested.append(display.id)
+            return try Self.solidFrame(on: display, red: 0, green: 0, blue: 1)
+        }
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let area = Self.displayB.frame.insetBy(dx: 300, dy: 200)
+        controller.simulateSelection(area)
+        #expect(controller.allInOneSetup?.display.id == Self.displayB.id)
+        var frameIterator = frames.makeAsyncIterator()
+        #expect(await frameIterator.next() == Self.displayA.id)
+        #expect(await frameIterator.next() == Self.displayB.id)
+        #expect(requested == [Self.displayA.id, Self.displayB.id])
+        #expect(controller.overlayView(for: Self.displayB.id)?.isFrozen == true)
+    }
+
     @Test(arguments: [false, true])
     func scrollingWindowSelectionCarriesItsIdentityThroughStart(startsAtOnce: Bool) throws {
         let controller = try makeController()

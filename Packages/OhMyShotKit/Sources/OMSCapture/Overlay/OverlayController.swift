@@ -586,7 +586,7 @@ public final class OverlayController {
         }
         let options = windowSnapshotOptions
         let cleanExportStore = options?.shadow == false && options?.showsCursor == false ? snapshotStore : nil
-        pointerHitTester = WindowPointerHitTester(store: store, cachedSnapshot: { [weak self] target in
+        pointerHitTester = WindowPointerHitTester(store: store, layout: layout, cachedSnapshot: { [weak self] target in
             let hasCleanPregrab = options?.showsCursor != true
                 && (self?.transientWindowSnapshots[target.id]?.target.hasPaddedPopupBounds == true || options?.shadow != true)
             let pregrab = hasCleanPregrab ? self?.pregrabbedWindow(for: target) : nil
@@ -1694,7 +1694,7 @@ public final class OverlayController {
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) async {
         for (index, display) in displays.enumerated() {
-            guard canLoadFrame(index: index, on: display, session: session) else { return }
+            guard canLoadFrames(index: index, session: session) else { return }
             guard !shouldSkipFrame(index: index, displayID: display.id) else { continue }
             if let frame = await captureFrameForLoading(
                 display, index: index, earlyCaptures: earlyCaptures, showsCursor: showsCursor,
@@ -1721,7 +1721,7 @@ public final class OverlayController {
         _ frame: CapturedFrame, on display: DisplayInfo, index: Int, focusIndex: Int, session: Int,
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) -> Bool {
-        guard canLoadFrame(index: index, on: display, session: session) else { return false }
+        guard canLoadFrames(index: index, session: session) else { return false }
         guard !shouldSkipFrame(index: index, displayID: display.id) else { return true }
         presentLoadedFrame(
             frame, on: display, index: index, focusIndex: focusIndex, session: session,
@@ -1730,15 +1730,14 @@ public final class OverlayController {
         return true
     }
 
-    private func canLoadFrame(index: Int, on display: DisplayInfo, session: Int) -> Bool {
+    private func canLoadFrames(index: Int, session: Int) -> Bool {
         guard !Task.isCancelled else { return false }
         guard isActive else { return false }
         guard session == self.session else { return false }
         guard windowPicker == nil else { return false }
         guard index > 0 else { return true }
-        if let setup = setup as? AllInOneSetupView {
-            return holdsStill && setup.display.id == display.id && needsFrame(on: display.id)
-        }
+        // Continue to the frozen setup's host. The per-display filter skips intervening displays.
+        if setup is AllInOneSetupView { return holdsStill }
         guard setup == nil else { return false }
         return !isAnnotating
     }

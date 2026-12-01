@@ -958,7 +958,7 @@ final class OverlayView: NSView {
     func cycleWindow(backward: Bool = false) {
         guard mode == .window, !windows.isEmpty else { return }
         hoveredWindow = WindowCatalog.cycledTarget(
-            from: hoveredWindow, at: pointer.map(global), in: windows, backward: backward
+            from: hoveredWindow, at: pointer.map(global), in: windows, backward: backward, hits: pointerHits
         )
         withoutAnimation { updateSelectionLayers() }
         announceValue()
