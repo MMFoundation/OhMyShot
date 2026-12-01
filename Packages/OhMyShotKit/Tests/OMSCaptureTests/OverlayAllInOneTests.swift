@@ -585,16 +585,4 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
 
 }
 
-private func samplePixel(_ image: CGImage, x: Int, y: Int) -> [UInt8]? {
-    guard let colorSpace = image.colorSpace else { return nil }
-    var bytes = [UInt8](repeating: 0, count: 4)
-    return bytes.withUnsafeMutableBytes { buffer in
-        guard let context = CGContext(
-            data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        return Array(buffer.bindMemory(to: UInt8.self))
-    }
-}
 #endif

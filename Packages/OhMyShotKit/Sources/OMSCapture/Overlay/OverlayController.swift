@@ -1453,7 +1453,9 @@ public final class OverlayController {
                 merged.append(addition)
             } else {
                 let regions = transientRegionsUncovered(from: addition.regions, by: merged)
-                guard !regions.isEmpty else { continue }
+                guard !regions.isEmpty, !merged.contains(where: {
+                    $0.compositing == .over && $0.frame.frame == addition.frame.frame && $0.regions == regions
+                }) else { continue }
                 merged.append(TransientCaptureSnapshot(frame: addition.frame, regions: regions, compositing: .over))
             }
         }

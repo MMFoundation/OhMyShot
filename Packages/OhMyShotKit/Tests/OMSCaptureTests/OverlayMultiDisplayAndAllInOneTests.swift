@@ -75,6 +75,19 @@ extension OverlayControllerTestSupport {
             try await Task.sleep(for: interval)
         }
     }
+
+    func samplePixel(_ image: CGImage, x: Int, y: Int) -> [UInt8]? {
+        guard let colorSpace = image.colorSpace else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 4)
+        return bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+            return Array(buffer.bindMemory(to: UInt8.self))
+        }
+    }
 }
 
 @MainActor
@@ -120,9 +133,14 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         ]
 
         let merged = OverlayController.mergingTransientCaptureSnapshots(replacements, with: [nativePopup])
+        let partial = OverlayController.mergingTransientCaptureSnapshots([replacements[0]], with: [nativePopup])
+        let repeatedPartial = OverlayController.mergingTransientCaptureSnapshots(partial, with: [nativePopup])
 
         #expect(merged.count == 2)
         #expect(merged.allSatisfy { $0.compositing == .replace })
+        #expect(repeatedPartial.count == 2)
+        #expect(repeatedPartial.filter { $0.compositing == .over }.count == 1)
+        #expect(repeatedPartial.last?.regions == [rightArea])
         let base = try #require(Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 0).cropped(to: popupArea))
         let restored = try #require(base.restoringTransientContent(from: merged))
         #expect(samplePixel(restored.image, x: 10, y: 10) == [255, 0, 0, 255])
