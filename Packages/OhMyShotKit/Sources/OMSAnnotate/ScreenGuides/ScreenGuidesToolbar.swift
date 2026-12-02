@@ -4,6 +4,14 @@ import OMSDesign
 import QuartzCore
 import SwiftUI
 
+enum GuidesLayoutPopoverPlacement {
+    static func preferredEdge(anchorFrame: CGRect, visibleFrame: CGRect) -> NSRectEdge {
+        let spaceBelow = max(0, anchorFrame.minY - visibleFrame.minY)
+        let spaceAbove = max(0, visibleFrame.maxY - anchorFrame.maxY)
+        return spaceBelow >= spaceAbove ? .maxY : .minY
+    }
+}
+
 /// The floating toolbar panel for Guides & Layout: borderless, clear, over the canvases, on every Space and
 /// over full-screen apps, never key so the canvas keeps the keyboard, and draggable by its background.
 @MainActor
@@ -117,7 +125,14 @@ final class GuidesToolbar: NSPanel {
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.contentViewController = hosting
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        let edge: NSRectEdge
+        if let window = anchor.window, let screen = window.screen {
+            let anchorFrame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+            edge = GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: anchorFrame, visibleFrame: screen.visibleFrame)
+        } else {
+            edge = .maxY
+        }
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
         self.popoverModel = model
         self.popover = popover
     }

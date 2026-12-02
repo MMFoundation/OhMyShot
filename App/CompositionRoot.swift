@@ -161,10 +161,6 @@ final class CompositionRoot {
         guides.onUnitChange = { [weak self] unit in
             self?.settings.measureUnit = unit
         }
-        guides.onCanvasesShown = { [weak self] in
-            guard let self else { return }
-            shareableContent.refresh()
-        }
         guides.onCapture = { [weak self] in
             guard let self else { return }
             self.permissions.refresh([.screenRecording])

@@ -72,6 +72,22 @@ struct ScreenGuidesTests {
         #expect(baseline.horizontal[4].major == true) // every 4th (32 pt)
     }
 
+    @Test func majorLineStepperCanReachOffAndPreservesTheSubdivisionRange() {
+        let model = LayoutPopoverModel(config: LayoutOverlayConfig(gridSubdivisions: 2))
+        #expect(model.majorLineStepperIndex == 1)
+
+        model.setMajorLineStepperIndex(model.majorLineStepperIndex - 1)
+        #expect(model.config.gridSubdivisions == 0)
+        #expect(model.majorLineStepperIndex == 0)
+
+        model.setMajorLineStepperIndex(model.majorLineStepperIndex + 1)
+        #expect(model.config.gridSubdivisions == 2)
+        model.setMajorLineStepperIndex(6)
+        #expect(model.config.gridSubdivisions == 7)
+        model.setMajorLineStepperIndex(15)
+        #expect(model.config.gridSubdivisions == 16)
+    }
+
     @Test func adjacentAndConsecutiveGapsAndHitTestingWorkAsExpected() {
         let g1 = ScreenGuide(axis: .horizontal, position: 100)
         let g2 = ScreenGuide(axis: .horizontal, position: 260)
@@ -209,6 +225,17 @@ struct ScreenGuidesTests {
         controller.choose(.horizontal)
         bar.refresh()
         #expect(bar.debugLook.toolsOn == [.horizontal] && !bar.debugLook.clicksThrough)
+    }
+
+    @Test func layoutPopoverUsesVisibleSpaceAndGuideCanvasSitsBelowModalPanels() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let toolbarAtTop = CGRect(x: 700, y: 840, width: 30, height: 30)
+        let toolbarAtBottom = CGRect(x: 700, y: 30, width: 30, height: 30)
+
+        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtTop, visibleFrame: visibleFrame) == .maxY)
+        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtBottom, visibleFrame: visibleFrame) == .minY)
+        #expect(GuidesPanel.level.rawValue > NSWindow.Level.normal.rawValue)
+        #expect(GuidesPanel.level.rawValue < NSWindow.Level.modalPanel.rawValue)
     }
 
     @Test func keyboardShortcutsControlToolsNudgingTogglesUndoAndDeletion() throws {
