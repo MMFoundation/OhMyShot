@@ -259,15 +259,19 @@ public final class QuickAccessController {
     /// The captures Quick Access is holding, including cards tucked into the overflow stack.
     public var itemIDs: Set<UUID> { Set(items.map(\.id)) }
 
-    var visibleItems: [QuickAccessItem] {
+    private var visibleItemIDs: Set<UUID> {
         let ordered = displayItems
         let count = min(ordered.count, max(1, min(maximumCards, fittingCardCount)))
-        let visibleIDs = Set(ordered.suffix(count).map(\.id))
+        return Set(ordered.suffix(count).map(\.id))
+    }
+
+    var visibleItems: [QuickAccessItem] {
+        let visibleIDs = visibleItemIDs
         return items.filter { visibleIDs.contains($0.id) }
     }
 
     var overflowItems: [QuickAccessItem] {
-        let visibleIDs = Set(visibleItems.map(\.id))
+        let visibleIDs = visibleItemIDs
         return items.filter { !visibleIDs.contains($0.id) && !isTrashing($0.id) }
     }
 
@@ -278,6 +282,11 @@ public final class QuickAccessController {
         for item in items where orderedIDs.insert(item.id).inserted { displayOrder.append(item.id) }
         let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         return displayOrder.compactMap { byID[$0] }
+    }
+
+    private func moveToEndOfDisplayOrder(_ id: UUID) {
+        displayOrder.removeAll { $0 == id }
+        displayOrder.append(id)
     }
 
     /// The card showing capture `id`, if one is.
@@ -330,10 +339,9 @@ public final class QuickAccessController {
         let item = restoreSavedCopies(for: item)
         _ = displayItems
         items.removeAll { $0.id == item.id }
-        displayOrder.removeAll { $0 == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
         items.append(item)
-        displayOrder.append(item.id)
+        moveToEndOfDisplayOrder(item.id)
         reselectIfNeeded()
     }
 
@@ -341,8 +349,7 @@ public final class QuickAccessController {
     func selectOverflowItem(_ id: UUID) -> Bool {
         guard !isTrashing(id), items.contains(where: { $0.id == id }),
               !visibleItems.contains(where: { $0.id == id }) else { return false }
-        displayOrder.removeAll { $0 == id }
-        displayOrder.append(id)
+        moveToEndOfDisplayOrder(id)
         refresh()
         return true
     }
