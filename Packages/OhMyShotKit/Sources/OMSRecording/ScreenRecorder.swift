@@ -244,14 +244,18 @@ public final class ScreenRecorder {
     }
 
     public func updateWindowCapture(
-        filter: SCContentFilter, sourceRect: CGRect?, usesDisplayBoundWindowFilter: Bool
+        filter: SCContentFilter, sourceRect: CGRect?, usesDisplayBoundWindowFilter: Bool,
+        isCurrent: WindowCaptureUpdateQueue.UpdateValidity
     ) async throws {
         guard case .request(var request) = target, let stream else { return }
+        guard isCurrent(), state == .recording || state == .paused else { return }
         request.filter = filter
         request.sourceRect = sourceRect
         request.usesDisplayBoundWindowFilter = usesDisplayBoundWindowFilter
         try await stream.updateContentFilter(filter)
+        guard isCurrent(), self.stream === stream, state == .recording || state == .paused else { return }
         try await stream.updateConfiguration(Self.configuration(for: request))
+        guard isCurrent(), self.stream === stream, state == .recording || state == .paused else { return }
         target = .request(request)
     }
 
@@ -377,6 +381,25 @@ public final class ScreenRecorder {
 struct WindowFrameTracker {
     private(set) var lastFrame: CGRect?
 
+    static func decodeBounds(_ value: Any?) -> CGRect? {
+        let frame: CGRect
+        if let value = value as? CGRect {
+            frame = value
+        } else if let value = value as? NSValue,
+                  String(cString: value.objCType) == String(cString: NSValue(rect: .zero).objCType) {
+            frame = value.rectValue
+        } else if let dictionary = value as? NSDictionary,
+                  let decodedFrame = CGRect(dictionaryRepresentation: dictionary) {
+            frame = decodedFrame
+        } else {
+            return nil
+        }
+        guard frame.minX.isFinite, frame.minY.isFinite, frame.maxX.isFinite, frame.maxY.isFinite,
+              frame.width.isFinite, frame.height.isFinite,
+              !frame.isEmpty else { return nil }
+        return frame
+    }
+
     mutating func record(_ frame: CGRect) -> Bool {
         guard let lastFrame else {
             self.lastFrame = frame
@@ -385,6 +408,99 @@ struct WindowFrameTracker {
         guard lastFrame != frame else { return false }
         self.lastFrame = frame
         return true
+    }
+}
+
+/// Serializes selected-window source updates and coalesces changes received during a refresh.
+@MainActor
+public final class WindowCaptureUpdateQueue {
+    @MainActor
+    public final class UpdateValidity {
+        private let validate: @MainActor () -> Bool
+
+        fileprivate init(validate: @escaping @MainActor () -> Bool) {
+            self.validate = validate
+        }
+
+        @MainActor public func callAsFunction() -> Bool { validate() }
+
+        @MainActor public func combined(with validation: @escaping @MainActor () -> Bool) -> UpdateValidity {
+            UpdateValidity { [self] in self() && validation() }
+        }
+    }
+
+    public typealias UpdateHandler = @MainActor (UpdateValidity) async -> Void
+
+    private let update: UpdateHandler
+    private var isRunningInitialUpdate = false
+    private var isActive = true
+    private var hasPendingUpdate = false
+    private var updateTask: Task<Void, Never>?
+    private var generation = 0
+
+    public init(update: @escaping UpdateHandler) {
+        self.update = update
+    }
+
+    /// Runs the initial refresh and reports whether the queue remained active.
+    public func runInitialUpdate() async -> Bool {
+        guard isActive, !isRunningInitialUpdate else { return false }
+        isRunningInitialUpdate = true
+        let generation = generation
+        await update(updateValidity(for: generation))
+        isRunningInitialUpdate = false
+        guard isCurrent(generation) else { return false }
+        startPendingUpdates()
+        return true
+    }
+
+    /// Queues a refresh after the current one.
+    public func request() {
+        guard isActive else { return }
+        hasPendingUpdate = true
+        startPendingUpdates()
+    }
+
+    /// Cancels queued and future refreshes.
+    public func cancel() {
+        guard isActive else { return }
+        isActive = false
+        hasPendingUpdate = false
+        generation &+= 1
+        updateTask?.cancel()
+        updateTask = nil
+    }
+
+    private func startPendingUpdates() {
+        guard isActive, !isRunningInitialUpdate, updateTask == nil, hasPendingUpdate else { return }
+        hasPendingUpdate = false
+        let generation = generation
+        let isCurrent = updateValidity(for: generation)
+        updateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.generation == generation {
+                    self.updateTask = nil
+                    self.startPendingUpdates()
+                }
+            }
+            await self.update(isCurrent)
+            while isCurrent(), self.hasPendingUpdate {
+                self.hasPendingUpdate = false
+                await self.update(isCurrent)
+            }
+        }
+    }
+
+    private func updateValidity(for generation: Int) -> UpdateValidity {
+        UpdateValidity { [weak self] in
+            guard let self else { return false }
+            return self.isCurrent(generation)
+        }
+    }
+
+    private func isCurrent(_ generation: Int) -> Bool {
+        isActive && self.generation == generation && !Task.isCancelled
     }
 }
 
@@ -526,10 +642,8 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private static func windowBounds(in sample: CMSampleBuffer) -> CGRect? {
         guard #available(macOS 14.0, *) else { return nil }
         guard
-            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-            let value = attachments.first?[.boundingRect]
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
         else { return nil }
-        if let rect = value as? CGRect { return rect }
-        return (value as? NSValue)?.rectValue
+        return WindowFrameTracker.decodeBounds(attachments.first?[.boundingRect])
     }
 }

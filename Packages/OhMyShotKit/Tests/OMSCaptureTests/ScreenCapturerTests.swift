@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 import Testing
 @testable import OMSCapture
 @testable import OMSCore
@@ -23,8 +24,30 @@ struct ScreenCapturerTests {
         let window = CGRect(x: -1400, y: 240, width: 600, height: 400)
         #expect(ScreenCapturer.displayBoundWindowSourceRect(for: window, on: display) == CGRect(x: 200, y: 140, width: 600, height: 400))
         #expect(ScreenCapturer.displayBoundWindowSourceRect(
+            for: window, on: display, includeShadow: true
+        ) == CGRect(x: 152, y: 92, width: 696, height: 496))
+        #expect(ScreenCapturer.displayBoundWindowSourceRect(
+            for: CGRect(x: -1600, y: 100, width: 600, height: 400), on: display, includeShadow: true
+        ) == CGRect(x: 0, y: 0, width: 648, height: 448))
+        #expect(ScreenCapturer.displayBoundWindowSourceRect(
             for: CGRect(x: -200, y: 240, width: 600, height: 400), on: display
         ) == nil)
+    }
+
+    @Test func displayBoundShadowCaptureOverridesTheScreenshotDefault() {
+        let shadowed = SCScreenshotConfiguration()
+        ScreenCapturer.configureWindowScreenshotShadows(shadowed, shadow: true, isDisplayBound: true)
+        #expect(!shadowed.ignoreShadows)
+        #expect(!shadowed.ignoreClipping)
+
+        let shadowless = SCScreenshotConfiguration()
+        ScreenCapturer.configureWindowScreenshotShadows(shadowless, shadow: false, isDisplayBound: true)
+        #expect(shadowless.ignoreShadows)
+        #expect(shadowless.ignoreClipping)
+
+        let independent = SCScreenshotConfiguration()
+        ScreenCapturer.configureWindowScreenshotShadows(independent, shadow: true, isDisplayBound: false)
+        #expect(!independent.ignoreShadows)
     }
 
     @Test func requestWindowIDsDoNotLeakIntoOverlappingCaptures() {
