@@ -807,7 +807,7 @@ public final class QuickAccessController {
         }
         actions.sharing.cancel(item)
         completing[item.id] = nil
-        let next = neighbor(of: item.id)
+        let next = visibleNeighbor(of: item.id)
         let hadKeyboard = selectedID == item.id
         schedule.forget(item.id)
         countdownVisuals[item.id] = nil
@@ -1092,11 +1092,11 @@ public final class QuickAccessController {
         }
     }
 
-    /// The card beside `id` that is not waiting to go to the Trash: the newer one, else the older.
-    private func neighbor(of id: UUID) -> UUID? {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-        let live = { (item: QuickAccessItem) in !self.isTrashing(item.id) }
-        return items[(index + 1)...].first(where: live)?.id ?? items[..<index].last(where: live)?.id
+    /// The next live card beside `id` in the visible stack, or the previous one if it is last.
+    private func visibleNeighbor(of id: UUID) -> UUID? {
+        let visible = visibleItems.filter { !isTrashing($0.id) }
+        guard let index = visible.firstIndex(where: { $0.id == id }) else { return nil }
+        return visible[(index + 1)...].first?.id ?? visible[..<index].last?.id
     }
 
     /// Moves the keyboard `offset` cards on (-1 is the card above, an older one); the card it lands on, if any.
