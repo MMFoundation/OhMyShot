@@ -259,7 +259,7 @@ public final class QuickAccessController {
     public var itemIDs: Set<UUID> { Set(items.map(\.id)) }
 
     var visibleItems: [QuickAccessItem] {
-        let count = min(items.count, max(0, min(maximumCards, fittingCardCount)))
+        let count = min(items.count, max(1, min(maximumCards, fittingCardCount)))
         return Array(items.suffix(count))
     }
 
@@ -644,7 +644,7 @@ public final class QuickAccessController {
     }
 
     func fitStack(to height: CGFloat, size: QuickAccessSize) {
-        var count = min(items.count, max(0, maximumCards))
+        var count = min(items.count, max(1, maximumCards))
         while count > 1, CardStackView.height(for: Array(items.suffix(count)), size: size) - CardStackView.margin * 2 > height {
             count -= 1
         }
@@ -662,6 +662,7 @@ public final class QuickAccessController {
         selectedID = nil
         stack?.quickLook.close()
         stack?.quickLook.detach()
+        stack?.closeOverflowPicker()
         panel?.orderOut(nil)
         panel = nil
         stack = nil
@@ -1013,6 +1014,7 @@ public final class QuickAccessController {
         let hadKeys = panel.isKeyWindow
         panel.allowsKey = false
         if hadKeys {
+            stack?.closeOverflowPicker()
             panel.orderOut(nil)
             panel.orderFrontRegardless()
         }

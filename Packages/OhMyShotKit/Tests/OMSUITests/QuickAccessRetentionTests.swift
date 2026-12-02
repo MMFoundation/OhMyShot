@@ -178,6 +178,45 @@ struct QuickAccessRetentionTests {
         }
     }
 
+    @Test func zeroMaximumStillKeepsOneCardVisibleAndCanPromoteOverflow() async throws {
+        try await fixture { cards, make in
+            cards.maximumCards = 0
+            let older = try make(), newer = try make()
+            cards.insertIntoStack(older)
+            cards.insertIntoStack(newer)
+            cards.fitStack(to: 1, size: .medium)
+
+            #expect(cards.visibleItems.map(\.id) == [newer.id])
+            #expect(cards.overflowItems.map(\.id) == [older.id])
+            cards.select(older.id)
+            #expect(cards.selectedID == older.id)
+            #expect(cards.visibleItems.map(\.id) == [older.id])
+            #expect(cards.overflowItems.map(\.id) == [newer.id])
+            cards.dismissAll()
+        }
+    }
+
+    @Test func overflowPickerPausesVisibleAndOverflowCardsUntilItCloses() async throws {
+        var held = Set<UUID>(), released = Set<UUID>()
+        try await fixture { cards, make in
+            let visible = try make(), older = try make(), newer = try make()
+            let stack = CardStackView()
+            stack.onHold = { id, hold, isHeld in
+                #expect(hold == .overflowPicker)
+                if isHeld { held.insert(id) } else { released.insert(id) }
+            }
+            stack.show([visible], overflow: [older, newer], entering: nil)
+            stack.popoverWillShow(Notification(name: Notification.Name("overflow-picker")))
+            #expect(held == [visible.id, older.id, newer.id])
+
+            stack.updateOverflow([newer])
+            #expect(released == [older.id])
+            stack.closeOverflowPicker()
+            #expect(released == [visible.id, older.id, newer.id])
+            cards.dismissAll()
+        }
+    }
+
     @Test func readdingAndRemovingOverflowCardsKeepsTheirOwnershipDistinct() async throws {
         try await fixture { cards, make in
             cards.maximumCards = 1

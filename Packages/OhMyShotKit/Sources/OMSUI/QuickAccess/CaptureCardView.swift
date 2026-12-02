@@ -42,6 +42,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var onFocus: (() -> Void)?
     /// The pointer actively crossed into or out of the card (`mouseEntered`/`mouseExited`).
     var onPointerHover: ((Bool) -> Void)?
+    var onPhotoHover: (() -> Void)?
 
     /// How large the card is; its Copy and Save capsules narrow with it.
     var size: QuickAccessSize {
@@ -682,7 +683,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     override func mouseEntered(with event: NSEvent) {
         setHovering(true)
-        if !isTrashing { onPointerHover?(true) }
+        if !isTrashing {
+            onPointerHover?(true)
+            if picture.frame.contains(convert(event.locationInWindow, from: nil)) { onPhotoHover?() }
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
