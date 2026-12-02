@@ -51,6 +51,24 @@ struct QuickAccessFocusTests {
         var neighbor: QuickAccessItem { captures[6] }
     }
 
+    @MainActor
+    private struct QuickLookFixtureContext {
+        let cards: QuickAccessController
+        let scenario: QuickLookScenario
+        let stack: CardStackView
+        let panel: QuickAccessPanel
+        let originalFiles: [UUID: Data]
+    }
+
+    @MainActor
+    private final class QuickLookCallbackCounts {
+        private(set) var closed = 0
+        private(set) var ownershipLost = 0
+
+        func recordClose() { closed += 1 }
+        func recordOwnershipLost() { ownershipLost += 1 }
+    }
+
     private func keyEvent(
         _ characters: String,
         code: UInt16,
@@ -88,84 +106,129 @@ struct QuickAccessFocusTests {
         try #require(condition())
     }
 
-    private func presentedQuickLookSession(for item: QuickAccessItem, using quickLook: CardQuickLook) -> UUID {
-        let sessionID = quickLook.beginPresentation(for: item.fileURL)
-        quickLook.receivePresentationEvent(.becameVisible, for: sessionID, hasExternalOwner: false)
-        return sessionID
-    }
-
-    private func expectDisposableHistoryUnchanged(
-        _ scenario: QuickLookScenario,
-        in cards: QuickAccessController,
-        originalFiles: [UUID: Data]
-    ) throws {
-        #expect(cards.trashing.isEmpty)
-        #expect(cards.visibleItems.map(\.id) == scenario.visibleIDs)
-        #expect(cards.overflowItems.map(\.id) == scenario.overflowIDs)
-        for capture in scenario.captures {
-            #expect(try Data(contentsOf: capture.fileURL) == originalFiles[capture.id])
-        }
-    }
-
-    @Test func quickLookPresentationCloseSignalsRespectVisibilityAndOwnership() async throws {
+    private func withQuickLookFixture(_ run: (QuickLookFixtureContext) async throws -> Void) async throws {
         try await fixture { cards, make in
             defer { cards.dismissAll() }
             let scenario = try makeQuickLookScenario(cards: cards, make: make)
             let stack = try #require(cards.stack)
             let panel = try #require(cards.debugPanel as? QuickAccessPanel)
-            #expect(cards.visibleItems.map(\.id) == scenario.visibleIDs)
-            #expect(cards.overflowItems.map(\.id) == scenario.overflowIDs)
             let originalFiles = try Dictionary(uniqueKeysWithValues: scenario.captures.map { capture in
                 (capture.id, try Data(contentsOf: capture.fileURL))
             })
-            let onClose = stack.quickLook.onClose
-            let onOwnershipLost = stack.quickLook.onOwnershipLost
-            var closeCount = 0
-            var ownershipLostCount = 0
-            stack.quickLook.onClose = { closeCount += 1; onClose?() }
-            stack.quickLook.onOwnershipLost = { ownershipLostCount += 1; onOwnershipLost?() }
+            try await run(QuickLookFixtureContext(
+                cards: cards, scenario: scenario, stack: stack, panel: panel, originalFiles: originalFiles
+            ))
+        }
+    }
 
-            try await focusCard(scenario.focused.id, in: stack)
-            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.focused.id))
-            let openingSession = stack.quickLook.beginPresentation(for: scenario.focused.fileURL, ownsPanel: false)
-            stack.quickLook.receivePresentationEvent(.willClose, for: openingSession, hasExternalOwner: true)
-            #expect(closeCount == 0)
-            #expect(ownershipLostCount == 0)
-            stack.quickLook.claimPresentation(for: openingSession)
-            stack.quickLook.receivePresentationEvent(.becameHidden, for: openingSession, hasExternalOwner: false)
-            stack.quickLook.receivePresentationEvent(.willClose, for: openingSession, hasExternalOwner: false)
-            #expect(closeCount == 0)
-            panel.onResignKey?()
-            #expect(cards.selectedID == scenario.focused.id)
+    private func observeQuickLookCallbacks(_ quickLook: CardQuickLook) -> QuickLookCallbackCounts {
+        let counts = QuickLookCallbackCounts()
+        let onClose = quickLook.onClose
+        let onOwnershipLost = quickLook.onOwnershipLost
+        quickLook.onClose = { counts.recordClose(); onClose?() }
+        quickLook.onOwnershipLost = { counts.recordOwnershipLost(); onOwnershipLost?() }
+        return counts
+    }
 
-            stack.quickLook.receivePresentationEvent(.becameVisible, for: openingSession, hasExternalOwner: false)
-            stack.quickLook.receivePresentationEvent(.becameHidden, for: openingSession, hasExternalOwner: false)
-            #expect(closeCount == 1)
-            #expect(ownershipLostCount == 0)
-            stack.quickLook.receivePresentationEvent(.willClose, for: openingSession, hasExternalOwner: false)
-            #expect(closeCount == 1)
+    private func beginStackQuickLookSession(
+        _ context: QuickLookFixtureContext,
+        for item: QuickAccessItem,
+        ownsPanel: Bool = true
+    ) async throws -> UUID {
+        try await focusCard(item.id, in: context.stack)
+        #expect(context.cards.beginStackQuickLookFocusReturn(for: item.id))
+        return context.stack.quickLook.beginPresentation(for: item.fileURL, ownsPanel: ownsPanel)
+    }
 
-            try await focusCard(scenario.neighbor.id, in: stack)
-            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.neighbor.id))
-            let windowCloseSession = presentedQuickLookSession(for: scenario.neighbor, using: stack.quickLook)
-            stack.quickLook.receivePresentationEvent(.willClose, for: windowCloseSession, hasExternalOwner: false)
-            #expect(closeCount == 2)
-            #expect(ownershipLostCount == 0)
+    private func beginVisibleStackQuickLookSession(
+        _ context: QuickLookFixtureContext,
+        for item: QuickAccessItem
+    ) async throws -> UUID {
+        let sessionID = try await beginStackQuickLookSession(context, for: item)
+        context.stack.quickLook.receivePresentationEvent(.becameVisible, for: sessionID, hasExternalOwner: false)
+        return sessionID
+    }
 
-            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.neighbor.id))
-            let openingTakeoverSession = stack.quickLook.beginPresentation(for: scenario.neighbor.fileURL)
-            stack.quickLook.receivePresentationEvent(.willClose, for: openingSession, hasExternalOwner: true)
-            #expect(ownershipLostCount == 0)
-            stack.quickLook.receivePresentationEvent(.willClose, for: openingTakeoverSession, hasExternalOwner: true)
-            #expect(ownershipLostCount == 1)
+    private func expectDisposableHistoryUnchanged(_ context: QuickLookFixtureContext) throws {
+        #expect(context.cards.trashing.isEmpty)
+        #expect(context.cards.visibleItems.map(\.id) == context.scenario.visibleIDs)
+        #expect(context.cards.overflowItems.map(\.id) == context.scenario.overflowIDs)
+        for capture in context.scenario.captures {
+            #expect(try Data(contentsOf: capture.fileURL) == context.originalFiles[capture.id])
+        }
+    }
 
-            try await focusCard(scenario.neighbor.id, in: stack)
-            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.neighbor.id))
-            let visibleTakeoverSession = presentedQuickLookSession(for: scenario.neighbor, using: stack.quickLook)
-            stack.quickLook.receivePresentationEvent(.willClose, for: visibleTakeoverSession, hasExternalOwner: true)
-            #expect(ownershipLostCount == 2)
-            #expect(cards.selectedID == nil)
-            try expectDisposableHistoryUnchanged(scenario, in: cards, originalFiles: originalFiles)
+    @Test func quickLookOpeningIgnoresCloseSignalsUntilVisible() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let sessionID = try await beginStackQuickLookSession(context, for: context.scenario.focused, ownsPanel: false)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: true)
+            #expect(callbacks.closed == 0)
+            #expect(callbacks.ownershipLost == 0)
+            context.stack.quickLook.claimPresentation(for: sessionID)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 0)
+            context.panel.onResignKey?()
+            #expect(context.cards.selectedID == context.scenario.focused.id)
+            try expectDisposableHistoryUnchanged(context)
+        }
+    }
+
+    @Test func quickLookBecameHiddenClosesVisibleSessionOnce() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let sessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 1)
+            #expect(callbacks.ownershipLost == 0)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: true)
+            #expect(callbacks.closed == 1)
+            #expect(callbacks.ownershipLost == 0)
+            try expectDisposableHistoryUnchanged(context)
+        }
+    }
+
+    @Test func quickLookWillCloseClosesVisibleSessionOnce() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let sessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 1)
+            #expect(callbacks.ownershipLost == 0)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 1)
+            try expectDisposableHistoryUnchanged(context)
+        }
+    }
+
+    @Test func staleQuickLookSessionCannotOverrideOpeningOwnershipTakeover() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let oldSessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: oldSessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 1)
+
+            let openingSessionID = try await beginStackQuickLookSession(context, for: context.scenario.neighbor, ownsPanel: false)
+            context.stack.quickLook.claimPresentation(for: openingSessionID)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: oldSessionID, hasExternalOwner: true)
+            #expect(callbacks.ownershipLost == 0)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: openingSessionID, hasExternalOwner: true)
+            #expect(callbacks.ownershipLost == 1)
+            #expect(context.cards.selectedID == nil)
+            try expectDisposableHistoryUnchanged(context)
+        }
+    }
+
+    @Test func quickLookVisibleSessionCancelsOnExternalOwnershipTakeover() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let sessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
+            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: true)
+            #expect(callbacks.closed == 0)
+            #expect(callbacks.ownershipLost == 1)
+            #expect(context.cards.selectedID == nil)
+            try expectDisposableHistoryUnchanged(context)
         }
     }
 

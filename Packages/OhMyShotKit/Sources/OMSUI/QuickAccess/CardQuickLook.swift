@@ -91,11 +91,24 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
 
     func show(_ url: URL) {
         let panel: QLPreviewPanel = QLPreviewPanel.shared()
+        preserveHidesOnDeactivate(from: panel)
+        removePresentationObservers()
+        let sessionID = beginPresentation(for: url, ownsPanel: false)
+        observePresentation(on: panel, sessionID: sessionID)
+        take(panel, for: sessionID)
+    }
+
+    private func preserveHidesOnDeactivate(from panel: QLPreviewPanel) {
         if visibility == nil { hidesOnDeactivate = panel.hidesOnDeactivate }
+    }
+
+    private func removePresentationObservers() {
         visibility = nil
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
-        let sessionID = beginPresentation(for: url, ownsPanel: false)
+    }
+
+    private func observePresentation(on panel: QLPreviewPanel, sessionID: UUID) {
         // However the panel goes (its close button, Escape, Space), the preview is done with it.
         visibility = panel.observe(\.isVisible, options: [.new]) { [weak self] _, change in
             guard let isVisible = change.newValue else { return }
@@ -106,6 +119,9 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.receivePresentationEvent(.willClose, for: sessionID) }
         }
+    }
+
+    private func take(_ panel: QLPreviewPanel, for sessionID: UUID) {
         panel.dataSource = self
         panel.delegate = self
         claimPresentation(for: sessionID)
@@ -113,9 +129,12 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         panel.hidesOnDeactivate = false
         panel.reloadData()
         panel.makeKeyAndOrderFront(nil)
-        if panel.isVisible {
-            receivePresentationEvent(.becameVisible, for: sessionID)
-        }
+        markPresentationVisibleIfNeeded(on: panel, sessionID: sessionID)
+    }
+
+    private func markPresentationVisibleIfNeeded(on panel: QLPreviewPanel, sessionID: UUID) {
+        guard panel.isVisible else { return }
+        receivePresentationEvent(.becameVisible, for: sessionID)
     }
 
     @discardableResult
