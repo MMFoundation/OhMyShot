@@ -91,12 +91,12 @@ struct ScreenGuidesTests {
         controller.choose(.vertical)
         #expect(toolSelections == 1)
 
-        controller.setCanvasInputEnabled(false)
+        controller.setCanvasInputMode(.suspended)
         #expect(panel.ignoresMouseEvents && !panel.allowsKey)
         #expect(!controller.clicksThrough)
 
         controller.setClicksThrough(true)
-        controller.setCanvasInputEnabled(true)
+        controller.setCanvasInputMode(.enabled)
         #expect(controller.clicksThrough)
         #expect(panel.ignoresMouseEvents && !panel.allowsKey)
 
@@ -112,10 +112,10 @@ struct ScreenGuidesTests {
         var ownershipRequests = 0
         controller.onToolSelected = { [weak controller] in
             ownershipRequests += 1
-            controller?.setCanvasInputEnabled(true)
+            controller?.setCanvasInputMode(.enabledTakingKeyboard)
         }
 
-        controller.setCanvasInputEnabled(false)
+        controller.setCanvasInputMode(.suspended)
         controller.setClicksThrough(true)
         controller.setClicksThrough(false)
 

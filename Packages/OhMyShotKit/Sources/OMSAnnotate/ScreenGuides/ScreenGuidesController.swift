@@ -26,6 +26,26 @@ public final class ScreenGuidesController {
         }
     }
 
+    public enum CanvasInputMode {
+        case suspended
+        case enabled
+        case enabledTakingKeyboard
+
+        var isEnabled: Bool {
+            switch self {
+            case .suspended: false
+            case .enabled, .enabledTakingKeyboard: true
+            }
+        }
+
+        var takesKeyboard: Bool {
+            switch self {
+            case .suspended, .enabled: false
+            case .enabledTakingKeyboard: true
+            }
+        }
+    }
+
     public static let colors: [RGBA] = [.red, .blue, .green, .orange, .purple, .black]
 
     /// Whether the guide canvases are currently on screen.
@@ -199,7 +219,10 @@ public final class ScreenGuidesController {
     public func choose(_ tool: Tool) {
         self.tool = tool
         defaults.set(tool.rawValue, forKey: Self.toolKey)
-        if clicksThrough { setClicksThrough(false, selectCanvasWhenResuming: false) }
+        if clicksThrough {
+            updateClickThroughState(false)
+            VoiceOver.announce(String(localized: "Editing guides", bundle: .module))
+        }
         redrawAll()
         toolbar?.refresh()
         onToolSelected?()
@@ -305,11 +328,7 @@ public final class ScreenGuidesController {
     }
 
     public func setClicksThrough(_ on: Bool) {
-        setClicksThrough(on, selectCanvasWhenResuming: true)
-    }
-
-    private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
-        let shouldSelectCanvas = shouldSelectCanvasWhenResuming(on, allowed: selectCanvasWhenResuming)
+        let shouldSelectCanvas = !on && clicksThrough && !canvasInputEnabled
         updateClickThroughState(on)
         toolbar?.refresh()
         VoiceOver.announce(on
@@ -318,31 +337,28 @@ public final class ScreenGuidesController {
         if shouldSelectCanvas { onToolSelected?() }
     }
 
-    private func shouldSelectCanvasWhenResuming(_ on: Bool, allowed: Bool) -> Bool {
-        allowed && !on && clicksThrough && !canvasInputEnabled
-    }
-
     private func updateClickThroughState(_ on: Bool) {
         if on { toolbar?.dismissPopover() }
         clicksThrough = on
-        for board in boards { updateClickThroughInput(for: board, on: on) }
+        for board in boards { updateClickThroughInput(for: board) }
         if !on && canvasInputEnabled {
             board(at: NSEvent.mouseLocation)?.takeKeyboard()
         }
     }
 
-    private func updateClickThroughInput(for board: GuidesBoard, on: Bool) {
+    private func updateClickThroughInput(for board: GuidesBoard) {
         updateCanvasInput(for: board)
-        if (on || !canvasInputEnabled), board.panel.isKeyWindow {
+        if (clicksThrough || !canvasInputEnabled), board.panel.isKeyWindow {
             board.panel.orderOut(nil)
             board.panel.orderFrontRegardless()
         }
         board.view.needsDisplay = true
     }
 
-    public func setCanvasInputEnabled(_ enabled: Bool, takingKeyboard: Bool = false) {
+    public func setCanvasInputMode(_ mode: CanvasInputMode) {
+        let enabled = mode.isEnabled
         guard canvasInputEnabled != enabled else {
-            if takingKeyboard { restoreCanvasKeyboardIfNeeded(enabled) }
+            if mode.takesKeyboard { restoreCanvasKeyboardIfNeeded() }
             return
         }
         if !enabled { toolbar?.dismissPopover() }
@@ -351,7 +367,7 @@ public final class ScreenGuidesController {
             updateCanvasInput(for: board)
             relinquishCanvasKeyboardIfNeeded(for: board)
         }
-        restoreCanvasKeyboardIfNeeded(enabled)
+        restoreCanvasKeyboardIfNeeded()
     }
 
     private func relinquishCanvasKeyboardIfNeeded(for board: GuidesBoard) {
@@ -360,8 +376,8 @@ public final class ScreenGuidesController {
         board.panel.orderFrontRegardless()
     }
 
-    private func restoreCanvasKeyboardIfNeeded(_ enabled: Bool) {
-        guard enabled && !clicksThrough else { return }
+    private func restoreCanvasKeyboardIfNeeded() {
+        guard canvasInputEnabled && !clicksThrough else { return }
         board(at: NSEvent.mouseLocation)?.takeKeyboard()
     }
 

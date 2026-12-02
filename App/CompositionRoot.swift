@@ -196,7 +196,13 @@ final class CompositionRoot {
         let route = canvasInputRouter.route(guidesActive: guidesActive, drawingActive: drawingActive, selecting: tool)
 
         sketchStorage?.setCoexistingWithGuides(route.isCoexisting)
-        guidesStorage?.setCanvasInputEnabled(!guidesActive || route.guidesCanReceiveInput, takingKeyboard: tool == .guides)
+        let guidesInputMode: ScreenGuidesController.CanvasInputMode
+        if !guidesActive || route.guidesCanReceiveInput {
+            guidesInputMode = tool == .guides ? .enabledTakingKeyboard : .enabled
+        } else {
+            guidesInputMode = .suspended
+        }
+        guidesStorage?.setCanvasInputMode(guidesInputMode)
         sketchStorage?.setCanvasInputEnabled(!drawingActive || route.drawingCanReceiveInput, takingKeyboard: tool == .drawing)
     }
 
