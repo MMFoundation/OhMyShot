@@ -30,6 +30,19 @@ enum GuidesLayoutPopoverPlacement {
         }
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
     }
+
+    @MainActor
+    static func resize(_ popover: NSPopover, relativeTo anchor: NSView) {
+        guard popover.isShown, let contentView = popover.contentViewController?.view else { return }
+        contentView.invalidateIntrinsicContentSize()
+        contentView.layoutSubtreeIfNeeded()
+        let contentSize = contentView.fittingSize
+        guard contentSize.width.isFinite, contentSize.height.isFinite,
+              contentSize.width > 0, contentSize.height > 0,
+              contentSize != popover.contentSize else { return }
+        popover.contentSize = contentSize
+        show(popover, relativeTo: anchor)
+    }
 }
 
 /// The floating toolbar panel for Guides & Layout: borderless, clear, over the canvases, on every Space and
@@ -39,6 +52,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
     private let bar: GuidesToolbarView
     private var popover: NSPopover?
     private var popoverModel: LayoutPopoverModel?
+    private weak var popoverAnchor: NSView?
 
     init(controller: ScreenGuidesController) {
         bar = GuidesToolbarView(controller: controller)
@@ -118,6 +132,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         if let popoverModel, let controller = bar.controller {
             if popoverModel.config != controller.layout {
                 popoverModel.config = controller.layout
+                scheduleLayoutPopoverResize()
             }
         }
     }
@@ -142,6 +157,14 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         popover?.performClose(nil)
         popover = nil
         popoverModel = nil
+        popoverAnchor = nil
+    }
+
+    private func scheduleLayoutPopoverResize() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let popover = self.popover, let anchor = self.popoverAnchor else { return }
+            GuidesLayoutPopoverPlacement.resize(popover, relativeTo: anchor)
+        }
     }
 
     private func toggleLayoutPopover(relativeTo anchor: NSView, controller: ScreenGuidesController) {
@@ -150,11 +173,13 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
             return
         }
         let model = LayoutPopoverModel(config: controller.layout)
-        model.onChange = { [weak controller] config, recordUndo in
+        model.onChange = { [weak self, weak controller] config, recordUndo in
             controller?.updateLayout(config, recordUndo: recordUndo)
+            self?.scheduleLayoutPopoverResize()
         }
-        model.onApplyPreset = { [weak controller] preset in
+        model.onApplyPreset = { [weak self, weak controller] preset in
             controller?.applyLayoutPreset(preset)
+            self?.scheduleLayoutPopoverResize()
         }
         let hosting = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: model))
         let popover = NSPopover()
@@ -164,6 +189,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         GuidesLayoutPopoverPlacement.show(popover, relativeTo: anchor)
         self.popoverModel = model
         self.popover = popover
+        self.popoverAnchor = anchor
     }
 }
 

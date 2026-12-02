@@ -408,6 +408,127 @@ struct ScreenGuidesTests {
         }
     }
 
+    @Test func openLayoutPopoverResizesInPlaceAcrossColumnsAndBoth() async throws {
+        let screen = try #require(NSScreen.screens.first)
+        let visibleFrame = screen.visibleFrame
+        let anchorWindow = NSPanel(
+            contentRect: CGRect(x: visibleFrame.midX - 160, y: visibleFrame.maxY - 54, width: 320, height: 54),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        anchorWindow.isReleasedWhenClosed = false
+        anchorWindow.level = .statusBar
+        anchorWindow.orderFrontRegardless()
+
+        let anchor = RailChip(image: NSImage(), target: nil, action: nil)
+        anchor.frame = CGRect(x: 145, y: 12, width: 30, height: 30)
+        let anchorContent = try #require(anchorWindow.contentView)
+        anchorContent.addSubview(anchor)
+        anchorWindow.displayIfNeeded()
+
+        let (controller, defaults, suite) = makeController()
+        let columnsConfig = LayoutOverlayConfig(
+            isEnabled: true,
+            kind: .columns,
+            columnCount: 4,
+            columnGutter: 16,
+            columnMargin: 16,
+            maxContainerWidth: 1440,
+            rowCount: 0,
+            respectsSafeArea: true
+        )
+        var bothConfig = columnsConfig
+        bothConfig.kind = .columnsAndGrid
+        controller.updateLayout(columnsConfig)
+        let toolbar = GuidesToolbar(controller: controller)
+        defer {
+            toolbar.dismissPopover()
+            toolbar.close()
+            anchorWindow.close()
+            controller.stop()
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        func contentSize(for config: LayoutOverlayConfig) -> CGSize {
+            let hosting = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: LayoutPopoverModel(config: config)))
+            hosting.view.layoutSubtreeIfNeeded()
+            return hosting.view.fittingSize
+        }
+
+        func nextMainQueueTurn() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        func popoverHostingView(in root: NSView?) -> NSHostingView<ScreenGuidesLayoutPopoverView>? {
+            var pendingViews = root.map { [$0] } ?? []
+            while let view = pendingViews.popLast() {
+                if let hostingView = view as? NSHostingView<ScreenGuidesLayoutPopoverView> {
+                    return hostingView
+                }
+                pendingViews.append(contentsOf: view.subviews)
+            }
+            return nil
+        }
+
+        let toolbarView = try #require(toolbar.contentView as? GuidesToolbarView)
+        let windowsBeforePopover = Set(NSApp.windows.map { ObjectIdentifier($0) })
+        toolbarView.onOpenLayoutPopover?(anchor)
+        await nextMainQueueTurn()
+        let popoverWindow = try #require(NSApp.windows.first {
+            !windowsBeforePopover.contains(ObjectIdentifier($0)) && $0.isVisible
+        })
+        let popoverContentView = try #require(popoverWindow.contentView)
+        let livePopoverHostingView = try #require(popoverHostingView(in: popoverContentView))
+        let model = livePopoverHostingView.rootView.model
+        let columnsSize = contentSize(for: columnsConfig)
+        let initialWindowHeight = popoverWindow.frame.height
+        let initialContentHeight = popoverContentView.frame.height
+
+        func expectVisibleContent(_ requiredSize: CGSize) {
+            let frame = popoverWindow.frame
+            let contentFrame = popoverContentView.frame
+            #expect(popoverWindow.isVisible)
+            #expect(toolbar.isPopoverShown)
+            #expect(NSApp.windows.contains { $0 === popoverWindow })
+            #expect(popoverWindow.contentView === popoverContentView)
+            #expect(livePopoverHostingView.window === popoverWindow)
+            #expect(frame.width >= requiredSize.width - 1)
+            #expect(frame.height >= requiredSize.height - 1)
+            #expect(contentFrame.width >= requiredSize.width - 1)
+            #expect(contentFrame.height >= requiredSize.height - 1)
+            #expect(frame.minX >= visibleFrame.minX)
+            #expect(frame.maxX <= visibleFrame.maxX)
+            #expect(frame.minY >= visibleFrame.minY)
+            #expect(frame.maxY <= visibleFrame.maxY)
+        }
+
+        expectVisibleContent(columnsSize)
+        model.update {
+            $0.kind = .columnsAndGrid
+            $0.isEnabled = true
+        }
+        await nextMainQueueTurn()
+        let bothSize = contentSize(for: bothConfig)
+        #expect(bothSize.height > columnsSize.height)
+        #expect(popoverWindow.frame.height > initialWindowHeight + 1)
+        #expect(popoverContentView.frame.height > initialContentHeight + 1)
+        expectVisibleContent(bothSize)
+
+        model.update {
+            $0.kind = .columns
+            $0.isEnabled = true
+        }
+        await nextMainQueueTurn()
+        let columnsAgainSize = contentSize(for: columnsConfig)
+        #expect(abs(columnsAgainSize.height - columnsSize.height) <= 1)
+        #expect(abs(popoverWindow.frame.height - initialWindowHeight) <= 1)
+        #expect(abs(popoverContentView.frame.height - initialContentHeight) <= 1)
+        expectVisibleContent(columnsAgainSize)
+    }
+
     @Test func keyboardShortcutsControlToolsNudgingTogglesUndoAndDeletion() throws {
         let (controller, defaults, suite) = makeController()
         defer {
