@@ -84,8 +84,20 @@ public final class ScreenRecorder {
     public var onWriterFailed: ((RecordingWriter.Failure) -> Void)?
     /// Fired once when the first video frame lands in the movie, with its host-clock timestamp.
     public var onFirstFrame: ((CMTime) -> Void)?
+    /// Fired when ScreenCaptureKit reports that the captured window moved or resized.
+    public var onWindowGeometryChanged: (@MainActor () -> Void)? {
+        didSet {
+            guard onWindowGeometryChanged != nil else {
+                output.setOnWindowBoundsChanged(nil)
+                return
+            }
+            output.setOnWindowBoundsChanged { [weak self] in
+                Task { @MainActor [weak self] in self?.onWindowGeometryChanged?() }
+            }
+        }
+    }
 
-    private let target: Target
+    private var target: Target
     let writer: RecordingWriter
     private let queue = DispatchSerialQueue(label: "OhMyShot.recording", qos: .userInitiated)
     private let output: StreamOutput
@@ -231,9 +243,22 @@ public final class ScreenRecorder {
         try await stream?.updateContentFilter(filter)
     }
 
+    public func updateWindowCapture(
+        filter: SCContentFilter, sourceRect: CGRect?, usesDisplayBoundWindowFilter: Bool
+    ) async throws {
+        guard case .request(var request) = target, let stream else { return }
+        request.filter = filter
+        request.sourceRect = sourceRect
+        request.usesDisplayBoundWindowFilter = usesDisplayBoundWindowFilter
+        try await stream.updateContentFilter(filter)
+        try await stream.updateConfiguration(Self.configuration(for: request))
+        target = .request(request)
+    }
+
     /// Stops and closes the movie. Throws `RecordingWriter.WriterError.noFrames` when nothing was recorded.
     @discardableResult
     public func stop() async throws -> RecordingWriter.Statistics {
+        onWindowGeometryChanged = nil
         guard state == .recording || state == .paused else { return await writer.currentStatistics }
         state = .finishing
         if let stream { try? await stream.stopCapture() }
@@ -262,6 +287,7 @@ public final class ScreenRecorder {
 
     /// Stops and throws the movie away.
     public func cancel() async {
+        onWindowGeometryChanged = nil
         guard state == .recording || state == .paused else { return }
         state = .finished
         if let stream { try? await stream.stopCapture() }
@@ -348,6 +374,20 @@ public final class ScreenRecorder {
 }
 
 /// Receives the stream's samples on its queue and hands them to the writer, which runs on that queue.
+struct WindowFrameTracker {
+    private(set) var lastFrame: CGRect?
+
+    mutating func record(_ frame: CGRect) -> Bool {
+        guard let lastFrame else {
+            self.lastFrame = frame
+            return false
+        }
+        guard lastFrame != frame else { return false }
+        self.lastFrame = frame
+        return true
+    }
+}
+
 private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let writer: RecordingWriter
     /// Set before the stream starts; called on the stream's own thread.
@@ -355,6 +395,8 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let lock = NSLock()
     private var complete = 0
     private var idle = 0
+    private var windowFrameTracker = WindowFrameTracker()
+    private var onWindowBoundsChanged: (@Sendable () -> Void)?
     /// The loudest microphone buffer since the meter last read it.
     private var microphoneLevel: Float = 0
     /// Whether the microphone is currently muted live.
@@ -365,6 +407,10 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     init(writer: RecordingWriter) {
         self.writer = writer
+    }
+
+    func setOnWindowBoundsChanged(_ callback: (@Sendable () -> Void)?) {
+        lock.withLock { onWindowBoundsChanged = callback }
     }
 
     func setMicrophoneMuted(_ muted: Bool) {
@@ -431,6 +477,13 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
                 return
             }
             lock.withLock { complete += 1 }
+            if lock.withLock({ onWindowBoundsChanged != nil }), let bounds = Self.windowBounds(in: sample) {
+                let callback = lock.withLock { () -> (@Sendable () -> Void)? in
+                    guard windowFrameTracker.record(bounds) else { return nil }
+                    return onWindowBoundsChanged
+                }
+                callback?()
+            }
             writer.assumeIsolated { $0.appendFrame(sample) }
         case .audio:
             let arrival = ScreenRecorder.hostTime().seconds
@@ -468,5 +521,15 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
             let status = SCFrameStatus(rawValue: raw)
         else { return false }
         return status == .complete && sample.imageBuffer != nil
+    }
+
+    private static func windowBounds(in sample: CMSampleBuffer) -> CGRect? {
+        guard #available(macOS 14.0, *) else { return nil }
+        guard
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+            let value = attachments.first?[.boundingRect]
+        else { return nil }
+        if let rect = value as? CGRect { return rect }
+        return (value as? NSValue)?.rectValue
     }
 }

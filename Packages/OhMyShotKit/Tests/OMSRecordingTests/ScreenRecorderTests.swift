@@ -32,6 +32,33 @@ struct ScreenRecorderTests {
         #expect(displayBound.ignoreShadowsDisplay)
     }
 
+    @Test func windowFrameTrackerDetectsMovesAndResizes() {
+        var tracker = WindowFrameTracker()
+        let frame = CGRect(x: 40, y: 50, width: 600, height: 400)
+        let firstFrameChanged = tracker.record(frame)
+        #expect(!firstFrameChanged)
+        let unchangedFrame = tracker.record(frame)
+        #expect(!unchangedFrame)
+        let moved = frame.offsetBy(dx: 80, dy: 0)
+        let movedFrameChanged = tracker.record(moved)
+        #expect(movedFrameChanged)
+        let resizedFrameChanged = tracker.record(CGRect(x: 120, y: 50, width: 700, height: 400))
+        #expect(resizedFrameChanged)
+    }
+
+    @Test func displayBoundWindowConfigurationIncludesItsSourceRect() {
+        let crop = CGRect(x: 70, y: 90, width: 640, height: 360)
+        let request = ScreenRecorder.Request(
+            filter: SCContentFilter(), sourceRect: crop, format: .choose(width: 640, height: 360, framesPerSecond: 30),
+            audio: .none, showsCursor: false, showsClicks: false, movieURL: TestMedia.temporaryMovie(),
+            usesDisplayBoundWindowFilter: true
+        )
+        let configuration = ScreenRecorder.configuration(for: request)
+        #expect(configuration.sourceRect == crop)
+        #expect(configuration.ignoreShadowsDisplay)
+        #expect(!configuration.ignoreShadowsSingleWindow)
+    }
+
     @Test func streamInterruptionsPreserveTheirCauseIncludingDuringStartup() async throws {
         let url = TestMedia.temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }

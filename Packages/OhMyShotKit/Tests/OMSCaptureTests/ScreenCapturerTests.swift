@@ -18,6 +18,15 @@ struct ScreenCapturerTests {
         ) == nil)
     }
 
+    @Test func displayBoundWindowSourceRectIsLocalToItsDisplay() {
+        let display = CGRect(x: -1600, y: 100, width: 1600, height: 900)
+        let window = CGRect(x: -1400, y: 240, width: 600, height: 400)
+        #expect(ScreenCapturer.displayBoundWindowSourceRect(for: window, on: display) == CGRect(x: 200, y: 140, width: 600, height: 400))
+        #expect(ScreenCapturer.displayBoundWindowSourceRect(
+            for: CGRect(x: -200, y: 240, width: 600, height: 400), on: display
+        ) == nil)
+    }
+
     @Test func requestWindowIDsDoNotLeakIntoOverlappingCaptures() {
         let capturer = ScreenCapturer(content: ShareableContentCache())
         capturer.includedWindowIDs = { [17, 23] }

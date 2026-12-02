@@ -6,6 +6,13 @@ import ScreenCaptureKit
 /// Takes screenshots through ScreenCaptureKit, always with a filter that leaves this app's own
 /// windows out. The rect-only capture APIs take no filter and would capture the selection overlay.
 public final class ScreenCapturer {
+    fileprivate struct WindowCaptureFilter {
+        let filter: SCContentFilter
+        let sourceRect: CGRect?
+        let isDisplayBound: Bool
+        let displayID: CGDirectDisplayID?
+    }
+
     public enum DynamicRange: Sendable {
         case sdr
         /// SDR plus an extended-range copy, for saving HDR captures.
@@ -33,7 +40,7 @@ public final class ScreenCapturer {
         let source = WindowSnapshotSource(sessionID: sessionID, layout: layout, shadow: shadow, showsCursor: showsCursor)
         source.setWindowFilter { window in
             let current = try await content.current()
-            return Self.windowCaptureFilter(for: window, in: current).filter
+            return Self.windowCaptureFilter(for: window, in: current)
         }
         return source
     }
@@ -56,8 +63,11 @@ public final class ScreenCapturer {
         private let shadow: Bool
         private let showsCursor: Bool
         private let loadWindows: () async throws -> [SCWindow]
-        private var windowFilter: (SCWindow) async throws -> SCContentFilter = {
-            SCContentFilter(desktopIndependentWindow: $0)
+        private var windowFilter: (SCWindow) async throws -> WindowCaptureFilter = {
+            WindowCaptureFilter(
+                filter: SCContentFilter(desktopIndependentWindow: $0), sourceRect: nil,
+                isDisplayBound: false, displayID: nil
+            )
         }
         private var cachedWindows: ShareableWindows?
         private var fetchingWindows: Task<ShareableWindows, Error>?
@@ -79,7 +89,7 @@ public final class ScreenCapturer {
             self.loadWindows = loadWindows
         }
 
-        func setWindowFilter(_ windowFilter: @escaping (SCWindow) async throws -> SCContentFilter) {
+        fileprivate func setWindowFilter(_ windowFilter: @escaping (SCWindow) async throws -> WindowCaptureFilter) {
             self.windowFilter = windowFilter
         }
 
@@ -148,9 +158,9 @@ public final class ScreenCapturer {
             let probe = LatencyProbe("capture.snapshot.window")
             defer { probe.end() }
             let currentBounds = try Self.currentBounds(of: target, expectedPID: target.pid ?? window.owningApplication?.processID)
-            let filter = try await windowFilter(window)
+            let capture = try await windowFilter(window)
             let frame = try await ScreenCapturer.captureNativeWindow(
-                window, target: target, filter: filter, shadow: shadow && !target.hasPaddedPopupBounds, layout: layout,
+                window, target: target, capture: capture, shadow: shadow && !target.hasPaddedPopupBounds, layout: layout,
                 showsCursor: showsCursor, currentBounds: currentBounds
             )
             let refreshed = try await matchingWindow(for: target, refreshing: true)
@@ -165,7 +175,7 @@ public final class ScreenCapturer {
             }
             let capturedAt = Date()
             try Task.checkCancellation()
-            let scale = CGFloat(filter.pointPixelScale)
+            let scale = CGFloat(capture.filter.pointPixelScale)
             let pixelsPerPoint = scale.isFinite && scale > 0 ? scale : frame.pixelsPerPoint
             let pictureFrame = WallpaperCrop.pictureFrame(of: frame.image, window: frame.frame, pixelsPerPoint: pixelsPerPoint)
             return WindowSnapshot(
@@ -242,15 +252,22 @@ public final class ScreenCapturer {
         guard let window = current.windows.first(where: { $0.windowID == target.id }) else {
             throw CaptureError.windowNotFound(target.id)
         }
-        let filter = Self.windowCaptureFilter(for: window, in: current).filter
+        let capture = Self.windowCaptureFilter(for: window, in: current)
+        let filter = capture.filter
         let scale = CGFloat(filter.pointPixelScale)
-        let size = CGSize(width: filter.contentRect.width * scale, height: filter.contentRect.height * scale)
+        let sourceRect = capture.sourceRect ?? filter.contentRect
+        let size = CGSize(width: sourceRect.width * scale, height: sourceRect.height * scale)
         let reduction = min(1, 1120 / max(1, size.width, size.height))
         let configuration = SCScreenshotConfiguration()
         configuration.width = max(1, Int((size.width * reduction).rounded()))
         configuration.height = max(1, Int((size.height * reduction).rounded()))
         configuration.showsCursor = false
-        configuration.ignoreShadows = true
+        if let sourceRect = capture.sourceRect { configuration.sourceRect = sourceRect }
+        if capture.isDisplayBound {
+            configuration.ignoreClipping = true
+        } else {
+            configuration.ignoreShadows = true
+        }
         configuration.dynamicRange = .sdr
         let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
         guard let image = output.sdrImage else { throw CaptureError.emptyResult }
@@ -330,23 +347,28 @@ public final class ScreenCapturer {
         guard let window = current.windows.first(where: { $0.windowID == target.id }) else {
             throw CaptureError.windowNotFound(target.id)
         }
-        let filter = Self.windowCaptureFilter(for: window, in: current).filter
+        let capture = Self.windowCaptureFilter(for: window, in: current)
         return try await Self.captureNativeWindow(
-            window, target: target, filter: filter, shadow: shadow, layout: layout, showsCursor: showsCursor
+            window, target: target, capture: capture, shadow: shadow, layout: layout, showsCursor: showsCursor
         )
     }
 
     private static func captureNativeWindow(
-        _ window: SCWindow, target: WindowTarget, filter: SCContentFilter, shadow: Bool, layout: DisplayLayout, showsCursor: Bool,
+        _ window: SCWindow, target: WindowTarget, capture: WindowCaptureFilter, shadow: Bool, layout: DisplayLayout, showsCursor: Bool,
         currentBounds: CGRect? = nil
     ) async throws -> CapturedFrame {
         let configuration = SCScreenshotConfiguration()
         configuration.showsCursor = showsCursor
         configuration.dynamicRange = .sdr
-        configuration.ignoreShadows = !shadow
+        if let sourceRect = capture.sourceRect { configuration.sourceRect = sourceRect }
+        if capture.isDisplayBound {
+            configuration.ignoreClipping = !shadow
+        } else {
+            configuration.ignoreShadows = !shadow
+        }
         // No explicit size: the default is the window at its native scale plus, with a shadow, the
         // shadow's margin. Setting the window's own size would shrink a shadowed capture to fit.
-        let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
+        let output = try await SCScreenshotManager.captureScreenshot(contentFilter: capture.filter, configuration: configuration)
         guard let image = output.sdrImage else { throw CaptureError.emptyResult }
         let liveFrame = Self.liveWindowFrame(scWindowFrame: currentBounds ?? window.frame, fallback: target.frame, layout: layout)
         let liveTarget = WindowTarget(id: target.id, frame: liveFrame, ownerName: target.ownerName, title: target.title, pid: target.pid)
@@ -538,13 +560,14 @@ public final class ScreenCapturer {
                   !WindowCatalog.isMenuLevel(found.windowLayer, width: found.frame.width, height: found.frame.height) else {
                 throw CaptureError.windowNotFound(window.id)
             }
-            let captureFilter = Self.windowCaptureFilter(for: found, in: current)
-            let filter = captureFilter.filter
+            let capture = Self.windowCaptureFilter(for: found, in: current)
+            let filter = capture.filter
             let scale = CGFloat(filter.pointPixelScale)
-            let width = Int((filter.contentRect.width * scale).rounded()), height = Int((filter.contentRect.height * scale).rounded())
+            let captureRect = capture.sourceRect ?? filter.contentRect
+            let width = Int((captureRect.width * scale).rounded()), height = Int((captureRect.height * scale).rounded())
             return RecordingSource(
-                filter: filter, sourceRect: nil, pixelWidth: max(2, width - width % 2), pixelHeight: max(2, height - height % 2),
-                frame: window.frame, displayID: display.id, usesDisplayBoundWindowFilter: captureFilter.isDisplayBound
+                filter: filter, sourceRect: capture.sourceRect, pixelWidth: max(2, width - width % 2), pixelHeight: max(2, height - height % 2),
+                frame: window.frame, displayID: capture.displayID ?? display.id, usesDisplayBoundWindowFilter: capture.isDisplayBound
             )
         case .area, .display:
             let included = resolvedIncludedWindowIDs(including)
@@ -576,16 +599,30 @@ public final class ScreenCapturer {
         return displayFrames.firstIndex { $0.contains(windowFrame) }
     }
 
+    nonisolated static func displayBoundWindowSourceRect(for windowFrame: CGRect, on displayFrame: CGRect) -> CGRect? {
+        guard !windowFrame.isEmpty, displayFrame.contains(windowFrame) else { return nil }
+        return CGRect(
+            x: windowFrame.minX - displayFrame.minX, y: windowFrame.minY - displayFrame.minY,
+            width: windowFrame.width, height: windowFrame.height
+        )
+    }
+
     private static func windowCaptureFilter(
         for window: SCWindow, in content: SCShareableContent
-    ) -> (filter: SCContentFilter, isDisplayBound: Bool) {
+    ) -> WindowCaptureFilter {
         let displays = content.displays
         guard let index = displayBoundWindowIndex(
             for: window.frame, isOnScreen: window.isOnScreen, displayFrames: displays.map(\.frame)
-        ) else {
-            return (SCContentFilter(desktopIndependentWindow: window), false)
+        ), let sourceRect = displayBoundWindowSourceRect(for: window.frame, on: displays[index].frame) else {
+            return WindowCaptureFilter(
+                filter: SCContentFilter(desktopIndependentWindow: window), sourceRect: nil,
+                isDisplayBound: false, displayID: nil
+            )
         }
-        return (SCContentFilter(display: displays[index], including: [window]), true)
+        return WindowCaptureFilter(
+            filter: SCContentFilter(display: displays[index], including: [window]), sourceRect: sourceRect,
+            isDisplayBound: true, displayID: displays[index].displayID
+        )
     }
 
     /// What scrolling capture streams for `area` (global points) on `display`: the screen as it shows it,
