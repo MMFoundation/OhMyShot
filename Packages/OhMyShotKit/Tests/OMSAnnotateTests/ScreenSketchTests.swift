@@ -70,10 +70,24 @@ struct ScreenSketchTests {
         controller.choose(.text)
         view.beginTextEditing(at: CGPoint(x: 40, y: 40))
         let field = try #require(view.activeTextField)
-        #expect(panel.firstResponder === field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(panel.firstResponder === editor)
+        editor.insertText("before", replacementRange: NSRange(location: 0, length: 0))
 
         controller.setCanvasInputEnabled(true)
-        #expect(panel.firstResponder === field)
+        #expect(panel.firstResponder === editor)
+        #expect(field.currentEditor() === editor)
+        editor.insertText(" after", replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
+        #expect(editor.string == "before after")
+
+        field.validateEditing()
+        view.commitTextEditing()
+        let mark = try #require(view.marks.first)
+        guard case .text(let block) = mark.shape else {
+            Issue.record("Expected text annotation")
+            return
+        }
+        #expect(block.string == "before after")
     }
 
     @Test func fadedLaserPausesWhileHeldAndRestartsOnMotion() throws {

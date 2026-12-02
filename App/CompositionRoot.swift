@@ -200,6 +200,19 @@ final class CompositionRoot {
         sketchStorage?.setCanvasInputEnabled(!drawingActive || route.drawingCanReceiveInput, takingKeyboard: tool == .drawing)
     }
 
+    func avoidCanvasToolbarOverlap(forNewlyOpened tool: ScreenCanvasInputRouter.Tool) {
+        switch tool {
+        case .drawing:
+            guard sketchStorage?.isActive == true,
+                  let guidesToolbarFrame = guidesStorage?.toolbarCapsuleFrame else { return }
+            sketchStorage?.avoidToolbarOverlap(with: guidesToolbarFrame)
+        case .guides:
+            guard guidesStorage?.isActive == true,
+                  let sketchToolbarFrame = sketchStorage?.toolbarCapsuleFrame else { return }
+            guidesStorage?.avoidToolbarOverlap(with: sketchToolbarFrame)
+        }
+    }
+
     /// The model packs the text reader reads with beside Vision, and the text reader itself.
     lazy var readerPacks: TextReaderPacks = {
         let packs = TextReaderPacks()
