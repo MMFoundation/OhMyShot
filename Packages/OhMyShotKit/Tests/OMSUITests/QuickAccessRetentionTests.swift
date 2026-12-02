@@ -25,6 +25,13 @@ struct QuickAccessRetentionTests {
         }
     }
 
+    private func keyEvent(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters.lowercased(), isARepeat: false, keyCode: code
+        ))
+    }
+
     private nonisolated static func savedCopy(of item: QuickAccessItem, named name: String) throws -> URL {
         let copy = item.fileURL.deletingLastPathComponent().appending(path: name)
         try FileManager.default.copyItem(at: item.fileURL, to: copy)
@@ -290,6 +297,127 @@ struct QuickAccessRetentionTests {
             #expect(cards.item(oldest.id) != nil)
             #expect(cards.overflowItems.map(\.id) == [hidden.id])
             #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
+        }
+    }
+
+    @Test func keyedTrashRestoresVisibleNeighborForImmediateCopyInBothDirections() async throws {
+        var copiedIDs: [UUID] = []
+        var copiedPixels: [Data] = []
+        try await fixture(configure: { actions in
+            actions.copy = { item in
+                copiedIDs.append(item.id)
+                copiedPixels.append((try? Data(contentsOf: item.fileURL)) ?? Data())
+                return true
+            }
+            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            cards.maximumCards = 5
+            let captures = try (1...7).map {
+                try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
+            }
+            captures.forEach(cards.add)
+            let visibleIDs = [captures[0].id, captures[1].id, captures[3].id, captures[5].id, captures[6].id]
+            let overflowIDs = [captures[2].id, captures[4].id]
+            #expect(cards.selectOverflowItem(captures[0].id))
+            #expect(cards.selectOverflowItem(captures[1].id))
+            #expect(cards.selectOverflowItem(captures[3].id))
+            #expect(cards.visibleItems.map(\.id) == visibleIDs)
+            #expect(cards.overflowItems.map(\.id) == overflowIDs)
+
+            let stack = try #require(cards.stack)
+            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let deletions = [(captures[3], captures[5]), (captures[6], captures[5])]
+            for (focused, neighbor) in deletions {
+                let card = try #require(stack.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == focused.id })
+                card.onFocus?()
+                #expect(cards.selectedID == focused.id)
+                #expect(card.isSelected)
+                #expect(panel.allowsKey)
+                #expect(panel.firstResponder === stack)
+
+                let copiedCount = copiedIDs.count
+                #expect(try stack.performKeyEquivalent(with: keyEvent("\u{8}", code: 51)))
+                try await Task.sleep(for: .milliseconds(250))
+                #expect(cards.selectedID == neighbor.id)
+                #expect(panel.allowsKey)
+                #expect(panel.firstResponder === stack)
+                #expect(stack.subviews.compactMap { $0 as? CaptureCardView }.filter(\.isSelected).map(\.item.id) == [neighbor.id])
+                #expect(cards.visibleItems.map(\.id) == visibleIDs)
+                #expect(cards.overflowItems.map(\.id) == overflowIDs)
+
+                #expect(try stack.performKeyEquivalent(with: keyEvent("c", code: 8, modifiers: [.command, .option])))
+                for _ in 0..<50 where copiedIDs.count == copiedCount { await Task.yield() }
+                #expect(copiedIDs.count == copiedCount + 1)
+                #expect(copiedIDs.last == neighbor.id)
+                #expect(copiedPixels.last == Data([6]))
+                #expect(cards.selectedID == neighbor.id)
+                #expect(panel.firstResponder === stack)
+            }
+
+            #expect(cards.trashing.map(\.id) == [captures[3].id, captures[6].id])
+            #expect(try Data(contentsOf: captures[3].fileURL) == Data([4]))
+            #expect(try Data(contentsOf: captures[6].fileURL) == Data([7]))
+            #expect(cards.undoTrash(captures[3].id))
+            #expect(cards.undoTrash(captures[6].id))
+            #expect(try Data(contentsOf: captures[3].fileURL) == Data([4]))
+            #expect(try Data(contentsOf: captures[6].fileURL) == Data([7]))
+        }
+    }
+
+    @Test func keyedTrashAfterQuickLookHandoffRestoresVisibleNeighbor() async throws {
+        var copiedID: UUID?
+        var copiedPixels: Data?
+        try await fixture(configure: { actions in
+            actions.copy = { item in
+                copiedID = item.id
+                copiedPixels = try? Data(contentsOf: item.fileURL)
+                return true
+            }
+            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            cards.maximumCards = 5
+            let captures = try (1...7).map {
+                try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
+            }
+            captures.forEach(cards.add)
+            #expect(cards.selectOverflowItem(captures[0].id))
+            #expect(cards.selectOverflowItem(captures[1].id))
+            #expect(cards.selectOverflowItem(captures[3].id))
+
+            let focused = captures[3]
+            let neighbor = captures[5]
+            let stack = try #require(cards.stack)
+            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let card = try #require(stack.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == focused.id })
+            card.onFocus?()
+            #expect(cards.selectedID == focused.id)
+            #expect(panel.isKeyWindow)
+
+            stack.keyDown(with: try keyEvent(" ", code: 49, modifiers: []))
+            #expect(stack.quickLook.isShowing)
+            #expect(!panel.isKeyWindow)
+            #expect(cards.selectedID == focused.id)
+
+            #expect(try stack.performKeyEquivalent(with: keyEvent("\u{8}", code: 51)))
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(cards.selectedID == neighbor.id)
+            #expect(panel.isKeyWindow)
+            #expect(panel.firstResponder === stack)
+            #expect(stack.quickLook.isShowing)
+            #expect(cards.visibleItems.map(\.id) == [captures[0].id, captures[1].id, captures[3].id, captures[5].id, captures[6].id])
+            #expect(cards.overflowItems.map(\.id) == [captures[2].id, captures[4].id])
+
+            #expect(try stack.performKeyEquivalent(with: keyEvent("c", code: 8, modifiers: [.command, .option])))
+            for _ in 0..<50 where copiedID == nil { await Task.yield() }
+            #expect(copiedID == neighbor.id)
+            #expect(copiedPixels == Data([6]))
+            #expect(cards.selectedID == neighbor.id)
+
+            stack.quickLook.close()
+            #expect(cards.undoTrash(focused.id))
+            #expect(try Data(contentsOf: focused.fileURL) == Data([4]))
         }
     }
 

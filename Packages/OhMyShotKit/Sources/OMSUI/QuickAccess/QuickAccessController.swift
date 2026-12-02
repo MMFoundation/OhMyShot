@@ -811,7 +811,6 @@ public final class QuickAccessController {
         let hadKeyboard = selectedID == item.id
         schedule.forget(item.id)
         countdownVisuals[item.id] = nil
-        if hadKeyboard { select(nil) }
         let sender = Task { [weak self] in
             try? await Task.sleep(for: Self.trashDelay)
             guard !Task.isCancelled else { return }
@@ -821,7 +820,10 @@ public final class QuickAccessController {
         stack?.setTrashing(true, for: item.id)
         stack?.updateOverflow(overflowItems)
         updateCountdowns()
-        if hadKeyboard, next != nil, panel?.isKeyWindow == true { select(next) }
+        if hadKeyboard {
+            if let next { focus(on: next) }
+            else { select(nil) }
+        }
         syncPreviewAfterChange()
         if let panel {
             VoiceOver.announce(String(localized: "Moved to Trash", bundle: .module), from: panel)
@@ -1015,10 +1017,10 @@ public final class QuickAccessController {
         guard let id, items.contains(where: { $0.id == id }) else { return }
         if !visibleItems.contains(where: { $0.id == id }) { _ = selectOverflowItem(id) }
         guard let panel, let stack else { return }
-        select(id)
         panel.allowsKey = true
         panel.makeKey()
         panel.makeFirstResponder(stack)
+        select(id)
     }
 
     /// The pointer actively entered a card (or left it, which changes nothing): when the panel already holds the
