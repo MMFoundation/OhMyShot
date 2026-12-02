@@ -105,7 +105,7 @@ public final class QuickAccessController {
         }
     }
 
-    /// Cards kept at most; fewer when the screen is short.
+    /// Cards shown at once; fewer when the screen is short.
     public var maximumCards = 5
     /// Optional direct Translate entry for screenshot cards (overrides `Actions.translate`).
     public var onTranslate: ((QuickAccessItem) -> Void)?
@@ -187,6 +187,7 @@ public final class QuickAccessController {
     /// Why a copy of a card's capture could not be saved, by capture, while its card says so and is held from closing.
     private var failures: [UUID: ExportFailure] = [:]
     var items: [QuickAccessItem] = []
+    private var fittingCardCount = Int.max
     var recentlyClosed: [(item: QuickAccessItem, evicted: Bool)] = []
     struct SavedCopies {
         var saved: QuickAccessItem.SavedFile?
@@ -254,8 +255,17 @@ public final class QuickAccessController {
 
     public var isEmpty: Bool { items.isEmpty }
 
-    /// The captures currently shown as cards.
+    /// The captures Quick Access is holding, including cards tucked into the overflow stack.
     public var itemIDs: Set<UUID> { Set(items.map(\.id)) }
+
+    var visibleItems: [QuickAccessItem] {
+        let count = min(items.count, max(0, min(maximumCards, fittingCardCount)))
+        return Array(items.suffix(count))
+    }
+
+    var overflowItems: [QuickAccessItem] {
+        items.dropLast(visibleItems.count).filter { !isTrashing($0.id) }
+    }
 
     /// The card showing capture `id`, if one is.
     public func item(_ id: UUID) -> QuickAccessItem? {
@@ -308,18 +318,29 @@ public final class QuickAccessController {
         items.removeAll { $0.id == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
         items.append(item)
-        while items.count > maximumCards {
-            let victim = items.dropLast().firstIndex { failures[$0.id]?.step != .saving } ?? 0
-            letGo(items.remove(at: victim), evicted: true)
-        }
         reselectIfNeeded()
     }
 
+    @discardableResult
+    func selectOverflowItem(_ id: UUID) -> Bool {
+        guard !isTrashing(id), let index = items.firstIndex(where: { $0.id == id }),
+              !visibleItems.contains(where: { $0.id == id }) else { return false }
+        let item = items.remove(at: index)
+        items.append(item)
+        refresh()
+        return true
+    }
+
     func replaceVisibleCard(_ item: QuickAccessItem, at index: Int) {
+        let isVisible = visibleItems.contains { $0.id == item.id }
         let size = actions.preferences().size
-        let reshaped = CaptureCardView.preferredHeight(for: item, size: size) != CaptureCardView.preferredHeight(for: items[index], size: size)
+        let reshaped = isVisible && CaptureCardView.preferredHeight(for: item, size: size) != CaptureCardView.preferredHeight(for: items[index], size: size)
         items[index] = item
-        stack?.replace(item)
+        if isVisible {
+            stack?.replace(item)
+        } else {
+            stack?.updateOverflow(overflowItems)
+        }
         if reshaped, let displayID {
             present(entering: nil, on: displayID)
         }
@@ -460,6 +481,7 @@ public final class QuickAccessController {
         if readingText[pending.id] != nil { hold(.reading, for: pending.id, if: true) }
         if panel?.isKeyWindow == true, selectedID == nil { select(pending.id) }
         updateCountdowns()
+        stack?.updateOverflow(overflowItems)
         return true
     }
 
@@ -576,9 +598,8 @@ public final class QuickAccessController {
         }
     }
 
-    /// Keeps the stack in its corner of the display, clear of the Dock, dropping the oldest cards when it
-    /// would not fit. The panel grows before the cards move up, and shrinks only after they have moved down, so
-    /// no card is clipped mid-motion.
+    /// Keeps the visible cards in their corner of the display, clearing the oldest ones into the hover stack when
+    /// the display is short. The panel grows before the cards move up, and shrinks only after they have moved down.
     private func present(entering: UUID?, on displayID: CGDirectDisplayID) {
         guard let screen = NSScreen.screens.first(where: { $0.cgDirectDisplayID == displayID }) ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
@@ -591,7 +612,7 @@ public final class QuickAccessController {
         guard let panel else { return }
         let frame = QuickAccessPlacement.panelFrame(
             corner: preferences.corner, visible: visible, panelWidth: CardStackView.width(for: preferences.size),
-            panelHeight: CardStackView.height(for: items, size: preferences.size), margin: margin
+            panelHeight: CardStackView.height(for: visibleItems, size: preferences.size), margin: margin
         )
         let oldFrame = panel.frame
         let sameEdge = abs(oldFrame.minX - frame.minX) < 0.5
@@ -605,10 +626,10 @@ public final class QuickAccessController {
                 : 0
             panel.setFrame(frame, display: true)
             if deltaY != 0 { stack.shiftCards(byY: deltaY) }
-            stack.show(items, entering: entering)
+            stack.show(visibleItems, overflow: overflowItems, entering: entering)
         } else {
             let isTop = preferences.corner.isTop
-            stack.show(items, entering: entering) { [weak panel, weak stack] in
+            stack.show(visibleItems, overflow: overflowItems, entering: entering) { [weak panel, weak stack] in
                 guard let panel, let stack else { return }
                 let deltaY = isTop ? panel.frame.origin.y - frame.origin.y : 0
                 panel.setFrame(frame, display: true)
@@ -623,10 +644,11 @@ public final class QuickAccessController {
     }
 
     func fitStack(to height: CGFloat, size: QuickAccessSize) {
-        while items.count > 1, CardStackView.height(for: items, size: size) - CardStackView.margin * 2 > height {
-            let victim = items.dropLast().firstIndex { failures[$0.id]?.step != .saving } ?? 0
-            letGo(items.remove(at: victim), evicted: true)
+        var count = min(items.count, max(0, maximumCards))
+        while count > 1, CardStackView.height(for: Array(items.suffix(count)), size: size) - CardStackView.margin * 2 > height {
+            count -= 1
         }
+        fittingCardCount = count
         reselectIfNeeded()
     }
 
@@ -657,6 +679,7 @@ public final class QuickAccessController {
     private func makeStack() -> CardStackView {
         let stack = CardStackView()
         stack.onCommand = { [weak self] command, item in self?.perform(command, on: item, keyed: false) }
+        stack.onSelectOverflow = { [weak self] id in self?.selectOverflowItem(id) }
         stack.hasTranslate = { [weak self] in self?.resolvedTranslate != nil }
         stack.onTranslate = { [weak self] item in
             guard let self, item.kind == .screenshot else { return }
@@ -762,6 +785,7 @@ public final class QuickAccessController {
         }
         trashing.append((item.id, sender))
         stack?.setTrashing(true, for: item.id)
+        stack?.updateOverflow(overflowItems)
         updateCountdowns()
         if hadKeyboard, next != nil, panel?.isKeyWindow == true { select(next) }
         syncPreviewAfterChange()
@@ -943,7 +967,9 @@ public final class QuickAccessController {
     /// Gives the keyboard to a card: ringed, and its keys answered. The panel takes the keys without the
     /// app coming forward, so the app in front stays in front and is typed in again once the keys go back.
     private func focus(on id: UUID?) {
-        guard let id, items.contains(where: { $0.id == id }), let panel, let stack else { return }
+        guard let id, items.contains(where: { $0.id == id }) else { return }
+        if !visibleItems.contains(where: { $0.id == id }) { _ = selectOverflowItem(id) }
+        guard let panel, let stack else { return }
         select(id)
         panel.allowsKey = true
         panel.makeKey()
@@ -961,6 +987,9 @@ public final class QuickAccessController {
 
     /// Rings a card, holds it from closing, and lets the one before go; nil takes the ring away.
     func select(_ id: UUID?) {
+        if let id, items.contains(where: { $0.id == id }), !visibleItems.contains(where: { $0.id == id }) {
+            _ = selectOverflowItem(id)
+        }
         if let previous = selectedID { hold(.keyboard, for: previous, if: false) }
         selectedID = id
         if let id { hold(.keyboard, for: id, if: true) }
@@ -991,8 +1020,11 @@ public final class QuickAccessController {
 
     /// The keyboard moves to the newest card when the card that had it is gone.
     private func reselectIfNeeded() {
-        guard let selectedID, !liveItems.contains(where: { $0.id == selectedID }) else { return }
-        select(liveItems.last?.id)
+        guard let selectedID else { return }
+        let isVisible = visibleItems.contains { $0.id == selectedID }
+        guard !isVisible || !liveItems.contains(where: { $0.id == selectedID }) else { return }
+        let newestVisible = visibleItems.last(where: { !isTrashing($0.id) })?.id
+        select(newestVisible ?? liveItems.last?.id)
         syncPreviewAfterChange()
     }
 

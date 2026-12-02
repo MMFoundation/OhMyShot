@@ -4,6 +4,7 @@ import OMSCore
 import OMSDesign
 import QuartzCore
 import QuickLookUI
+import SwiftUI
 
 /// The column of capture cards, newest at the bottom. Transparent; each card draws its own soft shadow,
 /// so the view keeps a margin around the cards for it.
@@ -35,6 +36,7 @@ final class CardStackView: NSView {
     var pictureOffer: (QuickAccessItem) -> PictureChangeOffer = { _ in .unsupported }
     /// How many cards the stack has.
     var cardCount: () -> Int = { 1 }
+    var onSelectOverflow: ((UUID) -> Void)?
     /// A card is kept from closing (the pointer over it, its menu open, a drag out of it) or let go.
     var onHold: ((UUID, CardCountdown.Hold, Bool) -> Void)?
     /// A card was clicked: the keyboard goes to it.
@@ -62,6 +64,9 @@ final class CardStackView: NSView {
 
     private var cards: [UUID: CaptureCardView] = [:]
     private var generation = 0
+    private let overflowHandle = OverflowStackHandle(frame: .zero)
+    private var overflowItems: [QuickAccessItem] = []
+    private var overflowPopover: NSPopover?
 
     /// The height a stack of `items` needs, margins included.
     static func height(for items: [QuickAccessItem], size: QuickAccessSize) -> CGFloat {
@@ -72,10 +77,13 @@ final class CardStackView: NSView {
     /// Shows `items`, oldest at the top. Cards that stay glide to their new places, `entering` slides in
     /// from the screen edge, and cards no longer listed slide out. `completion` runs once the motion has
     /// ended, unless a newer call has started its own, so a shrinking panel can wait for the cards.
-    func show(_ items: [QuickAccessItem], entering: UUID?, completion: (() -> Void)? = nil) {
+    func show(
+        _ items: [QuickAccessItem], overflow: [QuickAccessItem] = [], entering: UUID?, completion: (() -> Void)? = nil
+    ) {
         generation += 1
         let generation = generation
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.slide
+        updateOverflow(overflow)
         let ids = Set(items.map(\.id))
         let leaving = cards.values.filter { !ids.contains($0.item.id) }
         leaving.forEach { cards[$0.item.id] = nil }
@@ -134,12 +142,19 @@ final class CardStackView: NSView {
     /// Shifts every card view vertically without animation to compensate when a top-anchored panel
     /// changes height and moves its bottom-left origin on screen.
     func shiftCards(byY deltaY: CGFloat) {
-        guard deltaY != 0 else { return }
-        for card in cards.values {
-            var frame = card.frame
-            frame.origin.y += deltaY
-            card.frame = frame
+        if deltaY != 0 {
+            for card in cards.values {
+                var frame = card.frame
+                frame.origin.y += deltaY
+                card.frame = frame
+            }
         }
+        layoutOverflowHandle()
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        layoutOverflowHandle()
     }
 
     func showCopied(_ id: UUID) {
@@ -277,6 +292,20 @@ final class CardStackView: NSView {
         cards[item.id]?.item = item
     }
 
+    func updateOverflow(_ items: [QuickAccessItem]) {
+        overflowItems = items
+        if overflowHandle.superview == nil { addSubview(overflowHandle) }
+        overflowHandle.count = items.count
+        overflowHandle.isHidden = items.isEmpty
+        overflowHandle.onHover = { [weak self] in self?.showOverflowPicker() }
+        layoutOverflowHandle()
+        if items.isEmpty {
+            overflowPopover?.performClose(nil)
+        } else if overflowPopover?.isShown == true {
+            updateOverflowPicker()
+        }
+    }
+
     private func makeCard(for item: QuickAccessItem) -> CaptureCardView {
         let card = CaptureCardView(item: item, size: size)
         card.onCommand = { [weak self, weak card] command in card.map { self?.onCommand?(command, $0.item) } }
@@ -305,5 +334,141 @@ final class CardStackView: NSView {
         addSubview(card)
         cards[item.id] = card
         return card
+    }
+
+    private func layoutOverflowHandle() {
+        overflowHandle.frame = CGRect(x: Self.margin, y: max(0, bounds.height - 20), width: 44, height: 20)
+    }
+
+    private func showOverflowPicker() {
+        guard !overflowItems.isEmpty else { return }
+        let picker = makeOverflowPicker()
+        if let overflowPopover {
+            if let hosting = overflowPopover.contentViewController as? NSHostingController<OverflowCapturePicker> {
+                hosting.rootView = picker
+                hosting.preferredContentSize = Self.overflowPickerSize(for: overflowItems.count)
+            } else {
+                let hosting = NSHostingController(rootView: picker)
+                hosting.preferredContentSize = Self.overflowPickerSize(for: overflowItems.count)
+                overflowPopover.contentViewController = hosting
+            }
+            if !overflowPopover.isShown {
+                overflowPopover.show(relativeTo: overflowHandle.bounds, of: overflowHandle, preferredEdge: .maxX)
+            }
+        } else {
+            let popover = NSPopover()
+            popover.behavior = .transient
+            let hosting = NSHostingController(rootView: picker)
+            hosting.preferredContentSize = Self.overflowPickerSize(for: overflowItems.count)
+            popover.contentViewController = hosting
+            overflowPopover = popover
+            popover.show(relativeTo: overflowHandle.bounds, of: overflowHandle, preferredEdge: .maxX)
+        }
+    }
+
+    private func updateOverflowPicker() {
+        guard let hosting = overflowPopover?.contentViewController as? NSHostingController<OverflowCapturePicker> else { return }
+        hosting.rootView = makeOverflowPicker()
+        hosting.preferredContentSize = Self.overflowPickerSize(for: overflowItems.count)
+    }
+
+    private func makeOverflowPicker() -> OverflowCapturePicker {
+        OverflowCapturePicker(items: Array(overflowItems.reversed())) { [weak self] id in
+            guard let self else { return }
+            overflowPopover?.performClose(nil)
+            onSelectOverflow?(id)
+        }
+    }
+
+    private static func overflowPickerSize(for count: Int) -> NSSize {
+        NSSize(width: 260, height: min(CGFloat(count) * 64 + 16, 360))
+    }
+}
+
+private struct OverflowCapturePicker: View {
+    let items: [QuickAccessItem]
+    let select: (UUID) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 6) {
+                ForEach(items) { item in
+                    Button { select(item.id) } label: {
+                        HStack(spacing: 10) {
+                            Image(nsImage: NSImage(cgImage: item.thumbnail, size: NSSize(width: 64, height: 48)))
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 56, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            Text(verbatim: item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.system(size: 13))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: item.createdAt.formatted(date: .long, time: .shortened)))
+                }
+            }
+            .padding(8)
+        }
+        .frame(width: 260, height: min(CGFloat(items.count) * 64 + 16, 360))
+    }
+}
+
+private final class OverflowStackHandle: NSView {
+    var count = 0 { didSet { needsDisplay = true; setAccessibilityValue("\(count)") } }
+    var onHover: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+    private var isHovering = false { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(String(localized: "Quick Access", bundle: .module))
+    }
+
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let trackingArea = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self
+        )
+        addTrackingArea(trackingArea)
+        self.trackingArea = trackingArea
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        onHover?()
+    }
+
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func mouseDown(with event: NSEvent) { onHover?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let capsule = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+        (isHovering ? NSColor.controlBackgroundColor : NSColor.windowBackgroundColor).withAlphaComponent(0.9).setFill()
+        capsule.fill()
+        NSColor.separatorColor.withAlphaComponent(0.7).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
+
+        NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: nil)?.draw(
+            in: CGRect(x: 4, y: 2, width: 16, height: 16)
+        )
+        let text = (count > 99 ? "99+" : "\(count)") as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        let textSize = text.size(withAttributes: attributes)
+        text.draw(at: CGPoint(x: bounds.maxX - textSize.width - 5, y: (bounds.height - textSize.height) / 2), withAttributes: attributes)
     }
 }
