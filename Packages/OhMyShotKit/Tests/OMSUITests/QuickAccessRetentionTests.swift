@@ -962,12 +962,27 @@ struct QuickAccessRetentionTests {
     }
 
     @Test func stackOverflowKeepsSaveFailuresAvailableForSelection() async throws {
-        try await fixture { cards, make in
+        let failure = ExportFailure(cause: .diskFull, summary: "Disk is full", detail: "Free space to save.")
+        var saveAttempts = 0
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
+            actions.save = { _, asks in
+                #expect(asks)
+                saveAttempts += 1
+                return saveAttempts == 1 ? .failed(failure) : .saved(URL(filePath: "/tmp/retried.png"))
+            }
+        }) { cards, make in
+            defer { cards.dismissAll() }
             cards.maximumCards = 2
             let failed = try make(), healthy = try make(), newest = try make()
-            cards.insertIntoStack(failed)
-            let failure = ExportFailure(cause: .diskFull, summary: "Disk is full", detail: "Free space to save.")
-            #expect(cards.showFailure(failure, for: failed.id))
+            cards.add(failed)
+            let original = try #require(
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == failed.id }
+            )
+            original.onCommand?(.save)
+            for _ in 0..<50 where cards.failure(for: failed.id) == nil { await Task.yield() }
+            #expect(cards.failure(for: failed.id) == failure)
+
             cards.insertIntoStack(healthy)
             cards.insertIntoStack(newest)
             #expect(cards.itemIDs == [failed.id, healthy.id, newest.id])
@@ -978,6 +993,24 @@ struct QuickAccessRetentionTests {
             #expect(cards.visibleItems.map(\.id) == [failed.id, newest.id])
             #expect(cards.failure(for: failed.id) == failure)
             #expect(cards.heldCaptureIDs(for: .never) == [failed.id, healthy.id, newest.id])
+
+            let recreated = try #require(
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }
+                    .first { $0.item.id == failed.id && $0 !== original }
+            )
+            #expect(recreated.failure == failure)
+            cards.select(failed.id)
+            #expect(cards.selectedID == failed.id)
+            recreated.onCommand?(.save)
+            for _ in 0..<50 where cards.failure(for: failed.id) != nil { await Task.yield() }
+            #expect(saveAttempts == 2)
+            #expect(cards.failure(for: failed.id) == nil)
+            #expect(recreated.failure == nil)
+
+            #expect(cards.move(by: 1)?.id == healthy.id)
+            #expect(cards.visibleItems.map(\.id) == [failed.id, healthy.id])
+            #expect(cards.move(by: -1)?.id == failed.id)
+            #expect(cards.visibleItems.map(\.id) == [failed.id, healthy.id])
         }
     }
 }

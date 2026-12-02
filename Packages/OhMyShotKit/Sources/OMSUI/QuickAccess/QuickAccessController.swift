@@ -262,12 +262,13 @@ public final class QuickAccessController {
     var visibleItems: [QuickAccessItem] {
         let ordered = displayItems
         let count = min(ordered.count, max(1, min(maximumCards, fittingCardCount)))
-        return Array(ordered.suffix(count))
+        let visibleIDs = Set(ordered.suffix(count).map(\.id))
+        return items.filter { visibleIDs.contains($0.id) }
     }
 
     var overflowItems: [QuickAccessItem] {
         let visibleIDs = Set(visibleItems.map(\.id))
-        return displayItems.filter { !visibleIDs.contains($0.id) && !isTrashing($0.id) }
+        return items.filter { !visibleIDs.contains($0.id) && !isTrashing($0.id) }
     }
 
     private var displayItems: [QuickAccessItem] {
