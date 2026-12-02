@@ -71,6 +71,8 @@ struct ScreenSketchTests {
         view.beginTextEditing(at: CGPoint(x: 40, y: 40))
         let field = try #require(view.activeTextField)
         let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(field.stringValue.isEmpty)
+        #expect(editor.string.isEmpty)
         #expect(panel.firstResponder === editor)
         editor.insertText("before", replacementRange: NSRange(location: 0, length: 0))
 

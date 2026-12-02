@@ -797,6 +797,7 @@ final class SketchView: NSView, NSTextFieldDelegate {
         cancelTextEditing()
         let field = NSTextField()
         field.cell = SketchTextFieldCell()
+        field.stringValue = ""
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
