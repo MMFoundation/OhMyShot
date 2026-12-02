@@ -24,12 +24,9 @@ enum WindowFrameAdmission: Sendable {
 public struct WindowTrackingSource: Equatable, Sendable {
     public var windowFrame: CGRect?
     public let displayFrame: CGRect?
-    public let excludedPIDs: Set<pid_t>
-
-    public init(windowFrame: CGRect?, displayFrame: CGRect?, excludedPIDs: Set<pid_t>) {
+    public init(windowFrame: CGRect?, displayFrame: CGRect?) {
         self.windowFrame = windowFrame
         self.displayFrame = displayFrame
-        self.excludedPIDs = excludedPIDs
     }
 
     func permits(_ scene: WindowCaptureScene) -> Bool {
@@ -37,9 +34,7 @@ public struct WindowTrackingSource: Equatable, Sendable {
     }
 
     func crop(for scene: WindowCaptureScene) -> CGRect? {
-        guard let displayFrame, scene.isOnScreen, displayFrame.contains(scene.frame),
-              scene.intersectingPIDs.isSubset(of: excludedPIDs)
-        else { return nil }
+        guard let displayFrame, scene.isOnScreen, displayFrame.contains(scene.frame) else { return nil }
         return scene.frame.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
     }
 }
@@ -87,8 +82,17 @@ struct WindowTrackingPlan {
         if repair == .cachedFilter { return .isolate }
         if let rect = applied.crop(for: scene) { return updateCrop(rect, frame: scene.frame) }
         unconfirmedFrame = nil
+        if !scene.isOnScreen { return updateHidden(at: now) }
         if applied.displayFrame == nil, resolvedScene == scene { return .none }
         return pacedRefresh(at: now)
+    }
+
+    private mutating func updateHidden(at now: ContinuousClock.Instant) -> Update {
+        guard applied.displayFrame != nil else {
+            resolvedScene = nil
+            return .none
+        }
+        return supportsMotion ? .isolate : pacedRefresh(at: now)
     }
 
     private mutating func updateCrop(_ rect: CGRect, frame: CGRect) -> Update {
@@ -103,7 +107,8 @@ struct WindowTrackingPlan {
     }
 
     private mutating func settleMotion(on backdrop: WindowTrackingSource, scene: WindowCaptureScene, at now: ContinuousClock.Instant) -> Update {
-        if let lastMove, now - lastMove < .milliseconds(120) { return repair == .cachedFilter ? .isolate : .none }
+        let stillMoving = lastMove.map { now - $0 < .milliseconds(120) } ?? false
+        if !scene.isOnScreen || stillMoving { return repair == .cachedFilter ? .isolate : .none }
         if let rect = backdrop.crop(for: scene) { return .restore(rect) }
         return pacedRefresh(at: now)
     }
@@ -151,13 +156,17 @@ final class WindowRecordingTracker {
     private let refresh: Refresh
     private let didApply: @MainActor (WindowTrackingSource) -> Void
     private let onTargetClosed: @MainActor () -> Void
+    private let onFailure: @MainActor (any Error) -> Void
+    private let now: @MainActor () -> ContinuousClock.Instant
+    private var consecutiveFailures = 0
     private var missedLastTick = false
 
     init(
         applied: WindowTrackingSource, isCurrent: @escaping WindowTrackingValidity,
         read: @escaping @Sendable () -> WindowCaptureScene?,
         crop: @escaping Crop, cachedFilter: CachedFilter? = nil, refresh: @escaping Refresh,
-        didApply: @escaping @MainActor (WindowTrackingSource) -> Void, onTargetClosed: @escaping @MainActor () -> Void = {}
+        didApply: @escaping @MainActor (WindowTrackingSource) -> Void, onTargetClosed: @escaping @MainActor () -> Void = {},
+        onFailure: @escaping @MainActor (any Error) -> Void, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
     ) {
         plan = WindowTrackingPlan(applied: applied, supportsMotion: cachedFilter != nil)
         current = isCurrent
@@ -167,6 +176,8 @@ final class WindowRecordingTracker {
         self.refresh = refresh
         self.didApply = didApply
         self.onTargetClosed = onTargetClosed
+        self.onFailure = onFailure
+        self.now = now
     }
 
     func start() {
@@ -207,15 +218,22 @@ final class WindowRecordingTracker {
     }
 
     private func reconcile(_ scene: WindowCaptureScene) async {
-        let update = plan.update(for: scene, at: .now)
+        let update = plan.update(for: scene, at: now())
         let valid: WindowTrackingValidity = { [weak self] in self?.isCurrent == true }
         do {
             guard let source = try await apply(update, scene: scene, valid: valid), valid() else { return }
             plan.succeeded(source, scene: scene, update: update)
+            consecutiveFailures = 0
             didApply(source)
         } catch {
             guard valid() else { return }
-            plan.failed(update, at: .now)
+            consecutiveFailures += 1
+            if consecutiveFailures == 5 {
+                cancel()
+                onFailure(error)
+            } else {
+                plan.failed(update, at: now())
+            }
         }
     }
 
@@ -230,7 +248,7 @@ final class WindowRecordingTracker {
             return source
         case .isolate:
             try await cachedFilter?(nil, valid)
-            return .init(windowFrame: scene.frame, displayFrame: nil, excludedPIDs: [])
+            return .init(windowFrame: scene.frame, displayFrame: nil)
         case .restore(let rect):
             try await cachedFilter?(rect, valid)
             var source = plan.motionBackdrop

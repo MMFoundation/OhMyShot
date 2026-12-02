@@ -9,12 +9,12 @@ struct WindowRecordingTrackerTests {
     let display = CGRect(x: -1920, y: -250, width: 1920, height: 1080)
     let frame = CGRect(x: -1800, y: -100, width: 300, height: 180)
 
-    func source(_ rect: CGRect, excluded: Set<pid_t> = []) -> WindowTrackingSource {
-        .init(windowFrame: rect, displayFrame: display, excludedPIDs: excluded)
+    func source(_ rect: CGRect) -> WindowTrackingSource {
+        .init(windowFrame: rect, displayFrame: display)
     }
 
-    func scene(_ frame: CGRect, intersects: Set<pid_t> = [], visible: Bool = true) -> WindowCaptureScene {
-        .init(frame: frame, pid: 7, isOnScreen: visible, intersectingPIDs: intersects)
+    func scene(_ frame: CGRect, visible: Bool = true) -> WindowCaptureScene {
+        .init(frame: frame, pid: 7, isOnScreen: visible)
     }
 
     @Test func movesBeyondTheOldCropAndResizesWithoutRefreshingTheFilter() {
@@ -30,27 +30,11 @@ struct WindowRecordingTrackerTests {
         }
     }
 
-    @Test func anotherWindowOfAnExcludedProcessDoesNotRequireRediscovery() {
-        var plan = WindowTrackingPlan(applied: source(frame, excluded: [8, 9]))
-        let now = ContinuousClock.now
-        for pids: Set<pid_t> in [[8], [8, 9], [], [8]] {
-            let observed = scene(frame, intersects: pids)
-            #expect(plan.applied.permits(observed))
-            #expect(plan.update(for: observed, at: now) == .none)
-        }
-        let unknown = scene(frame, intersects: [8, 10])
-        #expect(!plan.applied.permits(unknown))
-        #expect(plan.update(for: unknown, at: now) == .refresh)
-        plan.succeeded(source(frame, excluded: [8, 9, 10]), scene: unknown)
-        #expect(plan.applied.permits(unknown))
-        #expect(plan.update(for: unknown, at: now) == .none)
-    }
-
     @Test func aSustainedDragUsesOneIsolatedFilterThenRestoresTheBackdropWithoutRediscovery() {
         var plan = WindowTrackingPlan(applied: source(frame), supportsMotion: true)
         let start = ContinuousClock.now
         let second = frame.offsetBy(dx: 20, dy: 0)
-        let isolated = WindowTrackingSource(windowFrame: second, displayFrame: nil, excludedPIDs: [])
+        let isolated = WindowTrackingSource(windowFrame: second, displayFrame: nil)
         var last = frame
         for tick in 1...20 {
             last = frame.offsetBy(dx: CGFloat(tick * 10), dy: 0)
@@ -91,7 +75,7 @@ struct WindowRecordingTrackerTests {
         #expect(plan.update(for: observed, at: start + .milliseconds(70)) == .none)
     }
 
-    @Test func aFailedMotionSwitchRetriesAndSettlingWithANewOccluderRequiresAFreshFilter() {
+    @Test func aFailedMotionSwitchRetriesAndSettlingOnAnotherDisplayRequiresAFreshFilter() {
         var plan = WindowTrackingPlan(applied: source(frame), supportsMotion: true)
         let start = ContinuousClock.now
         let first = frame.offsetBy(dx: 10, dy: 0), second = frame.offsetBy(dx: 20, dy: 0)
@@ -101,9 +85,11 @@ struct WindowRecordingTrackerTests {
         plan.failed(isolate, at: start + .milliseconds(50))
         #expect(plan.update(for: scene(second), at: start + .milliseconds(299)) == .none)
         #expect(plan.update(for: scene(second), at: start + .milliseconds(300)) == .isolate)
-        let isolated = WindowTrackingSource(windowFrame: second, displayFrame: nil, excludedPIDs: [])
+        let isolated = WindowTrackingSource(windowFrame: second, displayFrame: nil)
         plan.succeeded(isolated, scene: scene(second), update: .isolate)
-        #expect(plan.update(for: scene(second, intersects: [42]), at: start + .milliseconds(350)) == .refresh)
+        let nextDisplay = scene(second.offsetBy(dx: 2050, dy: 0))
+        #expect(plan.update(for: nextDisplay, at: start + .milliseconds(350)) == .none)
+        #expect(plan.update(for: nextDisplay, at: start + .milliseconds(470)) == .refresh)
     }
 
     @Test func slowerFilterChangesAreRateLimitedDuringContinuousChurn() {
@@ -111,11 +97,10 @@ struct WindowRecordingTrackerTests {
         let start = ContinuousClock.now
         var refreshes = [Int]()
         for tick in 0..<120 {
-            let id = pid_t(tick + 1)
-            let next = scene(frame, intersects: [id])
+            let next = scene(frame.offsetBy(dx: 2050 + CGFloat(tick), dy: 0))
             if plan.update(for: next, at: start.advanced(by: .milliseconds(tick * 16))) == .refresh {
                 refreshes.append(tick)
-                plan.succeeded(source(frame, excluded: [id]), scene: next)
+                plan.succeeded(.init(windowFrame: next.frame, displayFrame: nil), scene: next)
             }
         }
         #expect(refreshes == [0, 16, 32, 48, 64, 80, 96, 112])
@@ -128,11 +113,11 @@ struct WindowRecordingTrackerTests {
         #expect(plan.update(for: crossing, at: start) == .refresh)
         plan.failed(.refresh, at: start)
         var now = start
-        for delay in [250, 500, 1000, 2000, 2000] {
+        for delay in [250, 500, 1000, 2000] {
             #expect(plan.update(for: scene(frame), at: now.advanced(by: .milliseconds(delay - 1))) == .none)
             now = now.advanced(by: .milliseconds(delay))
             #expect(plan.update(for: scene(frame), at: now) == .refresh)
-            plan.failed(.refresh, at: now)
+            if delay < 2000 { plan.failed(.refresh, at: now) }
         }
         plan.succeeded(source(frame), scene: scene(frame))
         #expect(plan.update(for: scene(frame), at: now) == .none)
@@ -154,30 +139,33 @@ struct WindowRecordingTrackerTests {
         let now = ContinuousClock.now
         let off = scene(frame, visible: false)
         #expect(plan.update(for: off, at: now) == .refresh)
-        let independent = WindowTrackingSource(windowFrame: frame, displayFrame: nil, excludedPIDs: [])
+        let independent = WindowTrackingSource(windowFrame: frame, displayFrame: nil)
         plan.succeeded(independent, scene: off)
         #expect(plan.update(for: off, at: now.advanced(by: .seconds(1))) == .none)
         #expect(plan.update(for: scene(frame), at: now.advanced(by: .seconds(1))) == .refresh)
         let spanning = scene(frame.offsetBy(dx: -400, dy: 0))
-        plan.succeeded(.init(windowFrame: spanning.frame, displayFrame: nil, excludedPIDs: []), scene: spanning)
+        plan.succeeded(.init(windowFrame: spanning.frame, displayFrame: nil), scene: spanning)
         #expect(plan.update(for: spanning, at: now.advanced(by: .seconds(2))) == .none)
         #expect(plan.update(for: scene(frame), at: now.advanced(by: .seconds(2))) == .refresh)
+        plan.succeeded(independent, scene: scene(frame))
+        #expect(plan.update(for: off, at: now.advanced(by: .seconds(3))) == .none)
+        #expect(plan.update(for: scene(frame), at: now.advanced(by: .seconds(3))) == .refresh)
     }
 
     @Test func aWindowReturningDuringRefreshDoesNotGetStuckInIndependentCapture() {
         var plan = WindowTrackingPlan(applied: source(frame))
         let now = ContinuousClock.now
-        let observed = scene(frame, intersects: [10])
+        let observed = scene(frame.offsetBy(dx: 2050, dy: 0))
         #expect(plan.update(for: observed, at: now) == .refresh)
         let spanning = frame.offsetBy(dx: -400, dy: 0)
-        plan.succeeded(.init(windowFrame: spanning, displayFrame: nil, excludedPIDs: []), scene: observed)
+        plan.succeeded(.init(windowFrame: spanning, displayFrame: nil), scene: observed)
         #expect(plan.update(for: observed, at: now + .milliseconds(50)) == .none)
         #expect(plan.update(for: observed, at: now + .milliseconds(250)) == .refresh)
     }
 
     @Test func nativeWindowFramesUseTheCutoffWithoutReadingQuartz() {
         let time = CMTime(value: 2, timescale: 1)
-        let isolated = WindowTrackingSource(windowFrame: frame, displayFrame: nil, excludedPIDs: [])
+        let isolated = WindowTrackingSource(windowFrame: frame, displayFrame: nil)
         let gate = WindowFrameAdmission.window(isolated, from: time, read: {
             Issue.record("SCK already isolates the selected window")
             return nil
@@ -188,18 +176,66 @@ struct WindowRecordingTrackerTests {
         #expect(gate.accepts(time + time))
     }
 
-    @Test func writerGateRejectsMissingMovedHiddenOccludedAndStaleFrames() {
+    @Test func writerGateRejectsMissingMovedHiddenAndStaleFrames() {
         let time = CMTime(value: 2, timescale: 1)
         func admits(_ observed: WindowCaptureScene?, _ timestamp: CMTime = CMTime(value: 2, timescale: 1)) -> Bool {
-            WindowFrameAdmission.window(source(frame, excluded: [8]), from: time, read: { observed }).accepts(timestamp)
+            WindowFrameAdmission.window(source(frame), from: time, read: { observed }).accepts(timestamp)
         }
-        #expect(admits(scene(frame, intersects: [8])))
+        #expect(admits(scene(frame)))
         #expect(!admits(nil))
         #expect(!admits(scene(frame, visible: false)))
         #expect(!admits(scene(frame.offsetBy(dx: 1, dy: 0))))
-        #expect(!admits(scene(frame, intersects: [9])))
         #expect(!admits(scene(frame), .zero))
         #expect(!WindowFrameAdmission.blocked.accepts(time))
+    }
+
+    @MainActor @Test func minimizingNeverClosesTheTargetAndRestoresTheBackdropWhenShown() async {
+        let observations = Mutex<[WindowCaptureScene?]>([scene(frame, visible: false), scene(frame, visible: false), scene(frame), nil, nil])
+        var filters = [CGRect?]()
+        var closed = 0
+        let tracker = WindowRecordingTracker(applied: source(frame), isCurrent: { true }, read: {
+            observations.withLock { $0.removeFirst() }
+        }, crop: { _, _ in Issue.record("Unexpected crop") }, cachedFilter: { rect, _ in filters.append(rect) }, refresh: { _ in
+            Issue.record("The original display filter is still valid")
+            return source(frame)
+        }, didApply: { _ in }, onTargetClosed: { closed += 1 }, onFailure: { Issue.record($0) })
+        for _ in 0..<4 { await tracker.tick() }
+        #expect(closed == 0)
+        #expect(filters == [nil, frame.offsetBy(dx: -display.minX, dy: -display.minY)])
+        await tracker.tick()
+        #expect(closed == 1)
+    }
+
+    @MainActor @Test func fiveConsecutiveFailuresEndRecordingOnceAndSuccessResetsTheCount() async {
+        struct RepairFailure: Error, Equatable { let attempt: Int }
+        let observation = Mutex(scene(frame.offsetBy(dx: 25, dy: 0)))
+        var clock = ContinuousClock.now
+        var attempts = 0, successes = 0
+        var reported: [RepairFailure] = []
+        let tracker = WindowRecordingTracker(applied: source(frame), isCurrent: { true }, read: {
+            observation.withLock { $0 }
+        }, crop: { _, _ in
+            attempts += 1
+            if attempts != 5 { throw RepairFailure(attempt: attempts) }
+        }, refresh: { _ in
+            Issue.record("Unexpected full refresh")
+            return source(frame)
+        }, didApply: { _ in successes += 1 }, onFailure: { error in
+            if let error = error as? RepairFailure { reported.append(error) }
+        }, now: { clock })
+        for _ in 0..<5 {
+            await tracker.tick()
+            clock += .seconds(2)
+        }
+        #expect(successes == 1)
+        #expect(reported.isEmpty)
+        observation.withLock { $0 = scene(frame.offsetBy(dx: 50, dy: 0)) }
+        for _ in 0..<6 {
+            await tracker.tick()
+            clock += .seconds(2)
+        }
+        #expect(attempts == 10)
+        #expect(reported == [RepairFailure(attempt: 10)])
     }
 
     @MainActor @Test func aRecoveredObservationResetsCloseConfirmationAndTwoMissesEndSamplingOnce() async {
@@ -211,7 +247,7 @@ struct WindowRecordingTrackerTests {
         }, crop: { _, _ in Issue.record("Unexpected crop") }, refresh: { _ in
             Issue.record("Unexpected refresh")
             return source(frame)
-        }, didApply: { _ in Issue.record("Unexpected update") }, onTargetClosed: { closed += 1 })
+        }, didApply: { _ in Issue.record("Unexpected update") }, onTargetClosed: { closed += 1 }, onFailure: { Issue.record($0) })
         for _ in 0..<3 {
             await tracker.tick()
             #expect(closed == 0)
@@ -236,8 +272,8 @@ struct WindowRecordingTrackerTests {
             tracker?.cancel()
             await Task.yield()
             #expect(!valid())
-            return source(frame)
-        }, didApply: { _ in commits += 1 })
+            throw CancellationError()
+        }, didApply: { _ in commits += 1 }, onFailure: { Issue.record($0) })
         await tracker?.tick()
         await tracker?.tick()
         tracker = nil

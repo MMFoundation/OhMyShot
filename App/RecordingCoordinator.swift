@@ -926,25 +926,26 @@ final class RecordingCoordinator {
     /// and clears the warning when sound resumes. Pausing clears both, and resuming counts the seconds again.
     private func watchSound(of recorder: ScreenRecorder) {
         let microphone = recorder.isMicrophoneStalled
-        if microphone != microphoneStalled {
-            microphoneStalled = microphone
-            controls.update(microphoneStalled: microphone)
-            if microphone {
-                Log.recording.error("The microphone stopped sending sound")
-                notice.show(String(localized: "The microphone stopped sending sound. It may have been disconnected."), near: NSEvent.mouseLocation)
-            } else if recorder.state == .recording {
-                Log.recording.notice("The microphone is sending sound again")
-            }
-        }
+        if microphone != microphoneStalled { updateMicrophoneStall(microphone, recording: recorder.state == .recording) }
         let system = recorder.isSystemAudioStalled
-        if system != systemAudioStalled {
-            systemAudioStalled = system
-            if system {
-                Log.recording.notice("The Mac's sound stopped arriving")
-                notice.show(String(localized: "System audio stopped arriving."), near: NSEvent.mouseLocation)
-            } else if recorder.state == .recording {
-                Log.recording.notice("The Mac's sound is arriving again")
-            }
+        guard system != systemAudioStalled else { return }
+        systemAudioStalled = system
+        if system {
+            Log.recording.notice("The Mac's sound stopped arriving")
+            notice.show(String(localized: "System audio stopped arriving."), near: NSEvent.mouseLocation)
+        } else if recorder.state == .recording {
+            Log.recording.notice("The Mac's sound is arriving again")
+        }
+    }
+
+    private func updateMicrophoneStall(_ stalled: Bool, recording: Bool) {
+        microphoneStalled = stalled
+        controls.update(microphoneStalled: stalled)
+        if stalled {
+            Log.recording.error("The microphone stopped sending sound")
+            notice.show(String(localized: "The microphone stopped sending sound. It may have been disconnected."), near: NSEvent.mouseLocation)
+        } else if recording {
+            Log.recording.notice("The microphone is sending sound again")
         }
     }
 
@@ -996,7 +997,7 @@ final class RecordingCoordinator {
 
 private extension ScreenCapturer.RecordingSource {
     var trackingSource: WindowTrackingSource {
-        .init(windowFrame: windowFrame, displayFrame: windowDisplayFrame, excludedPIDs: excludedPIDs)
+        .init(windowFrame: windowFrame, displayFrame: windowDisplayFrame)
     }
 }
 

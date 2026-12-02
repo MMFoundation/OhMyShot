@@ -11,17 +11,28 @@ struct WindowCaptureSceneTests {
          kCGWindowIsOnscreen as String: true]
     }
 
-    @Test func theFootprintIncludesOwnersBothInFrontAndBehindButNotWallpaper() throws {
-        let rows = [row(3, frame, layer: -1, pid: 3), row(4, frame.offsetBy(dx: 800, dy: 0), pid: 4),
-                    row(5, frame, pid: 55), row(1, frame), row(2, frame, pid: 22), row(6, frame, pid: 55)]
-        let scene = try #require(WindowCaptureScene.scene(in: rows, windowID: 1, expectedPID: 78))
-        #expect(scene.frame == frame)
-        #expect(scene.intersectingPIDs == [22, 55])
+    @Test func aVisibleTargetDoesNotEnumerateHiddenWindows() throws {
+        var calls: [CGWindowListOption] = []
+        let scene = WindowCaptureScene.read(windowID: 1, expectedPID: 78) { option in
+            calls.append(option)
+            return [row(2, frame, pid: 55), row(1, frame)]
+        }
+        #expect(scene?.frame == frame && scene?.isOnScreen == true)
+        #expect(calls == [.optionOnScreenOnly])
     }
 
-    @Test func anotherWindowOfTheTargetApplicationStillCounts() throws {
-        let scene = try #require(WindowCaptureScene.scene(in: [row(1, frame), row(2, frame)], windowID: 1, expectedPID: 78))
-        #expect(scene.intersectingPIDs == [78])
+    @Test func aMinimizedTargetIsFoundInAllWindowsAndOnlyADestroyedTargetIsMissing() {
+        var hidden = row(1, frame)
+        hidden.removeValue(forKey: kCGWindowIsOnscreen as String)
+        for exists in [true, false] {
+            var calls: [CGWindowListOption] = []
+            let scene = WindowCaptureScene.read(windowID: 1, expectedPID: 78) { option in
+                calls.append(option)
+                return exists && option == .optionAll ? [hidden] : []
+            }
+            #expect(calls == [.optionOnScreenOnly, .optionAll])
+            #expect(scene == (exists ? WindowCaptureScene(frame: frame, pid: 78, isOnScreen: false) : nil))
+        }
     }
 
     @Test func missingOrReusedWindowIDsCannotMatch() {
@@ -34,6 +45,5 @@ struct WindowCaptureSceneTests {
         target.removeValue(forKey: kCGWindowIsOnscreen as String)
         let scene = try #require(WindowCaptureScene.scene(in: [row(3, frame), target], windowID: 1, expectedPID: nil))
         #expect(!scene.isOnScreen)
-        #expect(scene.intersectingPIDs.isEmpty)
     }
 }

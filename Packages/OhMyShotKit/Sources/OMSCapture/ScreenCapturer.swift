@@ -11,11 +11,10 @@ public final class ScreenCapturer {
         let sourceRect: CGRect?
         let displayID: CGDirectDisplayID?
         let displayFrame: CGRect?
-        let excludedPIDs: Set<pid_t>
 
         static func independent(_ window: SCWindow) -> Self {
             Self(filter: SCContentFilter(desktopIndependentWindow: window), sourceRect: nil, displayID: nil,
-                 displayFrame: nil, excludedPIDs: [])
+                 displayFrame: nil)
         }
 
         func shot(shadow: Bool, showsCursor: Bool, size: CGSize? = nil) async throws -> CGImage {
@@ -395,7 +394,7 @@ public final class ScreenCapturer {
         try Task.checkCancellation()
         guard let display, let matte = shadow ? extra : native,
               let scene = WindowCaptureScene.read(windowID: window.windowID, expectedPID: window.owningApplication?.processID),
-              scene.isOnScreen, scene.frame == window.frame, scene.intersectingPIDs.isSubset(of: capture.excludedPIDs)
+              scene.isOnScreen, scene.frame == window.frame
         else { return WindowPicture(image: native) }
         return await WindowPicture.render(base: native, matte: matte, backdrop: display, shadow: shadow)
     }
@@ -579,7 +578,6 @@ public final class ScreenCapturer {
         public let windowDisplayFrame: CGRect?
         public let windowFrame: CGRect?
         public let windowOwnerPID: pid_t?
-        public let excludedPIDs: Set<pid_t>
     }
 
     /// The source for recording `target` on `display`. Areas and displays are recorded as the screen
@@ -611,7 +609,7 @@ public final class ScreenCapturer {
         return RecordingSource(
             filter: filter, isolatedWindowFilter: nil, sourceRect: area.size == display.frame.size ? nil : AreaFrame.local(area, on: display),
             pixelWidth: max(2, width), pixelHeight: max(2, height), frame: area, displayID: display.id,
-            usesDisplayBoundWindowFilter: false, windowDisplayFrame: nil, windowFrame: nil, windowOwnerPID: nil, excludedPIDs: []
+            usesDisplayBoundWindowFilter: false, windowDisplayFrame: nil, windowFrame: nil, windowOwnerPID: nil
         )
     }
 
@@ -637,8 +635,7 @@ public final class ScreenCapturer {
             sourceRect: capture.sourceRect, pixelWidth: max(2, width - width % 2), pixelHeight: max(2, height - height % 2),
             frame: appFrame, displayID: capture.displayID ?? display.id,
             usesDisplayBoundWindowFilter: capture.displayFrame != nil,
-            windowDisplayFrame: capture.displayFrame, windowFrame: global, windowOwnerPID: found.owningApplication?.processID,
-            excludedPIDs: capture.excludedPIDs
+            windowDisplayFrame: capture.displayFrame, windowFrame: global, windowOwnerPID: found.owningApplication?.processID
         )
     }
 
@@ -666,15 +663,13 @@ public final class ScreenCapturer {
               let scene = WindowCaptureScene.read(windowID: window.windowID, expectedPID: pid),
               scene.isOnScreen, scene.frame == window.frame else { return .independent(window) }
         let display = displays[index]
-        let applications = content.applications
-        let excludedPIDs = Set(applications.map(\.processID))
-        guard excludedPIDs.contains(pid), scene.intersectingPIDs.isSubset(of: excludedPIDs) else { return .independent(window) }
         let wallpaper = content.windows.filter { $0.windowLayer < 0 && $0.windowID != window.windowID }
-        let filter = SCContentFilter(display: display, excludingApplications: applications, exceptingWindows: [window] + wallpaper)
+        guard !wallpaper.isEmpty else { return .independent(window) }
+        let filter = SCContentFilter(display: display, including: [window] + wallpaper)
         filter.includeMenuBar = false
         return WindowCaptureFilter(
             filter: filter, sourceRect: displayBoundWindowSourceRect(for: window.frame, on: display.frame),
-            displayID: display.displayID, displayFrame: display.frame, excludedPIDs: excludedPIDs
+            displayID: display.displayID, displayFrame: display.frame
         )
     }
 

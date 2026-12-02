@@ -259,7 +259,8 @@ public final class ScreenRecorder {
             guard let self else { throw CancellationError() }
             try await updateWindowSourceRect(rect, isCurrent: valid)
         }, cachedFilter: independentFilter.map(motionFilterUpdate), refresh: refresh, didApply: didApply,
-           onTargetClosed: { [weak self] in self?.windowTargetClosed() })
+           onTargetClosed: { [weak self] in self?.interruptWindowCapture(SCStreamError(.noCaptureSource)) },
+           onFailure: { [weak self] error in self?.interruptWindowCapture(error) })
         windowTracker = tracker
         output.frames.reset(to: .window(applied, from: Self.hostTime(), read: read))
         if state != .idle { tracker.start() }
@@ -284,13 +285,13 @@ public final class ScreenRecorder {
         }
     }
 
-    private func windowTargetClosed() {
+    private func interruptWindowCapture(_ error: any Error) {
         guard let stream else { return }
         stopWindowTracking()
         Task {
             try? await stream.stopCapture()
             guard self.stream === stream else { return }
-            streamStopped(SCStreamError(.noCaptureSource))
+            streamStopped(error)
         }
     }
 

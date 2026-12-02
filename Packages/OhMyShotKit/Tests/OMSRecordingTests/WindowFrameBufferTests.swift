@@ -7,10 +7,10 @@ import Testing
 
 struct WindowFrameBufferTests {
     let scene = WindowCaptureScene(frame: CGRect(x: 0, y: 0, width: 50, height: 50), pid: 7,
-                                   isOnScreen: true, intersectingPIDs: [])
+                                   isOnScreen: true)
 
     func policy(from seconds: Double, read: (@Sendable () -> WindowCaptureScene?)? = nil) -> WindowFrameAdmission {
-        let source = WindowTrackingSource(windowFrame: scene.frame, displayFrame: scene.frame, excludedPIDs: [])
+        let source = WindowTrackingSource(windowFrame: scene.frame, displayFrame: scene.frame)
         return .window(source, from: TestMedia.time(seconds), read: read ?? { [scene] in scene })
     }
 
