@@ -76,6 +76,10 @@ struct QuickAccessFocusTests {
         try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
+    private func keyableWindow() -> NSWindow {
+        NSWindow(contentRect: CGRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+    }
+
     private func waitFor(_ condition: () -> Bool) async throws {
         for _ in 0..<100 {
             if condition() { return }
@@ -204,6 +208,118 @@ struct QuickAccessFocusTests {
             #expect(cards.undoTrash(captures[6].id))
             #expect(try Data(contentsOf: captures[3].fileURL) == Data([4]))
             #expect(try Data(contentsOf: captures[6].fileURL) == Data([7]))
+        }
+    }
+
+    @Test func stackQuickLookReturnRestoresFocusAfterHistoryBecomesKey() async throws {
+        let copies = CopyRecorder()
+        try await fixture(configure: { actions in
+            actions.copy = { copies.record($0) }
+            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            let scenario = try makeQuickLookScenario(cards: cards, make: make)
+            let stack = try #require(cards.stack)
+            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let historyWindow = keyableWindow()
+            let previewWindow = keyableWindow()
+            defer { previewWindow.orderOut(nil); historyWindow.orderOut(nil) }
+
+            historyWindow.makeKeyAndOrderFront(nil)
+            #expect(NSApp.keyWindow === historyWindow)
+            try await focusCard(scenario.focused.id, in: stack)
+            #expect(panel.isKeyWindow)
+            #expect(cards.selectedID == scenario.focused.id)
+            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.focused.id))
+
+            previewWindow.makeKeyAndOrderFront(nil)
+            #expect(NSApp.keyWindow === previewWindow)
+            #expect(cards.selectedID == scenario.focused.id)
+            #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
+            stack.quickLook.onClose?()
+            previewWindow.orderOut(nil)
+            historyWindow.makeKeyAndOrderFront(nil)
+            #expect(NSApp.keyWindow === historyWindow)
+            try await waitFor { NSApp.keyWindow === panel }
+            #expect(panel.isKeyWindow)
+            #expect(panel.firstResponder === stack)
+            #expect(cards.selectedID == scenario.focused.id)
+            #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
+
+            #expect(try stack.performKeyEquivalent(with: keyEvent("\u{8}", code: 51, modifiers: .command)))
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(cards.trashing.map(\.id) == [scenario.focused.id])
+            #expect(cards.selectedID == scenario.neighbor.id)
+            #expect(cards.visibleItems.map(\.id) == scenario.visibleIDs)
+            #expect(cards.overflowItems.map(\.id) == scenario.overflowIDs)
+
+            #expect(try stack.performKeyEquivalent(with: keyEvent("c", code: 8, modifiers: [.command, .option])))
+            try await waitFor { copies.attempts.count == 1 }
+            #expect(copies.attempts.last?.error == nil)
+            #expect(copies.attempts.last?.id == scenario.neighbor.id)
+            #expect(copies.attempts.last?.data == Data([7]))
+            #expect(cards.undoTrash(scenario.focused.id))
+            #expect(try Data(contentsOf: scenario.focused.fileURL) == scenario.previewPNG)
+        }
+    }
+
+    @Test func passiveWindowChangesAndExternalPreviewCloseDoNotReclaimKeyboard() async throws {
+        try await fixture { cards, make in
+            defer { cards.dismissAll() }
+            let capture = try make(pixelValue: 4, pixelWidth: 1_000, pixelHeight: 100)
+            cards.add(capture)
+            let stack = try #require(cards.stack)
+            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let historyWindow = keyableWindow()
+            defer { historyWindow.orderOut(nil) }
+
+            historyWindow.makeKeyAndOrderFront(nil)
+            try await focusCard(capture.id, in: stack)
+            #expect(panel.isKeyWindow)
+            #expect(cards.selectedID == capture.id)
+            historyWindow.makeKeyAndOrderFront(nil)
+            #expect(NSApp.keyWindow === historyWindow)
+            #expect(cards.selectedID == nil)
+
+            stack.quickLook.onClose?()
+            stack.onPointerHover?(capture.id, true)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(NSApp.keyWindow === historyWindow)
+            #expect(!panel.isKeyWindow)
+            #expect(cards.selectedID == nil)
+        }
+    }
+
+    @Test func replacedReturnAndExternalQuickLookOwnershipCancelStaleFocus() async throws {
+        try await fixture { cards, make in
+            defer { cards.dismissAll() }
+            let scenario = try makeQuickLookScenario(cards: cards, make: make)
+            let stack = try #require(cards.stack)
+            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let historyWindow = keyableWindow()
+            defer { historyWindow.orderOut(nil) }
+
+            historyWindow.makeKeyAndOrderFront(nil)
+            try await focusCard(scenario.focused.id, in: stack)
+            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.focused.id))
+            stack.quickLook.onClose?()
+
+            try await focusCard(scenario.neighbor.id, in: stack)
+            #expect(cards.beginStackQuickLookFocusReturn(for: scenario.neighbor.id))
+            historyWindow.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(NSApp.keyWindow === historyWindow)
+            #expect(!panel.isKeyWindow)
+            #expect(cards.selectedID == scenario.neighbor.id)
+
+            stack.quickLook.onClose?()
+            stack.quickLook.onOwnershipLost?()
+            stack.quickLook.onClose?()
+            stack.onPointerHover?(scenario.neighbor.id, true)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(NSApp.keyWindow === historyWindow)
+            #expect(!panel.isKeyWindow)
+            #expect(cards.selectedID == nil)
         }
     }
 

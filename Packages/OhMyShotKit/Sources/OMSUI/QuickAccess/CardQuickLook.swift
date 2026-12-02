@@ -12,6 +12,7 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     var onMove: ((Int) -> URL?)?
     /// The preview went away, by Escape, Space, or its close button.
     var onClose: (() -> Void)?
+    var onOwnershipLost: (() -> Void)?
     private var visibility: NSKeyValueObservation?
     private var closing: NSObjectProtocol?
     /// What the panel did on deactivating before the preview changed it: the History window's Quick Look is the
@@ -24,6 +25,20 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         guard QLPreviewPanel.sharedPreviewPanelExists() else { return false }
         let panel: QLPreviewPanel = QLPreviewPanel.shared()
         return panel.isVisible && (panel.dataSource as AnyObject?) === self
+    }
+
+    var hasExternalOwner: Bool {
+        guard QLPreviewPanel.sharedPreviewPanelExists() else { return false }
+        let panel: QLPreviewPanel = QLPreviewPanel.shared()
+        guard panel.isVisible, let owner = panel.dataSource as AnyObject? else { return false }
+        return owner !== self
+    }
+
+    private var hasExternalDataSource: Bool {
+        guard QLPreviewPanel.sharedPreviewPanelExists() else { return false }
+        let panel: QLPreviewPanel = QLPreviewPanel.shared()
+        guard let owner = panel.dataSource as AnyObject? else { return false }
+        return owner !== self
     }
 
     func show(_ url: URL) {
@@ -79,9 +94,10 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
 
     private func closed() {
         guard url != nil else { return }
+        let hasExternalDataSource = self.hasExternalDataSource
         url = nil
         detach()
-        onClose?()
+        if hasExternalDataSource { onOwnershipLost?() } else { onClose?() }
     }
 
     // MARK: QLPreviewPanelDataSource

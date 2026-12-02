@@ -6,6 +6,11 @@ import OMSDesign
 /// Quick Access: after each capture a card appears in the corner of the screen, ready to be copied,
 /// saved, dragged into another app, or dismissed. Nothing is saved anywhere until the user asks.
 public final class QuickAccessController {
+    private struct StackQuickLookReturn {
+        let token: UUID
+        let originID: UUID
+    }
+
     public struct Actions {
         public var copy: (QuickAccessItem) async -> Bool
         /// Saves a copy to the export location and says how it went: where it went, cancelled, or why it failed, which
@@ -248,6 +253,7 @@ public final class QuickAccessController {
     /// The card that has the keyboard, once the panel was clicked or asked for; it is held from closing by the
     /// keyboard, and let go when the keys go to another card.
     private(set) var selectedID: UUID?
+    private var quickLookFocusReturn: StackQuickLookReturn?
 
     public init(actions: Actions, history: HistoryStore? = nil) {
         self.actions = actions
@@ -468,6 +474,7 @@ public final class QuickAccessController {
 
     /// Closes every card; one waiting to go to the Trash goes there now.
     public func dismissAll() {
+        quickLookFocusReturn = nil
         // The cards are out of the stack when each is told it closed, so none of them still counts as holding its capture.
         let closing = items
         items.removeAll()
@@ -678,6 +685,7 @@ public final class QuickAccessController {
 
     private func tearDown() {
         guard items.isEmpty else { return }
+        quickLookFocusReturn = nil
         dismissFirstCaptureHint()
         closer?.cancel()
         closer = nil
@@ -735,6 +743,7 @@ public final class QuickAccessController {
         stack.onKey = { [weak self] command in self?.performKeyed(command) ?? false }
         stack.quickLook.onMove = { [weak self] offset in self?.move(by: offset)?.fileURL }
         stack.quickLook.onClose = { [weak self] in self?.previewClosed() }
+        stack.quickLook.onOwnershipLost = { [weak self] in self?.endKeyboard() }
         let panel = QuickAccessPanel()
         panel.contentView = stack
         panel.onResignKey = { [weak self] in self?.keyboardLost() }
@@ -1046,13 +1055,16 @@ public final class QuickAccessController {
     /// The panel lost the keys (a click elsewhere, a window of this app in front). The ring goes unless the
     /// preview is up, which has the keys itself and returns them.
     private func keyboardLost() {
-        guard stack?.quickLook.isShowing != true else { return }
-        endKeyboard()
+        guard stack?.quickLook.isShowing == true || quickLookFocusReturn != nil else {
+            endKeyboard()
+            return
+        }
     }
 
     /// Gives the keyboard back to the app in front: the ring goes, and the panel is ordered out and in again,
     /// which hands the keys on without hiding the cards.
     private func endKeyboard() {
+        quickLookFocusReturn = nil
         select(nil)
         // With no card selected, the preview closing does not take the keys back.
         stack?.quickLook.close()
@@ -1077,10 +1089,25 @@ public final class QuickAccessController {
     }
 
     private func previewClosed() {
-        // The keys come back to the card only when a live card is still selected and the panel wasn't closed programmatically.
-        if let selectedID, liveItems.contains(where: { $0.id == selectedID }) {
-            focus(on: selectedID)
+        guard let token = quickLookFocusReturn?.token else { return }
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let session = self.quickLookFocusReturn, session.token == token else { return }
+                guard self.stack?.quickLook.hasExternalOwner != true else {
+                    self.endKeyboard()
+                    return
+                }
+                let target = self.quickLookFocusReturnTarget(for: session)
+                self.quickLookFocusReturn = nil
+                if let target { self.focus(on: target) }
+            }
         }
+    }
+
+    private func quickLookFocusReturnTarget(for session: StackQuickLookReturn) -> UUID? {
+        if let selectedID, liveItems.contains(where: { $0.id == selectedID }) { return selectedID }
+        guard liveItems.contains(where: { $0.id == session.originID }) else { return nil }
+        return session.originID
     }
 
     /// Keeps Quick Look synchronized when the previewed card is dismissed, trashed, or removed.
@@ -1089,6 +1116,7 @@ public final class QuickAccessController {
         if let selectedID, let current = item(selectedID), !isTrashing(selectedID) {
             stack.quickLook.replace(with: current.fileURL)
         } else {
+            quickLookFocusReturn = nil
             select(nil)
             stack.quickLook.close()
         }
@@ -1287,8 +1315,16 @@ public final class QuickAccessController {
             stack.quickLook.close()
             return
         }
+        _ = beginStackQuickLookFocusReturn(for: item.id)
         focus(on: item.id)
         stack.quickLook.show(item.fileURL)
+    }
+
+    @discardableResult
+    func beginStackQuickLookFocusReturn(for id: UUID) -> Bool {
+        guard liveItems.contains(where: { $0.id == id }) else { return false }
+        quickLookFocusReturn = StackQuickLookReturn(token: UUID(), originID: id)
+        return true
     }
 
     private func refreshPreview() {

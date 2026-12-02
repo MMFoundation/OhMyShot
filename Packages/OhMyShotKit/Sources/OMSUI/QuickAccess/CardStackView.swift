@@ -290,7 +290,14 @@ final class CardStackView: NSView, NSPopoverDelegate {
         }
     }
 
-    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.quickLook.hasExternalOwner else { return }
+                self.quickLook.onOwnershipLost?()
+            }
+        }
+    }
 
     /// Where a card is on screen, for what is shown beside it.
     func screenFrame(ofCard id: UUID) -> CGRect? {
