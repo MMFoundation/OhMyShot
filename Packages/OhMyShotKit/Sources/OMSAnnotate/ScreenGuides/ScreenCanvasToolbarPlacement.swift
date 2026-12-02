@@ -1,16 +1,32 @@
 import CoreGraphics
 import Foundation
 
+public struct ScreenCanvasToolbarFrame {
+    let rect: CGRect
+
+    init(_ rect: CGRect) {
+        self.rect = rect
+    }
+}
+
 enum ScreenCanvasToolbarPlacement {
-    static func avoidingOverlap(frame: CGRect, occupied: CGRect, visibleFrame: CGRect, gap: CGFloat = 12) -> CGRect {
-        guard frame.intersects(occupied.insetBy(dx: -gap, dy: -gap)) else { return frame }
+    static func avoidingOverlap(
+        frame: ScreenCanvasToolbarFrame,
+        occupied: ScreenCanvasToolbarFrame,
+        visibleFrame: ScreenCanvasToolbarFrame
+    ) -> ScreenCanvasToolbarFrame {
+        let gap: CGFloat = 12
+        let frameRect = frame.rect
+        let occupiedRect = occupied.rect
+        guard frameRect.intersects(occupiedRect.insetBy(dx: -gap, dy: -gap)) else { return frame }
 
         let candidates = [
-            CGRect(x: occupied.maxX + gap, y: frame.minY, width: frame.width, height: frame.height),
-            CGRect(x: occupied.minX - gap - frame.width, y: frame.minY, width: frame.width, height: frame.height),
-            CGRect(x: frame.minX, y: occupied.minY - gap - frame.height, width: frame.width, height: frame.height),
-            CGRect(x: frame.minX, y: occupied.maxY + gap, width: frame.width, height: frame.height),
+            CGRect(x: occupiedRect.maxX + gap, y: frameRect.minY, width: frameRect.width, height: frameRect.height),
+            CGRect(x: occupiedRect.minX - gap - frameRect.width, y: frameRect.minY, width: frameRect.width, height: frameRect.height),
+            CGRect(x: frameRect.minX, y: occupiedRect.minY - gap - frameRect.height, width: frameRect.width, height: frameRect.height),
+            CGRect(x: frameRect.minX, y: occupiedRect.maxY + gap, width: frameRect.width, height: frameRect.height),
         ]
-        return candidates.first(where: { visibleFrame.contains($0) }) ?? frame
+        guard let target = candidates.first(where: { visibleFrame.rect.contains($0) }) else { return frame }
+        return ScreenCanvasToolbarFrame(target)
     }
 }

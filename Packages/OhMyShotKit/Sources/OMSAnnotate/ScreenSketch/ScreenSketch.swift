@@ -86,7 +86,9 @@ public final class ScreenSketchController {
 
     /// Whether the canvases are up.
     public private(set) var isActive = false
-    public var toolbarCapsuleFrame: CGRect? { toolbar?.capsuleFrame }
+    public var toolbarCapsuleFrame: ScreenCanvasToolbarFrame? {
+        toolbar.map { ScreenCanvasToolbarFrame($0.capsuleFrame) }
+    }
     /// Called when the canvases come up or go, for the menu's title.
     public var onChange: (() -> Void)?
     /// Called when the user selects or resumes this canvas, so the composition root can route input.
@@ -99,7 +101,7 @@ public final class ScreenSketchController {
         didSet { toolbar?.refreshAndResize() }
     }
 
-    public func avoidToolbarOverlap(with otherCapsuleFrame: CGRect) {
+    public func avoidToolbarOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
         toolbar?.avoidOverlap(with: otherCapsuleFrame)
     }
 
@@ -1011,16 +1013,16 @@ final class SketchToolbar: NSPanel {
         frame.insetBy(dx: SketchToolbarView.shadowRoom, dy: SketchToolbarView.shadowRoom)
     }
 
-    func avoidOverlap(with otherCapsuleFrame: CGRect) {
+    func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
         guard let visibleFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame else { return }
-        let currentCapsuleFrame = capsuleFrame
+        let currentCapsuleFrame = ScreenCanvasToolbarFrame(capsuleFrame)
         let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: visibleFrame
+            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
         )
-        guard target.origin != currentCapsuleFrame.origin else { return }
+        guard target.rect.origin != currentCapsuleFrame.rect.origin else { return }
         setFrameOrigin(CGPoint(
-            x: frame.minX + target.minX - currentCapsuleFrame.minX,
-            y: frame.minY + target.minY - currentCapsuleFrame.minY
+            x: frame.minX + target.rect.minX - currentCapsuleFrame.rect.minX,
+            y: frame.minY + target.rect.minY - currentCapsuleFrame.rect.minY
         ))
     }
 

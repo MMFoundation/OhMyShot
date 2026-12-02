@@ -30,7 +30,9 @@ public final class ScreenGuidesController {
 
     /// Whether the guide canvases are currently on screen.
     public private(set) var isActive = false
-    public var toolbarCapsuleFrame: CGRect? { toolbar?.capsuleFrame }
+    public var toolbarCapsuleFrame: ScreenCanvasToolbarFrame? {
+        toolbar.map { ScreenCanvasToolbarFrame($0.capsuleFrame) }
+    }
     /// Called when the overlay shows or hides, so the menu bar title stays in sync.
     public var onChange: (() -> Void)?
     /// Called when the user selects or resumes this canvas, so the composition root can route input.
@@ -44,7 +46,7 @@ public final class ScreenGuidesController {
     /// Called when the user switches units (`U` or the Sets/Units menu) so Settings stays in sync.
     public var onUnitChange: ((MeasureUnit) -> Void)?
 
-    public func avoidToolbarOverlap(with otherCapsuleFrame: CGRect) {
+    public func avoidToolbarOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
         toolbar?.avoidOverlap(with: otherCapsuleFrame)
     }
 

@@ -47,25 +47,31 @@ struct ScreenGuidesTests {
         let existing = CGRect(x: 362, y: 716, width: 300, height: 40)
         let defaultFrame = existing
         let moved = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: defaultFrame, occupied: existing, visibleFrame: visibleFrame
+            frame: ScreenCanvasToolbarFrame(defaultFrame),
+            occupied: ScreenCanvasToolbarFrame(existing),
+            visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
         )
 
-        #expect(moved != defaultFrame)
-        #expect(visibleFrame.contains(moved))
-        #expect(!moved.intersects(existing))
+        #expect(moved.rect != defaultFrame)
+        #expect(visibleFrame.contains(moved.rect))
+        #expect(!moved.rect.intersects(existing))
 
         let draggedExisting = CGRect(x: 500, y: 716, width: 300, height: 40)
         let movedBesideDragged = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: defaultFrame, occupied: draggedExisting, visibleFrame: visibleFrame
+            frame: ScreenCanvasToolbarFrame(defaultFrame),
+            occupied: ScreenCanvasToolbarFrame(draggedExisting),
+            visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
         )
-        #expect(movedBesideDragged != defaultFrame)
-        #expect(!movedBesideDragged.intersects(draggedExisting))
+        #expect(movedBesideDragged.rect != defaultFrame)
+        #expect(!movedBesideDragged.rect.intersects(draggedExisting))
         #expect(draggedExisting == CGRect(x: 500, y: 716, width: 300, height: 40))
 
         let userPosition = CGRect(x: 20, y: 160, width: 300, height: 40)
         #expect(ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: userPosition, occupied: existing, visibleFrame: visibleFrame
-        ) == userPosition)
+            frame: ScreenCanvasToolbarFrame(userPosition),
+            occupied: ScreenCanvasToolbarFrame(existing),
+            visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
+        ).rect == userPosition)
     }
 
     @Test func guideCanvasInputSuppressionPreservesClickThroughChoice() throws {
