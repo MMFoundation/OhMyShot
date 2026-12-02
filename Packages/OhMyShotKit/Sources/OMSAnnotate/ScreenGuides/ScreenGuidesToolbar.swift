@@ -35,7 +35,7 @@ enum GuidesLayoutPopoverPlacement {
 /// The floating toolbar panel for Guides & Layout: borderless, clear, over the canvases, on every Space and
 /// over full-screen apps, never key so the canvas keeps the keyboard, and draggable by its background.
 @MainActor
-final class GuidesToolbar: NSPanel {
+final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
     private let bar: GuidesToolbarView
     private var popover: NSPopover?
     private var popoverModel: LayoutPopoverModel?
@@ -74,11 +74,14 @@ final class GuidesToolbar: NSPanel {
         frame.insetBy(dx: GuidesToolbarView.shadowRoom, dy: GuidesToolbarView.shadowRoom)
     }
 
+    var visibleFrame: CGRect? {
+        NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
+    }
+
     func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
-        guard let visibleFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame else { return }
-        let currentCapsuleFrame = ScreenCanvasToolbarFrame(capsuleFrame)
+        let currentCapsuleFrame = ScreenCanvasToolbarFrame(from: self)
         let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
+            frame: currentCapsuleFrame, occupied: otherCapsuleFrame
         )
         guard target.rect.origin != currentCapsuleFrame.rect.origin else { return }
         setFrameOrigin(CGPoint(

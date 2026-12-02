@@ -1,19 +1,26 @@
 import CoreGraphics
 import Foundation
 
-public struct ScreenCanvasToolbarFrame {
-    let rect: CGRect
+@MainActor
+protocol ScreenCanvasToolbarFrameSource {
+    var capsuleFrame: CGRect { get }
+    var visibleFrame: CGRect? { get }
+}
 
-    init(_ rect: CGRect) {
-        self.rect = rect
+public struct ScreenCanvasToolbarFrame {
+    var rect: CGRect
+    let visibleFrame: CGRect?
+
+    init(from source: ScreenCanvasToolbarFrameSource) {
+        rect = source.capsuleFrame
+        visibleFrame = source.visibleFrame
     }
 }
 
 enum ScreenCanvasToolbarPlacement {
     static func avoidingOverlap(
         frame: ScreenCanvasToolbarFrame,
-        occupied: ScreenCanvasToolbarFrame,
-        visibleFrame: ScreenCanvasToolbarFrame
+        occupied: ScreenCanvasToolbarFrame
     ) -> ScreenCanvasToolbarFrame {
         let gap: CGFloat = 12
         let frameRect = frame.rect
@@ -26,7 +33,10 @@ enum ScreenCanvasToolbarPlacement {
             CGRect(x: frameRect.minX, y: occupiedRect.minY - gap - frameRect.height, width: frameRect.width, height: frameRect.height),
             CGRect(x: frameRect.minX, y: occupiedRect.maxY + gap, width: frameRect.width, height: frameRect.height),
         ]
-        guard let target = candidates.first(where: { visibleFrame.rect.contains($0) }) else { return frame }
-        return ScreenCanvasToolbarFrame(target)
+        guard let visibleFrame = frame.visibleFrame,
+              let target = candidates.first(where: { visibleFrame.contains($0) }) else { return frame }
+        var targetFrame = frame
+        targetFrame.rect = target
+        return targetFrame
     }
 }

@@ -31,7 +31,7 @@ public final class ScreenGuidesController {
     /// Whether the guide canvases are currently on screen.
     public private(set) var isActive = false
     public var toolbarCapsuleFrame: ScreenCanvasToolbarFrame? {
-        toolbar.map { ScreenCanvasToolbarFrame($0.capsuleFrame) }
+        toolbar.map { ScreenCanvasToolbarFrame(from: $0) }
     }
     /// Called when the overlay shows or hides, so the menu bar title stays in sync.
     public var onChange: (() -> Void)?

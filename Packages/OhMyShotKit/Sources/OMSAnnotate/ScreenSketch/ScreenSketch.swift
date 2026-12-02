@@ -87,7 +87,7 @@ public final class ScreenSketchController {
     /// Whether the canvases are up.
     public private(set) var isActive = false
     public var toolbarCapsuleFrame: ScreenCanvasToolbarFrame? {
-        toolbar.map { ScreenCanvasToolbarFrame($0.capsuleFrame) }
+        toolbar.map { ScreenCanvasToolbarFrame(from: $0) }
     }
     /// Called when the canvases come up or go, for the menu's title.
     public var onChange: (() -> Void)?
@@ -981,7 +981,7 @@ final class SketchView: NSView, NSTextFieldDelegate {
 /// The toolbar's panel: borderless and clear, over the canvases, on every Space and over full-screen apps, and never
 /// key, so the canvas under the pointer keeps the keyboard. It can be dragged aside by its background.
 @MainActor
-final class SketchToolbar: NSPanel {
+final class SketchToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
     private let bar: SketchToolbarView
 
     init(controller: ScreenSketchController) {
@@ -1014,11 +1014,14 @@ final class SketchToolbar: NSPanel {
         frame.insetBy(dx: SketchToolbarView.shadowRoom, dy: SketchToolbarView.shadowRoom)
     }
 
+    var visibleFrame: CGRect? {
+        NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
+    }
+
     func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
-        guard let visibleFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame else { return }
-        let currentCapsuleFrame = ScreenCanvasToolbarFrame(capsuleFrame)
+        let currentCapsuleFrame = ScreenCanvasToolbarFrame(from: self)
         let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: ScreenCanvasToolbarFrame(visibleFrame)
+            frame: currentCapsuleFrame, occupied: otherCapsuleFrame
         )
         guard target.rect.origin != currentCapsuleFrame.rect.origin else { return }
         setFrameOrigin(CGPoint(
