@@ -1006,9 +1006,12 @@ struct QuickAccessRetentionTests {
                 cards.stack?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == failed.id }
             )
             #expect(cards.showFailure(failure, for: failed.id))
-            cards.insertIntoStack(healthy)
-            cards.insertIntoStack(newest)
+            cards.add(healthy)
+            cards.add(newest)
+            #expect(!cards.visibleItems.contains { $0.id == failed.id })
+            #expect(cards.overflowItems.contains { $0.id == failed.id })
             #expect(cards.selectOverflowItem(failed.id))
+            #expect(cards.visibleItems.contains { $0.id == failed.id })
 
             let recreated = try #require(
                 cards.stack?.subviews.compactMap { $0 as? CaptureCardView }
