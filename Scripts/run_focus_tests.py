@@ -34,11 +34,15 @@ def test_names() -> list[str]:
         if match:
             names.append(match.group(1))
             pending_test = False
+    validate_test_names(names)
+    return names
+
+
+def validate_test_names(names: list[str]) -> None:
     if not names:
         raise ValueError(f"No @Test functions found in {TEST_SOURCE}")
     if len(names) != len(set(names)):
         raise ValueError("QuickAccessFocusTests contains duplicate test names")
-    return names
 
 
 def tail(path: Path, count: int = 60) -> str:
@@ -193,7 +197,11 @@ def summary_error(summary: dict[str, Any], counts: dict[str, int], names: list[s
         return f"xcresult summary is not Passed: {summary!r}"
     if counts["totalTestCount"] != len(names):
         return f"expected {len(names)} tests, got {counts['totalTestCount']}"
-    if counts["passedTests"] != len(names) or counts["failedTests"] != 0 or counts["skippedTests"] != 0:
+    if any((
+        counts["passedTests"] != len(names),
+        counts["failedTests"] != 0,
+        counts["skippedTests"] != 0,
+    )):
         return f"incomplete or failing suite: {summary!r}"
     return None
 
