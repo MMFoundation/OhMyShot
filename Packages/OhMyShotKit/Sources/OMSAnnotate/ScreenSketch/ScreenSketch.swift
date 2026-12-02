@@ -88,6 +88,8 @@ public final class ScreenSketchController {
     public private(set) var isActive = false
     /// Called when the canvases come up or go, for the menu's title.
     public var onChange: (() -> Void)?
+    /// Called when the user chooses a drawing tool, so the composition root can route canvas input.
+    public var onToolSelected: (() -> Void)?
     /// Called once the canvases are on screen, and again when a display added later gets one: a recording under way
     /// takes them in.
     public var onCanvasesShown: (() -> Void)?
@@ -101,6 +103,8 @@ public final class ScreenSketchController {
     public private(set) var lineWidth: LineWidth = .medium
     /// Whether the pointer and keyboard go to the apps underneath, the marks staying on screen.
     public private(set) var clicksThrough = false
+    private var canvasInputEnabled = true
+    private var coexistingWithGuides = false
     public static let colors: [RGBA] = [.red, .yellow, .green, .blue, .white, .black]
     /// Current stroke width in points.
     var strokeWidth: CGFloat { lineWidth.value }
@@ -141,6 +145,8 @@ public final class ScreenSketchController {
         guard !isActive else { return }
         isActive = true
         clicksThrough = false
+        canvasInputEnabled = true
+        coexistingWithGuides = false
         history = []
         future = []
         boards = NSScreen.screens.map { SketchBoard(screen: $0, controller: self) }
@@ -170,6 +176,8 @@ public final class ScreenSketchController {
         HoverTag.shared.dismiss()
         for board in boards { board.close() }
         boards = []
+        canvasInputEnabled = true
+        coexistingWithGuides = false
         toolbar?.orderOut(nil)
         toolbar?.close()
         toolbar = nil
@@ -186,8 +194,8 @@ public final class ScreenSketchController {
         let kept = screens.map { screen in
             guard let board = boards.first(where: { $0.display == screen.displayID }) else {
                 let board = SketchBoard(screen: screen, controller: self)
-                board.panel.ignoresMouseEvents = clicksThrough
-                board.panel.allowsKey = !clicksThrough
+                updateCanvasInput(for: board)
+                board.panel.level = canvasLevel
                 return board
             }
             board.fit(to: screen)
@@ -219,6 +227,7 @@ public final class ScreenSketchController {
         defaults.set(tool.rawValue, forKey: Self.toolKey)
         if clicksThrough { setClicksThrough(false) }
         toolbar?.refresh()
+        onToolSelected?()
         // Chosen by its key with the pointer on a canvas, the pointer takes the new tool's look at once.
         let pointer = NSEvent.mouseLocation
         if board(at: pointer) != nil, toolbar?.capsuleFrame.contains(pointer) != true { SketchView.cursor(for: tool).set() }
@@ -255,17 +264,50 @@ public final class ScreenSketchController {
         if on { commitActiveText() }
         clicksThrough = on
         for board in boards {
-            board.panel.allowsKey = !on
-            board.panel.ignoresMouseEvents = on
-            if on, board.panel.isKeyWindow {
+            updateCanvasInput(for: board)
+            if (on || !canvasInputEnabled), board.panel.isKeyWindow {
                 board.panel.orderOut(nil)
                 board.panel.orderFrontRegardless()
             }
         }
         // Drawing again, the canvas under the pointer takes the keys back; clicking through, the app clicked takes them.
-        if !on { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+        if !on && canvasInputEnabled { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
         toolbar?.refresh()
         VoiceOver.announce(on ? String(localized: "Clicks go through to the apps", bundle: .module) : String(localized: "Drawing", bundle: .module))
+    }
+
+    public func setCanvasInputEnabled(_ enabled: Bool) {
+        guard canvasInputEnabled != enabled else {
+            if enabled && !clicksThrough { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+            return
+        }
+        if !enabled { commitActiveText() }
+        canvasInputEnabled = enabled
+        for board in boards {
+            updateCanvasInput(for: board)
+            if !enabled, board.panel.isKeyWindow {
+                board.panel.orderOut(nil)
+                board.panel.orderFrontRegardless()
+            }
+        }
+        if enabled && !clicksThrough {
+            board(at: NSEvent.mouseLocation)?.takeKeyboard()
+        }
+    }
+
+    public func setCoexistingWithGuides(_ coexisting: Bool) {
+        guard coexistingWithGuides != coexisting else { return }
+        coexistingWithGuides = coexisting
+        for board in boards { board.panel.level = canvasLevel }
+    }
+
+    private var canvasLevel: NSWindow.Level {
+        coexistingWithGuides ? .floating : SketchPanel.level
+    }
+
+    private func updateCanvasInput(for board: SketchBoard) {
+        board.panel.allowsKey = canvasInputEnabled && !clicksThrough
+        board.panel.ignoresMouseEvents = !canvasInputEnabled || clicksThrough
     }
 
     func capture() {

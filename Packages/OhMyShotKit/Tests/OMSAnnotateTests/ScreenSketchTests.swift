@@ -12,6 +12,34 @@ struct ScreenSketchTests {
         ScreenSketchController(defaults: UserDefaults(suiteName: "ohmyshot.tests.sketch.\(UUID().uuidString)")!)
     }
 
+    @Test func coexistenceInputGateRestoresDrawLevelAndClickThroughPreference() throws {
+        let controller = makeController()
+        let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
+        defer { controller.stop() }
+        let panel = try #require(view.window as? SketchPanel)
+        var toolSelections = 0
+        controller.onToolSelected = { toolSelections += 1 }
+        controller.choose(.pen)
+        #expect(toolSelections == 1)
+        #expect(panel.level == SketchPanel.level)
+
+        controller.setClicksThrough(true)
+        controller.setCanvasInputEnabled(false)
+        controller.setCoexistingWithGuides(true)
+        #expect(controller.clicksThrough)
+        #expect(panel.ignoresMouseEvents && !panel.allowsKey)
+        #expect(panel.level == .floating)
+        #expect(panel.level.rawValue < NSWindow.Level.modalPanel.rawValue)
+
+        controller.setCanvasInputEnabled(true)
+        #expect(panel.ignoresMouseEvents && !panel.allowsKey)
+        controller.setClicksThrough(false)
+        #expect(!panel.ignoresMouseEvents && panel.allowsKey)
+
+        controller.setCoexistingWithGuides(false)
+        #expect(panel.level == SketchPanel.level)
+    }
+
     @Test func fadedLaserPausesWhileHeldAndRestartsOnMotion() throws {
         let controller = makeController()
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))

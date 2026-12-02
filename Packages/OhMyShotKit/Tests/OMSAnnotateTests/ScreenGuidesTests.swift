@@ -15,6 +15,56 @@ struct ScreenGuidesTests {
         return (ScreenGuidesController(defaults: defaults), defaults, suite)
     }
 
+    @Test func screenCanvasInputRoutingSwitchesOwnersAndRestoresOnExit() {
+        var router = ScreenCanvasInputRouter()
+        let drawingOnly = router.route(guidesActive: false, drawingActive: true)
+        #expect(drawingOnly.selectedTool == .drawing)
+        #expect(drawingOnly.drawingCanReceiveInput && !drawingOnly.guidesCanReceiveInput)
+
+        let guidesSelected = router.route(guidesActive: true, drawingActive: true, selecting: .guides)
+        #expect(guidesSelected.isCoexisting && guidesSelected.selectedTool == .guides)
+        #expect(guidesSelected.guidesCanReceiveInput && !guidesSelected.drawingCanReceiveInput)
+
+        let drawingSelected = router.route(guidesActive: true, drawingActive: true, selecting: .drawing)
+        #expect(drawingSelected.drawingCanReceiveInput && !drawingSelected.guidesCanReceiveInput)
+
+        let afterGuidesExit = router.route(guidesActive: false, drawingActive: true)
+        #expect(!afterGuidesExit.isCoexisting && afterGuidesExit.selectedTool == .drawing)
+        #expect(afterGuidesExit.drawingCanReceiveInput)
+
+        _ = router.route(guidesActive: true, drawingActive: true, selecting: .guides)
+        let afterDrawingExit = router.route(guidesActive: true, drawingActive: false)
+        #expect(!afterDrawingExit.isCoexisting && afterDrawingExit.selectedTool == .guides)
+        #expect(afterDrawingExit.guidesCanReceiveInput)
+
+        let stopped = router.route(guidesActive: false, drawingActive: false)
+        #expect(stopped.selectedTool == nil)
+        #expect(!stopped.guidesCanReceiveInput && !stopped.drawingCanReceiveInput)
+    }
+
+    @Test func guideCanvasInputSuppressionPreservesClickThroughChoice() throws {
+        let (controller, defaults, suite) = makeController()
+        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
+        let panel = try #require(view.window as? GuidesPanel)
+        var toolSelections = 0
+        controller.onToolSelected = { toolSelections += 1 }
+        controller.choose(.vertical)
+        #expect(toolSelections == 1)
+
+        controller.setCanvasInputEnabled(false)
+        #expect(panel.ignoresMouseEvents && !panel.allowsKey)
+        #expect(!controller.clicksThrough)
+
+        controller.setClicksThrough(true)
+        controller.setCanvasInputEnabled(true)
+        #expect(controller.clicksThrough)
+        #expect(panel.ignoresMouseEvents && !panel.allowsKey)
+
+        controller.setClicksThrough(false)
+        #expect(!panel.ignoresMouseEvents && panel.allowsKey)
+    }
+
     // MARK: Geometry & Layout Calculations
 
     @Test func columnRectsRespectMarginsGuttersAndCenteredMaxContainerWidth() {
@@ -258,7 +308,12 @@ struct ScreenGuidesTests {
         let contentView = try #require(anchorWindow.contentView)
         contentView.addSubview(anchor)
         anchorWindow.displayIfNeeded()
-        #expect(!anchor.isFlipped)
+        let anchorScreenFrame = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let spaceBelowAnchor = anchorScreenFrame.minY - visibleFrame.minY
+        let spaceAboveAnchor = visibleFrame.maxY - anchorScreenFrame.maxY
+        #expect(anchorScreenFrame.minY > visibleFrame.midY)
+        #expect(anchorScreenFrame.maxY <= visibleFrame.maxY)
+        #expect(spaceBelowAnchor > spaceAboveAnchor)
 
         for kind in [LayoutOverlayConfig.Kind.columns, .columnsAndGrid] {
             let config = LayoutOverlayConfig(
@@ -272,6 +327,9 @@ struct ScreenGuidesTests {
                 respectsSafeArea: true
             )
             let hosting = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: LayoutPopoverModel(config: config)))
+            hosting.view.layoutSubtreeIfNeeded()
+            let requiredContentSize = hosting.view.fittingSize
+            #expect(requiredContentSize.width > 0 && requiredContentSize.height > 0)
             let popover = NSPopover()
             popover.behavior = .transient
             popover.animates = false
@@ -286,7 +344,8 @@ struct ScreenGuidesTests {
             #expect(frame.maxX <= visibleFrame.maxX)
             #expect(frame.minY >= visibleFrame.minY)
             #expect(frame.maxY <= visibleFrame.maxY)
-            #expect(hosting.view.frame.height > 0)
+            #expect(hosting.view.frame.width >= requiredContentSize.width - 1)
+            #expect(hosting.view.frame.height >= requiredContentSize.height - 1)
         }
     }
 

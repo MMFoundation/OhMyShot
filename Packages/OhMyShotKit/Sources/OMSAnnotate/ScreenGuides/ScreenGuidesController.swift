@@ -32,6 +32,8 @@ public final class ScreenGuidesController {
     public private(set) var isActive = false
     /// Called when the overlay shows or hides, so the menu bar title stays in sync.
     public var onChange: (() -> Void)?
+    /// Called when the user chooses a guide tool, so the composition root can route canvas input.
+    public var onToolSelected: (() -> Void)?
     /// Called once canvases are shown (or a display is added) so ScreenCaptureKit refreshes window lists.
     public var onCanvasesShown: (() -> Void)?
     /// Optional callback invoked when the user clicks the Capture chip on the toolbar.
@@ -67,6 +69,7 @@ public final class ScreenGuidesController {
 
     private var boards: [GuidesBoard] = []
     private var toolbar: GuidesToolbar?
+    private var canvasInputEnabled = true
     /// Guides persisted per display key (`String(displayID)`), preserved across sessions and screen disconnects.
     private var storedGuidesByDisplay: [String: [ScreenGuide]] = [:]
     private var selected: (display: CGDirectDisplayID, id: UUID)?
@@ -108,6 +111,7 @@ public final class ScreenGuidesController {
         guard !isActive else { return }
         isActive = true
         clicksThrough = false
+        canvasInputEnabled = true
         history = []
         future = []
         selected = nil
@@ -144,6 +148,7 @@ public final class ScreenGuidesController {
         toolbar?.dismissPopover()
         for board in boards { board.close() }
         boards = []
+        canvasInputEnabled = true
         toolbar?.orderOut(nil)
         toolbar?.close()
         toolbar = nil
@@ -169,8 +174,7 @@ public final class ScreenGuidesController {
             }
             let board = GuidesBoard(screen: screen, controller: self)
             board.view.guides = storedGuidesByDisplay[displayKey(board.display)] ?? []
-            board.panel.ignoresMouseEvents = clicksThrough
-            board.panel.allowsKey = !clicksThrough
+            updateCanvasInput(for: board)
             return board
         }
         for board in boards where !kept.contains(where: { $0 === board }) { board.close() }
@@ -191,6 +195,7 @@ public final class ScreenGuidesController {
         if clicksThrough { setClicksThrough(false) }
         redrawAll()
         toolbar?.refresh()
+        onToolSelected?()
     }
 
     public func choose(_ color: RGBA) {
@@ -296,21 +301,44 @@ public final class ScreenGuidesController {
         if on { toolbar?.dismissPopover() }
         clicksThrough = on
         for board in boards {
-            board.panel.allowsKey = !on
-            board.panel.ignoresMouseEvents = on
-            if on, board.panel.isKeyWindow {
+            updateCanvasInput(for: board)
+            if (on || !canvasInputEnabled), board.panel.isKeyWindow {
                 board.panel.orderOut(nil)
                 board.panel.orderFrontRegardless()
             }
             board.view.needsDisplay = true
         }
-        if !on {
+        if !on && canvasInputEnabled {
             board(at: NSEvent.mouseLocation)?.takeKeyboard()
         }
         toolbar?.refresh()
         VoiceOver.announce(on
             ? String(localized: "Clicks go through to the apps", bundle: .module)
             : String(localized: "Editing guides", bundle: .module))
+    }
+
+    public func setCanvasInputEnabled(_ enabled: Bool) {
+        guard canvasInputEnabled != enabled else {
+            if enabled && !clicksThrough { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+            return
+        }
+        if !enabled { toolbar?.dismissPopover() }
+        canvasInputEnabled = enabled
+        for board in boards {
+            updateCanvasInput(for: board)
+            if !enabled, board.panel.isKeyWindow {
+                board.panel.orderOut(nil)
+                board.panel.orderFrontRegardless()
+            }
+        }
+        if enabled && !clicksThrough {
+            board(at: NSEvent.mouseLocation)?.takeKeyboard()
+        }
+    }
+
+    private func updateCanvasInput(for board: GuidesBoard) {
+        board.panel.allowsKey = canvasInputEnabled && !clicksThrough
+        board.panel.ignoresMouseEvents = !canvasInputEnabled || clicksThrough
     }
 
     public func capture() {

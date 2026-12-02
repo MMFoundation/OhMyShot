@@ -125,11 +125,17 @@ final class CompositionRoot {
     /// Says by the pointer that a file opened with the app couldn't be.
     lazy var openingNotice = CopiedHUD()
     /// Draw on Screen: its canvases are in captures and recordings, as pins are.
+    private var canvasInputRouter = ScreenCanvasInputRouter()
+    private var sketchStorage: ScreenSketchController?
     lazy var sketch: ScreenSketchController = {
         let sketch = ScreenSketchController()
+        sketch.onToolSelected = { [weak self] in
+            self?.synchronizeCanvasInput(selecting: .drawing)
+        }
         sketch.onChange = { [weak self] in
             guard let self else { return }
             self.recordings.setDrawing(self.sketch.isActive)
+            self.synchronizeCanvasInput()
         }
         sketch.onCanvasesShown = { [weak self] in
             guard let self else { return }
@@ -149,6 +155,7 @@ final class CompositionRoot {
             self.captures.captureFullscreen()
             self.sketch.setClicksThrough(true)
         }
+        self.sketchStorage = sketch
         return sketch
     }()
     /// Backing storage for `guides` so launch, observations, and captures never instantiate it before first use.
@@ -160,6 +167,12 @@ final class CompositionRoot {
         guides.unit = settings.measureUnit
         guides.onUnitChange = { [weak self] unit in
             self?.settings.measureUnit = unit
+        }
+        guides.onChange = { [weak self] in
+            self?.synchronizeCanvasInput()
+        }
+        guides.onToolSelected = { [weak self] in
+            self?.synchronizeCanvasInput(selecting: .guides)
         }
         guides.onCapture = { [weak self] in
             guard let self else { return }
@@ -177,6 +190,21 @@ final class CompositionRoot {
     }
 
     var isGuidesActive: Bool { guidesStorage?.isActive == true }
+
+    func synchronizeCanvasInput(selecting tool: ScreenCanvasInputRouter.Tool? = nil) {
+        let guidesActive = isGuidesActive
+        let drawingActive = sketchStorage?.isActive == true
+        let route = canvasInputRouter.route(guidesActive: guidesActive, drawingActive: drawingActive, selecting: tool)
+
+        sketchStorage?.setCoexistingWithGuides(route.isCoexisting)
+        if guidesActive && !route.guidesCanReceiveInput { guidesStorage?.setCanvasInputEnabled(false) }
+        if drawingActive && !route.drawingCanReceiveInput { sketchStorage?.setCanvasInputEnabled(false) }
+        if guidesActive && route.guidesCanReceiveInput { guidesStorage?.setCanvasInputEnabled(true) }
+        if drawingActive && route.drawingCanReceiveInput { sketchStorage?.setCanvasInputEnabled(true) }
+        if !guidesActive { guidesStorage?.setCanvasInputEnabled(true) }
+        if !drawingActive { sketchStorage?.setCanvasInputEnabled(true) }
+    }
+
     /// The model packs the text reader reads with beside Vision, and the text reader itself.
     lazy var readerPacks: TextReaderPacks = {
         let packs = TextReaderPacks()
