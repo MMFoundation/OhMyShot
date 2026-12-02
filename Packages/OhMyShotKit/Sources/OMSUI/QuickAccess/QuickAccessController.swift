@@ -187,6 +187,7 @@ public final class QuickAccessController {
     /// Why a copy of a card's capture could not be saved, by capture, while its card says so and is held from closing.
     private var failures: [UUID: ExportFailure] = [:]
     var items: [QuickAccessItem] = []
+    private var displayOrder: [UUID] = []
     private var fittingCardCount = Int.max
     var recentlyClosed: [(item: QuickAccessItem, evicted: Bool)] = []
     struct SavedCopies {
@@ -259,12 +260,22 @@ public final class QuickAccessController {
     public var itemIDs: Set<UUID> { Set(items.map(\.id)) }
 
     var visibleItems: [QuickAccessItem] {
-        let count = min(items.count, max(1, min(maximumCards, fittingCardCount)))
-        return Array(items.suffix(count))
+        let ordered = displayItems
+        let count = min(ordered.count, max(1, min(maximumCards, fittingCardCount)))
+        return Array(ordered.suffix(count))
     }
 
     var overflowItems: [QuickAccessItem] {
-        items.dropLast(visibleItems.count).filter { !isTrashing($0.id) }
+        let visibleIDs = Set(visibleItems.map(\.id))
+        return displayItems.filter { !visibleIDs.contains($0.id) && !isTrashing($0.id) }
+    }
+
+    private var displayItems: [QuickAccessItem] {
+        let ids = Set(items.map(\.id))
+        displayOrder.removeAll { !ids.contains($0) }
+        for item in items where !displayOrder.contains(item.id) { displayOrder.append(item.id) }
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        return displayOrder.compactMap { byID[$0] }
     }
 
     /// The card showing capture `id`, if one is.
@@ -316,17 +327,19 @@ public final class QuickAccessController {
     func insertIntoStack(_ item: QuickAccessItem) {
         let item = restoreSavedCopies(for: item)
         items.removeAll { $0.id == item.id }
+        displayOrder.removeAll { $0 == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
         items.append(item)
-        reselectIfNeeded()
+        displayOrder.append(item.id)
     }
 
     @discardableResult
     func selectOverflowItem(_ id: UUID) -> Bool {
-        guard !isTrashing(id), let index = items.firstIndex(where: { $0.id == id }),
+        guard !isTrashing(id), items.contains(where: { $0.id == id }),
               !visibleItems.contains(where: { $0.id == id }) else { return false }
-        let item = items.remove(at: index)
-        items.append(item)
+        _ = displayItems
+        displayOrder.removeAll { $0 == id }
+        displayOrder.append(id)
         refresh()
         return true
     }
@@ -645,7 +658,7 @@ public final class QuickAccessController {
 
     func fitStack(to height: CGFloat, size: QuickAccessSize) {
         var count = min(items.count, max(1, maximumCards))
-        while count > 1, CardStackView.height(for: Array(items.suffix(count)), size: size) - CardStackView.margin * 2 > height {
+        while count > 1, CardStackView.height(for: Array(displayItems.suffix(count)), size: size) - CardStackView.margin * 2 > height {
             count -= 1
         }
         fittingCardCount = count
@@ -681,6 +694,11 @@ public final class QuickAccessController {
         let stack = CardStackView()
         stack.onCommand = { [weak self] command, item in self?.perform(command, on: item, keyed: false) }
         stack.onSelectOverflow = { [weak self] id in self?.selectOverflowItem(id) }
+        stack.onCardCreated = { [weak self] card, item in
+            guard let self else { return }
+            card.isTrashing = self.isTrashing(item.id)
+            if let display = self.countdownDisplay(for: item.id) { card.setCountdownDisplay(display) }
+        }
         stack.hasTranslate = { [weak self] in self?.resolvedTranslate != nil }
         stack.onTranslate = { [weak self] item in
             guard let self, item.kind == .screenshot else { return }
@@ -929,6 +947,17 @@ public final class QuickAccessController {
         }
     }
 
+    private func countdownDisplay(for id: UUID) -> CaptureCardView.CountdownDisplay? {
+        guard let visual = countdownVisuals[id] else { return nil }
+        switch visual.mode {
+        case .running(let startedAt, let duration, _):
+            let remaining = max(0, duration - (now - startedAt))
+            return .running(remaining: remaining, interval: visual.interval, startFraction: visual.currentFraction(at: now))
+        case .paused(let fraction):
+            return .paused(fraction: fraction, interval: visual.interval)
+        }
+    }
+
     func closeDueCards(at now: TimeInterval) {
         for id in schedule.takeDue(at: now) {
             countdownVisuals[id] = nil
@@ -1057,7 +1086,7 @@ public final class QuickAccessController {
 
     /// Moves the keyboard `offset` cards on (-1 is the card above, an older one); the card it lands on, if any.
     @discardableResult
-    private func move(by offset: Int) -> QuickAccessItem? {
+    func move(by offset: Int) -> QuickAccessItem? {
         let items = liveItems
         guard let selectedID, let index = items.firstIndex(where: { $0.id == selectedID }) else { return nil }
         let target = index + offset

@@ -160,6 +160,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// Side buttons that are away for now but keep their places, so the columns spread the same.
     private var heldExtras: [CardControlLayout.Extra] = []
     private var isHovering = false
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isPhotoHovering = false
     private let savedBadge = NSImageView()
     /// A recording's length and a play mark, in a small capsule in the corner.
     private let durationBadge = DurationBadge()
@@ -677,21 +679,38 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let trackingArea = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self
+        )
+        addTrackingArea(trackingArea)
+        hoverTrackingArea = trackingArea
     }
 
     override func mouseEntered(with event: NSEvent) {
         setHovering(true)
         if !isTrashing {
             onPointerHover?(true)
-            if picture.frame.contains(convert(event.locationInWindow, from: nil)) { onPhotoHover?() }
         }
+        updatePhotoHover(atWindowPoint: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updatePhotoHover(atWindowPoint: event.locationInWindow)
     }
 
     override func mouseExited(with event: NSEvent) {
+        isPhotoHovering = false
         setHovering(false)
         onPointerHover?(false)
+    }
+
+    func updatePhotoHover(atWindowPoint windowPoint: NSPoint) {
+        let point = convert(windowPoint, from: nil)
+        let isOverPhoto = picture.frame.contains(point) && hitTest(point) === self
+        guard isOverPhoto != isPhotoHovering else { return }
+        isPhotoHovering = isOverPhoto
+        if isOverPhoto && !isTrashing { onPhotoHover?() }
     }
 
     /// The shade and the buttons fade in over a moment, or simply appear with Reduce Motion on.
