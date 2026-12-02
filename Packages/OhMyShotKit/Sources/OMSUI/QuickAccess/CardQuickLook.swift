@@ -17,6 +17,7 @@ struct QuickLookPresentationLifecycle {
 
     let id: UUID
     private(set) var hasBeenVisible = false
+    private(set) var isPresenting = true
     private(set) var ownsPanel: Bool
     private(set) var isFinished = false
 
@@ -27,6 +28,12 @@ struct QuickLookPresentationLifecycle {
 
     mutating func claimPanel() {
         ownsPanel = true
+    }
+
+    mutating func finishPresentation(isVisible: Bool) {
+        guard !isFinished else { return }
+        isPresenting = false
+        hasBeenVisible = hasBeenVisible || isVisible
     }
 
     mutating func receive(_ event: Event, hasExternalOwner: Bool) -> Outcome {
@@ -42,7 +49,7 @@ struct QuickLookPresentationLifecycle {
             hasBeenVisible = true
             return .ignored
         case .becameHidden, .willClose:
-            guard hasBeenVisible else { return .ignored }
+            guard hasBeenVisible, !isPresenting else { return .ignored }
             isFinished = true
             return .closed
         }
@@ -96,6 +103,7 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         let sessionID = beginPresentation(for: url, ownsPanel: false)
         observePresentation(on: panel, sessionID: sessionID)
         take(panel, for: sessionID)
+        finishPresentation(for: sessionID, isVisible: panel.isVisible)
     }
 
     private func preserveHidesOnDeactivate(from panel: QLPreviewPanel) {
@@ -148,6 +156,12 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     func claimPresentation(for sessionID: UUID) {
         guard var lifecycle = presentationLifecycle, lifecycle.id == sessionID else { return }
         lifecycle.claimPanel()
+        presentationLifecycle = lifecycle
+    }
+
+    func finishPresentation(for sessionID: UUID, isVisible: Bool) {
+        guard var lifecycle = presentationLifecycle, lifecycle.id == sessionID else { return }
+        lifecycle.finishPresentation(isVisible: isVisible)
         presentationLifecycle = lifecycle
     }
 

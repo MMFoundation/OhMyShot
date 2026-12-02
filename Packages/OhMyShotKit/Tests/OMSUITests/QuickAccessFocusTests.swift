@@ -146,6 +146,7 @@ struct QuickAccessFocusTests {
     ) async throws -> UUID {
         let sessionID = try await beginStackQuickLookSession(context, for: item)
         context.stack.quickLook.receivePresentationEvent(.becameVisible, for: sessionID, hasExternalOwner: false)
+        context.stack.quickLook.finishPresentation(for: sessionID, isVisible: true)
         return sessionID
     }
 
@@ -171,6 +172,27 @@ struct QuickAccessFocusTests {
             #expect(callbacks.closed == 0)
             context.panel.onResignKey?()
             #expect(context.cards.selectedID == context.scenario.focused.id)
+            try expectDisposableHistoryUnchanged(context)
+        }
+    }
+
+    @Test func quickLookOpeningVisibilityCyclePreservesSessionUntilFinished() async throws {
+        try await withQuickLookFixture { context in
+            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
+            let sessionID = try await beginStackQuickLookSession(context, for: context.scenario.focused)
+
+            context.stack.quickLook.receivePresentationEvent(.becameVisible, for: sessionID, hasExternalOwner: false)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 0)
+            #expect(callbacks.ownershipLost == 0)
+            context.panel.onResignKey?()
+            #expect(context.cards.selectedID == context.scenario.focused.id)
+
+            context.stack.quickLook.receivePresentationEvent(.becameVisible, for: sessionID, hasExternalOwner: false)
+            context.stack.quickLook.finishPresentation(for: sessionID, isVisible: true)
+            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
+            #expect(callbacks.closed == 1)
+            #expect(callbacks.ownershipLost == 0)
             try expectDisposableHistoryUnchanged(context)
         }
     }
