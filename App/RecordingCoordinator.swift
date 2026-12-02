@@ -32,8 +32,7 @@ final class RecordingCoordinator {
     let drafts = RecordingDrafts.standard()
     private let countdown = SelfTimerCountdown()
     private let outline = AreaOutline()
-    private var windowCaptureUpdateQueue: WindowCaptureUpdateQueue?
-    private weak var windowCaptureUpdateRecorder: ScreenRecorder?
+    private weak var windowTrackingRecorder: ScreenRecorder?
     private lazy var controls = RecordingControlBar(actions: .init(
         pause: { [weak self] in self?.pause() },
         resume: { [weak self] in self?.resume() },
@@ -447,6 +446,7 @@ final class RecordingCoordinator {
         // The camera's frames are taken before the screen's begin, so its movie covers the first frame.
         let cameraWanted = studio && camera.isShowing
         let cameraRecorder = cameraWanted ? await recordCamera(for: plan, into: created) : nil
+        trackWindow(for: recorder, plan: plan, source: source)
         try await startStream(recorder, telemetry: telemetry, checkpointer: checkpointer, camera: cameraRecorder)
         probe.end()
         let stops = if case .starting(_, stops: true) = phase { true } else { false }
@@ -456,8 +456,7 @@ final class RecordingCoordinator {
         ))
         movieStartHostTime = firstFrame?.seconds
         watchRecorder(recorder, draftID: created.id)
-        guard await startWindowCaptureUpdates(for: recorder, plan: plan),
-              !handleStartupInterruption(of: recorder, startupInterruption: startupInterruption, startupFailure: startupFailure) else { return }
+        guard !handleStartupInterruption(of: recorder, startupInterruption: startupInterruption, startupFailure: startupFailure) else { return }
         checkpointTelemetry()
         // Stop came while it started: kept as a recording stopped now is.
         if stops { return stop() }
@@ -471,6 +470,7 @@ final class RecordingCoordinator {
         do {
             try await recorder.start()
         } catch {
+            stopTrackingWindow(for: recorder)
             telemetry?.stop()
             await checkpointer?.cancel()
             await endCameraRecording(camera)
@@ -524,57 +524,34 @@ final class RecordingCoordinator {
         }
     }
 
-    private func watchWindowGeometry(_ recorder: ScreenRecorder, queue: WindowCaptureUpdateQueue) {
-        recorder.onWindowGeometryChanged = { [weak self, weak recorder, weak queue] in
-            guard let self, let recorder, let queue,
-                  self.session?.recorder === recorder, self.windowCaptureUpdateRecorder === recorder,
-                  self.windowCaptureUpdateQueue === queue else { return }
-            queue.request()
-        }
-    }
-
-    private func startWindowCaptureUpdates(for recorder: ScreenRecorder, plan: Plan) async -> Bool {
-        guard case .window = plan.target else { return session?.recorder === recorder }
-        let queue = WindowCaptureUpdateQueue { [weak self, weak recorder] isCurrent in
-            guard let self, let recorder, isCurrent() else { return }
-            await self.refreshWindowCapture(for: recorder, plan: plan, updateIsCurrent: isCurrent)
-        }
-        windowCaptureUpdateQueue?.cancel()
-        windowCaptureUpdateRecorder?.onWindowGeometryChanged = nil
-        windowCaptureUpdateQueue = queue
-        windowCaptureUpdateRecorder = recorder
-        watchWindowGeometry(recorder, queue: queue)
-        guard await queue.runInitialUpdate(), session?.recorder === recorder else {
-            queue.cancel()
-            if windowCaptureUpdateQueue === queue {
-                windowCaptureUpdateQueue = nil
-                windowCaptureUpdateRecorder = nil
-                recorder.onWindowGeometryChanged = nil
-            }
-            return false
-        }
-        return true
-    }
-
-    private func refreshWindowCapture(
-        for recorder: ScreenRecorder, plan: Plan, updateIsCurrent: WindowCaptureUpdateQueue.UpdateValidity
-    ) async {
-        guard updateIsCurrent(), session?.recorder === recorder, windowCaptureUpdateRecorder === recorder else { return }
-        do {
-            let source = try await capturer.recordingSource(for: plan.target, on: plan.display)
-            guard updateIsCurrent(), session?.recorder === recorder, windowCaptureUpdateRecorder === recorder else { return }
-            let isCurrent = updateIsCurrent.combined { [weak self, weak recorder] in
+    private func trackWindow(for recorder: ScreenRecorder, plan: Plan, source: ScreenCapturer.RecordingSource) {
+        guard let window = plan.window else { return }
+        windowTrackingRecorder = recorder
+        recorder.startWindowTracking(
+            windowID: window.id, pid: source.windowOwnerPID ?? window.pid,
+            applied: source.trackingSource,
+            independentFilter: source.isolatedWindowFilter,
+            isCurrent: { [weak self, weak recorder] in
                 guard let self, let recorder else { return false }
-                return self.session?.recorder === recorder && self.windowCaptureUpdateRecorder === recorder
+                return windowTrackingRecorder === recorder
+            },
+            refresh: { [weak self, weak recorder] isCurrent in
+                guard let self, let recorder, isCurrent() else { throw CancellationError() }
+                let source = try await capturer.recordingSource(for: plan.target, on: plan.display)
+                guard isCurrent() else { throw CancellationError() }
+                try await recorder.updateWindowCapture(
+                    filter: source.filter, sourceRect: source.sourceRect,
+                    usesDisplayBoundWindowFilter: source.usesDisplayBoundWindowFilter, isCurrent: isCurrent
+                )
+                guard isCurrent() else { throw CancellationError() }
+                return source.trackingSource
             }
-            try await recorder.updateWindowCapture(
-                filter: source.filter, sourceRect: source.sourceRect,
-                usesDisplayBoundWindowFilter: source.usesDisplayBoundWindowFilter, isCurrent: isCurrent
-            )
-        } catch is CancellationError {
-        } catch {
-            Log.capture.error("Recording window geometry could not be refreshed: \(Log.kind(of: error), privacy: .public)")
-        }
+        )
+    }
+
+    private func stopTrackingWindow(for recorder: ScreenRecorder) {
+        recorder.stopWindowTracking()
+        if windowTrackingRecorder === recorder { windowTrackingRecorder = nil }
     }
 
     private func finishStarting(keys: KeystrokeDisplay?, microphoneFellBack: Bool) {
@@ -840,12 +817,7 @@ final class RecordingCoordinator {
     }
 
     func endChrome(for recorder: ScreenRecorder) {
-        if windowCaptureUpdateRecorder === recorder {
-            windowCaptureUpdateQueue?.cancel()
-            windowCaptureUpdateQueue = nil
-            windowCaptureUpdateRecorder = nil
-        }
-        recorder.onWindowGeometryChanged = nil
+        stopTrackingWindow(for: recorder)
         ticker?.cancel()
         ticker = nil
         tickerLease = nil
@@ -1020,6 +992,13 @@ final class RecordingCoordinator {
         context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         return context.makeImage()!
     }()
+}
+
+private extension ScreenCapturer.RecordingSource {
+    var trackingSource: WindowTrackingSource {
+        .init(windowFrame: windowFrame, displayFrame: windowDisplayFrame, excludedWindowIDs: excludedWindowIDs,
+              frontWindowIDs: frontWindowIDs)
+    }
 }
 
 extension SettingsStore {

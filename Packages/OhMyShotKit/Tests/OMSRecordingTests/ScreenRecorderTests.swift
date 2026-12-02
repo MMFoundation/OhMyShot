@@ -5,10 +5,6 @@ import ScreenCaptureKit
 import Testing
 @testable import OMSRecording
 
-@MainActor private final class SessionGeneration {
-    var value = 1
-}
-
 @MainActor
 struct ScreenRecorderTests {
     @Test func nativeClickCirclesRequestBGRAOnlyWhenEnabled() {
@@ -34,107 +30,6 @@ struct ScreenRecorderTests {
         let displayBound = ScreenRecorder.configuration(for: request)
         #expect(!displayBound.ignoreShadowsSingleWindow)
         #expect(displayBound.ignoreShadowsDisplay)
-    }
-
-    @Test func windowFrameTrackerDetectsMovesAndResizes() {
-        var tracker = WindowFrameTracker()
-        let frame = CGRect(x: 40, y: 50, width: 600, height: 400)
-        let firstFrameChanged = tracker.record(frame)
-        #expect(!firstFrameChanged)
-        let unchangedFrame = tracker.record(frame)
-        #expect(!unchangedFrame)
-        let moved = frame.offsetBy(dx: 80, dy: 0)
-        let movedFrameChanged = tracker.record(moved)
-        #expect(movedFrameChanged)
-        let resizedFrameChanged = tracker.record(CGRect(x: 120, y: 50, width: 700, height: 400))
-        #expect(resizedFrameChanged)
-    }
-
-    @Test func windowBoundsDecoderAcceptsSupportedMetadataRepresentations() {
-        let frame = CGRect(x: 40, y: 50, width: 600, height: 400)
-        #expect(WindowFrameTracker.decodeBounds(frame) == frame)
-        #expect(WindowFrameTracker.decodeBounds(NSValue(rect: frame)) == frame)
-        #expect(WindowFrameTracker.decodeBounds(frame.dictionaryRepresentation as NSDictionary) == frame)
-        #expect(WindowFrameTracker.decodeBounds(NSNumber(value: 17)) == nil)
-        #expect(WindowFrameTracker.decodeBounds(NSDictionary()) == nil)
-    }
-
-    @Test func windowCaptureUpdatesCoalesceWithoutStarvingPendingChanges() async {
-        var updateCount = 0
-        var releaseInitial: CheckedContinuation<Void, Never>?
-        var releaseSecond: CheckedContinuation<Void, Never>?
-        let queue = WindowCaptureUpdateQueue { _ in
-            updateCount += 1
-            if updateCount == 1 {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    releaseInitial = continuation
-                }
-            } else if updateCount == 2 {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    releaseSecond = continuation
-                }
-            }
-        }
-        let initialUpdate = Task { await queue.runInitialUpdate() }
-        while updateCount == 0 { await Task.yield() }
-        queue.request()
-        queue.request()
-        releaseInitial?.resume()
-        while updateCount < 2 { await Task.yield() }
-        queue.request()
-        releaseSecond?.resume()
-        while updateCount < 3 { await Task.yield() }
-        queue.cancel()
-        _ = await initialUpdate.value
-        #expect(updateCount == 3)
-    }
-
-    @Test func cancellingInitialWindowCaptureUpdateDropsQueuedChanges() async {
-        var updateCount = 0
-        var releaseInitial: CheckedContinuation<Void, Never>?
-        var staleRefreshes = 0
-        let queue = WindowCaptureUpdateQueue { isCurrent in
-            updateCount += 1
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                releaseInitial = continuation
-            }
-            if isCurrent() { staleRefreshes += 1 }
-        }
-        let initialUpdate = Task { await queue.runInitialUpdate() }
-        while updateCount == 0 { await Task.yield() }
-        queue.request()
-        queue.cancel()
-        releaseInitial?.resume()
-        let updateWasStillActive = await initialUpdate.value
-        #expect(updateCount == 1)
-        #expect(!updateWasStillActive)
-        #expect(staleRefreshes == 0)
-    }
-
-    @Test func cancellingInFlightWindowCaptureUpdateCannotTouchReplacementSession() async {
-        var updateCount = 0
-        var releaseUpdate: CheckedContinuation<Void, Never>?
-        var updateFinished = false
-        var staleMutations = 0
-        let sessionGeneration = SessionGeneration()
-        let queue = WindowCaptureUpdateQueue { isCurrent in
-            updateCount += 1
-            guard updateCount == 2 else { return }
-            let startingSession = sessionGeneration.value
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                releaseUpdate = continuation
-            }
-            if isCurrent(), sessionGeneration.value == startingSession { staleMutations += 1 }
-            updateFinished = true
-        }
-        #expect(await queue.runInitialUpdate())
-        queue.request()
-        while updateCount < 2 { await Task.yield() }
-        queue.cancel()
-        sessionGeneration.value += 1
-        releaseUpdate?.resume()
-        while !updateFinished { await Task.yield() }
-        #expect(staleMutations == 0)
     }
 
     @Test func displayBoundWindowConfigurationIncludesItsSourceRect() {

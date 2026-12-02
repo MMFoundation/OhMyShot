@@ -24,11 +24,8 @@ struct ScreenCapturerTests {
         let window = CGRect(x: -1400, y: 240, width: 600, height: 400)
         #expect(ScreenCapturer.displayBoundWindowSourceRect(for: window, on: display) == CGRect(x: 200, y: 140, width: 600, height: 400))
         #expect(ScreenCapturer.displayBoundWindowSourceRect(
-            for: window, on: display, includeShadow: true
-        ) == CGRect(x: 152, y: 92, width: 696, height: 496))
-        #expect(ScreenCapturer.displayBoundWindowSourceRect(
-            for: CGRect(x: -1600, y: 100, width: 600, height: 400), on: display, includeShadow: true
-        ) == CGRect(x: 0, y: 0, width: 648, height: 448))
+            for: CGRect(x: -1600, y: 100, width: 600, height: 400), on: display
+        ) == CGRect(x: 0, y: 0, width: 600, height: 400))
         #expect(ScreenCapturer.displayBoundWindowSourceRect(
             for: CGRect(x: -200, y: 240, width: 600, height: 400), on: display
         ) == nil)
