@@ -9,7 +9,6 @@ import Testing
 @MainActor
 private struct ToolbarFrameFixture: ScreenCanvasToolbarFrameSource {
     let capsuleFrame: CGRect
-    let visibleFrame: CGRect?
 }
 
 @MainActor
@@ -51,8 +50,8 @@ struct ScreenGuidesTests {
         let visibleFrame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         let existing = CGRect(x: 362, y: 716, width: 300, height: 40)
         let defaultFrame = existing
-        let defaultToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: defaultFrame, visibleFrame: visibleFrame))
-        let existingToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: existing, visibleFrame: visibleFrame))
+        let defaultToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: defaultFrame), visibleFrames: [visibleFrame])
+        let existingToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: existing), visibleFrames: [visibleFrame])
         let moved = ScreenCanvasToolbarPlacement.avoidingOverlap(
             frame: defaultToolbar,
             occupied: existingToolbar
@@ -63,7 +62,7 @@ struct ScreenGuidesTests {
         #expect(!moved.rect.intersects(existing))
 
         let draggedExisting = CGRect(x: 500, y: 716, width: 300, height: 40)
-        let draggedToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: draggedExisting, visibleFrame: visibleFrame))
+        let draggedToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: draggedExisting), visibleFrames: [visibleFrame])
         let movedBesideDragged = ScreenCanvasToolbarPlacement.avoidingOverlap(
             frame: defaultToolbar,
             occupied: draggedToolbar
@@ -73,11 +72,25 @@ struct ScreenGuidesTests {
         #expect(draggedExisting == CGRect(x: 500, y: 716, width: 300, height: 40))
 
         let userPosition = CGRect(x: 20, y: 160, width: 300, height: 40)
-        let userToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: userPosition, visibleFrame: visibleFrame))
+        let userToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: userPosition), visibleFrames: [visibleFrame])
         #expect(ScreenCanvasToolbarPlacement.avoidingOverlap(
             frame: userToolbar,
             occupied: existingToolbar
         ).rect == userPosition)
+    }
+
+    @Test func newToolbarStaysOnItsDisplayWhenItsShadowCrossesTheSeam() {
+        let upper = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let lower = upper.offsetBy(dx: 0, dy: -900)
+        let capsule = CGRect(x: 420, y: -54, width: 600, height: 42)
+        let panel = capsule.insetBy(dx: -24, dy: -24)
+        #expect(panel.maxY == upper.minY + 12)
+
+        let toolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: capsule), visibleFrames: [upper, lower])
+        let target = ScreenCanvasToolbarPlacement.avoidingOverlap(frame: toolbar, occupied: toolbar)
+        #expect(toolbar.visibleFrame == lower)
+        #expect(lower.contains(target.rect))
+        #expect(!target.rect.intersects(capsule))
     }
 
     @Test func guideCanvasInputSuppressionPreservesClickThroughChoice() throws {

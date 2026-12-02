@@ -1014,10 +1014,6 @@ final class SketchToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         frame.insetBy(dx: SketchToolbarView.shadowRoom, dy: SketchToolbarView.shadowRoom)
     }
 
-    var visibleFrame: CGRect? {
-        NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
-    }
-
     func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
         let currentCapsuleFrame = ScreenCanvasToolbarFrame(from: self)
         let target = ScreenCanvasToolbarPlacement.avoidingOverlap(

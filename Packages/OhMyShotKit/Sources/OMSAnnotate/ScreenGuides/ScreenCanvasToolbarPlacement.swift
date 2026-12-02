@@ -1,19 +1,20 @@
-import CoreGraphics
+import AppKit
 import Foundation
 
 @MainActor
 protocol ScreenCanvasToolbarFrameSource {
     var capsuleFrame: CGRect { get }
-    var visibleFrame: CGRect? { get }
 }
 
 public struct ScreenCanvasToolbarFrame {
     var rect: CGRect
     let visibleFrame: CGRect?
 
-    init(from source: ScreenCanvasToolbarFrameSource) {
-        rect = source.capsuleFrame
-        visibleFrame = source.visibleFrame
+    init(from source: ScreenCanvasToolbarFrameSource, visibleFrames: [CGRect] = NSScreen.screens.map(\.visibleFrame)) {
+        let capsule = source.capsuleFrame
+        rect = capsule
+        let midpoint = CGPoint(x: capsule.midX, y: capsule.midY)
+        visibleFrame = visibleFrames.first { $0.contains(midpoint) }
     }
 }
 

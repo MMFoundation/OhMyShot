@@ -54,7 +54,12 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
     private var popoverModel: LayoutPopoverModel?
     private weak var popoverAnchor: NSView?
 
-    init(controller: ScreenGuidesController) {
+    init(
+        controller: ScreenGuidesController,
+        makePopoverContent: @escaping (LayoutPopoverModel) -> NSViewController = {
+            NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: $0))
+        }
+    ) {
         bar = GuidesToolbarView(controller: controller)
         let size = bar.fittingSize
         let room = GuidesToolbarView.shadowRoom
@@ -74,7 +79,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         bar.frame = CGRect(origin: .zero, size: frame.size)
         bar.onOpenLayoutPopover = { [weak self, weak controller] anchor in
             guard let self, let controller else { return }
-            self.toggleLayoutPopover(relativeTo: anchor, controller: controller)
+            self.toggleLayoutPopover(relativeTo: anchor, controller: controller, makeContent: makePopoverContent)
         }
         contentView = bar
     }
@@ -86,10 +91,6 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
 
     var capsuleFrame: CGRect {
         frame.insetBy(dx: GuidesToolbarView.shadowRoom, dy: GuidesToolbarView.shadowRoom)
-    }
-
-    var visibleFrame: CGRect? {
-        NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame
     }
 
     func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
@@ -167,7 +168,10 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         }
     }
 
-    private func toggleLayoutPopover(relativeTo anchor: NSView, controller: ScreenGuidesController) {
+    private func toggleLayoutPopover(
+        relativeTo anchor: NSView, controller: ScreenGuidesController,
+        makeContent: (LayoutPopoverModel) -> NSViewController
+    ) {
         if let popover, popover.isShown {
             dismissPopover()
             return
@@ -181,11 +185,10 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
             controller?.applyLayoutPreset(preset)
             self?.scheduleLayoutPopoverResize()
         }
-        let hosting = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: model))
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        popover.contentViewController = hosting
+        popover.contentViewController = makeContent(model)
         GuidesLayoutPopoverPlacement.show(popover, relativeTo: anchor)
         self.popoverModel = model
         self.popover = popover

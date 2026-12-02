@@ -6,168 +6,123 @@ import Testing
 @testable import OMSAnnotate
 
 @MainActor
-private final class LiveLayoutPopoverFixture {
+private struct LiveLayoutPopoverFixture {
     let visibleFrame: CGRect
     let popoverWindow: NSWindow
-    let popoverContentView: NSView
-    let hostingView: NSHostingView<ScreenGuidesLayoutPopoverView>
+    let hostingView: NSView
+    let toolbar: GuidesToolbar
+    let model: LayoutPopoverModel
 
-    private let anchorWindow: NSPanel
-    private let controller: ScreenGuidesController
-    private let defaults: UserDefaults
-    private let suite: String
-    private let toolbar: GuidesToolbar
-
-    var model: LayoutPopoverModel { hostingView.rootView.model }
-
-    private init(
-        visibleFrame: CGRect,
-        anchorWindow: NSPanel,
-        controller: ScreenGuidesController,
-        defaults: UserDefaults,
-        suite: String,
-        toolbar: GuidesToolbar,
-        popoverWindow: NSWindow,
-        popoverContentView: NSView,
-        hostingView: NSHostingView<ScreenGuidesLayoutPopoverView>
-    ) {
-        self.visibleFrame = visibleFrame
-        self.anchorWindow = anchorWindow
-        self.controller = controller
-        self.defaults = defaults
-        self.suite = suite
-        self.toolbar = toolbar
-        self.popoverWindow = popoverWindow
-        self.popoverContentView = popoverContentView
-        self.hostingView = hostingView
-    }
-
-    static func make() async throws -> LiveLayoutPopoverFixture {
-        let screen = try #require(NSScreen.screens.first)
-        let visibleFrame = screen.visibleFrame
-        let (anchorWindow, anchor) = try makeAnchor(visibleFrame: visibleFrame)
-        let (controller, defaults, suite) = makeController()
+    static func withPopover(defaults: UserDefaults, _ run: (Self) async throws -> Void) async throws {
+        let visibleFrame = try #require(NSScreen.screens.first).visibleFrame
+        let (anchorWindow, anchor) = makeAnchor(visibleFrame: visibleFrame)
+        defer { anchorWindow.close() }
+        let controller = ScreenGuidesController(defaults: defaults)
+        defer { controller.stop() }
         controller.updateLayout(configuration(for: .columns))
-        let toolbar = GuidesToolbar(controller: controller)
-        let toolbarView = try #require(toolbar.contentView as? GuidesToolbarView)
-        let existingWindowIDs = Set(NSApp.windows.map { ObjectIdentifier($0) })
-        toolbarView.onOpenLayoutPopover?(anchor)
-        await nextMainQueueTurn()
 
-        let popoverWindow = try #require(NSApp.windows.first {
-            !existingWindowIDs.contains(ObjectIdentifier($0)) && $0.isVisible
-        })
-        let contentView = try #require(popoverWindow.contentView)
-        let hostingView = try #require(popoverHostingView(in: contentView))
-        return LiveLayoutPopoverFixture(
-            visibleFrame: visibleFrame,
-            anchorWindow: anchorWindow,
-            controller: controller,
-            defaults: defaults,
-            suite: suite,
-            toolbar: toolbar,
-            popoverWindow: popoverWindow,
-            popoverContentView: contentView,
-            hostingView: hostingView
-        )
+        var content: (LayoutPopoverModel, NSView)?
+        let toolbar = GuidesToolbar(controller: controller) { model in
+            let host = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: model).environment(\.accessibilityEnabled, true))
+            content = (model, host.view)
+            return host
+        }
+        defer { toolbar.dismissPopover(); toolbar.close() }
+        let bar = try #require(toolbar.contentView as? GuidesToolbarView)
+        bar.onOpenLayoutPopover?(anchor)
+        let (model, view) = try #require(content)
+        let window = try #require(view.window)
+        let fixture = Self(visibleFrame: visibleFrame, popoverWindow: window, hostingView: view, toolbar: toolbar, model: model)
+        await fixture.settleLayout()
+        try await run(fixture)
     }
 
-    func selectMode(_ kind: LayoutOverlayConfig.Kind) async throws {
-        let label: String
-        switch kind {
-        case .columns: label = String(localized: "Columns", bundle: .module)
-        case .grid: label = String(localized: "Grid", bundle: .module)
-        case .columnsAndGrid: label = String(localized: "Both", bundle: .module)
-        case .baseline: label = String(localized: "Baseline", bundle: .module)
+    private func settleLayout() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
         }
-        let segment = try accessibilityElement(labeled: label)
-        let viewport = try viewportFrame()
-        #expect(segment.accessibilityPerformPress(), "Could not activate mode segment: \(accessibilityDiagnostic(segment, label: label, viewport: viewport))")
-        await Self.nextMainQueueTurn()
+        hostingView.layoutSubtreeIfNeeded()
+    }
+
+    func selectMode(_ kind: LayoutOverlayConfig.Kind, labeled label: String) async throws {
+        let picker = try #require(modePicker(in: hostingView))
+        let index = try #require((0..<picker.segmentCount).first { picker.label(forSegment: $0) == label })
+        picker.selectedSegment = index
+        try #require(picker.sendAction(picker.action, to: picker.target))
+        await settleLayout()
         #expect(model.config.kind == kind)
         #expect(model.config.isEnabled)
     }
 
-    func expectPopoverVisible() {
-        let frame = popoverWindow.frame
-        #expect(popoverWindow.isVisible)
-        #expect(toolbar.isPopoverShown)
-        #expect(NSApp.windows.contains { $0 === popoverWindow })
-        #expect(popoverWindow.contentView === popoverContentView)
-        #expect(hostingView.window === popoverWindow)
-        #expect(frame.minX >= visibleFrame.minX)
-        #expect(frame.maxX <= visibleFrame.maxX)
-        #expect(frame.minY >= visibleFrame.minY)
-        #expect(frame.maxY <= visibleFrame.maxY)
-    }
-
-    func expectVisibleControls() throws {
-        expectPopoverVisible()
-        hostingView.layoutSubtreeIfNeeded()
-        let viewport = try viewportFrame()
-        let labels = [
-            String(localized: "Layout Overlay", bundle: .module),
-            String(localized: "Show Layout Overlay", bundle: .module),
-            String(localized: "Presets", bundle: .module),
-        ] + LayoutPreset.allCases.map(\.title)
-        let elements = accessibilityElements(in: hostingView)
-        let availableLabels = Set(elements.compactMap { $0.accessibilityLabel() })
-        let availableElements = elements.map(accessibilitySummary)
-        #expect(
-            availableLabels.isSuperset(of: Set(labels)),
-            "Missing accessible controls. Expected: \(labels); found: \(availableElements); viewport: \(viewport); host bounds: \(hostingView.bounds); visibleRect: \(hostingView.visibleRect)"
-        )
-
-        let actionableLabels = Set([
-            String(localized: "Show Layout Overlay", bundle: .module),
-        ] + LayoutPreset.allCases.map(\.title))
-        for label in labels {
-            guard let element = elements.first(where: { $0.accessibilityLabel() == label }) else {
-                #expect(false, "Missing AX element: label=\(label); available elements: \(availableElements); viewport: \(viewport); host bounds: \(hostingView.bounds); visibleRect: \(hostingView.visibleRect)")
-                continue
-            }
-            let diagnostic = accessibilityDiagnostic(element, label: label, viewport: viewport)
-            let frame = element.accessibilityFrame()
-            #expect(frame.width > 0 && frame.height > 0, "Invalid accessibility frame: \(diagnostic)")
-            #expect(viewport.contains(frame), "Accessibility frame is outside the visible viewport: \(diagnostic)")
-            if actionableLabels.contains(label) {
-                let hitPoint = CGPoint(x: frame.midX, y: frame.midY)
-                let hit = hostingView.accessibilityHitTest(hitPoint) as? any NSAccessibilityProtocol
-                let actualHit = hit.map(accessibilitySummary) ?? "<none>"
-                #expect(
-                    hit?.accessibilityLabel() == label,
-                    "AX hit-test mismatch at \(hitPoint): expected \(diagnostic); actual target: \(actualHit); viewport: \(viewport)"
-                )
-            }
-        }
+    private func modePicker(in view: NSView) -> NSSegmentedControl? {
+        if let picker = view as? NSSegmentedControl { return picker }
+        return view.subviews.lazy.compactMap(modePicker(in:)).first
     }
 
     func toggleOverlay() async throws {
-        let label = String(localized: "Show Layout Overlay", bundle: .module)
-        let toggle = try accessibilityElement(labeled: label)
         let wasEnabled = model.config.isEnabled
-        let viewport = try viewportFrame()
-        #expect(toggle.accessibilityPerformPress(), "Could not press toggle: \(accessibilityDiagnostic(toggle, label: label, viewport: viewport))")
-        await Self.nextMainQueueTurn()
+        try await press(label: String(localized: "Show Layout Overlay", bundle: .module), role: .checkBox)
         #expect(model.config.isEnabled != wasEnabled)
     }
 
     func apply(_ preset: LayoutPreset) async throws {
-        let button = try accessibilityElement(labeled: preset.title)
         let expected = preset.apply(preservingColor: model.config.color, opacity: model.config.opacity)
-        let viewport = try viewportFrame()
-        #expect(button.accessibilityPerformPress(), "Could not press preset: \(accessibilityDiagnostic(button, label: preset.title, viewport: viewport))")
-        await Self.nextMainQueueTurn()
+        try await press(label: preset.title, role: .button)
         #expect(model.config == expected)
-        expectPopoverVisible()
     }
 
-    func close() {
-        toolbar.dismissPopover()
-        toolbar.close()
-        anchorWindow.close()
-        controller.stop()
-        defaults.removePersistentDomain(forName: suite)
+    func expectVisibleControls() throws {
+        #expect(toolbar.isPopoverShown && popoverWindow.isVisible)
+        #expect(hostingView.window === popoverWindow)
+        #expect(visibleFrame.contains(popoverWindow.frame))
+        let visibleContent = hostingView.visibleRect.intersection(hostingView.bounds)
+        let viewport = popoverWindow.convertToScreen(hostingView.convert(visibleContent, to: nil))
+        let elements = accessibilityElements()
+        let controls: [(String, NSAccessibility.Role)] = [
+            (String(localized: "Layout Overlay", bundle: .module), .staticText),
+            (String(localized: "Presets", bundle: .module), .staticText),
+            (String(localized: "Show Layout Overlay", bundle: .module), .checkBox),
+        ] + LayoutPreset.allCases.map { ($0.title, .button) }
+        for (label, role) in controls {
+            let item = try element(in: elements, labeled: label, role: role)
+            let frame = try #require(item.accessibilityFrame?())
+            #expect(!frame.isEmpty && viewport.contains(frame), "\(label): \(frame) outside \(viewport)")
+            if role != .staticText {
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                let hit = hostingView.accessibilityHitTest(center) as AnyObject?
+                #expect(hit?.accessibilityLabel?() == label, "Hit testing \(label) at \(center)")
+            }
+        }
+    }
+
+    private func press(label: String, role: NSAccessibility.Role) async throws {
+        let item = try element(in: accessibilityElements(), labeled: label, role: role)
+        try #require(item.accessibilityPerformPress?() == true, "Cannot press \(label)")
+        await settleLayout()
+    }
+
+    private func element(in elements: [AnyObject], labeled label: String, role: NSAccessibility.Role) throws -> AnyObject {
+        let matches = elements.filter { item in
+            guard item.accessibilityRole?() == role else { return false }
+            if item.accessibilityLabel?() == label { return true }
+            guard role == .staticText else { return false }
+            let text: String? = item.accessibilityValue?()
+            return text == label
+        }
+        try #require(matches.count == 1, "Expected one \(role.rawValue) named \(label), found \(matches.count)")
+        return try #require(matches.first)
+    }
+
+    private func accessibilityElements() -> [AnyObject] {
+        var pending: [AnyObject] = [hostingView]
+        var visited = Set<ObjectIdentifier>()
+        var elements: [AnyObject] = []
+        while let element = pending.popLast() {
+            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+            elements.append(element)
+            pending.append(contentsOf: (element.accessibilityChildren?() ?? []).map { $0 as AnyObject })
+        }
+        return elements
     }
 
     fileprivate static func configuration(for kind: LayoutOverlayConfig.Kind) -> LayoutOverlayConfig {
@@ -183,7 +138,7 @@ private final class LiveLayoutPopoverFixture {
         )
     }
 
-    fileprivate static func makeAnchor(visibleFrame: CGRect) throws -> (NSPanel, RailChip) {
+    fileprivate static func makeAnchor(visibleFrame: CGRect) -> (NSPanel, NSView) {
         let window = NSPanel(
             contentRect: CGRect(x: visibleFrame.midX - 160, y: visibleFrame.maxY - 54, width: 320, height: 54),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -192,96 +147,21 @@ private final class LiveLayoutPopoverFixture {
         )
         window.isReleasedWhenClosed = false
         window.level = .statusBar
-        window.orderFrontRegardless()
 
-        let anchor = RailChip(image: NSImage(), target: nil, action: nil)
-        anchor.frame = CGRect(x: 145, y: 12, width: 30, height: 30)
-        let contentView = try #require(window.contentView)
+        let anchor = NSView(frame: CGRect(x: 145, y: 12, width: 30, height: 30))
+        let contentView = NSView(frame: CGRect(origin: .zero, size: window.frame.size))
         contentView.addSubview(anchor)
+        window.contentView = contentView
+        window.orderFrontRegardless()
         window.displayIfNeeded()
         return (window, anchor)
-    }
-
-    private static func makeController() -> (ScreenGuidesController, UserDefaults, String) {
-        let suite = "ohmyshot.tests.guides.popover.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        return (ScreenGuidesController(defaults: defaults), defaults, suite)
-    }
-
-    private static func nextMainQueueTurn() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.main.async { continuation.resume() }
-        }
-    }
-
-    private static func popoverHostingView(in root: NSView?) -> NSHostingView<ScreenGuidesLayoutPopoverView>? {
-        var pendingViews = root.map { [$0] } ?? []
-        while let view = pendingViews.popLast() {
-            if let hostingView = view as? NSHostingView<ScreenGuidesLayoutPopoverView> {
-                return hostingView
-            }
-            pendingViews.append(contentsOf: view.subviews)
-        }
-        return nil
-    }
-
-    private func accessibilityElement(labeled label: String) throws -> any NSAccessibilityProtocol {
-        let elements = accessibilityElements(in: hostingView)
-        let element = elements.first { $0.accessibilityLabel() == label }
-        let availableLabels = Set(elements.compactMap { $0.accessibilityLabel() })
-        let availableElements = elements.map(accessibilitySummary)
-        let viewport = try viewportFrame()
-        return try #require(
-            element,
-            "Missing AX element: label=\(label); available labels: \(availableLabels); available elements: \(availableElements); viewport: \(viewport); host bounds: \(hostingView.bounds); visibleRect: \(hostingView.visibleRect)"
-        )
-    }
-
-    private func accessibilityElements(in root: any NSAccessibilityProtocol) -> [any NSAccessibilityProtocol] {
-        var pending: [any NSAccessibilityProtocol] = [root]
-        var visited = Set<ObjectIdentifier>()
-        var elements: [any NSAccessibilityProtocol] = []
-        while let element = pending.popLast() {
-            guard visited.insert(ObjectIdentifier(element as AnyObject)).inserted else { continue }
-            elements.append(element)
-            pending.append(contentsOf: (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol })
-        }
-        return elements
-    }
-
-    private func viewportFrame() throws -> CGRect {
-        let visibleRect = hostingView.visibleRect.intersection(hostingView.bounds)
-        return try screenFrame(of: visibleRect, in: hostingView)
-    }
-
-    private func accessibilityDiagnostic(
-        _ element: any NSAccessibilityProtocol,
-        label: String,
-        viewport: CGRect
-    ) -> String {
-        "\(accessibilitySummary(element)), viewport=\(viewport)"
-    }
-
-    private func accessibilitySummary(_ element: any NSAccessibilityProtocol) -> String {
-        "label=\(element.accessibilityLabel() ?? "<none>"), role=\(String(describing: element.accessibilityRole())), frame=\(element.accessibilityFrame())"
-    }
-
-    private func screenFrame(of rect: CGRect, in view: NSView) throws -> CGRect {
-        let window = try #require(view.window)
-        let rectInWindow = view.convert(rect, to: nil)
-        let first = window.convertPoint(toScreen: rectInWindow.origin)
-        let second = window.convertPoint(toScreen: CGPoint(x: rectInWindow.maxX, y: rectInWindow.maxY))
-        return CGRect(
-            x: min(first.x, second.x),
-            y: min(first.y, second.y),
-            width: abs(second.x - first.x),
-            height: abs(second.y - first.y)
-        )
     }
 }
 
 @MainActor
 struct ScreenGuidesPopoverTests {
+    private let defaults = ScratchDefaults()
+
     @Test func layoutPopoverUsesVisibleSpaceAndGuideCanvasSitsBelowModalPanels() {
         let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let toolbarAtTop = CGRect(x: 700, y: 840, width: 30, height: 30)
@@ -296,7 +176,7 @@ struct ScreenGuidesPopoverTests {
     @Test func layoutPopoverFitsVisibleScreenAtTopForColumnsAndBothModes() throws {
         let screen = try #require(NSScreen.screens.first)
         let visibleFrame = screen.visibleFrame
-        let (anchorWindow, anchor) = try LiveLayoutPopoverFixture.makeAnchor(visibleFrame: visibleFrame)
+        let (anchorWindow, anchor) = LiveLayoutPopoverFixture.makeAnchor(visibleFrame: visibleFrame)
         defer { anchorWindow.close() }
         let anchorScreenFrame = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let spaceBelowAnchor = anchorScreenFrame.minY - visibleFrame.minY
@@ -331,23 +211,24 @@ struct ScreenGuidesPopoverTests {
     }
 
     @Test func openLayoutPopoverResizesInPlaceAcrossColumnsAndBoth() async throws {
-        let fixture = try await LiveLayoutPopoverFixture.make()
-        defer { fixture.close() }
-
-        try fixture.expectVisibleControls()
-        try await fixture.selectMode(.columnsAndGrid)
-        try fixture.expectVisibleControls()
-        try await fixture.selectMode(.columns)
-        try fixture.expectVisibleControls()
-
-        try await fixture.toggleOverlay()
-        try fixture.expectVisibleControls()
-        try await fixture.toggleOverlay()
-        try fixture.expectVisibleControls()
-
-        for preset in LayoutPreset.allCases {
-            try await fixture.apply(preset)
+        try await LiveLayoutPopoverFixture.withPopover(defaults: defaults.make()) { fixture in
             try fixture.expectVisibleControls()
+            let columnsHeight = fixture.popoverWindow.frame.height
+            try await fixture.selectMode(.columnsAndGrid, labeled: String(localized: "Both", bundle: .module))
+            try fixture.expectVisibleControls()
+            #expect(fixture.popoverWindow.frame.height > columnsHeight)
+            try await fixture.selectMode(.columns, labeled: String(localized: "Columns", bundle: .module))
+            try fixture.expectVisibleControls()
+            #expect(abs(fixture.popoverWindow.frame.height - columnsHeight) <= 1)
+
+            for _ in 0..<2 {
+                try await fixture.toggleOverlay()
+                try fixture.expectVisibleControls()
+            }
+            for preset in LayoutPreset.allCases {
+                try await fixture.apply(preset)
+                try fixture.expectVisibleControls()
+            }
         }
     }
 }
