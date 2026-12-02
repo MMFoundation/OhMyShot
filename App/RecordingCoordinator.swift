@@ -455,10 +455,7 @@ final class RecordingCoordinator {
         ))
         movieStartHostTime = firstFrame?.seconds
         watchRecorder(recorder, draftID: created.id)
-        if case .window = plan.target {
-            watchWindowGeometry(recorder, plan: plan)
-            await refreshWindowCapture(for: recorder, plan: plan)
-        }
+        await startWindowCaptureUpdates(for: recorder, plan: plan)
         guard !handleStartupInterruption(of: recorder, startupInterruption: startupInterruption, startupFailure: startupFailure) else { return }
         checkpointTelemetry()
         // Stop came while it started: kept as a recording stopped now is.
@@ -541,6 +538,12 @@ final class RecordingCoordinator {
                 }
             }
         }
+    }
+
+    private func startWindowCaptureUpdates(for recorder: ScreenRecorder, plan: Plan) async {
+        guard case .window = plan.target else { return }
+        watchWindowGeometry(recorder, plan: plan)
+        await refreshWindowCapture(for: recorder, plan: plan)
     }
 
     private func refreshWindowCapture(for recorder: ScreenRecorder, plan: Plan) async {
