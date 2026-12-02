@@ -207,8 +207,14 @@ git clone https://github.com/MMFoundation/OhMyShot.git
 cd OhMyShot
 Scripts/bootstrap.sh   # 根据 project.yml 生成 OhMyShot.xcodeproj
 Scripts/run.sh         # 构建 Debug 版（"OhMyShot Dev"）并启动
-Scripts/test.sh        # 运行两个包的单元测试（OhMyShotKit、OhMyShotVLM）
+Scripts/test.sh        # 运行两个包的测试及 app-hosted Quick Access 焦点套件
 ```
+
+`QuickAccessFocusTests` 在常规激活策略的专用 AppKit 测试宿主中运行，因为它断言 `NSApp.keyWindow`。宿主不会启动
+OhMyShot 或初始化其 `CompositionRoot`。请在已登录 macOS 桌面的环境中，使用 Xcode 27+ 和 XcodeGen 运行
+`Scripts/test.sh`；脚本通过 `QuickAccessFocus` scheme 构建宿主，设置单测及整轮超时，并拒绝缺失、零测试、跳过或
+不完整的 `xcresult` 结果。直接运行 SwiftPM 命令不会执行这个 hosted suite。若要指定 Xcode 安装，将
+`DEVELOPER_DIR` 设为该安装的 `Contents/Developer` 目录后运行 `Scripts/test.sh`。
 
 `project.yml` 有改动时，`build.sh` 和 `run.sh` 会自动重新生成项目。Debug 版使用独立的 Bundle ID（`….ohmyshot.dev`）、
 URL scheme（`ohmyshot-dev://`）和默认快捷键（⌃⌥⌘ 加数字），可以和正式版同时运行，权限和快捷键互不冲突。

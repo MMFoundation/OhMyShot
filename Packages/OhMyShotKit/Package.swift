@@ -133,6 +133,7 @@ let package = Package(
         .testTarget(
             name: "OMSUITests",
             dependencies: ["OMSUI", "OMSOCR"],
+            exclude: ["QuickAccessFocusTests.swift"],
             swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
     ]

@@ -87,6 +87,7 @@ struct QuickAccessFocusTests {
         modifiers: NSEvent.ModifierFlags = [],
         to window: NSWindow
     ) throws {
+        try requireCurrentKeyWindow(window)
         NSApp.sendEvent(try keyEvent(characters, code: code, modifiers: modifiers, windowNumber: window.windowNumber))
     }
 
@@ -96,6 +97,55 @@ struct QuickAccessFocusTests {
 
     private func keyableWindow() -> NSWindow {
         NSWindow(contentRect: CGRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+    }
+
+    private func testHostState(expectedWindow: NSWindow? = nil) -> String {
+        let application = NSApplication.shared
+        let actualKeyWindow = application.keyWindow
+        let expectedWindowNumber = expectedWindow.map { String($0.windowNumber) } ?? "nil"
+        let expectedVisible = expectedWindow.map { String($0.isVisible) } ?? "nil"
+        let expectedIsKey = expectedWindow.map { String($0.isKeyWindow) } ?? "nil"
+        let actualWindowNumber = actualKeyWindow.map { String($0.windowNumber) } ?? "nil"
+        return "activationPolicy=\(application.activationPolicy().rawValue) active=\(application.isActive) "
+            + "expectedWindow=\(expectedWindowNumber) expectedVisible=\(expectedVisible) "
+            + "expectedIsKey=\(expectedIsKey) actualKeyWindow=\(actualWindowNumber)"
+    }
+
+    private func activateTestApplication() async throws {
+        let application = NSApplication.shared
+        try #require(application.activationPolicy() == .regular, testHostState())
+        application.activate(ignoringOtherApps: true)
+        for _ in 0..<100 {
+            if application.isActive { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(application.isActive, testHostState())
+    }
+
+    private func makeKeyAndRequireWindow(_ window: NSWindow) async throws {
+        let application = NSApplication.shared
+        try #require(application.activationPolicy() == .regular, testHostState(expectedWindow: window))
+        application.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try await requireKeyWindow(window)
+    }
+
+    private func requireKeyWindow(_ window: NSWindow) async throws {
+        for _ in 0..<100 {
+            if hasRequiredKeyWindow(window) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(hasRequiredKeyWindow(window), testHostState(expectedWindow: window))
+    }
+
+    private func hasRequiredKeyWindow(_ window: NSWindow) -> Bool {
+        let application = NSApplication.shared
+        return application.activationPolicy() == .regular && application.isActive && window.isVisible
+            && window.isKeyWindow && application.keyWindow === window
+    }
+
+    private func requireCurrentKeyWindow(_ window: NSWindow) throws {
+        try #require(hasRequiredKeyWindow(window), testHostState(expectedWindow: window))
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
@@ -260,6 +310,10 @@ struct QuickAccessFocusTests {
 
     private func focusCard(_ id: UUID, in stack: CardStackView) async throws {
         try await waitFor { cardViews(for: id, in: stack).count == 1 }
+        try focusCardSynchronously(id, in: stack)
+    }
+
+    private func focusCardSynchronously(_ id: UUID, in stack: CardStackView) throws {
         let matches = cardViews(for: id, in: stack)
         #expect(matches.count == 1)
         let card = try #require(matches.first)
@@ -297,6 +351,7 @@ struct QuickAccessFocusTests {
         configure: (inout QuickAccessController.Actions) -> Void = { _ in },
         _ run: (QuickAccessController, ItemFactory) async throws -> Void
     ) async throws {
+        try await activateTestApplication()
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -391,27 +446,30 @@ struct QuickAccessFocusTests {
             let previewWindow = keyableWindow()
             defer { previewWindow.orderOut(nil); historyWindow.orderOut(nil) }
 
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             #expect(NSApp.keyWindow === historyWindow)
             try await focusCard(scenario.focused.id, in: stack)
+            try await requireKeyWindow(panel)
             #expect(panel.isKeyWindow)
             #expect(cards.selectedID == scenario.focused.id)
             #expect(cards.beginStackQuickLookFocusReturn(for: scenario.focused.id))
 
-            previewWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(previewWindow)
             #expect(NSApp.keyWindow === previewWindow)
             #expect(cards.selectedID == scenario.focused.id)
             #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
+            try requireCurrentKeyWindow(previewWindow)
             stack.quickLook.onClose?()
             previewWindow.orderOut(nil)
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             #expect(NSApp.keyWindow === historyWindow)
-            try await waitFor { NSApp.keyWindow === panel }
+            try await requireKeyWindow(panel)
             #expect(panel.isKeyWindow)
             #expect(panel.firstResponder === stack)
             #expect(cards.selectedID == scenario.focused.id)
             #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
 
+            try requireCurrentKeyWindow(panel)
             #expect(try stack.performKeyEquivalent(with: keyEvent("\u{8}", code: 51, modifiers: .command)))
             try await Task.sleep(for: .milliseconds(250))
             #expect(cards.trashing.map(\.id) == [scenario.focused.id])
@@ -419,6 +477,7 @@ struct QuickAccessFocusTests {
             #expect(cards.visibleItems.map(\.id) == scenario.visibleIDs)
             #expect(cards.overflowItems.map(\.id) == scenario.overflowIDs)
 
+            try requireCurrentKeyWindow(panel)
             #expect(try stack.performKeyEquivalent(with: keyEvent("c", code: 8, modifiers: [.command, .option])))
             try await waitFor { copies.attempts.count == 1 }
             #expect(copies.attempts.last?.error == nil)
@@ -439,17 +498,19 @@ struct QuickAccessFocusTests {
             let historyWindow = keyableWindow()
             defer { historyWindow.orderOut(nil) }
 
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             try await focusCard(capture.id, in: stack)
+            try await requireKeyWindow(panel)
             #expect(panel.isKeyWindow)
             #expect(cards.selectedID == capture.id)
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             #expect(NSApp.keyWindow === historyWindow)
             #expect(cards.selectedID == nil)
 
             stack.quickLook.onClose?()
             stack.onPointerHover?(capture.id, true)
             try await Task.sleep(for: .milliseconds(20))
+            try requireCurrentKeyWindow(historyWindow)
             #expect(NSApp.keyWindow === historyWindow)
             #expect(!panel.isKeyWindow)
             #expect(cards.selectedID == nil)
@@ -465,14 +526,18 @@ struct QuickAccessFocusTests {
             let historyWindow = keyableWindow()
             defer { historyWindow.orderOut(nil) }
 
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             try await focusCard(scenario.focused.id, in: stack)
+            try await requireKeyWindow(panel)
             #expect(cards.beginStackQuickLookFocusReturn(for: scenario.focused.id))
+            try requireCurrentKeyWindow(panel)
+            try await waitFor { cardViews(for: scenario.neighbor.id, in: stack).count == 1 }
             stack.quickLook.onClose?()
 
-            try await focusCard(scenario.neighbor.id, in: stack)
+            try focusCardSynchronously(scenario.neighbor.id, in: stack)
+            try requireCurrentKeyWindow(panel)
             #expect(cards.beginStackQuickLookFocusReturn(for: scenario.neighbor.id))
-            historyWindow.makeKeyAndOrderFront(nil)
+            try await makeKeyAndRequireWindow(historyWindow)
             try await Task.sleep(for: .milliseconds(20))
             #expect(NSApp.keyWindow === historyWindow)
             #expect(!panel.isKeyWindow)
@@ -483,6 +548,7 @@ struct QuickAccessFocusTests {
             stack.quickLook.onClose?()
             stack.onPointerHover?(scenario.neighbor.id, true)
             try await Task.sleep(for: .milliseconds(20))
+            try requireCurrentKeyWindow(historyWindow)
             #expect(NSApp.keyWindow === historyWindow)
             #expect(!panel.isKeyWindow)
             #expect(cards.selectedID == nil)
@@ -497,15 +563,17 @@ struct QuickAccessFocusTests {
         previewPanel: QLPreviewPanel
     ) async throws {
         try await focusCard(scenario.focused.id, in: stack)
+        try await requireKeyWindow(panel)
         #expect(cards.selectedID == scenario.focused.id)
         #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
         #expect(NSApp.keyWindow === panel)
         #expect(panel.isKeyWindow)
         #expect(panel.firstResponder === stack)
 
+        try requireCurrentKeyWindow(panel)
         try sendKey(" ", code: 49, to: panel)
         try await waitFor { stack.quickLook.isShowing }
-        try await waitFor { NSApp.keyWindow === previewPanel }
+        try await requireKeyWindow(previewPanel)
         #expect(stack.quickLook.isShowing)
         #expect(NSApp.keyWindow === previewPanel)
         #expect(!panel.isKeyWindow)
@@ -519,9 +587,10 @@ struct QuickAccessFocusTests {
         panel: QuickAccessPanel,
         previewPanel: QLPreviewPanel
     ) async throws {
+        try requireCurrentKeyWindow(previewPanel)
         try sendKey("\u{1B}", code: 53, to: previewPanel)
         try await waitFor { !stack.quickLook.isShowing }
-        try await waitFor { NSApp.keyWindow === panel }
+        try await requireKeyWindow(panel)
         try await waitFor { panel.firstResponder === stack }
         #expect(!stack.quickLook.isShowing)
         #expect(NSApp.keyWindow === panel)
@@ -538,6 +607,7 @@ struct QuickAccessFocusTests {
         panel: QuickAccessPanel,
         copies: CopyRecorder
     ) async throws {
+        try requireCurrentKeyWindow(panel)
         #expect(NSApp.keyWindow === panel)
         #expect(panel.firstResponder === stack)
         #expect(cards.selectedID == scenario.focused.id)
@@ -553,6 +623,7 @@ struct QuickAccessFocusTests {
         #expect(cards.overflowItems.map(\.id) == scenario.overflowIDs)
         #expect(try Data(contentsOf: scenario.focused.fileURL) == scenario.previewPNG)
 
+        try requireCurrentKeyWindow(panel)
         try sendKey("c", code: 8, modifiers: [.command, .option], to: panel)
         try await waitFor { copies.attempts.count == copiedCount + 1 }
         #expect(copies.attempts.count == copiedCount + 1)
@@ -563,7 +634,7 @@ struct QuickAccessFocusTests {
         #expect(panel.firstResponder === stack)
     }
 
-    @Test func escapeFromQuickLookReturnsKeyCommandsToVisibleCardStack() async throws {
+    @Test(.timeLimit(.minutes(1))) func escapeFromQuickLookReturnsKeyCommandsToVisibleCardStack() async throws {
         let copies = CopyRecorder()
         try await fixture(configure: { actions in
             actions.copy = { copies.record($0) }

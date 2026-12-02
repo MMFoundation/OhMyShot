@@ -110,6 +110,45 @@ targets:
       - package: OhMyShotKit
         product: OMSCore
 
+  # A regular, side-effect-free AppKit host for key-window-dependent Swift Testing.
+  QuickAccessFocusTestHost:
+    type: application
+    platform: macOS
+    sources:
+      - path: Packages/OhMyShotKit/Tests/OMSUITestHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.fzlzjerry.ohmyshot.quick-access-focus-test-host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: "NO"
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        SWIFT_VERSION: 6.0
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+
+  QuickAccessFocusTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Packages/OhMyShotKit/Tests/OMSUITests/QuickAccessFocusTests.swift
+    dependencies:
+      - package: OhMyShotKit
+        product: OMSCore
+      - package: OhMyShotKit
+        product: OMSUI
+      - target: QuickAccessFocusTestHost
+        link: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.fzlzjerry.ohmyshot.quick-access-focus-tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/QuickAccessFocusTestHost.app/Contents/MacOS/QuickAccessFocusTestHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_VERSION: 6.0
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
 schemes:
   OhMyShot:
     build:
@@ -121,3 +160,12 @@ schemes:
       config: Release
     archive:
       config: Release
+  QuickAccessFocus:
+    build:
+      targets:
+        QuickAccessFocusTestHost: all
+        QuickAccessFocusTests: [test]
+    test:
+      config: Debug
+      targets:
+        - name: QuickAccessFocusTests

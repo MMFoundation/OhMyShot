@@ -231,8 +231,15 @@ git clone https://github.com/MMFoundation/OhMyShot.git
 cd OhMyShot
 Scripts/bootstrap.sh   # generate OhMyShot.xcodeproj from project.yml
 Scripts/run.sh         # build the Debug app ("OhMyShot Dev") and launch it
-Scripts/test.sh        # run both packages' unit tests (OhMyShotKit, OhMyShotVLM)
+Scripts/test.sh        # run both package suites and the app-hosted Quick Access focus suite
 ```
+
+`QuickAccessFocusTests` runs in a regular, test-only AppKit host because it asserts on `NSApp.keyWindow`. The host does
+not launch OhMyShot or initialize its `CompositionRoot`. Run `Scripts/test.sh` on a logged-in macOS desktop session
+with Xcode 27+ and XcodeGen; it builds the host with the `QuickAccessFocus` scheme, applies a per-test and whole-run
+timeout, and rejects missing, zero-test, skipped, or incomplete `xcresult` results. Direct SwiftPM invocations do not
+run this hosted suite. To select a specific Xcode installation, set `DEVELOPER_DIR` to its `Contents/Developer` directory
+before running `Scripts/test.sh`.
 
 `build.sh` and `run.sh` regenerate the project when `project.yml` changes. Debug builds use their own bundle
 identifier (`….ohmyshot.dev`), URL scheme (`ohmyshot-dev://`), and default shortcuts (⌃⌥⌘ plus a digit), so they
