@@ -540,11 +540,10 @@ public final class ScreenCapturer {
     public func captureWallpapers(of displays: [DisplayInfo]) async throws -> [CGDirectDisplayID: CGImage] {
         // The wallpaper's windows change with the Space and the wallpaper, without the cache hearing of it.
         let current = try await content.fresh()
-        let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
         var pictures: [CGDirectDisplayID: CGImage] = [:]
         for display in displays {
             guard let scDisplay = current.displays.first(where: { $0.displayID == display.id }) else { continue }
-            let below = current.windows.filter { $0.isOnScreen && $0.windowLayer < iconLevel && $0.frame.intersects(scDisplay.frame) }
+            let below = Self.wallpaperWindows(in: current.windows, on: scDisplay)
             guard !below.isEmpty else { continue }
             let configuration = SCScreenshotConfiguration()
             configuration.showsCursor = false
@@ -663,7 +662,7 @@ public final class ScreenCapturer {
               let scene = WindowCaptureScene.read(windowID: window.windowID, expectedPID: pid),
               scene.isOnScreen, scene.frame == window.frame else { return .independent(window) }
         let display = displays[index]
-        let wallpaper = content.windows.filter { $0.windowLayer < 0 && $0.windowID != window.windowID }
+        let wallpaper = wallpaperWindows(in: content.windows, on: display, excluding: window.windowID)
         guard !wallpaper.isEmpty else { return .independent(window) }
         let filter = SCContentFilter(display: display, including: [window] + wallpaper)
         filter.includeMenuBar = false
@@ -671,6 +670,19 @@ public final class ScreenCapturer {
             filter: filter, sourceRect: displayBoundWindowSourceRect(for: window.frame, on: display.frame),
             displayID: display.displayID, displayFrame: display.frame
         )
+    }
+
+    static func isWallpaperWindow(layer: Int, isOnScreen: Bool, frame: CGRect, on displayFrame: CGRect) -> Bool {
+        isOnScreen && layer < Int(CGWindowLevelForKey(.desktopIconWindow)) && frame.intersects(displayFrame)
+    }
+
+    private static func wallpaperWindows(
+        in windows: [SCWindow], on display: SCDisplay, excluding windowID: CGWindowID = kCGNullWindowID
+    ) -> [SCWindow] {
+        windows.filter {
+            $0.windowID != windowID
+                && isWallpaperWindow(layer: $0.windowLayer, isOnScreen: $0.isOnScreen, frame: $0.frame, on: display.frame)
+        }
     }
 
     /// What scrolling capture streams for `area` (global points) on `display`: the screen as it shows it,

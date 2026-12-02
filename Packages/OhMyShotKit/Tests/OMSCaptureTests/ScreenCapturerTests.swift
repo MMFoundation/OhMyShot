@@ -31,6 +31,22 @@ struct ScreenCapturerTests {
         ) == nil)
     }
 
+    @Test func wallpaperAllowlistExcludesDesktopIconsWidgetsAndOffDisplayWindows() {
+        let display = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let onDisplay = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let offDisplay = CGRect(x: 1600, y: 0, width: 1600, height: 900)
+        let desktopLevel = Int(CGWindowLevelForKey(.desktopWindow))
+        let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+
+        #expect(ScreenCapturer.isWallpaperWindow(layer: desktopLevel - 1, isOnScreen: true, frame: onDisplay, on: display))
+        #expect(ScreenCapturer.isWallpaperWindow(layer: desktopLevel, isOnScreen: true, frame: onDisplay, on: display))
+        #expect(!ScreenCapturer.isWallpaperWindow(layer: iconLevel, isOnScreen: true, frame: onDisplay, on: display))
+        #expect(!ScreenCapturer.isWallpaperWindow(layer: iconLevel + 2, isOnScreen: true, frame: onDisplay, on: display))
+        #expect(!ScreenCapturer.isWallpaperWindow(layer: -1, isOnScreen: true, frame: onDisplay, on: display))
+        #expect(!ScreenCapturer.isWallpaperWindow(layer: desktopLevel, isOnScreen: false, frame: onDisplay, on: display))
+        #expect(!ScreenCapturer.isWallpaperWindow(layer: desktopLevel, isOnScreen: true, frame: offDisplay, on: display))
+    }
+
     @Test func displayBoundShadowCaptureOverridesTheScreenshotDefault() {
         let shadowed = SCScreenshotConfiguration()
         ScreenCapturer.configureWindowScreenshotShadows(shadowed, shadow: true, isDisplayBound: true)
