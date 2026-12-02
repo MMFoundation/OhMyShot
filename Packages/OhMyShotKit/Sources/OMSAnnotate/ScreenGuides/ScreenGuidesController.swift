@@ -30,6 +30,7 @@ public final class ScreenGuidesController {
 
     /// Whether the guide canvases are currently on screen.
     public private(set) var isActive = false
+    public var toolbarCapsuleFrame: CGRect? { toolbar?.capsuleFrame }
     /// Called when the overlay shows or hides, so the menu bar title stays in sync.
     public var onChange: (() -> Void)?
     /// Called when the user selects or resumes this canvas, so the composition root can route input.
@@ -42,6 +43,10 @@ public final class ScreenGuidesController {
     }
     /// Called when the user switches units (`U` or the Sets/Units menu) so Settings stays in sync.
     public var onUnitChange: ((MeasureUnit) -> Void)?
+
+    public func avoidToolbarOverlap(with otherCapsuleFrame: CGRect) {
+        toolbar?.avoidOverlap(with: otherCapsuleFrame)
+    }
 
     public private(set) var tool: Tool = .horizontal
     public private(set) var color: RGBA = .red
@@ -302,20 +307,8 @@ public final class ScreenGuidesController {
     }
 
     private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
-        let shouldSelectCanvas = selectCanvasWhenResuming && !on && clicksThrough && !canvasInputEnabled
-        if on { toolbar?.dismissPopover() }
-        clicksThrough = on
-        for board in boards {
-            updateCanvasInput(for: board)
-            if (on || !canvasInputEnabled), board.panel.isKeyWindow {
-                board.panel.orderOut(nil)
-                board.panel.orderFrontRegardless()
-            }
-            board.view.needsDisplay = true
-        }
-        if !on && canvasInputEnabled {
-            board(at: NSEvent.mouseLocation)?.takeKeyboard()
-        }
+        let shouldSelectCanvas = shouldSelectCanvasWhenResuming(on, allowed: selectCanvasWhenResuming)
+        updateClickThroughState(on)
         toolbar?.refresh()
         VoiceOver.announce(on
             ? String(localized: "Clicks go through to the apps", bundle: .module)
@@ -323,9 +316,31 @@ public final class ScreenGuidesController {
         if shouldSelectCanvas { onToolSelected?() }
     }
 
-    public func setCanvasInputEnabled(_ enabled: Bool) {
+    private func shouldSelectCanvasWhenResuming(_ on: Bool, allowed: Bool) -> Bool {
+        allowed && !on && clicksThrough && !canvasInputEnabled
+    }
+
+    private func updateClickThroughState(_ on: Bool) {
+        if on { toolbar?.dismissPopover() }
+        clicksThrough = on
+        for board in boards { updateClickThroughInput(for: board, on: on) }
+        if !on && canvasInputEnabled {
+            board(at: NSEvent.mouseLocation)?.takeKeyboard()
+        }
+    }
+
+    private func updateClickThroughInput(for board: GuidesBoard, on: Bool) {
+        updateCanvasInput(for: board)
+        if (on || !canvasInputEnabled), board.panel.isKeyWindow {
+            board.panel.orderOut(nil)
+            board.panel.orderFrontRegardless()
+        }
+        board.view.needsDisplay = true
+    }
+
+    public func setCanvasInputEnabled(_ enabled: Bool, takingKeyboard: Bool = false) {
         guard canvasInputEnabled != enabled else {
-            restoreCanvasKeyboardIfNeeded(enabled)
+            if takingKeyboard { restoreCanvasKeyboardIfNeeded(enabled) }
             return
         }
         if !enabled { toolbar?.dismissPopover() }

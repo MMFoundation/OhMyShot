@@ -60,6 +60,22 @@ struct ScreenSketchTests {
         #expect(!panel.ignoresMouseEvents && panel.allowsKey)
     }
 
+    @Test func redundantInputEnablePreservesActiveTextEditingFocus() throws {
+        let controller = makeController()
+        let pointer = NSEvent.mouseLocation
+        let frame = CGRect(x: pointer.x - 200, y: pointer.y - 150, width: 400, height: 300)
+        let view = controller.debugAttachBoard(frame: frame)
+        defer { controller.stop() }
+        let panel = try #require(view.window as? SketchPanel)
+        controller.choose(.text)
+        view.beginTextEditing(at: CGPoint(x: 40, y: 40))
+        let field = try #require(view.activeTextField)
+        #expect(panel.firstResponder === field)
+
+        controller.setCanvasInputEnabled(true)
+        #expect(panel.firstResponder === field)
+    }
+
     @Test func fadedLaserPausesWhileHeldAndRestartsOnMotion() throws {
         let controller = makeController()
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))

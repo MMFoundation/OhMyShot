@@ -459,12 +459,18 @@ extension CompositionRoot {
     private func toggleScreenDrawing() {
         guard sketch.isActive || recordings.canDrawOnScreen else { return recordings.warnDrawingUnavailable() }
         sketch.toggle()
+        if sketch.isActive, let guidesToolbarFrame = guidesStorage?.toolbarCapsuleFrame {
+            sketch.avoidToolbarOverlap(with: guidesToolbarFrame)
+        }
         synchronizeCanvasInput(selecting: sketch.isActive ? .drawing : nil)
     }
 
     private func toggleScreenGuides() {
         let controller = guides
         controller.toggle()
+        if controller.isActive, let sketchToolbarFrame = sketchStorage?.toolbarCapsuleFrame {
+            controller.avoidToolbarOverlap(with: sketchToolbarFrame)
+        }
         synchronizeCanvasInput(selecting: controller.isActive ? .guides : nil)
     }
 

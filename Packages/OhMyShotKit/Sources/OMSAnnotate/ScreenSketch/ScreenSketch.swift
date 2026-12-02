@@ -86,6 +86,7 @@ public final class ScreenSketchController {
 
     /// Whether the canvases are up.
     public private(set) var isActive = false
+    public var toolbarCapsuleFrame: CGRect? { toolbar?.capsuleFrame }
     /// Called when the canvases come up or go, for the menu's title.
     public var onChange: (() -> Void)?
     /// Called when the user selects or resumes this canvas, so the composition root can route input.
@@ -96,6 +97,10 @@ public final class ScreenSketchController {
     /// Optional callback invoked when the user clicks the Capture chip on the toolbar to screenshot live drawings.
     public var onCapture: (() -> Void)? {
         didSet { toolbar?.refreshAndResize() }
+    }
+
+    public func avoidToolbarOverlap(with otherCapsuleFrame: CGRect) {
+        toolbar?.avoidOverlap(with: otherCapsuleFrame)
     }
 
     public private(set) var tool: Tool = .laser
@@ -265,26 +270,36 @@ public final class ScreenSketchController {
     }
 
     private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
-        let shouldSelectCanvas = selectCanvasWhenResuming && !on && clicksThrough && !canvasInputEnabled
-        if on { commitActiveText() }
-        clicksThrough = on
-        for board in boards {
-            updateCanvasInput(for: board)
-            if (on || !canvasInputEnabled), board.panel.isKeyWindow {
-                board.panel.orderOut(nil)
-                board.panel.orderFrontRegardless()
-            }
-        }
-        // Drawing again, the canvas under the pointer takes the keys back; clicking through, the app clicked takes them.
-        if !on && canvasInputEnabled { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+        let shouldSelectCanvas = shouldSelectCanvasWhenResuming(on, allowed: selectCanvasWhenResuming)
+        updateClickThroughState(on)
         toolbar?.refresh()
         VoiceOver.announce(on ? String(localized: "Clicks go through to the apps", bundle: .module) : String(localized: "Drawing", bundle: .module))
         if shouldSelectCanvas { onToolSelected?() }
     }
 
-    public func setCanvasInputEnabled(_ enabled: Bool) {
+    private func shouldSelectCanvasWhenResuming(_ on: Bool, allowed: Bool) -> Bool {
+        allowed && !on && clicksThrough && !canvasInputEnabled
+    }
+
+    private func updateClickThroughState(_ on: Bool) {
+        if on { commitActiveText() }
+        clicksThrough = on
+        for board in boards { updateClickThroughInput(for: board, on: on) }
+        // Drawing again, the canvas under the pointer takes the keys back; clicking through, the app clicked takes them.
+        if !on && canvasInputEnabled { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+    }
+
+    private func updateClickThroughInput(for board: SketchBoard, on: Bool) {
+        updateCanvasInput(for: board)
+        if (on || !canvasInputEnabled), board.panel.isKeyWindow {
+            board.panel.orderOut(nil)
+            board.panel.orderFrontRegardless()
+        }
+    }
+
+    public func setCanvasInputEnabled(_ enabled: Bool, takingKeyboard: Bool = false) {
         guard canvasInputEnabled != enabled else {
-            restoreCanvasKeyboardIfNeeded(enabled)
+            if takingKeyboard { restoreCanvasKeyboardIfNeeded(enabled) }
             return
         }
         if !enabled { commitActiveText() }
@@ -994,6 +1009,19 @@ final class SketchToolbar: NSPanel {
     /// The capsule on screen, without the room around it for its shadow.
     var capsuleFrame: CGRect {
         frame.insetBy(dx: SketchToolbarView.shadowRoom, dy: SketchToolbarView.shadowRoom)
+    }
+
+    func avoidOverlap(with otherCapsuleFrame: CGRect) {
+        guard let visibleFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame else { return }
+        let currentCapsuleFrame = capsuleFrame
+        let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
+            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: visibleFrame
+        )
+        guard target.origin != currentCapsuleFrame.origin else { return }
+        setFrameOrigin(CGPoint(
+            x: frame.minX + target.minX - currentCapsuleFrame.minX,
+            y: frame.minY + target.minY - currentCapsuleFrame.minY
+        ))
     }
 
     /// At the top of `screen`, centered, the capsule 12 pt under the menu bar.

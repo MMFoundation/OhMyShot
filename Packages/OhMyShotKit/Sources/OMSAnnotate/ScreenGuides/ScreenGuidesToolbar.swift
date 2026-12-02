@@ -74,6 +74,19 @@ final class GuidesToolbar: NSPanel {
         frame.insetBy(dx: GuidesToolbarView.shadowRoom, dy: GuidesToolbarView.shadowRoom)
     }
 
+    func avoidOverlap(with otherCapsuleFrame: CGRect) {
+        guard let visibleFrame = NSScreen.screens.first(where: { $0.frame.intersects(frame) })?.visibleFrame else { return }
+        let currentCapsuleFrame = capsuleFrame
+        let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
+            frame: currentCapsuleFrame, occupied: otherCapsuleFrame, visibleFrame: visibleFrame
+        )
+        guard target.origin != currentCapsuleFrame.origin else { return }
+        setFrameOrigin(CGPoint(
+            x: frame.minX + target.minX - currentCapsuleFrame.minX,
+            y: frame.minY + target.minY - currentCapsuleFrame.minY
+        ))
+    }
+
     /// Centered 12 pt below the menu bar on `screen`.
     func place(on screen: NSScreen) {
         let area = screen.visibleFrame

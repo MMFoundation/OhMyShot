@@ -196,8 +196,8 @@ final class CompositionRoot {
         let route = canvasInputRouter.route(guidesActive: guidesActive, drawingActive: drawingActive, selecting: tool)
 
         sketchStorage?.setCoexistingWithGuides(route.isCoexisting)
-        guidesStorage?.setCanvasInputEnabled(!guidesActive || route.guidesCanReceiveInput)
-        sketchStorage?.setCanvasInputEnabled(!drawingActive || route.drawingCanReceiveInput)
+        guidesStorage?.setCanvasInputEnabled(!guidesActive || route.guidesCanReceiveInput, takingKeyboard: tool == .guides)
+        sketchStorage?.setCanvasInputEnabled(!drawingActive || route.drawingCanReceiveInput, takingKeyboard: tool == .drawing)
     }
 
     /// The model packs the text reader reads with beside Vision, and the text reader itself.
