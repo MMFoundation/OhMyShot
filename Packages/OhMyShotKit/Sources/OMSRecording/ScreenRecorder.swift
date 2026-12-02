@@ -22,13 +22,14 @@ public final class ScreenRecorder {
         public var audio: RecordingAudio
         public var showsCursor: Bool
         public var showsClicks: Bool
+        public var usesDisplayBoundWindowFilter: Bool
         /// Where the movie is written while recording: a `.mov`, readable up to its last fragment if the app
         /// stops before finishing it.
         public var movieURL: URL
 
         public init(
             filter: SCContentFilter, sourceRect: CGRect?, format: RecordingFormat, audio: RecordingAudio,
-            showsCursor: Bool, showsClicks: Bool, movieURL: URL
+            showsCursor: Bool, showsClicks: Bool, movieURL: URL, usesDisplayBoundWindowFilter: Bool = false
         ) {
             self.filter = filter
             self.sourceRect = sourceRect
@@ -36,6 +37,7 @@ public final class ScreenRecorder {
             self.audio = audio
             self.showsCursor = showsCursor
             self.showsClicks = showsClicks
+            self.usesDisplayBoundWindowFilter = usesDisplayBoundWindowFilter
             self.movieURL = movieURL
         }
     }
@@ -143,7 +145,8 @@ public final class ScreenRecorder {
         // A window that is resized keeps its place in the frame, scaled to fit.
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
-        configuration.ignoreShadowsSingleWindow = true
+        configuration.ignoreShadowsSingleWindow = !request.usesDisplayBoundWindowFilter
+        configuration.ignoreShadowsDisplay = request.usesDisplayBoundWindowFilter
         configuration.capturesAudio = request.audio.system
         configuration.excludesCurrentProcessAudio = true
         configuration.sampleRate = RecordingAudio.sampleRate

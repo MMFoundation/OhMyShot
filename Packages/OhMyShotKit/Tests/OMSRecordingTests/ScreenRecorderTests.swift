@@ -17,6 +17,21 @@ struct ScreenRecorderTests {
         #expect(ScreenRecorder.configuration(for: request).pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
     }
 
+    @Test func displayBoundWindowFilterUsesDisplayShadowConfiguration() {
+        var request = ScreenRecorder.Request(
+            filter: SCContentFilter(), sourceRect: nil, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+            audio: .none, showsCursor: false, showsClicks: false, movieURL: TestMedia.temporaryMovie()
+        )
+        let independent = ScreenRecorder.configuration(for: request)
+        #expect(independent.ignoreShadowsSingleWindow)
+        #expect(!independent.ignoreShadowsDisplay)
+
+        request.usesDisplayBoundWindowFilter = true
+        let displayBound = ScreenRecorder.configuration(for: request)
+        #expect(!displayBound.ignoreShadowsSingleWindow)
+        #expect(displayBound.ignoreShadowsDisplay)
+    }
+
     @Test func streamInterruptionsPreserveTheirCauseIncludingDuringStartup() async throws {
         let url = TestMedia.temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }

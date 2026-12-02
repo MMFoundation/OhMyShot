@@ -369,7 +369,7 @@ final class RecordingCoordinator {
                 audio: RecordingAudio(system: plan.choices.recordsSystemAudio, microphone: resolvedMic?.microphone),
                 // Rings in place of the system's circles, never both.
                 showsCursor: plan.showsCursor && !studio, showsClicks: plan.choices.showsClicks && rings == nil && !studio,
-                movieURL: created.movieURL
+                movieURL: created.movieURL, usesDisplayBoundWindowFilter: source.usesDisplayBoundWindowFilter
             ))
             try await startSession(recorder, plan: plan, draft: created, source: source, keys: keys, studio: studio,
                                    microphoneFellBack: resolvedMic?.fellBack == true, probe: probe)

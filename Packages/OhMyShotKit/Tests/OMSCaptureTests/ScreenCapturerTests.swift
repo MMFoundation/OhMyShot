@@ -5,6 +5,19 @@ import Testing
 @testable import OMSCore
 
 struct ScreenCapturerTests {
+    @Test func displayBoundWindowCaptureRequiresAVisibleWindowFullyOnOneDisplay() {
+        let displays = [CGRect(x: 0, y: 0, width: 1200, height: 800), CGRect(x: 1200, y: 0, width: 1600, height: 900)]
+        #expect(ScreenCapturer.displayBoundWindowIndex(
+            for: CGRect(x: 100, y: 80, width: 600, height: 400), isOnScreen: true, displayFrames: displays
+        ) == 0)
+        #expect(ScreenCapturer.displayBoundWindowIndex(
+            for: CGRect(x: 1100, y: 80, width: 300, height: 400), isOnScreen: true, displayFrames: displays
+        ) == nil)
+        #expect(ScreenCapturer.displayBoundWindowIndex(
+            for: CGRect(x: 100, y: 80, width: 600, height: 400), isOnScreen: false, displayFrames: displays
+        ) == nil)
+    }
+
     @Test func requestWindowIDsDoNotLeakIntoOverlappingCaptures() {
         let capturer = ScreenCapturer(content: ShareableContentCache())
         capturer.includedWindowIDs = { [17, 23] }
