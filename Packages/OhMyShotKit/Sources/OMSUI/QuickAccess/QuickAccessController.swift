@@ -699,8 +699,7 @@ public final class QuickAccessController {
         stack.onSelectOverflow = { [weak self] id in self?.selectOverflowItem(id) }
         stack.onCardCreated = { [weak self] card, item in
             guard let self else { return }
-            card.isTrashing = self.isTrashing(item.id)
-            if let display = self.countdownDisplay(for: item.id) { card.setCountdownDisplay(display) }
+            self.restoreCardPresentation(card, for: item)
         }
         stack.hasTranslate = { [weak self] in self?.resolvedTranslate != nil }
         stack.onTranslate = { [weak self] item in
@@ -738,6 +737,11 @@ public final class QuickAccessController {
         self.panel = panel
         self.stack = stack
         return stack
+    }
+
+    func restoreCardPresentation(_ card: CaptureCardView, for item: QuickAccessItem) {
+        card.isTrashing = isTrashing(item.id)
+        if let display = countdownDisplay(for: item.id) { card.setCountdownDisplay(display) }
     }
 
     func handover(_ item: QuickAccessItem, forDrag: Bool, in folder: URL = ExportedFiles.standardFolder) -> URL? {

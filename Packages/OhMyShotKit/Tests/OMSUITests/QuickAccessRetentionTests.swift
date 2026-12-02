@@ -203,6 +203,7 @@ struct QuickAccessRetentionTests {
                 copiedID = item.id
                 return true
             }
+            actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
         }) { cards, make in
             cards.maximumCards = 1
             let oldest = try make(), middle = try make(), newest = try make()
@@ -210,37 +211,85 @@ struct QuickAccessRetentionTests {
             #expect(cards.selectOverflowItem(oldest.id))
             #expect(cards.items.map(\.id) == [oldest.id, middle.id, newest.id])
 
-            cards.select(newest.id)
-            #expect(cards.move(by: -1)?.id == middle.id)
-            #expect(cards.move(by: -1)?.id == oldest.id)
+            cards.select(oldest.id)
+            #expect(cards.selectedID == oldest.id)
             cards.copyLatest()
             for _ in 0..<50 where copiedID == nil { await Task.yield() }
             #expect(copiedID == newest.id)
+
+            #expect(cards.move(by: 1)?.id == middle.id)
+            #expect(cards.move(by: 1)?.id == newest.id)
+            #expect(cards.move(by: -1)?.id == middle.id)
+            #expect(cards.move(by: -1)?.id == oldest.id)
         }
     }
 
-    @Test func recreatedVisibleCardsRestoreCountdownAndTrashPresentation() async throws {
-        try await fixture { _, make in
-            let pending = try make(), countdown = try make()
-            let stack = CardStackView()
-            var createdCards: [UUID: [CaptureCardView]] = [:]
-            stack.onCardCreated = { card, item in
-                createdCards[item.id, default: []].append(card)
-                card.isTrashing = item.id == pending.id
-                if item.id == countdown.id {
-                    card.setCountdownDisplay(.paused(fraction: 0.4, interval: 10))
-                }
-            }
-            stack.show([pending, countdown], overflow: [], entering: nil)
-            stack.show([], overflow: [pending, countdown], entering: nil)
-            stack.show([pending, countdown], overflow: [], entering: nil)
+    @Test func recreatedOverflowCardRestoresRunningCountdownRemaining() async throws {
+        var now: TimeInterval = 0
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(closeAfter: 120, closesAfterAction: false) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            cards.clock = { now }
+            cards.maximumCards = 1
+            let older = try make(), newer = try make()
+            cards.add(older)
+            let original = try #require(
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == older.id }
+            )
+            original.setHovering(false)
 
-            #expect(createdCards[pending.id]?.count == 2)
-            #expect(createdCards[countdown.id]?.count == 2)
-            let pendingCard = try #require(createdCards[pending.id]?.last)
-            let countdownCard = try #require(createdCards[countdown.id]?.last)
-            #expect(pendingCard.isTrashing)
-            #expect(countdownCard.countdownDisplay == .paused(fraction: 0.4, interval: 10))
+            now = 12
+            cards.add(newer)
+            #expect(cards.visibleItems.map(\.id) == [newer.id])
+            #expect(cards.overflowItems.map(\.id) == [older.id])
+
+            let recreated = CaptureCardView(item: older, size: .medium)
+            cards.restoreCardPresentation(recreated, for: older)
+            #expect(recreated.isCountdownRingVisible)
+            guard let display = recreated.countdownDisplay,
+                  case .running(let remaining, let interval, let startFraction) = display else {
+                Issue.record("Expected the promoted card to restore a running countdown")
+                return
+            }
+            #expect(abs(remaining - 108) < 0.01)
+            #expect(interval == 120)
+            #expect(abs((startFraction ?? 0) - 0.9) < 0.01)
+        }
+    }
+
+    @Test func returningVisiblePendingTrashCardKeepsUndoAndUndoClearsIt() async throws {
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
+        }) { cards, make in
+            defer {
+                cards.finishTrashingNow()
+                cards.dismissAll()
+            }
+            cards.maximumCards = 1
+            let older = try make(), pending = try make(), newer = try make()
+            cards.add(older)
+            cards.add(pending)
+            let original = try #require(
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == pending.id }
+            )
+
+            cards.perform(.moveToTrash, on: pending, keyed: false)
+            #expect(original.isTrashing)
+            cards.add(newer)
+            #expect(cards.item(pending.id) != nil)
+            #expect(cards.visibleItems.map(\.id) == [newer.id])
+
+            cards.dismiss(newer.id)
+            #expect(cards.visibleItems.map(\.id) == [pending.id])
+            let recreated = try #require(
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }
+                    .first { $0.item.id == pending.id && $0 !== original }
+            )
+            #expect(recreated.isTrashing)
+            #expect(cards.undoTrash(pending.id))
+            #expect(!recreated.isTrashing)
+            #expect(cards.item(pending.id) != nil)
         }
     }
 
