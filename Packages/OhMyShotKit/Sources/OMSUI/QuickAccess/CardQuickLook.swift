@@ -7,6 +7,7 @@ struct QuickLookPresentationLifecycle {
         case becameVisible
         case becameHidden
         case willClose
+        case controllerChanged
     }
 
     enum Outcome: Equatable {
@@ -45,6 +46,8 @@ struct QuickLookPresentationLifecycle {
         }
 
         switch event {
+        case .controllerChanged:
+            return .ignored
         case .becameVisible:
             hasBeenVisible = true
             return .ignored
@@ -72,7 +75,8 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     private var presentationLifecycle: QuickLookPresentationLifecycle?
     /// What the panel did on deactivating before the preview changed it: the History window's Quick Look is the
     /// same panel.
-    private var hidesOnDeactivate = true
+    private var originalHidesOnDeactivate: Bool?
+    var wantsPanelControl: Bool { presentationLifecycle != nil }
 
     /// Whether the preview is up showing a card's capture (it is one panel for the whole app: the History
     /// window's Quick Look is not this one).
@@ -98,16 +102,12 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
 
     func show(_ url: URL) {
         let panel: QLPreviewPanel = QLPreviewPanel.shared()
-        preserveHidesOnDeactivate(from: panel)
         removePresentationObservers()
         let sessionID = beginPresentation(for: url, ownsPanel: false)
         observePresentation(on: panel, sessionID: sessionID)
-        take(panel, for: sessionID)
+        panel.updateController()
+        panel.makeKeyAndOrderFront(nil)
         finishPresentation(for: sessionID, isVisible: panel.isVisible)
-    }
-
-    private func preserveHidesOnDeactivate(from panel: QLPreviewPanel) {
-        if visibility == nil { hidesOnDeactivate = panel.hidesOnDeactivate }
     }
 
     private func removePresentationObservers() {
@@ -129,20 +129,25 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         }
     }
 
-    private func take(_ panel: QLPreviewPanel, for sessionID: UUID) {
+    func beginControl(of panel: QLPreviewPanel) {
+        guard let sessionID = presentationLifecycle?.id else { return }
+        if originalHidesOnDeactivate == nil { originalHidesOnDeactivate = panel.hidesOnDeactivate }
         panel.dataSource = self
         panel.delegate = self
         claimPresentation(for: sessionID)
         // It stays up while another app is in front: the card's panel never brings this app forward.
         panel.hidesOnDeactivate = false
         panel.reloadData()
-        panel.makeKeyAndOrderFront(nil)
-        markPresentationVisibleIfNeeded(on: panel, sessionID: sessionID)
     }
 
-    private func markPresentationVisibleIfNeeded(on panel: QLPreviewPanel, sessionID: UUID) {
-        guard panel.isVisible else { return }
-        receivePresentationEvent(.becameVisible, for: sessionID)
+    func endControl(of panel: QLPreviewPanel) {
+        releasePanel(panel)
+        guard let sessionID = presentationLifecycle?.id else { return }
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
+                self?.receivePresentationEvent(.controllerChanged, for: sessionID)
+            }
+        }
     }
 
     @discardableResult
@@ -207,16 +212,19 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     /// Lets the panel go: it does not keep its data source alive, so it must not be left pointing at this, and it
     /// is as it was for the History window.
     func detach() {
-        visibility = nil
-        if let closing { NotificationCenter.default.removeObserver(closing) }
-        closing = nil
+        removePresentationObservers()
         presentationLifecycle = nil
+        url = nil
         guard QLPreviewPanel.sharedPreviewPanelExists() else { return }
-        let panel: QLPreviewPanel = QLPreviewPanel.shared()
+        releasePanel(QLPreviewPanel.shared())
+    }
+
+    private func releasePanel(_ panel: QLPreviewPanel) {
+        defer { originalHidesOnDeactivate = nil }
         guard (panel.dataSource as AnyObject?) === self else { return }
         panel.dataSource = nil
         panel.delegate = nil
-        panel.hidesOnDeactivate = hidesOnDeactivate
+        if let originalHidesOnDeactivate { panel.hidesOnDeactivate = originalHidesOnDeactivate }
     }
 
     // MARK: QLPreviewPanelDataSource

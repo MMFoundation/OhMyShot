@@ -125,9 +125,7 @@ public final class QuickAccessController {
         let notice = CopiedHUD()
         return { notice.show($0, near: NSEvent.mouseLocation) }
     }()
-    /// Says by the pointer why a copy to hand over from a card could not be made, while the card itself says why a copy
-    /// could not be saved.
-    lazy var showHandOverFailure: (String) -> Void = { [unowned self] in showTrashFailure($0) }
+    lazy var showExportFailure: (String) -> Void = { [unowned self] in showTrashFailure($0) }
     private var panel: QuickAccessPanel?
     private var firstCaptureHint: FirstCaptureHintController?
 
@@ -194,6 +192,8 @@ public final class QuickAccessController {
     var items: [QuickAccessItem] = []
     private var displayOrder: [UUID] = []
     private var fittingCardCount = Int.max
+    var availableStackHeight: (CGRect) -> CGFloat = QuickAccessPlacement.tallestStack(visible:)
+    var stackPointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
     var recentlyClosed: [(item: QuickAccessItem, evicted: Bool)] = []
     struct SavedCopies {
         var saved: QuickAccessItem.SavedFile?
@@ -295,9 +295,14 @@ public final class QuickAccessController {
         displayOrder.append(id)
     }
 
-    /// The card showing capture `id`, if one is.
+    /// The capture held by a card, including a card in overflow.
     public func item(_ id: UUID) -> QuickAccessItem? {
         items.first { $0.id == id }
+    }
+
+    /// Whether a live card can show feedback or offer Retry, excluding overflow and pending Trash.
+    public func hasVisibleCard(for id: UUID) -> Bool {
+        panel?.isVisible == true && !isTrashing(id) && screenFrame(ofCard: id) != nil
     }
 
     private func isTrashing(_ id: UUID) -> Bool {
@@ -337,7 +342,6 @@ public final class QuickAccessController {
         countdownVisuals[item.id] = nil
         if let upload = actions.sharing.current(item) { hold(.upload, for: item.id, if: upload.holdsCard) }
         if actions.isBeingEdited(item) { hold(.editor, for: item.id, if: true) }
-        reselectIfNeeded()
         updateCountdowns()
     }
 
@@ -348,11 +352,10 @@ public final class QuickAccessController {
         recentlyClosed.removeAll { $0.item.id == item.id }
         items.append(item)
         moveToEndOfDisplayOrder(item.id)
-        reselectIfNeeded()
     }
 
     @discardableResult
-    func selectOverflowItem(_ id: UUID) -> Bool {
+    public func selectOverflowItem(_ id: UUID) -> Bool {
         guard !isTrashing(id), items.contains(where: { $0.id == id }),
               !visibleItems.contains(where: { $0.id == id }) else { return false }
         moveToEndOfDisplayOrder(id)
@@ -389,7 +392,11 @@ public final class QuickAccessController {
         failures[id] = failure
         stack?.setFailure(failure, for: id)
         hold(.failure, for: id, if: true)
-        return true
+        return hasVisibleCard(for: id)
+    }
+
+    private func reportFailure(_ failure: ExportFailure, for id: UUID) {
+        if !showFailure(failure, for: id) { showExportFailure(failure.summary) }
     }
 
     /// Why capture `id`'s card says a copy of it could not be saved, while it does.
@@ -510,8 +517,8 @@ public final class QuickAccessController {
         }
         if readingText[pending.id] != nil { hold(.reading, for: pending.id, if: true) }
         if panel?.isKeyWindow == true, selectedID == nil { select(pending.id) }
-        updateCountdowns()
         stack?.updateOverflow(overflowItems)
+        updateCountdowns()
         return true
     }
 
@@ -619,13 +626,12 @@ public final class QuickAccessController {
     /// Re-lays the stack after cards left it; the last card slides out before the panel goes.
     private func refresh() {
         updateCountdowns()
-        reselectIfNeeded()
-        guard let stack else { return }
-        if items.isEmpty {
-            stack.show([], entering: nil) { [weak self] in self?.tearDown() }
-        } else {
-            present(entering: nil, on: displayID ?? items[items.count - 1].displayID)
+        if stack != nil, let latest = items.last {
+            present(entering: nil, on: displayID ?? latest.displayID)
+            return
         }
+        reselectIfNeeded()
+        stack?.show([], entering: nil) { [weak self] in self?.tearDown() }
     }
 
     /// Keeps the visible cards in their corner of the display, clearing the oldest ones into the hover stack when
@@ -635,7 +641,7 @@ public final class QuickAccessController {
         let visible = screen.visibleFrame
         let preferences = actions.preferences()
         let margin = CardStackView.margin
-        fitStack(to: QuickAccessPlacement.tallestStack(visible: visible), size: preferences.size)
+        fitStack(to: availableStackHeight(visible), size: preferences.size)
         let stack = self.stack ?? makeStack()
         stack.size = preferences.size
         stack.corner = preferences.corner
@@ -711,6 +717,7 @@ public final class QuickAccessController {
 
     private func makeStack() -> CardStackView {
         let stack = CardStackView()
+        stack.pointerLocation = stackPointerLocation
         stack.onCommand = { [weak self] command, item in self?.perform(command, on: item, keyed: false) }
         stack.onSelectOverflow = { [weak self] id in self?.selectOverflowItem(id) }
         stack.onCardCreated = { [weak self] card, item in
@@ -770,7 +777,7 @@ public final class QuickAccessController {
             return result
         } catch {
             let failure = (error as? ExportFailure) ?? .converting(error)
-            if !showFailure(failure, for: item.id) { showHandOverFailure(failure.summary) }
+            reportFailure(failure, for: item.id)
             return nil
         }
     }
@@ -798,7 +805,7 @@ public final class QuickAccessController {
             }
             switch outcome {
             case .saved(let url): markSaved(item.id, at: url, byCard: true)
-            case .failed(let failure): showFailure(failure, for: item.id)
+            case .failed(let failure): reportFailure(failure, for: item.id)
             case .cancelled: break
             }
             return outcome

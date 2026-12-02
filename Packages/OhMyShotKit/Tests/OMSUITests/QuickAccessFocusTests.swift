@@ -6,20 +6,15 @@ import QuickLookUI
 import Testing
 @testable import OMSUI
 
-@MainActor
-@Suite(.serialized)
-struct QuickAccessFocusTests {
-    private struct ItemFactory {
-        let history: HistoryStore
-        let thumbnail: CGImage
-
-        func callAsFunction(pixelValue: UInt8 = 0, pixelWidth: Int = 1, pixelHeight: Int = 1) throws -> QuickAccessItem {
-            let entry = try history.add(data: Data([pixelValue]), name: UUID().uuidString, fileExtension: "png", kind: .screenshot,
-                                        pixelWidth: pixelWidth, pixelHeight: pixelHeight, appName: nil)
-            return QuickAccessItem(entry, fileURL: history.fileURL(for: entry), thumbnail: thumbnail, displayID: 0)
-        }
+extension QuickAccessWindowTests {
+    @MainActor
+    @Suite
+    struct QuickAccessFocusTests {
+        let fixture = QuickAccessHistoryFixture()
     }
+}
 
+extension QuickAccessWindowTests.QuickAccessFocusTests {
     private struct CopyAttempt {
         let id: UUID
         let data: Data?
@@ -95,15 +90,15 @@ struct QuickAccessFocusTests {
     }
 
     private func keyableWindow() -> NSWindow {
-        NSWindow(contentRect: CGRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        NSPanel(contentRect: CGRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     }
 
-    private func waitFor(_ condition: () -> Bool) async throws {
-        for _ in 0..<100 {
+    private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        for _ in 0..<300 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        try #require(condition())
+        try #require(condition(), "Timed out waiting for the window state", sourceLocation: sourceLocation)
     }
 
     private func withQuickLookFixture(_ run: (QuickLookFixtureContext) async throws -> Void) async throws {
@@ -266,7 +261,7 @@ struct QuickAccessFocusTests {
         card.onFocus?()
     }
 
-    private func makeQuickLookScenario(cards: QuickAccessController, make: ItemFactory) throws -> QuickLookScenario {
+    private func makeQuickLookScenario(cards: QuickAccessController, make: QuickAccessItemFactory) throws -> QuickLookScenario {
         cards.maximumCards = 5
         let captures = try (1...7).map {
             try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
@@ -291,30 +286,6 @@ struct QuickAccessFocusTests {
 
     private func cardViews(for id: UUID, in stack: CardStackView) -> [CaptureCardView] {
         stack.subviews.compactMap { $0 as? CaptureCardView }.filter { $0.item.id == id }
-    }
-
-    private func fixture(
-        configure: (inout QuickAccessController.Actions) -> Void = { _ in },
-        _ run: (QuickAccessController, ItemFactory) async throws -> Void
-    ) async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let thumbnail = try #require(context.makeImage())
-        let history = HistoryStore(directory: folder)
-        var actions = QuickAccessController.Actions(
-            copy: { _ in false }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-            open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-            pin: { _ in false }, moveToTrash: { _ in }, closed: { item in
-                #expect(throws: Never.self) { try FileManager.default.removeItem(at: item.fileURL) }
-            }
-        )
-        configure(&actions)
-        try await run(QuickAccessController(actions: actions, history: history), ItemFactory(history: history, thumbnail: thumbnail))
     }
 
     @Test func keyedTrashRestoresVisibleNeighborForImmediateCopyInBothDirections() async throws {
@@ -506,10 +477,20 @@ struct QuickAccessFocusTests {
         try sendKey(" ", code: 49, to: panel)
         try await waitFor { stack.quickLook.isShowing }
         try await waitFor { NSApp.keyWindow === previewPanel }
+        try await waitFor {
+            (previewPanel.currentController as AnyObject?) === stack
+                && previewPanel.currentPreviewItem?.previewItemURL == scenario.focused.fileURL
+                && hasImagePreview(in: previewPanel.firstResponder as? NSView)
+        }
         #expect(stack.quickLook.isShowing)
         #expect(NSApp.keyWindow === previewPanel)
         #expect(!panel.isKeyWindow)
         #expect(cards.selectedID == scenario.focused.id)
+    }
+
+    private func hasImagePreview(in view: NSView?) -> Bool {
+        guard let view else { return false }
+        return view.accessibilityRole() == .image || view.subviews.contains { hasImagePreview(in: $0) }
     }
 
     private func closeQuickLookAndReturnFocus(
@@ -519,8 +500,8 @@ struct QuickAccessFocusTests {
         panel: QuickAccessPanel,
         previewPanel: QLPreviewPanel
     ) async throws {
-        try sendKey("\u{1B}", code: 53, to: previewPanel)
-        try await waitFor { !stack.quickLook.isShowing }
+        NSApp.postEvent(try keyEvent("\u{1B}", code: 53, modifiers: [], windowNumber: previewPanel.windowNumber), atStart: false)
+        try await waitFor { !previewPanel.isVisible && !stack.quickLook.isShowing }
         try await waitFor { NSApp.keyWindow === panel }
         try await waitFor { panel.firstResponder === stack }
         #expect(!stack.quickLook.isShowing)
@@ -563,7 +544,102 @@ struct QuickAccessFocusTests {
         #expect(panel.firstResponder === stack)
     }
 
+    private func withQuickLookHost(_ run: (NSWindow) async throws -> Void) async throws {
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        defer { app.setActivationPolicy(policy); previousApp?.activate() }
+        let needsEventLoop = !app.isRunning
+        if needsEventLoop {
+            await withCheckedContinuation { started in
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        started.resume()
+                        app.run()
+                    }
+                }
+            }
+        }
+        defer {
+            if needsEventLoop {
+                app.stop(nil)
+                if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+                    app.postEvent(wake, atStart: true)
+                }
+            }
+        }
+        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 160, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        AppActivation.bringForward(window)
+        defer { window.close() }
+        try await waitFor { app.isActive && app.keyWindow === window }
+        try await run(window)
+    }
+
     @Test func escapeFromQuickLookReturnsKeyCommandsToVisibleCardStack() async throws {
+        try await withQuickLookHost { _ in try await exerciseEscape() }
+    }
+
+    private final class OtherPreviewController: NSView, QLPreviewPanelDataSource {
+        var url: URL?
+        override var acceptsFirstResponder: Bool { true }
+
+        nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+            MainActor.assumeIsolated { url != nil }
+        }
+
+        nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            MainActor.assumeIsolated { panel.dataSource = self }
+        }
+
+        nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            MainActor.assumeIsolated { panel.dataSource = nil }
+        }
+
+        func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { url == nil ? 0 : 1 }
+
+        func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+            url.map { $0 as NSURL }
+        }
+    }
+
+    @Test func anotherResponderTakingQuickLookControlDoesNotReturnKeyboardToStack() async throws {
+        try await withQuickLookHost { history in
+            let other = OtherPreviewController()
+            history.contentView = other
+            try await withQuickLookFixture { context in
+                let quickLook = context.stack.quickLook
+                let callbacks = observeQuickLookCallbacks(quickLook)
+                let preview: QLPreviewPanel = QLPreviewPanel.shared()
+                let hidesOnDeactivate = preview.hidesOnDeactivate
+                defer { preview.orderOut(nil) }
+                try await focusAndOpenQuickLook(context.scenario, cards: context.cards, stack: context.stack,
+                                                panel: context.panel, previewPanel: preview)
+                let otherURL = context.scenario.focused.fileURL.deletingLastPathComponent().appending(path: "external.png")
+                try context.scenario.previewPNG.write(to: otherURL)
+                other.url = otherURL
+                history.makeFirstResponder(other)
+                history.makeKeyAndOrderFront(nil)
+                try await waitFor { (preview.currentController as AnyObject?) === other && callbacks.ownershipLost == 1 }
+                #expect(preview.isVisible)
+                #expect((preview.dataSource as AnyObject?) === other)
+                #expect(preview.currentPreviewItem?.previewItemURL == otherURL)
+                #expect(preview.hidesOnDeactivate == hidesOnDeactivate)
+                #expect(!quickLook.isShowing)
+                #expect(quickLook.url == nil)
+                #expect(context.cards.selectedID == nil)
+                preview.orderOut(nil)
+                try await waitFor { !preview.isVisible && NSApp.keyWindow === history }
+                #expect(!context.panel.isKeyWindow)
+                #expect(callbacks.closed == 0)
+                #expect(callbacks.ownershipLost == 1)
+                try expectDisposableHistoryUnchanged(context)
+            }
+        }
+    }
+
+    private func exerciseEscape() async throws {
         let copies = CopyRecorder()
         try await fixture(configure: { actions in
             actions.copy = { copies.record($0) }

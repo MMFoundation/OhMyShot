@@ -50,6 +50,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// How large the cards are, and which corner they stack in: the stack's owner sets them before each layout.
     var size = QuickAccessSize.medium
     var corner = QuickAccessCorner.bottomLeft
+    var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
 
     /// Quick Look for the card that has the keyboard.
     let quickLook = CardQuickLook()
@@ -69,7 +70,6 @@ final class CardStackView: NSView, NSPopoverDelegate {
     private var overflowItems: [QuickAccessItem] = []
     private var overflowPopover: NSPopover?
     private var oldestVisibleItemID: UUID?
-    private var visibleItemIDs: Set<UUID> = []
     private var overflowPickerIsPresented = false
     private var overflowPickerHeldIDs: Set<UUID> = []
 
@@ -88,12 +88,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
         generation += 1
         let generation = generation
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.slide
-        visibleItemIDs = Set(items.map(\.id))
         oldestVisibleItemID = items.first?.id
-        updateOverflow(overflow)
-        let ids = Set(items.map(\.id))
-        let leaving = cards.values.filter { !ids.contains($0.item.id) }
-        leaving.forEach { cards[$0.item.id] = nil }
+        let leaving = takeDepartingCards(keeping: Set(items.map(\.id)))
 
         // From the bottom up: the newest card is the last item. For top corners while shrinking,
         // offset the stack up to the panel's top edge so staying cards glide straight to their final
@@ -124,6 +120,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
             }
         }
 
+        updateOverflow(overflow)
+
         // Cards leave toward the edge they came from.
         let departure: CGFloat = corner.slidesFromLeft ? -40 : 40
         NSAnimationContext.runAnimationGroup { context in
@@ -144,6 +142,15 @@ final class CardStackView: NSView, NSPopoverDelegate {
             completion?()
             self.updatePointerHover()
         }
+    }
+
+    private func takeDepartingCards(keeping ids: Set<UUID>) -> [CaptureCardView] {
+        let leaving = cards.values.filter { !ids.contains($0.item.id) }
+        for card in leaving {
+            card.beginDeparture()
+            cards[card.item.id] = nil
+        }
+        return leaving
     }
 
     /// Shifts every card view vertically without animation to compensate when a top-anchored panel
@@ -179,8 +186,9 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// Hovers the card under the pointer, and no other, after the cards have moved: AppKit sends nothing to a card
     /// that comes in under a pointer at rest, or one that glides out from under it, until the pointer moves.
     func updatePointerHover() {
+        let pointer = pointerLocation()
         for (id, card) in cards {
-            let hovering = window?.isVisible == true && screenFrame(ofCard: id)?.contains(NSEvent.mouseLocation) == true
+            let hovering = window?.isVisible == true && screenFrame(ofCard: id)?.contains(pointer) == true
             card.setHovering(hovering)
             if hovering, id == oldestVisibleItemID, !overflowItems.isEmpty, !card.isTrashing {
                 card.onPhotoHover?()
@@ -281,22 +289,16 @@ final class CardStackView: NSView, NSPopoverDelegate {
     // MARK: Quick Look
 
     /// The preview panel asks the key window's responders for a controller; the stack is the one.
-    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        MainActor.assumeIsolated { quickLook.wantsPanelControl }
+    }
 
     nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated {
-            panel.dataSource = quickLook
-            panel.delegate = quickLook
-        }
+        MainActor.assumeIsolated { quickLook.beginControl(of: panel) }
     }
 
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        RunLoop.main.perform { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.quickLook.hasExternalOwner else { return }
-                self.quickLook.onOwnershipLost?()
-            }
-        }
+        MainActor.assumeIsolated { quickLook.endControl(of: panel) }
     }
 
     /// Where a card is on screen, for what is shown beside it.
@@ -343,6 +345,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         setOverflowPickerPresented(false)
+        (notification.object as? NSPopover)?.contentViewController = nil
     }
 
     private func makeCard(for item: QuickAccessItem) -> CaptureCardView {
@@ -422,7 +425,9 @@ final class CardStackView: NSView, NSPopoverDelegate {
     }
 
     private func updateOverflowPickerHolds() {
-        let heldIDs = overflowPickerIsPresented ? Set(overflowItems.map(\.id)).union(visibleItemIDs) : []
+        let heldIDs = overflowPickerIsPresented
+            ? Set(overflowItems.map(\.id)).union(cards.values.lazy.filter { !$0.isTrashing }.map { $0.item.id })
+            : []
         for id in overflowPickerHeldIDs.subtracting(heldIDs) { onHold?(id, .overflowPicker, false) }
         for id in heldIDs.subtracting(overflowPickerHeldIDs) { onHold?(id, .overflowPicker, true) }
         overflowPickerHeldIDs = heldIDs

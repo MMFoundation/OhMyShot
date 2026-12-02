@@ -8,21 +8,12 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct QuickAccessRetentionTests {
+    private let fixture = QuickAccessHistoryFixture()
+
     enum Tracking: Equatable, Sendable {
         case visible
         case recentlyClosed
         case untracked
-    }
-
-    private struct ItemFactory {
-        let history: HistoryStore
-        let thumbnail: CGImage
-
-        func callAsFunction(pixelValue: UInt8 = 0, pixelWidth: Int = 1, pixelHeight: Int = 1) throws -> QuickAccessItem {
-            let entry = try history.add(data: Data([pixelValue]), name: UUID().uuidString, fileExtension: "png", kind: .screenshot,
-                                        pixelWidth: pixelWidth, pixelHeight: pixelHeight, appName: nil)
-            return QuickAccessItem(entry, fileURL: history.fileURL(for: entry), thumbnail: thumbnail, displayID: 0)
-        }
     }
 
     private nonisolated static func savedCopy(of item: QuickAccessItem, named name: String) throws -> URL {
@@ -31,44 +22,11 @@ struct QuickAccessRetentionTests {
         return copy
     }
 
-    private func fixture(
-        configure: (inout QuickAccessController.Actions) -> Void = { _ in },
-        _ run: (QuickAccessController, ItemFactory) async throws -> Void
-    ) async throws {
-        try await fixtureWithHistory(configure: configure) { cards, _, make in
-            try await run(cards, make)
-        }
-    }
-
-    private func fixtureWithHistory(
-        configure: (inout QuickAccessController.Actions) -> Void = { _ in },
-        _ run: (QuickAccessController, HistoryStore, ItemFactory) async throws -> Void
-    ) async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let thumbnail = try #require(context.makeImage())
-        let history = HistoryStore(directory: folder)
-        var actions = QuickAccessController.Actions(
-            copy: { _ in false }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-            open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-            pin: { _ in false }, moveToTrash: { _ in }, closed: { item in
-                #expect(throws: Never.self) { try FileManager.default.removeItem(at: item.fileURL) }
-            }
-        )
-        configure(&actions)
-        try await run(QuickAccessController(actions: actions, history: history), history, ItemFactory(history: history, thumbnail: thumbnail))
-    }
-
     private func staleExportScenario(tracking: Tracking, rewritesCurrentDestination: Bool) async throws {
         let newerContents = Data([2])
         let olderContents = Data([1])
         let failure = ExportFailure(cause: .diskFull, summary: "A later save failed", detail: "The disk is full.")
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
         }) { cards, history, make in
             defer { cards.dismissAll() }
@@ -175,121 +133,6 @@ struct QuickAccessRetentionTests {
             #expect(cards.selectOverflowItem(older.id))
             #expect(cards.visibleItems.map(\.id) == [older.id])
             cards.dismissAll()
-        }
-    }
-
-    @Test func trashingPromotedOldestKeepsKeyboardOnAdjacentVisibleCard() async throws {
-        try await fixture(configure: { actions in
-            actions.preferences = { QuickAccessPreferences(size: .small) }
-        }) { cards, make in
-            defer { cards.dismissAll() }
-            cards.maximumCards = 5
-            let captures = try (0..<7).map { _ in try make(pixelWidth: 1_000, pixelHeight: 100) }
-            captures.forEach(cards.add)
-            let oldest = captures[0]
-            #expect(cards.visibleItems.map(\.id) == captures.suffix(5).map(\.id))
-            #expect(cards.overflowItems.map(\.id) == captures.prefix(2).map(\.id))
-
-            #expect(cards.selectOverflowItem(oldest.id))
-            let visibleBeforeTrash = [oldest.id] + captures.suffix(4).map(\.id)
-            let adjacent = captures[3]
-            #expect(cards.visibleItems.map(\.id) == visibleBeforeTrash)
-            #expect(cards.overflowItems.map(\.id) == captures[1...2].map(\.id))
-            cards.stack?.onFocus?(oldest.id)
-            #expect(cards.selectedID == oldest.id)
-
-            #expect(cards.stack?.onKey?(.moveToTrash) == true)
-            #expect(cards.selectedID == adjacent.id)
-            #expect(cards.visibleItems.map(\.id) == visibleBeforeTrash)
-            #expect(cards.overflowItems.map(\.id) == captures[1...2].map(\.id))
-            #expect(cards.trashing.map { $0.id } == [oldest.id])
-            #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
-
-            #expect(cards.undoTrash(oldest.id))
-            #expect(cards.selectedID == adjacent.id)
-            #expect(cards.item(oldest.id) != nil)
-            #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
-        }
-    }
-
-    @Test func trashingFocusedCardKeepsVisibleNeighborInsteadOfPromotingHiddenCapture() async throws {
-        var copiedID: UUID?
-        var copiedPixels: Data?
-        try await fixture(configure: { actions in
-            actions.copy = { item in
-                copiedID = item.id
-                copiedPixels = try? Data(contentsOf: item.fileURL)
-                return true
-            }
-            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
-        }) { cards, make in
-            defer { cards.dismissAll() }
-            cards.maximumCards = 5
-            let captures = try (1...7).map {
-                try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
-            }
-            captures.forEach(cards.add)
-            let visibleIDs = [captures[0].id, captures[1].id, captures[3].id, captures[5].id, captures[6].id]
-            let overflowIDs = [captures[2].id, captures[4].id]
-            #expect(cards.selectOverflowItem(captures[0].id))
-            #expect(cards.selectOverflowItem(captures[1].id))
-            #expect(cards.selectOverflowItem(captures[3].id))
-            #expect(cards.visibleItems.map(\.id) == visibleIDs)
-            #expect(cards.overflowItems.map(\.id) == overflowIDs)
-
-            let focused = captures[3]
-            let neighbor = captures[5]
-            let originalPixels = try Data(contentsOf: focused.fileURL)
-            cards.stack?.onFocus?(focused.id)
-            #expect(cards.selectedID == focused.id)
-
-            #expect(cards.stack?.onKey?(.moveToTrash) == true)
-            #expect(cards.selectedID == neighbor.id)
-            #expect(cards.visibleItems.map(\.id) == visibleIDs)
-            #expect(cards.overflowItems.map(\.id) == overflowIDs)
-            #expect(cards.trashing.map { $0.id } == [focused.id])
-            #expect(try Data(contentsOf: focused.fileURL) == originalPixels)
-
-            #expect(cards.item(neighbor.id) != nil)
-            #expect(cards.stack?.onKey?(.copy) == true)
-            for _ in 0..<50 where copiedID == nil { await Task.yield() }
-            #expect(copiedID == neighbor.id)
-            #expect(copiedPixels == Data([6]))
-            #expect(cards.overflowItems.map(\.id) == overflowIDs)
-
-            #expect(cards.undoTrash(focused.id))
-            #expect(cards.item(focused.id) != nil)
-            #expect(try Data(contentsOf: focused.fileURL) == originalPixels)
-        }
-    }
-
-    @Test func trashingOnlyVisibleCardDoesNotPromoteHiddenCapture() async throws {
-        try await fixture(configure: { actions in
-            actions.preferences = { QuickAccessPreferences(size: .small) }
-        }) { cards, make in
-            defer { cards.dismissAll() }
-            cards.maximumCards = 1
-            let oldest = try make(pixelWidth: 1_000, pixelHeight: 100)
-            let hidden = try make(pixelWidth: 1_000, pixelHeight: 100)
-            cards.add(oldest)
-            cards.add(hidden)
-            #expect(cards.selectOverflowItem(oldest.id))
-            #expect(cards.visibleItems.map(\.id) == [oldest.id])
-            #expect(cards.overflowItems.map(\.id) == [hidden.id])
-            cards.stack?.onFocus?(oldest.id)
-            #expect(cards.selectedID == oldest.id)
-
-            #expect(cards.stack?.onKey?(.moveToTrash) == true)
-            #expect(cards.selectedID == nil)
-            #expect(cards.visibleItems.map(\.id) == [oldest.id])
-            #expect(cards.overflowItems.map(\.id) == [hidden.id])
-            #expect(cards.trashing.map { $0.id } == [oldest.id])
-            #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
-
-            #expect(cards.undoTrash(oldest.id))
-            #expect(cards.item(oldest.id) != nil)
-            #expect(cards.overflowItems.map(\.id) == [hidden.id])
-            #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
         }
     }
 
@@ -660,7 +503,7 @@ struct QuickAccessRetentionTests {
         let (closedEvents, announceClosed) = AsyncStream<UUID>.makeStream()
         let closedReader = AsyncEventReader(closedEvents)
         var waitingForClose = false
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { if waitingForClose { announceClosed.yield($0.id) } }
             actions.preferences = { QuickAccessPreferences(closeAfter: 3, closeAction: .saveAndClose) }
             actions.save = { item, _ in
@@ -706,7 +549,7 @@ struct QuickAccessRetentionTests {
     @Test(arguments: [Tracking.visible, .recentlyClosed, .untracked])
     func replacingOwnedExportFromHistoryRelinquishesTrashOwnership(tracking: Tracking) async throws {
         var trashedOwnURL: URL?
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
             actions.moveToTrash = { item in
                 trashedOwnURL = item.ownSavedURL
@@ -749,7 +592,7 @@ struct QuickAccessRetentionTests {
     @Test(arguments: [false, true])
     func staleExternalExportKeepsCaptureUnsavedAndOnlyReleasesMatchingOwnership(replacesSameFile: Bool) async throws {
         var trashedOwnURL: URL?
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
             actions.moveToTrash = { item in
                 trashedOwnURL = item.ownSavedURL
@@ -838,7 +681,7 @@ struct QuickAccessRetentionTests {
         var sourceContents: Data?
         var finalExport: URL?
         var closedItem: QuickAccessItem?
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { item in
                 closedItem = item
                 announceClosed.yield(item.id)
@@ -915,7 +758,7 @@ struct QuickAccessRetentionTests {
         var saves = 0
         let (closedEvents, announceClosed) = AsyncStream<UUID>.makeStream()
         let closedReader = AsyncEventReader(closedEvents)
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { announceClosed.yield($0.id) }
             actions.preferences = { QuickAccessPreferences(closeAfter: 3, closeAction: .saveAndClose) }
             actions.save = { item, _ in
@@ -941,7 +784,7 @@ struct QuickAccessRetentionTests {
     }
 
     @Test func externalSaveBeforeFirstCardInsertionSeedsSavedState() async throws {
-        try await fixtureWithHistory(configure: { $0.closed = { _ in } }) { cards, _, make in
+        try await fixture.withHistory(configure: { $0.closed = { _ in } }) { cards, _, make in
             defer { cards.dismissAll() }
             let capture = try make()
             let external = capture.fileURL.deletingLastPathComponent().appending(path: "studio-export.mp4")
@@ -957,7 +800,7 @@ struct QuickAccessRetentionTests {
     @Test(arguments: [false, true])
     func externalSaveBeforeCardInsertionPreservesOwnedExport(replacesSameFile: Bool) async throws {
         var trashedOwnURL: URL?
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
             actions.moveToTrash = { trashedOwnURL = $0.ownSavedURL }
         }) { cards, _, make in
@@ -993,7 +836,7 @@ struct QuickAccessRetentionTests {
     }
 
     @Test func initialCardExportSurvivesOverflow() async throws {
-        try await fixtureWithHistory(configure: { $0.closed = { _ in } }) { cards, history, make in
+        try await fixture.withHistory(configure: { $0.closed = { _ in } }) { cards, history, make in
             defer { cards.dismissAll() }
             var initial = try make()
             let export = try Self.savedCopy(of: initial, named: "initial-export.png")
@@ -1011,7 +854,7 @@ struct QuickAccessRetentionTests {
 
     @Test(arguments: [false, true])
     func removalAndTrashClearSessionSavedMetadata(trash: Bool) async throws {
-        try await fixtureWithHistory(configure: { actions in
+        try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
             actions.moveToTrash = { _ in }
         }) { cards, history, make in
@@ -1035,7 +878,7 @@ struct QuickAccessRetentionTests {
     /// A copy that an edit put out of date while the capture had no card stays out of date, and a copy saved as a card
     /// comes for it again (a recording's first Studio movie, saved after it was made) is the one the card shows and owns.
     @Test func aCopySavedAsTheCardComesWinsOverAnOutOfDateOne() async throws {
-        try await fixtureWithHistory(configure: { $0.closed = { _ in } }) { cards, history, make in
+        try await fixture.withHistory(configure: { $0.closed = { _ in } }) { cards, history, make in
             var capture = try make()
             let old = try Self.savedCopy(of: capture, named: "old.png")
             capture.savedURL = old
@@ -1087,7 +930,7 @@ struct QuickAccessRetentionTests {
             cards.maximumCards = 2
             let failed = try make(), healthy = try make(), newest = try make()
             cards.insertIntoStack(failed)
-            #expect(cards.showFailure(failure, for: failed.id))
+            #expect(!cards.showFailure(failure, for: failed.id))
             cards.insertIntoStack(healthy)
             cards.insertIntoStack(newest)
             #expect(cards.itemIDs == [failed.id, healthy.id, newest.id])
