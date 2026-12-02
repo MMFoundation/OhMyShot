@@ -30,13 +30,12 @@ public final class ScreenCapturer {
 
     func windowSnapshotSource(sessionID: UUID, layout: DisplayLayout, shadow: Bool, showsCursor: Bool) -> WindowSnapshotSource {
         let content = content
-        return WindowSnapshotSource(
-            sessionID: sessionID, layout: layout, shadow: shadow, showsCursor: showsCursor,
-            windowFilter: { window in
-                let current = try await content.current()
-                return Self.windowCaptureFilter(for: window, in: current).filter
-            }
-        )
+        let source = WindowSnapshotSource(sessionID: sessionID, layout: layout, shadow: shadow, showsCursor: showsCursor)
+        source.setWindowFilter { window in
+            let current = try await content.current()
+            return Self.windowCaptureFilter(for: window, in: current).filter
+        }
+        return source
     }
 
     /// Owns the shareable-window list for one All-In-One session. The chooser and native captures
@@ -57,7 +56,9 @@ public final class ScreenCapturer {
         private let shadow: Bool
         private let showsCursor: Bool
         private let loadWindows: () async throws -> [SCWindow]
-        private let windowFilter: (SCWindow) async throws -> SCContentFilter
+        private var windowFilter: (SCWindow) async throws -> SCContentFilter = {
+            SCContentFilter(desktopIndependentWindow: $0)
+        }
         private var cachedWindows: ShareableWindows?
         private var fetchingWindows: Task<ShareableWindows, Error>?
         private var fetchingWindowsIsRefresh = false
@@ -65,9 +66,6 @@ public final class ScreenCapturer {
 
         init(
             sessionID: UUID, layout: DisplayLayout, shadow: Bool, showsCursor: Bool,
-            windowFilter: @escaping (SCWindow) async throws -> SCContentFilter = {
-                SCContentFilter(desktopIndependentWindow: $0)
-            },
             loadWindows: @escaping () async throws -> [SCWindow] = {
                 let probe = LatencyProbe("capture.snapshot.content")
                 defer { probe.end() }
@@ -78,8 +76,11 @@ public final class ScreenCapturer {
             self.layout = layout
             self.shadow = shadow
             self.showsCursor = showsCursor
-            self.windowFilter = windowFilter
             self.loadWindows = loadWindows
+        }
+
+        func setWindowFilter(_ windowFilter: @escaping (SCWindow) async throws -> SCContentFilter) {
+            self.windowFilter = windowFilter
         }
 
         private func windows(refreshing: Bool = false) async throws -> [SCWindow] {
