@@ -139,7 +139,6 @@ final class CompositionRoot {
         }
         sketch.onCanvasesShown = { [weak self] in
             guard let self else { return }
-            shareableContent.refresh()
             // A recording under way takes the canvases in, as it took in what was on screen when it began.
             Task { await self.recordings.includeWindowsShownSince() }
         }
