@@ -27,18 +27,13 @@ def test_names() -> list[str]:
     pending_test = False
     for line in TEST_SOURCE.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
-        if stripped.startswith("@Test"):
-            match = re.search(r"\bfunc\s+([A-Za-z_]\w*)", stripped)
-            if match:
-                names.append(match.group(1))
-                pending_test = False
-            else:
-                pending_test = True
-        elif pending_test:
-            match = re.search(r"\bfunc\s+([A-Za-z_]\w*)", stripped)
-            if match:
-                names.append(match.group(1))
-                pending_test = False
+        pending_test = pending_test or stripped.startswith("@Test")
+        if not pending_test:
+            continue
+        match = re.search(r"\bfunc\s+([A-Za-z_]\w*)", stripped)
+        if match:
+            names.append(match.group(1))
+            pending_test = False
     if not names:
         raise ValueError(f"No @Test functions found in {TEST_SOURCE}")
     if len(names) != len(set(names)):
@@ -143,53 +138,89 @@ def result_status(value: Any) -> str:
     return ""
 
 
+def child_nodes(value: Any) -> Any:
+    return value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+
+
+def walk_nodes(root: Any) -> Any:
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(child_nodes(node))
+
+
+def node_outcome(value: Any) -> tuple[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name") or value.get("testName") or value.get("nodeIdentifier")
+    status = result_status(value.get("result", value.get("status", value.get("nodeResult"))))
+    if not isinstance(name, str) or not status:
+        return None
+    return name, status
+
+
 def test_outcomes(value: Any) -> list[tuple[str, str]]:
-    outcomes: list[tuple[str, str]] = []
-    if isinstance(value, dict):
-        name = value.get("name") or value.get("testName") or value.get("nodeIdentifier")
-        status = result_status(value.get("result", value.get("status", value.get("nodeResult"))))
-        if isinstance(name, str) and status:
-            outcomes.append((name, status))
-        for child in value.values():
-            outcomes.extend(test_outcomes(child))
-    elif isinstance(value, list):
-        for child in value:
-            outcomes.extend(test_outcomes(child))
-    return outcomes
+    outcomes = (node_outcome(node) for node in walk_nodes(value))
+    return [outcome for outcome in outcomes if outcome is not None]
 
 
-def validate_report(summary: Any, tests: Any, names: list[str]) -> tuple[dict[str, int] | None, str | None]:
-    if not names or len(names) != len(set(names)):
-        return None, "source test list is empty or contains duplicates"
+def source_names_error(names: list[str]) -> str | None:
+    if not names:
+        return "source test list is empty"
+    if len(names) != len(set(names)):
+        return "source test list contains duplicates"
     if ESCAPE_TEST not in names:
-        return None, f"{ESCAPE_TEST} is absent from the source suite"
-    if not isinstance(summary, dict):
-        return None, f"unexpected xcresult summary: {summary!r}"
+        return f"{ESCAPE_TEST} is absent from the source suite"
+    return None
 
+
+def summary_counts(summary: Any) -> dict[str, int] | None:
+    if not isinstance(summary, dict):
+        return None
     try:
-        counts = {
+        return {
             key: int(summary[key])
             for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests")
         }
     except (KeyError, TypeError, ValueError):
-        return None, f"unexpected xcresult summary: {summary!r}"
+        return None
 
+
+def summary_error(summary: dict[str, Any], counts: dict[str, int], names: list[str]) -> str | None:
     result = summary.get("result")
     if not isinstance(result, str) or result.casefold() != "passed":
-        return None, f"xcresult summary is not Passed: {summary!r}"
+        return f"xcresult summary is not Passed: {summary!r}"
     if counts["totalTestCount"] != len(names):
-        return None, f"expected {len(names)} tests, got {counts['totalTestCount']}"
+        return f"expected {len(names)} tests, got {counts['totalTestCount']}"
     if counts["passedTests"] != len(names) or counts["failedTests"] != 0 or counts["skippedTests"] != 0:
-        return None, f"incomplete or failing suite: {summary!r}"
+        return f"incomplete or failing suite: {summary!r}"
+    return None
 
+
+def outcomes_error(tests: Any, names: list[str]) -> str | None:
     outcomes = test_outcomes(tests)
     for name in names:
         matches = [status for recorded_name, status in outcomes if name in recorded_name]
         if not matches:
-            return None, f"missing final result for {name}"
+            return f"missing final result for {name}"
         if any(status != "passed" for status in matches):
-            return None, f"{name} outcomes={matches!r}"
-    return counts, None
+            return f"{name} outcomes={matches!r}"
+    return None
+
+
+def validate_report(summary: Any, tests: Any, names: list[str]) -> tuple[dict[str, int] | None, str | None]:
+    error = source_names_error(names)
+    if error:
+        return None, error
+    counts = summary_counts(summary)
+    if counts is None:
+        return None, f"unexpected xcresult summary: {summary!r}"
+    error = summary_error(summary, counts, names)
+    if error:
+        return None, error
+    error = outcomes_error(tests, names)
+    return (None, error) if error else (counts, None)
 
 
 def validate_result(result_path: Path, log_path: Path) -> int:

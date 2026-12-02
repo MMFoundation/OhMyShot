@@ -113,18 +113,18 @@ struct QuickAccessFocusTests {
 
     private func activateTestApplication() async throws {
         let application = NSApplication.shared
-        try #require(application.activationPolicy() == .regular, testHostState())
+        try #require(application.activationPolicy() == .regular, Comment(rawValue: testHostState()))
         application.activate(ignoringOtherApps: true)
         for _ in 0..<100 {
             if application.isActive { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        try #require(application.isActive, testHostState())
+        try #require(application.isActive, Comment(rawValue: testHostState()))
     }
 
     private func makeKeyAndRequireWindow(_ window: NSWindow) async throws {
         let application = NSApplication.shared
-        try #require(application.activationPolicy() == .regular, testHostState(expectedWindow: window))
+        try #require(application.activationPolicy() == .regular, Comment(rawValue: testHostState(expectedWindow: window)))
         application.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         try await requireKeyWindow(window)
@@ -135,7 +135,7 @@ struct QuickAccessFocusTests {
             if hasRequiredKeyWindow(window) { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        try #require(hasRequiredKeyWindow(window), testHostState(expectedWindow: window))
+        try #require(hasRequiredKeyWindow(window), Comment(rawValue: testHostState(expectedWindow: window)))
     }
 
     private func hasRequiredKeyWindow(_ window: NSWindow) -> Bool {
@@ -145,7 +145,7 @@ struct QuickAccessFocusTests {
     }
 
     private func requireCurrentKeyWindow(_ window: NSWindow) throws {
-        try #require(hasRequiredKeyWindow(window), testHostState(expectedWindow: window))
+        try #require(hasRequiredKeyWindow(window), Comment(rawValue: testHostState(expectedWindow: window)))
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
