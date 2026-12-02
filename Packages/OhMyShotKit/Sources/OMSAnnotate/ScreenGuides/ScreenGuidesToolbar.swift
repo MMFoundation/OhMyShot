@@ -8,7 +8,27 @@ enum GuidesLayoutPopoverPlacement {
     static func preferredEdge(anchorFrame: CGRect, visibleFrame: CGRect) -> NSRectEdge {
         let spaceBelow = max(0, anchorFrame.minY - visibleFrame.minY)
         let spaceAbove = max(0, visibleFrame.maxY - anchorFrame.maxY)
-        return spaceBelow >= spaceAbove ? .maxY : .minY
+        return spaceBelow >= spaceAbove ? .minY : .maxY
+    }
+
+    @MainActor
+    static func show(_ popover: NSPopover, relativeTo anchor: NSView) {
+        if let contentView = popover.contentViewController?.view {
+            contentView.layoutSubtreeIfNeeded()
+            let contentSize = contentView.fittingSize
+            if contentSize.width.isFinite, contentSize.height.isFinite, contentSize.width > 0, contentSize.height > 0 {
+                popover.contentSize = contentSize
+            }
+        }
+
+        let edge: NSRectEdge
+        if let window = anchor.window, let screen = window.screen {
+            let anchorFrame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+            edge = preferredEdge(anchorFrame: anchorFrame, visibleFrame: screen.visibleFrame)
+        } else {
+            edge = .minY
+        }
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
     }
 }
 
@@ -125,14 +145,7 @@ final class GuidesToolbar: NSPanel {
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.contentViewController = hosting
-        let edge: NSRectEdge
-        if let window = anchor.window, let screen = window.screen {
-            let anchorFrame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-            edge = GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: anchorFrame, visibleFrame: screen.visibleFrame)
-        } else {
-            edge = .maxY
-        }
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
+        GuidesLayoutPopoverPlacement.show(popover, relativeTo: anchor)
         self.popoverModel = model
         self.popover = popover
     }

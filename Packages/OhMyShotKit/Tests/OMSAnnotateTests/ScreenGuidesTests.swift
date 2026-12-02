@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OMSCore
+import SwiftUI
 import Testing
 @testable import OMSAnnotate
 
@@ -232,10 +233,61 @@ struct ScreenGuidesTests {
         let toolbarAtTop = CGRect(x: 700, y: 840, width: 30, height: 30)
         let toolbarAtBottom = CGRect(x: 700, y: 30, width: 30, height: 30)
 
-        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtTop, visibleFrame: visibleFrame) == .maxY)
-        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtBottom, visibleFrame: visibleFrame) == .minY)
+        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtTop, visibleFrame: visibleFrame) == .minY)
+        #expect(GuidesLayoutPopoverPlacement.preferredEdge(anchorFrame: toolbarAtBottom, visibleFrame: visibleFrame) == .maxY)
         #expect(GuidesPanel.level.rawValue > NSWindow.Level.normal.rawValue)
         #expect(GuidesPanel.level.rawValue < NSWindow.Level.modalPanel.rawValue)
+    }
+
+    @Test func layoutPopoverFitsVisibleScreenAtTopForColumnsAndBothModes() throws {
+        let screen = try #require(NSScreen.screens.first)
+        let visibleFrame = screen.visibleFrame
+        let anchorWindow = NSPanel(
+            contentRect: CGRect(x: visibleFrame.midX - 160, y: visibleFrame.maxY - 54, width: 320, height: 54),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        anchorWindow.isReleasedWhenClosed = false
+        anchorWindow.level = .statusBar
+        anchorWindow.orderFrontRegardless()
+        defer { anchorWindow.close() }
+
+        let anchor = RailChip(image: NSImage(), target: nil, action: nil)
+        anchor.frame = CGRect(x: 145, y: 12, width: 30, height: 30)
+        let contentView = try #require(anchorWindow.contentView)
+        contentView.addSubview(anchor)
+        anchorWindow.displayIfNeeded()
+        #expect(!anchor.isFlipped)
+
+        for kind in [LayoutOverlayConfig.Kind.columns, .columnsAndGrid] {
+            let config = LayoutOverlayConfig(
+                isEnabled: true,
+                kind: kind,
+                columnCount: 4,
+                columnGutter: 16,
+                columnMargin: 16,
+                maxContainerWidth: 1440,
+                rowCount: 0,
+                respectsSafeArea: true
+            )
+            let hosting = NSHostingController(rootView: ScreenGuidesLayoutPopoverView(model: LayoutPopoverModel(config: config)))
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.animates = false
+            popover.contentViewController = hosting
+            GuidesLayoutPopoverPlacement.show(popover, relativeTo: anchor)
+            defer { popover.close() }
+
+            let popoverWindow = try #require(hosting.view.window)
+            let frame = popoverWindow.frame
+            #expect(frame.width > 0 && frame.height > 0)
+            #expect(frame.minX >= visibleFrame.minX)
+            #expect(frame.maxX <= visibleFrame.maxX)
+            #expect(frame.minY >= visibleFrame.minY)
+            #expect(frame.maxY <= visibleFrame.maxY)
+            #expect(hosting.view.frame.height > 0)
+        }
     }
 
     @Test func keyboardShortcutsControlToolsNudgingTogglesUndoAndDeletion() throws {
