@@ -196,6 +196,62 @@ struct QuickAccessRetentionTests {
         }
     }
 
+    @Test func overflowPromotionKeepsChronologicalNavigationAndLatestCopy() async throws {
+        var copiedID: UUID?
+        try await fixture(configure: { actions in
+            actions.copy = { item in
+                copiedID = item.id
+                return true
+            }
+        }) { cards, make in
+            cards.maximumCards = 1
+            let oldest = try make(), middle = try make(), newest = try make()
+            for item in [oldest, middle, newest] { cards.insertIntoStack(item) }
+            #expect(cards.selectOverflowItem(oldest.id))
+            #expect(cards.items.map(\.id) == [oldest.id, middle.id, newest.id])
+
+            cards.select(newest.id)
+            #expect(cards.move(by: -1)?.id == middle.id)
+            #expect(cards.move(by: -1)?.id == oldest.id)
+            cards.copyLatest()
+            for _ in 0..<50 where copiedID == nil { await Task.yield() }
+            #expect(copiedID == newest.id)
+        }
+    }
+
+    @Test func recreatedVisibleCardsRestoreCountdownAndTrashPresentation() async throws {
+        try await fixture { _, make in
+            let pending = try make(), countdown = try make()
+            let stack = CardStackView()
+            var createdCards: [UUID: [CaptureCardView]] = [:]
+            stack.onCardCreated = { card, item in
+                createdCards[item.id, default: []].append(card)
+                card.isTrashing = item.id == pending.id
+                if item.id == countdown.id {
+                    card.setCountdownDisplay(.paused(fraction: 0.4, interval: 10))
+                }
+            }
+            stack.show([pending, countdown], overflow: [], entering: nil)
+            stack.show([], overflow: [pending, countdown], entering: nil)
+            stack.show([pending, countdown], overflow: [], entering: nil)
+
+            #expect(createdCards[pending.id]?.count == 2)
+            #expect(createdCards[countdown.id]?.count == 2)
+            let pendingCard = try #require(createdCards[pending.id]?.last)
+            let countdownCard = try #require(createdCards[countdown.id]?.last)
+            #expect(pendingCard.isTrashing)
+            #expect(countdownCard.countdownDisplay == .paused(fraction: 0.4, interval: 10))
+        }
+    }
+
+    @Test func overflowHandleCanBeActivatedAccessibly() {
+        let handle = OverflowStackHandle(frame: .zero)
+        var pressed = false
+        handle.onHover = { pressed = true }
+        #expect(handle.accessibilityPerformPress())
+        #expect(pressed)
+    }
+
     @Test func overflowPickerPausesVisibleAndOverflowCardsUntilItCloses() async throws {
         var held = Set<UUID>(), released = Set<UUID>()
         try await fixture { cards, make in

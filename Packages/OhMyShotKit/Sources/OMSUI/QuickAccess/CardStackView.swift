@@ -32,6 +32,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     var currentUpload: ((QuickAccessItem) -> CardUpload?)?
     /// Why a copy of a capture could not be saved, for a card made after it failed.
     var currentFailure: ((QuickAccessItem) -> ExportFailure?)?
+    var onCardCreated: ((CaptureCardView, QuickAccessItem) -> Void)?
     /// What can be done to a capture's picture now, read when a menu opens.
     var pictureOffer: (QuickAccessItem) -> PictureChangeOffer = { _ in .unsupported }
     /// How many cards the stack has.
@@ -365,6 +366,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         card.canDeleteFromStorage = { [weak self, weak card] in card.flatMap { self?.canDeleteFromStorage?($0.item) } ?? false }
         card.upload = currentUpload?(item)
         card.failure = currentFailure?(item)
+        onCardCreated?(card, item)
         if item.kind == .screenshot, let findCodes { card.lookForCodes { await findCodes(item) } }
         addSubview(card)
         cards[item.id] = card
@@ -458,7 +460,7 @@ private struct OverflowCapturePicker: View {
     }
 }
 
-private final class OverflowStackHandle: NSView {
+final class OverflowStackHandle: NSView {
     var count = 0 { didSet { needsDisplay = true; setAccessibilityValue("\(count)") } }
     var onHover: (() -> Void)?
     private var trackingArea: NSTrackingArea?
@@ -467,6 +469,7 @@ private final class OverflowStackHandle: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(String(localized: "Quick Access", bundle: .module))
     }
@@ -491,6 +494,11 @@ private final class OverflowStackHandle: NSView {
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func mouseDown(with event: NSEvent) { onHover?() }
+
+    override func accessibilityPerformPress() -> Bool {
+        onHover?()
+        return true
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
