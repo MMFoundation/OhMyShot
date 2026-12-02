@@ -30,6 +30,7 @@ struct ScreenRecorderTests {
         let displayBound = ScreenRecorder.configuration(for: request)
         #expect(!displayBound.ignoreShadowsSingleWindow)
         #expect(displayBound.ignoreShadowsDisplay)
+        #expect(!displayBound.includeChildWindows)
     }
 
     @Test func displayBoundWindowConfigurationIncludesItsSourceRect() {

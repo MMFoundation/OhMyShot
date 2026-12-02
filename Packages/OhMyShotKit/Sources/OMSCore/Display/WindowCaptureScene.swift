@@ -1,27 +1,23 @@
 import CoreGraphics
 import Foundation
 
-/// One WindowServer observation of a window and its occluders, in global Quartz points.
+/// One WindowServer observation of a window and the owners sharing its footprint, in global Quartz points.
 public struct WindowCaptureScene: Equatable, Sendable {
     public let frame: CGRect
     public let pid: pid_t
     public let isOnScreen: Bool
-    public let windowsAbove: Set<CGWindowID>
-    public let intersectingWindowsAbove: Set<CGWindowID>
+    public let intersectingPIDs: Set<pid_t>
 
-    public init(frame: CGRect, pid: pid_t, isOnScreen: Bool, windowsAbove: Set<CGWindowID>,
-                intersectingWindowsAbove: Set<CGWindowID>) {
+    public init(frame: CGRect, pid: pid_t, isOnScreen: Bool, intersectingPIDs: Set<pid_t>) {
         self.frame = frame
         self.pid = pid
         self.isOnScreen = isOnScreen
-        self.windowsAbove = windowsAbove
-        self.intersectingWindowsAbove = intersectingWindowsAbove
+        self.intersectingPIDs = intersectingPIDs
     }
 
     public static func read(windowID: CGWindowID, expectedPID: pid_t?) -> Self? {
         guard windowID != kCGNullWindowID else { return nil }
-        let options: CGWindowListOption = [.optionOnScreenAboveWindow, .optionIncludingWindow]
-        guard let rows = CGWindowListCopyWindowInfo(options, windowID) as? [[String: Any]] else { return nil }
+        guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return nil }
         if let scene = scene(in: rows, windowID: windowID, expectedPID: expectedPID) { return scene }
         guard let target = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
               let scene = scene(in: target, windowID: windowID, expectedPID: expectedPID), !scene.isOnScreen else { return nil }
@@ -33,15 +29,15 @@ public struct WindowCaptureScene: Equatable, Sendable {
               let pid = rows[index][kCGWindowOwnerPID as String] as? pid_t, expectedPID == nil || expectedPID == pid,
               let frame = bounds(of: rows[index]), !frame.isEmpty else { return nil }
         let visible = rows[index][kCGWindowIsOnscreen as String] as? Bool == true
-        var above = Set<CGWindowID>(), intersecting = Set<CGWindowID>()
-        for row in rows[..<index] where visible {
-            guard let layer = row[kCGWindowLayer as String] as? Int else { return nil }
-            guard layer >= 0 else { continue }
-            guard let id = row[kCGWindowNumber as String] as? CGWindowID else { return nil }
-            above.insert(id)
-            if bounds(of: row)?.intersects(frame) != false { intersecting.insert(id) }
-        }
-        return Self(frame: frame, pid: pid, isOnScreen: visible, windowsAbove: above, intersectingWindowsAbove: intersecting)
+        let intersecting = visible ? Set(rows.compactMap { owner(intersecting: frame, except: windowID, row: $0) }) : []
+        return Self(frame: frame, pid: pid, isOnScreen: visible, intersectingPIDs: intersecting)
+    }
+
+    private static func owner(intersecting frame: CGRect, except windowID: CGWindowID, row: [String: Any]) -> pid_t? {
+        guard row[kCGWindowNumber as String] as? CGWindowID != windowID,
+              (row[kCGWindowLayer as String] as? Int ?? 0) >= 0,
+              bounds(of: row)?.intersects(frame) != false else { return nil }
+        return row[kCGWindowOwnerPID as String] as? pid_t ?? -1
     }
 
     private static func bounds(of row: [String: Any]) -> CGRect? {

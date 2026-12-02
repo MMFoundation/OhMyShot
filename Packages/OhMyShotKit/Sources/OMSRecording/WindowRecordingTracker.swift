@@ -14,8 +14,9 @@ enum WindowFrameAdmission: Sendable {
         case .unrestricted: return true
         case .blocked: return false
         case let .window(source, from, read):
-            guard time.isNumeric, time >= from, let scene = read() else { return false }
-            return source.permits(scene)
+            guard time.isNumeric, time >= from else { return false }
+            if source.displayFrame == nil { return true }
+            return read().map(source.permits) ?? false
         }
     }
 }
@@ -23,26 +24,21 @@ enum WindowFrameAdmission: Sendable {
 public struct WindowTrackingSource: Equatable, Sendable {
     public var windowFrame: CGRect?
     public let displayFrame: CGRect?
-    public let excludedWindowIDs: Set<CGWindowID>
-    public let frontWindowIDs: Set<CGWindowID>?
+    public let excludedPIDs: Set<pid_t>
 
-    public init(windowFrame: CGRect?, displayFrame: CGRect?, excludedWindowIDs: Set<CGWindowID>, frontWindowIDs: Set<CGWindowID>? = nil) {
+    public init(windowFrame: CGRect?, displayFrame: CGRect?, excludedPIDs: Set<pid_t>) {
         self.windowFrame = windowFrame
         self.displayFrame = displayFrame
-        self.excludedWindowIDs = excludedWindowIDs
-        self.frontWindowIDs = frontWindowIDs
+        self.excludedPIDs = excludedPIDs
     }
 
     func permits(_ scene: WindowCaptureScene) -> Bool {
-        guard let displayFrame else { return true }
-        return scene.isOnScreen && displayFrame.contains(scene.frame) && scene.frame == windowFrame
-            && scene.intersectingWindowsAbove.isSubset(of: excludedWindowIDs)
+        displayFrame == nil || (scene.frame == windowFrame && crop(for: scene) != nil)
     }
 
-    func crop(for scene: WindowCaptureScene, lastScene: WindowCaptureScene?) -> CGRect? {
-        let front = frontWindowIDs ?? lastScene?.windowsAbove.intersection(excludedWindowIDs) ?? []
+    func crop(for scene: WindowCaptureScene) -> CGRect? {
         guard let displayFrame, scene.isOnScreen, displayFrame.contains(scene.frame),
-              scene.intersectingWindowsAbove.isSubset(of: excludedWindowIDs), front.isSubset(of: scene.windowsAbove)
+              scene.intersectingPIDs.isSubset(of: excludedPIDs)
         else { return nil }
         return scene.frame.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
     }
@@ -63,8 +59,10 @@ struct WindowTrackingPlan {
     private let supportsMotion: Bool
     private(set) var motionBackdrop: WindowTrackingSource?
     private var previousFrame: CGRect?
-    private var movedLastTick = false
+    private var unconfirmedFrame: CGRect?
     private var lastMove: ContinuousClock.Instant?
+
+    var pollInterval: Duration { unconfirmedFrame == nil ? .milliseconds(50) : .milliseconds(20) }
 
     init(applied: WindowTrackingSource, supportsMotion: Bool = false) {
         self.applied = applied
@@ -73,28 +71,40 @@ struct WindowTrackingPlan {
     }
 
     mutating func update(for scene: WindowCaptureScene, at now: ContinuousClock.Instant) -> Update {
-        let moving = observeMotion(scene.frame, at: now)
+        if previousFrame != scene.frame {
+            previousFrame = scene.frame
+            lastMove = now
+        }
         if let retryAt, now < retryAt { return .none }
         if repair == .refresh { return pacedRefresh(at: now) }
         if let motionBackdrop {
             return settleMotion(on: motionBackdrop, scene: scene, at: now)
         }
+        return updateCapture(for: scene, at: now)
+    }
+
+    private mutating func updateCapture(for scene: WindowCaptureScene, at now: ContinuousClock.Instant) -> Update {
         if repair == .cachedFilter { return .isolate }
-        if let rect = applied.crop(for: scene, lastScene: resolvedScene) {
-            if resolvedScene == nil { resolvedScene = scene }
-            if moving { return .isolate }
-            guard repair == .crop || scene.frame != applied.windowFrame else { return .none }
-            return .crop(rect)
-        }
-        if applied.displayFrame == nil, let resolvedScene,
-           resolvedScene.isOnScreen == scene.isOnScreen, resolvedScene.frame == scene.frame,
-           resolvedScene.intersectingWindowsAbove == scene.intersectingWindowsAbove { return .none }
+        if let rect = applied.crop(for: scene) { return updateCrop(rect, frame: scene.frame) }
+        unconfirmedFrame = nil
+        if applied.displayFrame == nil, resolvedScene == scene { return .none }
         return pacedRefresh(at: now)
+    }
+
+    private mutating func updateCrop(_ rect: CGRect, frame: CGRect) -> Update {
+        let candidate = unconfirmedFrame
+        unconfirmedFrame = nil
+        if repair == .crop { return .crop(rect) }
+        guard frame != applied.windowFrame else { return .none }
+        guard supportsMotion else { return .crop(rect) }
+        if let candidate { return frame == candidate ? .crop(rect) : .isolate }
+        unconfirmedFrame = frame
+        return .none
     }
 
     private mutating func settleMotion(on backdrop: WindowTrackingSource, scene: WindowCaptureScene, at now: ContinuousClock.Instant) -> Update {
         if let lastMove, now - lastMove < .milliseconds(120) { return repair == .cachedFilter ? .isolate : .none }
-        if let rect = backdrop.crop(for: scene, lastScene: resolvedScene) { return .restore(rect) }
+        if let rect = backdrop.crop(for: scene) { return .restore(rect) }
         return pacedRefresh(at: now)
     }
 
@@ -104,20 +114,10 @@ struct WindowTrackingPlan {
         return .refresh
     }
 
-    private mutating func observeMotion(_ frame: CGRect, at now: ContinuousClock.Instant) -> Bool {
-        guard supportsMotion else { return false }
-        let changed = previousFrame != frame
-        let continuing = changed && movedLastTick
-        if changed { lastMove = now }
-        movedLastTick = changed
-        previousFrame = frame
-        return continuing
-    }
-
     mutating func succeeded(_ source: WindowTrackingSource, scene: WindowCaptureScene, update: Update = .refresh) {
         motionBackdrop = update == .isolate ? (motionBackdrop ?? applied) : nil
         applied = source
-        resolvedScene = scene
+        resolvedScene = update == .refresh && source.windowFrame != scene.frame ? nil : scene
         repair = nil
         retryDelay = .milliseconds(250)
         retryAt = nil
@@ -150,12 +150,14 @@ final class WindowRecordingTracker {
     private let cachedFilter: CachedFilter?
     private let refresh: Refresh
     private let didApply: @MainActor (WindowTrackingSource) -> Void
+    private let onTargetClosed: @MainActor () -> Void
+    private var missedLastTick = false
 
     init(
         applied: WindowTrackingSource, isCurrent: @escaping WindowTrackingValidity,
         read: @escaping @Sendable () -> WindowCaptureScene?,
         crop: @escaping Crop, cachedFilter: CachedFilter? = nil, refresh: @escaping Refresh,
-        didApply: @escaping @MainActor (WindowTrackingSource) -> Void
+        didApply: @escaping @MainActor (WindowTrackingSource) -> Void, onTargetClosed: @escaping @MainActor () -> Void = {}
     ) {
         plan = WindowTrackingPlan(applied: applied, supportsMotion: cachedFilter != nil)
         current = isCurrent
@@ -164,13 +166,15 @@ final class WindowRecordingTracker {
         self.cachedFilter = cachedFilter
         self.refresh = refresh
         self.didApply = didApply
+        self.onTargetClosed = onTargetClosed
     }
 
     func start() {
         task = Task { [weak self] in
             while self?.isCurrent == true {
                 await self?.tick()
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard let interval = self?.plan.pollInterval else { return }
+                do { try await Task.sleep(for: interval) } catch { return }
             }
         }
     }
@@ -186,34 +190,54 @@ final class WindowRecordingTracker {
     private var isCurrent: Bool { active && !Task.isCancelled && current() }
 
     func tick() async {
-        guard isCurrent, let scene = await Self.sample(read), isCurrent else { return }
+        guard isCurrent else { return }
+        let observation = await Self.sample(read)
+        guard isCurrent else { return }
+        guard let scene = observation else { return targetMissing() }
+        missedLastTick = false
+        await reconcile(scene)
+    }
+
+    private func targetMissing() {
+        if missedLastTick {
+            cancel()
+            onTargetClosed()
+        }
+        missedLastTick = true
+    }
+
+    private func reconcile(_ scene: WindowCaptureScene) async {
         let update = plan.update(for: scene, at: .now)
         let valid: WindowTrackingValidity = { [weak self] in self?.isCurrent == true }
         do {
-            var source = plan.applied
-            switch update {
-            case .none: return
-            case .crop(let rect):
-                try await crop(rect, valid)
-                source.windowFrame = scene.frame
-            case .isolate:
-                guard let cachedFilter else { return }
-                try await cachedFilter(nil, valid)
-                source = .init(windowFrame: scene.frame, displayFrame: nil, excludedWindowIDs: [])
-            case .restore(let rect):
-                guard let cachedFilter, var backdrop = plan.motionBackdrop else { return }
-                try await cachedFilter(rect, valid)
-                backdrop.windowFrame = scene.frame
-                source = backdrop
-            case .refresh:
-                source = try await refresh(valid)
-            }
-            guard valid() else { return }
+            guard let source = try await apply(update, scene: scene, valid: valid), valid() else { return }
             plan.succeeded(source, scene: scene, update: update)
             didApply(source)
         } catch {
             guard valid() else { return }
             plan.failed(update, at: .now)
+        }
+    }
+
+    private func apply(_ update: WindowTrackingPlan.Update, scene: WindowCaptureScene,
+                       valid: @escaping WindowTrackingValidity) async throws -> WindowTrackingSource? {
+        switch update {
+        case .none: return nil
+        case .crop(let rect):
+            try await crop(rect, valid)
+            var source = plan.applied
+            source.windowFrame = scene.frame
+            return source
+        case .isolate:
+            try await cachedFilter?(nil, valid)
+            return .init(windowFrame: scene.frame, displayFrame: nil, excludedPIDs: [])
+        case .restore(let rect):
+            try await cachedFilter?(rect, valid)
+            var source = plan.motionBackdrop
+            source?.windowFrame = scene.frame
+            return source
+        case .refresh:
+            return try await refresh(valid)
         }
     }
 

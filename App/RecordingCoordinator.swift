@@ -996,8 +996,7 @@ final class RecordingCoordinator {
 
 private extension ScreenCapturer.RecordingSource {
     var trackingSource: WindowTrackingSource {
-        .init(windowFrame: windowFrame, displayFrame: windowDisplayFrame, excludedWindowIDs: excludedWindowIDs,
-              frontWindowIDs: frontWindowIDs)
+        .init(windowFrame: windowFrame, displayFrame: windowDisplayFrame, excludedPIDs: excludedPIDs)
     }
 }
 

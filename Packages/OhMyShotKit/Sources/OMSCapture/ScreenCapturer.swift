@@ -11,12 +11,11 @@ public final class ScreenCapturer {
         let sourceRect: CGRect?
         let displayID: CGDirectDisplayID?
         let displayFrame: CGRect?
-        let excludedWindowIDs: Set<CGWindowID>
-        let frontWindowIDs: Set<CGWindowID>?
+        let excludedPIDs: Set<pid_t>
 
         static func independent(_ window: SCWindow) -> Self {
             Self(filter: SCContentFilter(desktopIndependentWindow: window), sourceRect: nil, displayID: nil,
-                 displayFrame: nil, excludedWindowIDs: [], frontWindowIDs: nil)
+                 displayFrame: nil, excludedPIDs: [])
         }
 
         func shot(shadow: Bool, showsCursor: Bool, size: CGSize? = nil) async throws -> CGImage {
@@ -24,7 +23,10 @@ public final class ScreenCapturer {
             configuration.dynamicRange = .sdr
             configuration.showsCursor = showsCursor
             ScreenCapturer.configureWindowScreenshotShadows(configuration, shadow: shadow, isDisplayBound: sourceRect != nil)
-            if let sourceRect { configuration.sourceRect = sourceRect }
+            if let sourceRect {
+                configuration.sourceRect = sourceRect
+                configuration.includeChildWindows = false
+            }
             if let size {
                 configuration.width = Int(size.width)
                 configuration.height = Int(size.height)
@@ -393,7 +395,7 @@ public final class ScreenCapturer {
         try Task.checkCancellation()
         guard let display, let matte = shadow ? extra : native,
               let scene = WindowCaptureScene.read(windowID: window.windowID, expectedPID: window.owningApplication?.processID),
-              scene.isOnScreen, scene.frame == window.frame, scene.intersectingWindowsAbove.isSubset(of: capture.excludedWindowIDs)
+              scene.isOnScreen, scene.frame == window.frame, scene.intersectingPIDs.isSubset(of: capture.excludedPIDs)
         else { return WindowPicture(image: native) }
         return await WindowPicture.render(base: native, matte: matte, backdrop: display, shadow: shadow)
     }
@@ -577,8 +579,7 @@ public final class ScreenCapturer {
         public let windowDisplayFrame: CGRect?
         public let windowFrame: CGRect?
         public let windowOwnerPID: pid_t?
-        public let excludedWindowIDs: Set<CGWindowID>
-        public let frontWindowIDs: Set<CGWindowID>?
+        public let excludedPIDs: Set<pid_t>
     }
 
     /// The source for recording `target` on `display`. Areas and displays are recorded as the screen
@@ -587,31 +588,31 @@ public final class ScreenCapturer {
     public func recordingSource(
         for target: RecordingTarget, on display: DisplayInfo, including: Set<CGWindowID> = []
     ) async throws -> RecordingSource {
-        switch target {
-        case .window(let window):
+        if case .window(let window) = target {
             return try await windowRecordingSource(for: window, on: display)
-        case .area, .display:
-            let included = resolvedIncludedWindowIDs(including)
-            let scDisplay = try await content.display(id: display.id)
-            let excluded = try await content.ownApplication().map { [$0] } ?? []
-            let excepted = included.isEmpty ? [] : try await content.windows(withIDs: included)
-            let filter = SCContentFilter(display: scDisplay, excludingApplications: excluded, exceptingWindows: excepted)
-            let scale = display.pixelsPerPoint
-            var area = display.frame
-            if case .area(let rect) = target { area = rect.intersection(display.frame) }
-            guard !area.isNull, area.width > 0, area.height > 0 else { throw CaptureError.emptyResult }
-            var width = Int((area.width * scale).rounded()), height = Int((area.height * scale).rounded())
-            // Even sides, by leaving out the last column or row of pixels.
-            if width % 2 == 1 { width -= 1; area.size.width = CGFloat(width) / scale }
-            if height % 2 == 1 { height -= 1; area.origin.y += 1 / scale; area.size.height = CGFloat(height) / scale }
-            let isWhole = area.size == display.frame.size
-            return RecordingSource(
-                filter: filter, isolatedWindowFilter: nil, sourceRect: isWhole ? nil : AreaFrame.local(area, on: display),
-                pixelWidth: max(2, width), pixelHeight: max(2, height), frame: area, displayID: display.id,
-                usesDisplayBoundWindowFilter: false, windowDisplayFrame: nil, windowFrame: nil, windowOwnerPID: nil,
-                excludedWindowIDs: [], frontWindowIDs: nil
-            )
         }
+        let included = resolvedIncludedWindowIDs(including)
+        let scDisplay = try await content.display(id: display.id)
+        let excluded = try await content.ownApplication().map { [$0] } ?? []
+        let excepted = included.isEmpty ? [] : try await content.windows(withIDs: included)
+        let filter = SCContentFilter(display: scDisplay, excludingApplications: excluded, exceptingWindows: excepted)
+        let area = if case .area(let rect) = target { rect.intersection(display.frame) } else { display.frame }
+        return try Self.displayRecordingSource(filter: filter, area: area, on: display)
+    }
+
+    private static func displayRecordingSource(filter: SCContentFilter, area: CGRect, on display: DisplayInfo) throws -> RecordingSource {
+        guard !area.isEmpty else { throw CaptureError.emptyResult }
+        let scale = display.pixelsPerPoint
+        var area = area
+        var width = Int((area.width * scale).rounded()), height = Int((area.height * scale).rounded())
+        // Even sides, by leaving out the last column or row of pixels.
+        if width % 2 == 1 { width -= 1; area.size.width = CGFloat(width) / scale }
+        if height % 2 == 1 { height -= 1; area.origin.y += 1 / scale; area.size.height = CGFloat(height) / scale }
+        return RecordingSource(
+            filter: filter, isolatedWindowFilter: nil, sourceRect: area.size == display.frame.size ? nil : AreaFrame.local(area, on: display),
+            pixelWidth: max(2, width), pixelHeight: max(2, height), frame: area, displayID: display.id,
+            usesDisplayBoundWindowFilter: false, windowDisplayFrame: nil, windowFrame: nil, windowOwnerPID: nil, excludedPIDs: []
+        )
     }
 
     private func windowRecordingSource(for window: WindowTarget, on display: DisplayInfo) async throws -> RecordingSource {
@@ -637,7 +638,7 @@ public final class ScreenCapturer {
             frame: appFrame, displayID: capture.displayID ?? display.id,
             usesDisplayBoundWindowFilter: capture.displayFrame != nil,
             windowDisplayFrame: capture.displayFrame, windowFrame: global, windowOwnerPID: found.owningApplication?.processID,
-            excludedWindowIDs: capture.excludedWindowIDs, frontWindowIDs: capture.frontWindowIDs
+            excludedPIDs: capture.excludedPIDs
         )
     }
 
@@ -665,18 +666,15 @@ public final class ScreenCapturer {
               let scene = WindowCaptureScene.read(windowID: window.windowID, expectedPID: pid),
               scene.isOnScreen, scene.frame == window.frame else { return .independent(window) }
         let display = displays[index]
-        let excluded = content.windows.filter {
-            $0.windowLayer >= 0 && $0.windowID != window.windowID
-                && (scene.windowsAbove.contains($0.windowID) || $0.owningApplication?.processID == getpid())
-        }
-        let ids = Set(excluded.map(\.windowID))
-        guard scene.intersectingWindowsAbove.isSubset(of: ids) else { return .independent(window) }
-        let filter = SCContentFilter(display: display, excludingWindows: excluded)
+        let applications = content.applications
+        let excludedPIDs = Set(applications.map(\.processID))
+        guard excludedPIDs.contains(pid), scene.intersectingPIDs.isSubset(of: excludedPIDs) else { return .independent(window) }
+        let wallpaper = content.windows.filter { $0.windowLayer < 0 && $0.windowID != window.windowID }
+        let filter = SCContentFilter(display: display, excludingApplications: applications, exceptingWindows: [window] + wallpaper)
         filter.includeMenuBar = false
         return WindowCaptureFilter(
             filter: filter, sourceRect: displayBoundWindowSourceRect(for: window.frame, on: display.frame),
-            displayID: display.displayID, displayFrame: display.frame, excludedWindowIDs: ids,
-            frontWindowIDs: Set(excluded.lazy.filter { $0.owningApplication?.processID != getpid() }.map(\.windowID))
+            displayID: display.displayID, displayFrame: display.frame, excludedPIDs: excludedPIDs
         )
     }
 
