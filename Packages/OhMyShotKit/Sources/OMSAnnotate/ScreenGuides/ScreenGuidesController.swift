@@ -32,7 +32,7 @@ public final class ScreenGuidesController {
     public private(set) var isActive = false
     /// Called when the overlay shows or hides, so the menu bar title stays in sync.
     public var onChange: (() -> Void)?
-    /// Called when the user chooses a guide tool, so the composition root can route canvas input.
+    /// Called when the user selects or resumes this canvas, so the composition root can route input.
     public var onToolSelected: (() -> Void)?
     /// Called once canvases are shown (or a display is added) so ScreenCaptureKit refreshes window lists.
     public var onCanvasesShown: (() -> Void)?
@@ -192,7 +192,7 @@ public final class ScreenGuidesController {
     public func choose(_ tool: Tool) {
         self.tool = tool
         defaults.set(tool.rawValue, forKey: Self.toolKey)
-        if clicksThrough { setClicksThrough(false) }
+        if clicksThrough { setClicksThrough(false, selectCanvasWhenResuming: false) }
         redrawAll()
         toolbar?.refresh()
         onToolSelected?()
@@ -298,6 +298,11 @@ public final class ScreenGuidesController {
     }
 
     public func setClicksThrough(_ on: Bool) {
+        setClicksThrough(on, selectCanvasWhenResuming: true)
+    }
+
+    private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
+        let shouldSelectCanvas = selectCanvasWhenResuming && !on && clicksThrough && !canvasInputEnabled
         if on { toolbar?.dismissPopover() }
         clicksThrough = on
         for board in boards {
@@ -315,25 +320,32 @@ public final class ScreenGuidesController {
         VoiceOver.announce(on
             ? String(localized: "Clicks go through to the apps", bundle: .module)
             : String(localized: "Editing guides", bundle: .module))
+        if shouldSelectCanvas { onToolSelected?() }
     }
 
     public func setCanvasInputEnabled(_ enabled: Bool) {
         guard canvasInputEnabled != enabled else {
-            if enabled && !clicksThrough { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+            restoreCanvasKeyboardIfNeeded(enabled)
             return
         }
         if !enabled { toolbar?.dismissPopover() }
         canvasInputEnabled = enabled
         for board in boards {
             updateCanvasInput(for: board)
-            if !enabled, board.panel.isKeyWindow {
-                board.panel.orderOut(nil)
-                board.panel.orderFrontRegardless()
-            }
+            relinquishCanvasKeyboardIfNeeded(for: board)
         }
-        if enabled && !clicksThrough {
-            board(at: NSEvent.mouseLocation)?.takeKeyboard()
-        }
+        restoreCanvasKeyboardIfNeeded(enabled)
+    }
+
+    private func relinquishCanvasKeyboardIfNeeded(for board: GuidesBoard) {
+        guard !canvasInputEnabled, board.panel.isKeyWindow else { return }
+        board.panel.orderOut(nil)
+        board.panel.orderFrontRegardless()
+    }
+
+    private func restoreCanvasKeyboardIfNeeded(_ enabled: Bool) {
+        guard enabled && !clicksThrough else { return }
+        board(at: NSEvent.mouseLocation)?.takeKeyboard()
     }
 
     private func updateCanvasInput(for board: GuidesBoard) {

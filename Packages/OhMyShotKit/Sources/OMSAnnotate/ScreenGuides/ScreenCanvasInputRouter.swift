@@ -18,17 +18,7 @@ public struct ScreenCanvasInputRouter {
 
     /// Keeps the current owner while both tools remain open; a requested tool takes ownership, and exit falls back to the remaining tool.
     public mutating func route(guidesActive: Bool, drawingActive: Bool, selecting requested: Tool? = nil) -> Route {
-        if !guidesActive && !drawingActive {
-            selectedTool = nil
-        } else if guidesActive && !drawingActive {
-            selectedTool = .guides
-        } else if drawingActive && !guidesActive {
-            selectedTool = .drawing
-        } else if let requested {
-            selectedTool = requested
-        } else if selectedTool == nil {
-            selectedTool = .guides
-        }
+        updateSelection(guidesActive: guidesActive, drawingActive: drawingActive, selecting: requested)
 
         let isCoexisting = guidesActive && drawingActive
         return Route(
@@ -37,5 +27,18 @@ public struct ScreenCanvasInputRouter {
             guidesCanReceiveInput: guidesActive && (!isCoexisting || selectedTool == .guides),
             drawingCanReceiveInput: drawingActive && (!isCoexisting || selectedTool == .drawing)
         )
+    }
+
+    private mutating func updateSelection(guidesActive: Bool, drawingActive: Bool, selecting requested: Tool?) {
+        switch (guidesActive, drawingActive) {
+        case (false, false):
+            selectedTool = nil
+        case (true, false):
+            selectedTool = .guides
+        case (false, true):
+            selectedTool = .drawing
+        case (true, true):
+            selectedTool = requested ?? selectedTool ?? .guides
+        }
     }
 }

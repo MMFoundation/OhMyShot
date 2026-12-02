@@ -88,7 +88,7 @@ public final class ScreenSketchController {
     public private(set) var isActive = false
     /// Called when the canvases come up or go, for the menu's title.
     public var onChange: (() -> Void)?
-    /// Called when the user chooses a drawing tool, so the composition root can route canvas input.
+    /// Called when the user selects or resumes this canvas, so the composition root can route input.
     public var onToolSelected: (() -> Void)?
     /// Called once the canvases are on screen, and again when a display added later gets one: a recording under way
     /// takes them in.
@@ -225,7 +225,7 @@ public final class ScreenSketchController {
         commitActiveText()
         self.tool = tool
         defaults.set(tool.rawValue, forKey: Self.toolKey)
-        if clicksThrough { setClicksThrough(false) }
+        if clicksThrough { setClicksThrough(false, selectCanvasWhenResuming: false) }
         toolbar?.refresh()
         onToolSelected?()
         // Chosen by its key with the pointer on a canvas, the pointer takes the new tool's look at once.
@@ -261,6 +261,11 @@ public final class ScreenSketchController {
     }
 
     public func setClicksThrough(_ on: Bool) {
+        setClicksThrough(on, selectCanvasWhenResuming: true)
+    }
+
+    private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
+        let shouldSelectCanvas = selectCanvasWhenResuming && !on && clicksThrough && !canvasInputEnabled
         if on { commitActiveText() }
         clicksThrough = on
         for board in boards {
@@ -274,25 +279,32 @@ public final class ScreenSketchController {
         if !on && canvasInputEnabled { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
         toolbar?.refresh()
         VoiceOver.announce(on ? String(localized: "Clicks go through to the apps", bundle: .module) : String(localized: "Drawing", bundle: .module))
+        if shouldSelectCanvas { onToolSelected?() }
     }
 
     public func setCanvasInputEnabled(_ enabled: Bool) {
         guard canvasInputEnabled != enabled else {
-            if enabled && !clicksThrough { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
+            restoreCanvasKeyboardIfNeeded(enabled)
             return
         }
         if !enabled { commitActiveText() }
         canvasInputEnabled = enabled
         for board in boards {
             updateCanvasInput(for: board)
-            if !enabled, board.panel.isKeyWindow {
-                board.panel.orderOut(nil)
-                board.panel.orderFrontRegardless()
-            }
+            relinquishCanvasKeyboardIfNeeded(for: board)
         }
-        if enabled && !clicksThrough {
-            board(at: NSEvent.mouseLocation)?.takeKeyboard()
-        }
+        restoreCanvasKeyboardIfNeeded(enabled)
+    }
+
+    private func relinquishCanvasKeyboardIfNeeded(for board: SketchBoard) {
+        guard !canvasInputEnabled, board.panel.isKeyWindow else { return }
+        board.panel.orderOut(nil)
+        board.panel.orderFrontRegardless()
+    }
+
+    private func restoreCanvasKeyboardIfNeeded(_ enabled: Bool) {
+        guard enabled && !clicksThrough else { return }
+        board(at: NSEvent.mouseLocation)?.takeKeyboard()
     }
 
     public func setCoexistingWithGuides(_ coexisting: Bool) {

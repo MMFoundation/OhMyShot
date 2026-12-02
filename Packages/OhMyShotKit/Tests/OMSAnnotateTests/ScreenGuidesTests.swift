@@ -65,6 +65,26 @@ struct ScreenGuidesTests {
         #expect(!panel.ignoresMouseEvents && panel.allowsKey)
     }
 
+    @Test func resumingSuppressedGuidesCanvasRequestsInputOwnership() throws {
+        let (controller, defaults, suite) = makeController()
+        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
+        let panel = try #require(view.window as? GuidesPanel)
+        var ownershipRequests = 0
+        controller.onToolSelected = { [weak controller] in
+            ownershipRequests += 1
+            controller?.setCanvasInputEnabled(true)
+        }
+
+        controller.setCanvasInputEnabled(false)
+        controller.setClicksThrough(true)
+        controller.setClicksThrough(false)
+
+        #expect(ownershipRequests == 1)
+        #expect(!controller.clicksThrough)
+        #expect(!panel.ignoresMouseEvents && panel.allowsKey)
+    }
+
     // MARK: Geometry & Layout Calculations
 
     @Test func columnRectsRespectMarginsGuttersAndCenteredMaxContainerWidth() {
