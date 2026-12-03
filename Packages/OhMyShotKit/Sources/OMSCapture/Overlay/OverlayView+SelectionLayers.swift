@@ -103,12 +103,59 @@ extension OverlayView {
         let windowMaskPath = SelectionChromeView.unionPath(Self.roundedWindowPaths(windowRects))
         roomPath.addPath(windowMaskPath ?? (windowPath.isEmpty ? CGPath(rect: rect, transform: nil) : windowPath))
         room.path = roomPath
-        let edge = windowPath.isEmpty ? CGPath(rect: rect, transform: nil) : windowPath
+        var edge = windowPath.isEmpty ? CGPath(rect: rect, transform: nil) : windowPath
+        occludedWindowOutline.path = nil
+        if let highlight = windowPreview.highlight,
+           let overlaps = windowPreviewOcclusion[highlight.window.id], !overlaps.isEmpty {
+            let windowRect = local(highlight.area)
+            let split = Self.perimeterPaths(windowRect, occludedBy: overlaps.map(local))
+            edge = split.visible
+            occludedWindowOutline.path = split.occluded
+        }
         let inset = Self.textSelectionEdge(increasedContrast: increasedContrast) / 2
         let drawn = purpose == .text ? rect.integral.insetBy(dx: inset, dy: inset) : rect
         border.path = purpose == .text ? CGPath(rect: drawn, transform: nil) : edge
         outline.path = edge
         snapEdges.path = mode == .area && windowPreview.highlight == nil ? Self.path(of: selection.snappedEdges, in: drawn) : nil
+    }
+
+    private static func perimeterPaths(_ frame: CGRect, occludedBy overlaps: [CGRect]) -> (visible: CGPath, occluded: CGPath) {
+        let visible = CGMutablePath()
+        let occluded = CGMutablePath()
+        let edges: [(CGPoint, CGPoint, Bool)] = [
+            (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY), true),
+            (CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY), true),
+            (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY), false),
+            (CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY), false)
+        ]
+        for (start, end, horizontal) in edges {
+            let lower = horizontal ? start.x : start.y
+            let upper = horizontal ? end.x : end.y
+            let cuts = overlaps.flatMap { overlap in
+                horizontal ? [overlap.minX, overlap.maxX] : [overlap.minY, overlap.maxY]
+            }.filter { $0 > lower && $0 < upper }
+            let positions = ([lower] + cuts + [upper]).sorted()
+            for pair in zip(positions, positions.dropFirst()) {
+                let midpoint = (pair.0 + pair.1) / 2
+                let isOccluded = overlaps.contains { overlap in
+                    if horizontal {
+                        return overlap.minY <= start.y && overlap.maxY >= start.y
+                            && overlap.minX <= midpoint && overlap.maxX >= midpoint
+                    }
+                    return overlap.minX <= start.x && overlap.maxX >= start.x
+                        && overlap.minY <= midpoint && overlap.maxY >= midpoint
+                }
+                let path = isOccluded ? occluded : visible
+                if horizontal {
+                    path.move(to: CGPoint(x: pair.0, y: start.y))
+                    path.addLine(to: CGPoint(x: pair.1, y: start.y))
+                } else {
+                    path.move(to: CGPoint(x: start.x, y: pair.0))
+                    path.addLine(to: CGPoint(x: start.x, y: pair.1))
+                }
+            }
+        }
+        return (visible, occluded)
     }
 
     private func selectionReading(_ globalRect: CGRect, element: WindowElement?, preview: WindowPreview) -> String {
@@ -232,10 +279,12 @@ extension OverlayView {
             outline.path = hoverEdge
             border.path = purpose == .text ? CGPath(rect: drawn, transform: nil) : hoverEdge
             border.lineDashPattern = [6, 4]
+            occludedWindowOutline.path = nil
         } else {
             outline.path = nil
             border.path = nil
             border.lineDashPattern = nil
+            occludedWindowOutline.path = nil
         }
         snapEdges.path = nil
     }

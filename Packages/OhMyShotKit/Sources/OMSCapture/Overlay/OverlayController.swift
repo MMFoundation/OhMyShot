@@ -1,7 +1,6 @@
 import AppKit
 import ScreenCaptureKit
 import CoreGraphics
-import CoreImage
 import OMSCore
 import OMSDesign
 import OSLog
@@ -337,8 +336,9 @@ public final class OverlayController {
     var pointerSelectionWasCycled = false
     private var loadSnapshotChoices: ((Bool) async throws -> [WindowCatalog.Choice])?
     private var hoverSnapshotTask: Task<Void, Never>?
-    private var previewBlurJobs: [CGWindowID: Task<Void, Never>] = [:]
-    private var previewBlurImages: [CGWindowID: (source: ObjectIdentifier, image: CGImage?)] = [:]
+    private var hoverRevealTask: Task<Void, Never>?
+    private var hoverRevealTarget: WindowTarget?
+    private var hoverRevealMasks: [CGWindowID: [WindowSnapshot]] = [:]
     private var startupSnapshotTask: Task<Void, Never>?
     private var hoverSnapshotTarget: WindowTarget?
     private var selectionSnapshotTask: Task<Void, Never>?
@@ -1267,6 +1267,7 @@ public final class OverlayController {
         tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
         tight.isFocusSensitive = target.isFocusSensitive
         tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
+        tight.globalAlpha = target.globalAlpha
         return tight
     }
 
@@ -2381,6 +2382,10 @@ extension OverlayController {
         hoverSnapshotTask?.cancel()
         hoverSnapshotTask = nil
         hoverSnapshotTarget = nil
+        hoverRevealTask?.cancel()
+        hoverRevealTask = nil
+        hoverRevealTarget = nil
+        hoverRevealMasks = [:]
     }
 
     func prepareAllInOneSetupSnapshots(_ setup: AllInOneSetupView, targets: [WindowTarget]) {
@@ -2395,23 +2400,52 @@ extension OverlayController {
     }
 
     private func updateHoverSnapshot(for target: WindowTarget?) {
-        renderWindowPreviews(hovering: target)
-        guard hoverSnapshotTarget != target else { return }
+        guard hoverSnapshotTarget != target else {
+            renderWindowPreviews(hovering: target)
+            return
+        }
         cancelHoverSnapshot()
+        renderWindowPreviews(hovering: target)
         guard let target, let snapshotStore else { return }
         hoverSnapshotTarget = target
-        guard snapshotStore.cached(target) == nil else { return }
-        hoverSnapshotTask = Task {
-            let probe = LatencyProbe("overlay.window-hover-ready")
+        hoverRevealTarget = target
+        hoverRevealTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(120))
-                _ = try await snapshotStore.snapshot(for: target, priority: .prefetch)
+                try await Task.sleep(for: .milliseconds(160))
                 try Task.checkCancellation()
-                guard hoverSnapshotTarget == target, windowPicker == nil, allInOneSetup == nil else { return }
+                guard let self, hoverRevealTarget == target, hoverSnapshotTarget == target,
+                      windowPicker == nil, allInOneSetup == nil,
+                      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                if snapshotStore.cached(target) == nil {
+                    _ = try await snapshotStore.snapshot(for: target, priority: .prefetch)
+                }
+                try Task.checkCancellation()
+                guard hoverRevealTarget == target, hoverSnapshotTarget == target else { return }
+                let blockers = await Self.revealableOcclusion(
+                    for: target, in: hoverWindows.isEmpty ? windows : hoverWindows,
+                    snapshot: pregrabbedWindow(for: target) ?? snapshotStore.cached(target),
+                    cachedSnapshot: { pregrabbedWindow(for: $0) ?? snapshotStore.cached($0) },
+                    store: snapshotStore, layout: currentLayout
+                )
+                guard !blockers.isEmpty, hoverRevealTarget == target else { return }
+                hoverRevealMasks = [target.id: blockers]
                 renderWindowPreviews(hovering: target)
-                probe.end()
-            } catch {
-                // An explicit selection retries unavailable hover frames at selection priority.
+                for entry in entries.values {
+                    let opacity: Float = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.86
+                    entry.view.animateWindowReveal(target.id, duration: 0.22, opacity: opacity)
+                }
+            } catch { }
+        }
+        if snapshotStore.cached(target) == nil {
+            hoverSnapshotTask = Task {
+                do {
+                    _ = try await snapshotStore.snapshot(for: target, priority: .prefetch)
+                    try Task.checkCancellation()
+                    guard hoverSnapshotTarget == target, windowPicker == nil, allInOneSetup == nil else { return }
+                    renderWindowPreviews(hovering: target)
+                } catch {
+                    // An explicit selection retries unavailable hover frames at selection priority.
+                }
             }
         }
     }
@@ -2429,49 +2463,55 @@ extension OverlayController {
             let picture = snapshot.selectionPictureFrame(in: currentLayout)
             let overlaps = catalog[..<index].compactMap { front -> CGRect? in
                 // Display-sized overlays may be transparent across almost all their bounds.
-                guard !front.isElevatedDisplayCovering, !renderedIDs.contains(front.id) else { return nil }
+                guard front.globalAlpha > 0, !front.isElevatedDisplayCovering,
+                      !renderedIDs.contains(front.id) else { return nil }
                 let overlap = front.frame.intersection(picture)
                 return overlap.isEmpty ? nil : overlap
             }
             return overlaps.isEmpty ? nil : (snapshot.target.id, overlaps)
         })
-        let activeIDs = Set(occlusion.keys)
-        for id in Array(previewBlurJobs.keys) where !activeIDs.contains(id) {
-            previewBlurJobs.removeValue(forKey: id)?.cancel()
-        }
-        previewBlurImages = previewBlurImages.filter { activeIDs.contains($0.key) }
-        for snapshot in snapshots where activeIDs.contains(snapshot.target.id) {
-            prepareOccludedPreview(for: snapshot)
-        }
-        let blurred = previewBlurImages.compactMapValues(\.image)
         for entry in entries.values {
-            entry.view.showWindowPreviews(snapshots, occlusion: occlusion, blurred: blurred)
+            entry.view.showWindowPreviews(snapshots, occlusion: occlusion, revealMasks: hoverRevealMasks)
         }
     }
 
-    private func prepareOccludedPreview(for snapshot: WindowSnapshot) {
-        let id = snapshot.target.id
-        let image = snapshot.frame.image
-        let key = ObjectIdentifier(image)
-        guard previewBlurImages[id]?.source != key, previewBlurJobs[id] == nil else { return }
-        previewBlurImages[id] = nil
-        previewBlurJobs[id] = Task { [weak self] in
-            let blurred = await Task.detached(priority: .userInitiated) {
-                Self.blurOccludedPreview(image, pixelsPerPoint: snapshot.pixelsPerPoint)
+    @MainActor private static func revealableOcclusion(
+        for target: WindowTarget, in catalog: [WindowTarget], snapshot: WindowSnapshot?,
+        cachedSnapshot: (WindowTarget) -> WindowSnapshot?, store: WindowSnapshotStore, layout: DisplayLayout
+    ) async -> [WindowSnapshot] {
+        guard let snapshot, snapshot.target.id == target.id, snapshot.target.pid == target.pid,
+              snapshot.target.frame == target.frame, snapshot.target.globalAlpha == target.globalAlpha,
+              snapshot.selectionFrame(in: layout) == target.frame else { return [] }
+        let picture = snapshot.selectionPictureFrame(in: layout)
+        guard picture.width > 0, picture.height > 0,
+              abs(CGFloat(snapshot.frame.image.width) - picture.width * snapshot.pixelsPerPoint) <= 1,
+              abs(CGFloat(snapshot.frame.image.height) - picture.height * snapshot.pixelsPerPoint) <= 1,
+              let index = catalog.firstIndex(where: { $0.id == target.id }) else { return [] }
+        var blockers: [WindowSnapshot] = []
+        for front in catalog[..<index] where !front.isElevatedDisplayCovering {
+            guard front.globalAlpha > 0 else { continue }
+            let overlap = front.frame.intersection(picture)
+            guard !overlap.isEmpty else { continue }
+            let blocker: WindowSnapshot
+            if let cached = cachedSnapshot(front) {
+                blocker = cached
+            } else {
+                guard let captured = try? await store.snapshot(for: front, priority: .prefetch) else { continue }
+                blocker = captured
+            }
+            guard blocker.target.id == front.id, blocker.target.pid == front.pid,
+                  blocker.target.frame == front.frame, blocker.target.globalAlpha == front.globalAlpha,
+                  blocker.selectionFrame(in: layout) == front.frame else { continue }
+            let blockerPicture = blocker.selectionPictureFrame(in: layout)
+            guard abs(CGFloat(blocker.frame.image.width) - blockerPicture.width * blocker.pixelsPerPoint) <= 1,
+                  abs(CGFloat(blocker.frame.image.height) - blockerPicture.height * blocker.pixelsPerPoint) <= 1 else { continue }
+            let mask = await Task.detached(priority: .utility) {
+                WindowAlphaMask(image: blocker.frame.image, frame: blockerPicture, scale: blocker.pixelsPerPoint)
             }.value
-            guard let self, !Task.isCancelled else { return }
-            previewBlurJobs[id] = nil
-            previewBlurImages[id] = (key, blurred)
-            renderWindowPreviews(hovering: hoverSnapshotTarget)
+            guard !Task.isCancelled, let mask, mask.hasVisiblePixels(in: overlap, frame: blockerPicture) else { continue }
+            blockers.append(blocker)
         }
-    }
-
-    nonisolated static func blurOccludedPreview(_ image: CGImage, pixelsPerPoint: CGFloat) -> CGImage? {
-        let scale = min(1, 640 / CGFloat(max(image.width, image.height)))
-        let reduced = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let blurred = reduced.clampedToExtent()
-            .applyingGaussianBlur(sigma: max(1, 9 * pixelsPerPoint * scale))
-        return CIContext(options: [.cacheIntermediates: false]).createCGImage(blurred, from: reduced.extent.integral)
+        return blockers
     }
 
     private func clearSelectionSnapshots(retaining targets: [WindowTarget] = []) {
@@ -2480,9 +2520,7 @@ extension OverlayController {
         setupSnapshots = nil
         deferredCapture = nil
         cursorSnapshotStore?.discardUnpinned()
-        for job in previewBlurJobs.values { job.cancel() }
-        previewBlurJobs.removeAll()
-        previewBlurImages.removeAll()
+        hoverRevealMasks = [:]
         snapshotStore?.retainPins(for: targets)
         for entry in entries.values { entry.view.showWindowPreviews([]) }
     }
@@ -2598,6 +2636,7 @@ extension OverlayController {
             target.hasPaddedPopupBounds = original.hasPaddedPopupBounds
             target.isFocusSensitive = original.isFocusSensitive
             target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
+            target.globalAlpha = original.globalAlpha
             return target
         }.sorted {
             (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)

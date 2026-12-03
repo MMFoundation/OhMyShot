@@ -85,10 +85,12 @@ final class OverlayView: NSView {
     let room = CAShapeLayer()
     let outline = CAShapeLayer()
     let border = CAShapeLayer()
+    let occludedWindowOutline = CAShapeLayer()
     private let windowPreviewLayer = CALayer()
     private var windowPreviews: [WindowSnapshot] = []
-    private var windowPreviewOcclusion: [CGWindowID: [CGRect]] = [:]
-    private var windowPreviewBlurred: [CGWindowID: CGImage] = [:]
+    var windowPreviewOcclusion: [CGWindowID: [CGRect]] = [:]
+    private var windowPreviewRevealed: Set<CGWindowID> = []
+    private var windowPreviewRevealMasks: [CGWindowID: [WindowSnapshot]] = [:]
     /// The edges of the selection that snapped to text, drawn over `border` in the accent.
     let snapEdges = CAShapeLayer()
     /// Outlines for locked windows during Shift-click multi-selection, distinct from the hovered window.
@@ -284,19 +286,22 @@ final class OverlayView: NSView {
 
     /// Places native window pixels over the immutable desktop and clips them at the display edges.
     func showWindowPreviews(
-        _ snapshots: [WindowSnapshot], occlusion: [CGWindowID: [CGRect]] = [:], blurred: [CGWindowID: CGImage] = [:]
+        _ snapshots: [WindowSnapshot], occlusion: [CGWindowID: [CGRect]] = [:],
+        revealMasks: [CGWindowID: [WindowSnapshot]] = [:]
     ) {
         let visible = snapshots.filter { !$0.selectionPictureFrame(in: displayLayout).intersection(display.frame).isEmpty }
-        let blurChanged = blurred.count != windowPreviewBlurred.count
-            || blurred.contains { windowPreviewBlurred[$0.key] !== $0.value }
-        guard blurChanged || occlusion != windowPreviewOcclusion || visible.count != windowPreviews.count || !zip(visible, windowPreviews).allSatisfy({ current, previous in
+        let revealed = Set(revealMasks.keys)
+        let revealMasksChanged = !Self.sameRevealMasks(revealMasks, windowPreviewRevealMasks)
+        guard revealed != windowPreviewRevealed || revealMasksChanged || occlusion != windowPreviewOcclusion || visible.count != windowPreviews.count || !zip(visible, windowPreviews).allSatisfy({ current, previous in
             current.frame.image === previous.frame.image && current.frame.frame == previous.frame.frame
                 && current.target.frame == previous.target.frame && current.pictureFrame == previous.pictureFrame
                 && current.pixelsPerPoint == previous.pixelsPerPoint
         }) else { return }
         windowPreviews = visible
         windowPreviewOcclusion = occlusion
-        windowPreviewBlurred = blurred
+        windowPreviewRevealed = revealed
+        windowPreviewRevealMasks = revealMasks
+        updateSelectionLayers()
         withoutAnimation {
             windowPreviewLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
             for snapshot in visible {
@@ -318,18 +323,29 @@ final class OverlayView: NSView {
                     uncovered.path = CGPath(rect: container.bounds, transform: nil).subtracting(overlapPath)
                     uncovered.fillColor = CGColor(gray: 1, alpha: 1)
                     image.mask = uncovered
-                    if let softened = blurred[snapshot.target.id] {
-                        let overlap = CAShapeLayer()
-                        overlap.frame = container.bounds
-                        overlap.path = overlapPath
-                        overlap.fillColor = CGColor(gray: 1, alpha: 1)
-                        let softLayer = CALayer()
-                        softLayer.frame = container.bounds
-                        softLayer.contents = softened
-                        softLayer.contentsGravity = .resize
-                        softLayer.opacity = 0.45
-                        softLayer.mask = overlap
-                        container.addSublayer(softLayer)
+                    if let blockers = revealMasks[snapshot.target.id], !blockers.isEmpty {
+                        let mask = CALayer()
+                        mask.frame = container.bounds
+                        mask.masksToBounds = true
+                        for blocker in blockers {
+                            let blockerMask = CALayer()
+                            blockerMask.contents = blocker.frame.image
+                            blockerMask.contentsScale = blocker.pixelsPerPoint
+                            blockerMask.contentsGravity = .resize
+                            blockerMask.opacity = Float(blocker.target.globalAlpha)
+                            blockerMask.frame = local(blocker.selectionPictureFrame(in: displayLayout))
+                                .offsetBy(dx: -container.frame.minX, dy: -container.frame.minY)
+                            mask.addSublayer(blockerMask)
+                        }
+                        let revealLayer = CALayer()
+                        revealLayer.name = "window-reveal-\(snapshot.target.id)"
+                        revealLayer.frame = container.bounds
+                        revealLayer.contents = snapshot.frame.image
+                        revealLayer.contentsScale = snapshot.pixelsPerPoint
+                        revealLayer.contentsGravity = .resize
+                        revealLayer.opacity = 0
+                        revealLayer.mask = mask
+                        container.addSublayer(revealLayer)
                     }
                 }
                 container.addSublayer(image)
@@ -338,12 +354,37 @@ final class OverlayView: NSView {
         }
     }
 
+    private static func sameRevealMasks(
+        _ lhs: [CGWindowID: [WindowSnapshot]], _ rhs: [CGWindowID: [WindowSnapshot]]
+    ) -> Bool {
+        guard Set(lhs.keys) == Set(rhs.keys) else { return false }
+        return lhs.allSatisfy { id, snapshots in
+            guard let previous = rhs[id], snapshots.count == previous.count else { return false }
+            return zip(snapshots, previous).allSatisfy { current, old in
+                current.target == old.target && current.frame.image === old.frame.image
+                    && current.pictureFrame == old.pictureFrame && current.pixelsPerPoint == old.pixelsPerPoint
+            }
+        }
+    }
+
     var debugWindowPreviewFrames: [CGRect] { windowPreviewLayer.sublayers?.map(\.frame) ?? [] }
     var debugWindowPreviewOcclusion: [CGWindowID: [CGRect]] { windowPreviewOcclusion }
-    var debugBlurredWindowPreviewIDs: Set<CGWindowID> { Set(windowPreviewBlurred.keys) }
+    var debugRevealedWindowPreviewIDs: Set<CGWindowID> { windowPreviewRevealed }
     var debugWindowPreviewCount: Int { windowPreviewLayer.sublayers?.count ?? 0 }
     func debugWindowPreviewUses(_ image: CGImage) -> Bool {
         windowPreviews.contains { $0.frame.image === image }
+    }
+    func animateWindowReveal(_ id: CGWindowID, duration: CFTimeInterval, opacity: Float) {
+        guard let layer = windowPreviewLayer.sublayers?
+            .flatMap({ $0.sublayers ?? [] })
+            .first(where: { $0.name == "window-reveal-\(id)" }) else { return }
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = 0
+        animation.toValue = opacity
+        animation.duration = duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.opacity = opacity
+        layer.add(animation, forKey: "window-reveal-opacity")
     }
     var debugWindowPreviewIsAboveDimming: Bool {
         guard let layers = layer?.sublayers,
@@ -445,7 +486,8 @@ final class OverlayView: NSView {
             backdrop.contents = nil
             windowPreviews = []
             windowPreviewOcclusion = [:]
-            windowPreviewBlurred = [:]
+            windowPreviewRevealed = []
+            windowPreviewRevealMasks = [:]
             windowPreviewLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
             loupeImage.contents = nil
             hintPill.layer.isHidden = true
@@ -1234,7 +1276,8 @@ final class OverlayView: NSView {
         keyList.layer.zPosition = 2
         windowPreviewLayer.frame = bounds
         windowPreviewLayer.masksToBounds = true
-        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, outline, border, snapEdges, lockedOutline, lockedBorder, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, keyList.layer] {
+        occludedWindowOutline.frame = bounds
+        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, outline, border, occludedWindowOutline, snapEdges, lockedOutline, lockedBorder, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, keyList.layer] {
             root.addSublayer(sublayer)
         }
         withoutAnimation {
@@ -1327,6 +1370,10 @@ final class OverlayView: NSView {
         measure?.applyAppearance(dark: isDark, contrast: increasedContrast, accent: accent)
         border.lineWidth = text ? Self.textSelectionEdge(increasedContrast: increasedContrast) : Theme.Overlay.borderWidth
         border.strokeColor = text ? accent : .white
+        occludedWindowOutline.fillColor = nil
+        occludedWindowOutline.strokeColor = CGColor(gray: 1, alpha: increasedContrast ? 0.8 : 0.62)
+        occludedWindowOutline.lineWidth = max(1, Theme.Overlay.borderWidth)
+        occludedWindowOutline.lineDashPattern = [4, 3]
         // Resolved for this appearance before the alpha is applied: applying it first fixes the
         // dynamic color to its light value.
         border.fillColor = text

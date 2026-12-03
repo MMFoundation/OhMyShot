@@ -24,6 +24,8 @@ struct WindowPointerHitTesterTests {
         let source = image(width: 16, height: 12) { $0 == 3 && $1 == 2 ? 12 : 0 }
         let mask = try #require(WindowAlphaMask(image: source, frame: frame, scale: 2))
         #expect(mask.contains(CGPoint(x: -1438.25, y: 904.75), in: frame))
+        #expect(mask.hasVisiblePixels(in: CGRect(x: -1438.5, y: 904.5, width: 0.5, height: 0.5), frame: frame))
+        #expect(!mask.hasVisiblePixels(in: CGRect(x: -1436, y: 903, width: 1, height: 1), frame: frame))
         #expect(!mask.contains(CGPoint(x: -1437.75, y: 904.75), in: frame))
         #expect(!mask.contains(CGPoint(x: -1438.25, y: 901.25), in: frame))
         #expect(!mask.contains(CGPoint(x: -1440.25, y: 904.75), in: frame))
