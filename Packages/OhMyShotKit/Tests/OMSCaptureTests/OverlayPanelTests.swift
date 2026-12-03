@@ -26,13 +26,16 @@ struct OverlayPanelTests {
         #expect(!panel.collectionBehavior.contains(.fullScreenAuxiliary))
     }
 
-    @Test func beginRefreshesThePrimaryPanelBeforeEachSelection() throws {
-        let display = DisplayInfo(
-            id: 1, name: "Primary", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
-        )
+    @Test func beginRefreshesEveryDisplayPanelBeforeEachSelection() throws {
+        let displays = [CGPoint.zero, CGPoint(x: 800, y: 0), CGPoint(x: 0, y: 600)].enumerated().map { index, origin in
+            DisplayInfo(
+                id: CGDirectDisplayID(index + 1), name: "Display \(index + 1)",
+                frame: CGRect(origin: origin, size: CGSize(width: 800, height: 600)),
+                pixelSize: CGSize(width: 800, height: 600), backingScale: 1, maximumPotentialEDR: 1
+            )
+        }
         let controller = OverlayController(
-            layoutProvider: { DisplayLayout(displays: [display]) },
+            layoutProvider: { DisplayLayout(displays: displays) },
             capturer: ScreenCapturer(content: ShareableContentCache())
         )
         controller.presentsPanels = false
@@ -40,21 +43,21 @@ struct OverlayPanelTests {
         defer { controller.cancel() }
 
         controller.prepare()
-        let prepared = controller.debugPanel(for: display.id)
-        controller.injectedFrames = [display.id: try solidFrame(on: display)]
+        let prepared = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        let frames = try Dictionary(uniqueKeysWithValues: displays.map { ($0.id, try solidFrame(on: $0)) })
+        controller.injectedFrames = frames
         controller.begin(mode: .area, purpose: .screenshot) { _ in }
-        let first = controller.debugPanel(for: display.id)
-
-        #expect(prepared != nil)
-        #expect(first != nil)
-        #expect(prepared !== first)
+        let first = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
 
         controller.cancel()
-        controller.injectedFrames = [display.id: try solidFrame(on: display)]
+        controller.injectedFrames = frames
         controller.begin(mode: .area, purpose: .screenshot) { _ in }
-        let second = controller.debugPanel(for: display.id)
+        let second = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
 
-        #expect(second != nil)
-        #expect(first !== second)
+        for index in displays.indices {
+            #expect(prepared[index] !== first[index])
+            #expect(first[index] !== second[index])
+            #expect(second[index].frame == displays[index].frame)
+        }
     }
 }
