@@ -6,6 +6,34 @@ import Testing
 
 @MainActor
 struct OverlayPanelTests {
+    @MainActor
+    private final class ManualRefreshSleeper {
+        private var waiters: [CheckedContinuation<Void, Error>] = []
+        private(set) var startedCount = 0
+        private var startObservers: [(Int, CheckedContinuation<Void, Never>)] = []
+
+        func sleep(for _: Duration) async throws {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters.append(continuation)
+                startedCount += 1
+                let ready = startObservers.filter { $0.0 <= startedCount }
+                startObservers.removeAll { $0.0 <= startedCount }
+                ready.forEach { $0.1.resume() }
+            }
+        }
+
+        func waitForSleeps(_ count: Int) async {
+            guard startedCount < count else { return }
+            await withCheckedContinuation { startObservers.append((count, $0)) }
+        }
+
+        func advance() {
+            let pending = waiters
+            waiters.removeAll()
+            pending.forEach { $0.resume() }
+        }
+    }
+
     private final class WeakPanelReference {
         weak var value: OverlayPanel?
 
@@ -71,58 +99,127 @@ struct OverlayPanelTests {
         }
     }
 
-    @Test func anIdleSpaceChangeRefreshesPanelsOnceAndTheNextCaptureReusesThem() async throws {
+    @Test func rapidSpaceChangesCoalesceIntoOneRefresh() async throws {
         let displays = displays()
         let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
         let controller = OverlayController(
             layoutProvider: { DisplayLayout(displays: displays) },
             capturer: ScreenCapturer(content: ShareableContentCache()),
             spaceNotifications: notifications,
-            panelRefreshDelay: .milliseconds(80)
+            panelRefreshDelay: .milliseconds(500),
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
         )
         controller.presentsPanels = false
-        controller.freezesScreen = false
-        defer { controller.cancel() }
+        defer { controller.cancel(); sleeper.advance() }
 
         controller.prepare()
         let prepared = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         #expect(controller.debugHasScheduledPanelRefresh)
-        try await Task.sleep(for: .milliseconds(40))
+        await sleeper.waitForSleeps(1)
         notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        try await Task.sleep(for: .milliseconds(50))
-        let beforeRefresh = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
-        #expect(zip(prepared, beforeRefresh).allSatisfy { pair in pair.0 === pair.1 })
-        for _ in 0..<200 {
-            let didRefresh = displays.indices.allSatisfy { index in
-                controller.debugPanel(for: displays[index].id) !== prepared[index]
-            }
-            if didRefresh { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-
+        await sleeper.waitForSleeps(2)
+        #expect(zip(prepared, displays.compactMap { controller.debugPanel(for: $0.id) }).allSatisfy { pair in pair.0 === pair.1 })
+        sleeper.advance()
+        for _ in 0..<100 where controller.debugHasScheduledPanelRefresh { await Task.yield() }
         let refreshed = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         #expect(zip(prepared, refreshed).allSatisfy { pair in pair.0 !== pair.1 })
-        try await Task.sleep(for: .milliseconds(100))
+        await Task.yield()
         let afterDebounce = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         #expect(zip(refreshed, afterDebounce).allSatisfy { pair in pair.0 === pair.1 })
         #expect(!controller.debugHasScheduledPanelRefresh)
+    }
+
+    @Test func idleSpaceChangeReplacesStalePanels() async throws {
+        let displays = displays()
+        let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications,
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
+        )
+        controller.presentsPanels = false
+        defer { controller.cancel(); sleeper.advance() }
+
+        controller.prepare()
+        let prepared = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        await sleeper.waitForSleeps(1)
+        sleeper.advance()
+        await Task.yield()
+
+        let refreshed = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        #expect(zip(prepared, refreshed).allSatisfy { pair in pair.0 !== pair.1 })
+        #expect(!controller.debugHasScheduledPanelRefresh)
+    }
+
+    @Test func nextCaptureReusesRefreshedPanels() async throws {
+        let displays = displays()
+        let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications,
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
+        )
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        defer { controller.cancel(); sleeper.advance() }
+
+        controller.prepare()
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        await sleeper.waitForSleeps(1)
+        sleeper.advance()
+        await Task.yield()
+        let refreshed = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+
         controller.injectedFrames = try Dictionary(uniqueKeysWithValues: displays.map { ($0.id, try solidFrame(on: $0)) })
         controller.begin(mode: .area, purpose: .screenshot) { _ in }
         let used = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         #expect(zip(refreshed, used).allSatisfy { pair in pair.0 === pair.1 })
     }
 
+    @Test func aSpaceChangeCancelsLiveWindowSelectionBeforeItCanUseOldTargets() throws {
+        let notifications = NotificationCenter()
+        let displays = displays()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications
+        )
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        controller.injectedFrames = try Dictionary(uniqueKeysWithValues: displays.map { ($0.id, try solidFrame(on: $0)) })
+        defer { controller.cancel() }
+        var outcome: OverlayController.Outcome?
+
+        controller.begin(mode: .window, purpose: .screenshot) { outcome = $0 }
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
+        #expect(!controller.isActive)
+        if case .cancelled = outcome {
+            #expect(true)
+        } else {
+            Issue.record("A live window-selection session should be cancelled after changing Spaces")
+        }
+    }
+
     @Test func repeatedIdleSpaceChangesReleaseReplacedPanels() async throws {
         let displays = displays()
         let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
         let controller = OverlayController(
             layoutProvider: { DisplayLayout(displays: displays) },
             capturer: ScreenCapturer(content: ShareableContentCache()),
             spaceNotifications: notifications,
-            panelRefreshDelay: .milliseconds(10)
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
         )
         controller.presentsPanels = false
+        defer { controller.cancel(); sleeper.advance() }
         controller.prepare()
 
         for _ in 0..<4 {
@@ -130,10 +227,9 @@ struct OverlayPanelTests {
                 WeakPanelReference(try #require(controller.debugPanel(for: display.id)))
             }
             notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-            for _ in 0..<200 {
-                if oldPanels.allSatisfy({ $0.value == nil }) { break }
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            await sleeper.waitForSleeps(sleeper.startedCount + 1)
+            sleeper.advance()
+            for _ in 0..<100 where oldPanels.contains(where: { $0.value != nil }) { await Task.yield() }
             #expect(oldPanels.allSatisfy { $0.value == nil })
         }
         #expect(!controller.debugHasScheduledPanelRefresh)
@@ -142,22 +238,22 @@ struct OverlayPanelTests {
     @Test func aSpaceChangeDuringCaptureDefersPanelRefreshUntilTheSessionEnds() async throws {
         let displays = displays()
         let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
         let controller = OverlayController(
             layoutProvider: { DisplayLayout(displays: displays) },
             capturer: ScreenCapturer(content: ShareableContentCache()),
             spaceNotifications: notifications,
-            panelRefreshDelay: .milliseconds(20)
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
         )
         controller.presentsPanels = false
-        controller.freezesScreen = false
-        defer { controller.cancel() }
+        controller.freezesScreen = true
+        defer { controller.cancel(); sleeper.advance() }
 
         controller.prepare()
         let prepared = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         controller.injectedFrames = try Dictionary(uniqueKeysWithValues: displays.map { ($0.id, try solidFrame(on: $0)) })
         controller.begin(mode: .area, purpose: .screenshot) { _ in }
         notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        try await Task.sleep(for: .milliseconds(50))
 
         #expect(controller.isActive)
         let duringCapture = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
@@ -165,15 +261,61 @@ struct OverlayPanelTests {
 
         controller.cancel()
         #expect(controller.debugHasScheduledPanelRefresh)
-        for _ in 0..<200 {
-            let didRefresh = displays.indices.allSatisfy { index in
-                controller.debugPanel(for: displays[index].id) !== duringCapture[index]
-            }
-            if didRefresh { break }
-            try await Task.sleep(for: .milliseconds(5))
+        await sleeper.waitForSleeps(1)
+        sleeper.advance()
+        for _ in 0..<100 where displays.indices.contains(where: { controller.debugPanel(for: displays[$0].id) === duringCapture[$0] }) {
+            await Task.yield()
         }
         let refreshed = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
         #expect(zip(duringCapture, refreshed).allSatisfy { pair in pair.0 !== pair.1 })
+    }
+
+    @Test func pendingRefreshIsCancelledWhenTheHotkeyPreparesPanels() async throws {
+        let displays = displays()
+        let notifications = NotificationCenter()
+        let sleeper = ManualRefreshSleeper()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications,
+            panelRefreshSleep: { duration in try await sleeper.sleep(for: duration) }
+        )
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        defer { controller.cancel(); sleeper.advance() }
+
+        controller.prepare()
+        let prepared = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        await sleeper.waitForSleeps(1)
+        controller.injectedFrames = try Dictionary(uniqueKeysWithValues: displays.map { ($0.id, try solidFrame(on: $0)) })
+        controller.begin(mode: .area, purpose: .screenshot) { _ in }
+        let refreshed = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        #expect(zip(prepared, refreshed).allSatisfy { pair in pair.0 !== pair.1 })
+
+        sleeper.advance()
+        await Task.yield()
+        let afterCancelledRefresh = try displays.map { try #require(controller.debugPanel(for: $0.id)) }
+        #expect(zip(refreshed, afterCancelledRefresh).allSatisfy { pair in pair.0 === pair.1 })
+    }
+
+    @Test func aSpaceChangeDuringWindowPickerDoesNotCancelThePickerSession() throws {
+        let notifications = NotificationCenter()
+        let displays = displays()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications
+        )
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        defer { controller.cancel() }
+
+        controller.begin(mode: .windowPicker, purpose: .screenshot) { _ in }
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
+        #expect(controller.isActive)
+        #expect(controller.activeWindowPicker != nil)
     }
 
     @Test func beginRefreshesOnlyStalePanelsWhenTheSpaceRefreshIsPending() throws {
