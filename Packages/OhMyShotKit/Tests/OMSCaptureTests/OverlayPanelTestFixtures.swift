@@ -9,7 +9,9 @@ enum OverlayPanelTestFixtures {
     final class ManualRefreshSleeper {
         private var waiters: [CheckedContinuation<Void, Error>] = []
         private var startObservers: [(Int, CheckedContinuation<Void, Never>)] = []
+        private var resumeObservers: [(Int, CheckedContinuation<Void, Never>)] = []
         private(set) var startedCount = 0
+        private(set) var resumedCount = 0
 
         func sleep(for _: Duration) async throws {
             try await withCheckedThrowingContinuation { continuation in
@@ -19,11 +21,20 @@ enum OverlayPanelTestFixtures {
                 startObservers.removeAll { $0.0 <= startedCount }
                 ready.forEach { $0.1.resume() }
             }
+            resumedCount += 1
+            let ready = resumeObservers.filter { $0.0 <= resumedCount }
+            resumeObservers.removeAll { $0.0 <= resumedCount }
+            ready.forEach { $0.1.resume() }
         }
 
         func waitForSleeps(_ count: Int) async {
             guard startedCount < count else { return }
             await withCheckedContinuation { startObservers.append((count, $0)) }
+        }
+
+        func waitForResumptions(_ count: Int) async {
+            guard resumedCount < count else { return }
+            await withCheckedContinuation { resumeObservers.append((count, $0)) }
         }
 
         func advance() {
@@ -86,6 +97,12 @@ enum OverlayPanelTestFixtures {
 
     static func waitForScheduledRefresh(_ controller: OverlayController) async {
         for _ in 0..<100 where controller.debugHasScheduledPanelRefresh {
+            await Task.yield()
+        }
+    }
+
+    static func waitForRefreshTaskCompletion(_ controller: OverlayController, count: Int) async {
+        for _ in 0..<100 where controller.debugCompletedPanelRefreshTasks < count {
             await Task.yield()
         }
     }

@@ -102,6 +102,43 @@ struct OverlayPanelLifecycleTests {
         }
     }
 
+    @Test(arguments: [OverlayController.Purpose.record, .scroll])
+    func aSpaceChangePreservesFramedRecordingAndScrollingSetup(purpose: OverlayController.Purpose) throws {
+        let notifications = NotificationCenter()
+        let displays = Fixtures.displays()
+        let controller = OverlayController(
+            layoutProvider: { DisplayLayout(displays: displays) },
+            capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: notifications
+        )
+        controller.presentsPanels = false
+        controller.freezesScreen = false
+        controller.injectedFrames = try Fixtures.frameDictionary(for: displays)
+        let area = CGRect(x: 120, y: 120, width: 320, height: 200)
+        controller.lastArea = area
+        defer { controller.cancel() }
+
+        controller.begin(mode: .area, purpose: purpose) { _ in }
+        let view = try #require(controller.overlayView(for: displays[0].id))
+        controller.overlayViewDidRequestLastArea(view)
+
+        if purpose == .record {
+            let setup = try #require(controller.recordingSetup)
+            notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
+            #expect(controller.isActive)
+            #expect(controller.recordingSetup === setup)
+            #expect(setup.target == .area(area))
+        } else {
+            let setup = try #require(controller.scrollingSetup)
+            notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
+            #expect(controller.isActive)
+            #expect(controller.scrollingSetup === setup)
+            #expect(setup.area == area)
+        }
+    }
+
     @Test func repeatedIdleSpaceChangesReleaseReplacedPanels() async throws {
         let displays = Fixtures.displays()
         let notifications = NotificationCenter()
@@ -169,7 +206,9 @@ struct OverlayPanelLifecycleTests {
         #expect(Fixtures.haveDifferentInstances(prepared, refreshed))
 
         sleeper.advance()
-        await Fixtures.waitForScheduledRefresh(controller)
+        await sleeper.waitForResumptions(1)
+        await Fixtures.waitForRefreshTaskCompletion(controller, count: 1)
+        #expect(controller.debugCompletedPanelRefreshTasks == 1)
         let afterCancelledRefresh = try Fixtures.panels(on: displays, in: controller)
         #expect(Fixtures.haveSameInstances(refreshed, afterCancelledRefresh))
     }
