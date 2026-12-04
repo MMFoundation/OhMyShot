@@ -139,7 +139,7 @@ struct PopupWindowPixelsTests {
             frame: CapturedFrame(image: image, hdrImage: nil, displayID: 3, frame: frame),
             pictureFrame: frame, pixelsPerPoint: 1, capturedAt: Date()
         )
-        let native = try await OverlayController.captureSelectionSnapshot(
+        let native = try await OverlayWindowSnapshotSession.captureSelectionSnapshot(
             menu, sessionID: sessionID, native: { _ in capture }, pregrab: { nil },
             fallback: { Issue.record("Native success must take precedence"); return nil }
         )
@@ -150,7 +150,7 @@ struct PopupWindowPixelsTests {
             pixelsPerPoint: native.pixelsPerPoint, capturedAt: native.capturedAt, isFrozenDisplayCrop: true
         )
         let nextID = UUID()
-        let recovered = try await OverlayController.captureSelectionSnapshot(
+        let recovered = try await OverlayWindowSnapshotSession.captureSelectionSnapshot(
             menu, sessionID: nextID, native: { _ in throw CaptureError.emptyResult }, pregrab: { nil },
             fallback: { crop }
         )

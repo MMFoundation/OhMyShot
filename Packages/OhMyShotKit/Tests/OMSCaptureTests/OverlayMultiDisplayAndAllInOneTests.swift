@@ -425,14 +425,14 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let nearby = window(3, x: 100_350)
         let atPointer = window(4, x: 100_150)
         let alsoAtPointer = window(5, x: 100_160)
-        #expect(OverlayController.transientPregrabTargets(
+        #expect(OverlayWindowSnapshotSession.transientPregrabTargets(
             [ordinary, elsewhere, nearby, atPointer, alsoAtPointer], near: point, on: Self.displayA
         ) == [atPointer, alsoAtPointer, nearby])
     }
 
     @Test func thePickerWaitsForTransientCaptureBeforeTakingFocus() async {
         var captureCompleted = false
-        await OverlayController.beforeTakingFocus {
+        await OverlayWindowSnapshotSession.beforeTakingFocus {
             try? await Task.sleep(for: .milliseconds(10))
             captureCompleted = !Task.isCancelled
         }
@@ -465,7 +465,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
     @Test func theFocusDeadlineReleasesInputWhileAMenuRequestIsStillPending() async {
         let (release, signal) = AsyncStream<Void>.makeStream()
         let (done, completion) = AsyncStream<Bool>.makeStream()
-        await OverlayController.beforeTakingFocus(timeout: .milliseconds(35)) {
+        await OverlayWindowSnapshotSession.beforeTakingFocus(timeout: .milliseconds(35)) {
             for await _ in release {}
             completion.yield(Task.isCancelled)
             completion.finish()
