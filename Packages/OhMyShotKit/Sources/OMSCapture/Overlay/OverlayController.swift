@@ -273,6 +273,7 @@ public final class OverlayController {
     /// Whether the overlay has the keyboard and the pointer: at once on a live screen, once the
     /// pointer's display is captured on a frozen one.
     private var hasInput = false
+    var hasInputForKeyboardFocus: Bool { hasInput }
 
     /// Whether this session shows the screen as it was when it began; in-place annotation, picking a
     /// color, and measuring always do: they read the frozen frame's pixels.
@@ -347,7 +348,7 @@ public final class OverlayController {
     /// to say by the pointer: a beep alone says nothing to someone who can see.
     public var onNotice: ((String) -> Void)?
     /// The display whose panel currently holds keyboard focus.
-    private(set) var keyDisplayID: CGDirectDisplayID?
+    var keyDisplayID: CGDirectDisplayID?
     /// False in unit tests so panels never order onto screen or alter the real cursor/activation.
     var presentsPanels = true
     var purpose: Purpose = .screenshot
@@ -894,31 +895,6 @@ public final class OverlayController {
             chosenAhead = nil
             applyChosenAhead(chosen)
         }
-    }
-
-    /// Gives the overlay on `display` the keyboard, so its view hears the keys: they act on what is under the crosshair
-    /// there.
-    func giveKeyboard(to display: DisplayInfo?) {
-        guard let id = display?.id, let entry = entries[id] else { return }
-        keyDisplayID = id
-        if presentsPanels, !entry.panel.isKeyWindow { entry.panel.makeKey() }
-        if entry.panel.firstResponder !== entry.view { entry.panel.makeFirstResponder(entry.view) }
-    }
-
-    /// Moves keyboard focus to the display covering `point` when the user is hovering freely across displays,
-    /// so keyboard shortcuts (`Return`, `⌘C`, `C`, `F`, `W`, `Tab`, `[`, `]`) act on the pointer's display.
-    private func focusDisplay(at point: CGPoint) {
-        guard isActive, hasInput, drag == nil, setup?.superview == nil, windowPicker == nil, !isAnnotating,
-              !entries.values.contains(where: { $0.view.isDraggingMeasureBox }),
-              (!presentsPanels || NSEvent.pressedMouseButtons == 0),
-              let target = currentLayout.display(at: point),
-              let entry = entries[target.id] else { return }
-        if keyDisplayID == target.id, (!presentsPanels || entry.panel.isKeyWindow), entry.panel.firstResponder === entry.view {
-            return
-        }
-        keyDisplayID = target.id
-        if presentsPanels { entry.panel.makeKey() }
-        entry.panel.makeFirstResponder(entry.view)
     }
 
     /// The window a click in All-In-One framed `area` from, in this session or the one just ended; nil for any other
@@ -1690,7 +1666,10 @@ public final class OverlayController {
     /// Frames the area of a scrolling capture on its display, with the scrolling bar under it, as a recording's
     /// choice is framed. False, and nothing framed, when too little of the area is on the display.
     @discardableResult
-    func startScrollingSetup(on display: DisplayInfo, area: CGRect, windowID: CGWindowID? = nil) -> Bool {
+    func startScrollingSetup(
+        on display: DisplayInfo, area: CGRect, windowID: CGWindowID? = nil, windowTarget: WindowTarget? = nil
+    ) -> Bool {
+        let validationFrame = area
         guard let entry = entries[display.id], let area = setupArea(area, on: display) else { return false }
         if options.startsScrollingAtOnce {
             end(.scroll(area, display: display, autoScrolls: false), scrollingWindowID: windowID)
@@ -1699,7 +1678,14 @@ public final class OverlayController {
         keepOnly(entry)
         let setup = ScrollingSetupView(display: display, area: area, ratio: options.overrides.lockedAspectRatio, windowID: windowID)
         setup.onStart = { [weak self] area, autoScrolls, windowID in
-            self?.end(.scroll(area, display: display, autoScrolls: autoScrolls), scrollingWindowID: windowID)
+            guard let self else { return }
+            if let windowID {
+                let target = windowTarget ?? WindowTarget(
+                    id: windowID, frame: validationFrame, ownerName: "", title: nil
+                )
+                guard validateLiveTargets([target]) else { return }
+            }
+            end(.scroll(area, display: display, autoScrolls: autoScrolls), scrollingWindowID: windowID)
         }
         host(setup, in: entry)
         return true

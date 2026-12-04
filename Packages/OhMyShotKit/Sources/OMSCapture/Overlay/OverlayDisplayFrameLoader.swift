@@ -163,14 +163,23 @@ final class OverlayDisplayFrameLoader {
 
     private func continueAfterFailure(at index: Int, context: LoadContext) -> Bool {
         guard !Task.isCancelled else { return false }
-        if context.cancelsOnFirstFailure, index == 0,
-           delegate?.cancelOverlayAfterFirstFrameFailure(session: context.session) == true {
-            return false
-        }
-        if index == context.focusIndex || (index == 0 && !context.cancelsOnFirstFailure) {
+        guard !shouldCancelAfterFirstFrameFailure(at: index, context: context) else { return false }
+        if shouldAcceptInputAfterFailure(at: index, context: context) {
             acceptInput(context)
         }
         return true
+    }
+
+    private func shouldCancelAfterFirstFrameFailure(at index: Int, context: LoadContext) -> Bool {
+        guard context.cancelsOnFirstFailure else { return false }
+        guard index == 0 else { return false }
+        return delegate?.cancelOverlayAfterFirstFrameFailure(session: context.session) == true
+    }
+
+    private func shouldAcceptInputAfterFailure(at index: Int, context: LoadContext) -> Bool {
+        if index == context.focusIndex { return true }
+        guard index == 0 else { return false }
+        return !context.cancelsOnFirstFailure
     }
 
     private func acceptInput(_ context: LoadContext) {

@@ -76,7 +76,7 @@ extension OverlayController {
             startRecordingSetup(on: targetDisplay, target: .window(target))
         case .scroll:
             // A window's frame where it is on screen: its title bar and toolbar stay put, as a header does.
-            startScrollingSetup(on: targetDisplay, area: target.frame, windowID: target.id)
+            startScrollingSetup(on: targetDisplay, area: target.frame, windowID: target.id, windowTarget: target)
         case .annotate:
             // A window is annotated where it is on the frozen screen.
             annotateVisibleWindow(target.frame, on: targetDisplay)
