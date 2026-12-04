@@ -32,10 +32,11 @@ extension OverlayController {
         )
         setup.onShapeKept = { [weak self] shape in self?.keepShapeIfUnlocked(shape) }
         setup.onAreaAdjusted = { [weak self, weak setup] _ in
-            self?.allInOneCaptureWindows = []
-            self?.framed = nil
-            self?.clearAllInOneSetupSnapshots()
-            if let setup { self?.updateSecondaryWindowOutlines([], excluding: setup.display.id) }
+            guard let self else { return }
+            self.allInOneCaptureWindows = []
+            self.framed = nil
+            self.windowSnapshotSession.clearAllInOneSetupSnapshots(controller: self)
+            if let setup { self.updateSecondaryWindowOutlines([], excluding: setup.display.id) }
             setup?.setWindowSnapshotStatus(nil)
         }
         setup.codeFinder = codes
@@ -43,7 +44,7 @@ extension OverlayController {
         if !sizing { configureReturnToSelection(for: setup, on: display) }
         configureSelectionAction(for: setup, on: display, sizing: sizing)
         host(setup, in: entry)
-        prepareAllInOneSetupSnapshots(setup, targets: targets)
+        windowSnapshotSession.prepareAllInOneSetupSnapshots(controller: self, setup, targets: targets)
         return true
     }
 
@@ -54,7 +55,7 @@ extension OverlayController {
             self.setup = nil
             allInOneCaptureWindows = []
             framed = nil
-            clearAllInOneSetupSnapshots()
+            windowSnapshotSession.clearAllInOneSetupSnapshots(controller: self)
             switch target {
             case .area:
                 returnToAllInOneSelection(mode: .area, from: display)
@@ -77,7 +78,7 @@ extension OverlayController {
                 select(area, startingOn: display, modifiers: [])
             } else if choice == .record {
                 allInOneCaptureWindows = []
-                clearAllInOneSetupSnapshots()
+                windowSnapshotSession.clearAllInOneSetupSnapshots(controller: self)
                 setup?.removeFromSuperview()
                 setUpRecording(on: display, target: area == display.frame ? .display : .area(area))
             } else {
@@ -93,7 +94,7 @@ extension OverlayController {
         framed = nil
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
-        clearAllInOneSetupSnapshots()
+        windowSnapshotSession.clearAllInOneSetupSnapshots(controller: self)
         for entry in entries.values { entry.view.setSelectedWindows([]) }
         return true
     }
@@ -125,7 +126,9 @@ extension OverlayController {
             return
         }
         if choice == .text, captureWindows.contains(where: { $0.isPopupMenu || $0.isFocusSensitive }) {
-            captureAllInOneTextWithFocusSensitiveTargets(captureWindows, area: area, display: display)
+            windowSnapshotSession.captureAllInOneTextWithFocusSensitiveTargets(
+                controller: self, captureWindows, area: area, display: display
+            )
             return
         }
         let frozen = holdsStill && !(choice == .text && !captureWindows.isEmpty) ? frozenArea(area, on: [display]) : nil

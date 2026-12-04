@@ -341,7 +341,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
 
     @Test func retryContinuesWhenCatalogRefreshFails() async throws {
         var didRefresh = false
-        try await OverlayController.refreshSnapshotCatalogBestEffort {
+        try await OverlayWindowSnapshotSession.refreshSnapshotCatalogBestEffort {
             didRefresh = true
             throw CatalogRefreshError.unavailable
         }
@@ -350,7 +350,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
 
     @Test func retryPropagatesCatalogRefreshCancellation() async {
         do {
-            try await OverlayController.refreshSnapshotCatalogBestEffort { throw CancellationError() }
+            try await OverlayWindowSnapshotSession.refreshSnapshotCatalogBestEffort { throw CancellationError() }
             Issue.record("Expected cancellation to propagate")
         } catch is CancellationError {
         } catch {
@@ -406,7 +406,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let fourth = window(6, 100_100, 400)
         let tooLarge = window(7, 100_000, 500, width: 4_000, height: 4_000)
         let pointer = CGPoint(x: 100_450, y: 150)
-        #expect(OverlayController.startupWindowTargets(
+        #expect(OverlayWindowSnapshotSession.startupWindowTargets(
             [front, covered, underPointer, otherDisplay, tooLarge, third, fourth], on: display, near: pointer, shadow: true
         ) == [underPointer, front, third])
     }
@@ -492,7 +492,9 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         defer { gate.finishStartup?.resume() }
         try await waitUntil(100, interval: .milliseconds(2)) { controller.keyDisplayID != nil }
         controller.injectHoverWindows([target])
-        controller.startWindowPrefetch([target], on: Self.displayA, near: point)
+        controller.windowSnapshotSession.startWindowPrefetch(
+            controller: controller, [target], on: Self.displayA, near: point
+        )
         try await waitUntil(100, interval: .milliseconds(2)) { gate.finishStartup != nil }
         let resume = try #require(gate.finishStartup)
         let view = try #require(controller.overlayView(for: Self.displayA.id))
@@ -551,7 +553,9 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         let point = CGPoint(x: frame.midX, y: frame.midY)
         controller.injectHoverWindows([front, back])
-        controller.startWindowPrefetch([front], on: Self.displayA, near: point)
+        controller.windowSnapshotSession.startWindowPrefetch(
+            controller: controller, [front], on: Self.displayA, near: point
+        )
         for _ in 0..<100 where cleanRequests.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
         #expect(cleanRequests == [front.id])
         #expect(cursorRequests.isEmpty)
