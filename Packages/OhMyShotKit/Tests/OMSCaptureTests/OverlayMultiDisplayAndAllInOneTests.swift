@@ -134,8 +134,8 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             var releaseIterator = release.stream.makeAsyncIterator()
             _ = await releaseIterator.next()
             return controller.presentLoadedFrameIfCurrent(
-                frame, on: Self.displayA, index: 0, focusIndex: 0, session: 1,
-                acceptInput: {}, scheduleFocusDeadline: {}
+                frame, on: Self.displayA,
+                presentation: .init(index: 0, focusIndex: 0, session: 1, acceptInput: {}, scheduleFocusDeadline: {})
             )
         }
         var startedIterator = started.stream.makeAsyncIterator()

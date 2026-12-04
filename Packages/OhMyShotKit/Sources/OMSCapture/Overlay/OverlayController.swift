@@ -381,12 +381,8 @@ public final class OverlayController {
     /// Nil while no drag is going on.
     private var drag: Drag?
     var hasActiveDrag: Bool { drag != nil }
-    /// Whether this session snaps selections to text, the blocks found so far on each display (global points),
-    /// the snapping they make once any are, and the detections still running.
-    private var snapsToText = false
-    private var textBlocksByDisplay: [CGDirectDisplayID: [CGRect]] = [:]
-    private var textSnap: TextSnap?
-    private var textDetections: [Task<[CGRect], Never>] = []
+    private let textSnapSession = OverlayTextSnapSession()
+    private var snapsToText: Bool { textSnapSession.isEnabled }
     /// The pointer in global space, and whether the arrow keys moved the crosshair since the mouse last
     /// did: then a color is taken at the crosshair, not under the hidden pointer.
     var pointer: CGPoint?
@@ -567,8 +563,10 @@ public final class OverlayController {
             mode: mode, purpose: purpose, holdsStill: holdsStill, allInOne: isAllInOne, windowCount: transientWindows.count
         )
         // Only a frozen screen holds still for its text to be found; the live one may change under a snapped edge.
-        cancelTextDetections()
-        snapsToText = self.options.overrides.resolvesTextSnap(holdsStill: holdsStill, purpose: purpose, finder: textBlocks)
+        textSnapSession.begin(
+            session: session,
+            snappingToText: options.overrides.resolvesTextSnap(holdsStill: holdsStill, purpose: purpose, finder: textBlocks)
+        )
         for (id, entry) in entries {
             entry.panel.level = OverlayPanel.selectionLevel
             entry.view.reset(
@@ -739,8 +737,10 @@ public final class OverlayController {
     private func resetOverlayViews(in layout: DisplayLayout, mode: OverlayView.Mode, purpose: Purpose,
                                    at pointer: (point: CGPoint, display: DisplayInfo?), holdsStill: Bool) {
         // Only a frozen screen holds still for its text to be found; the live one may change under a snapped edge.
-        cancelTextDetections()
-        snapsToText = self.options.overrides.resolvesTextSnap(holdsStill: holdsStill, purpose: purpose, finder: textBlocks)
+        textSnapSession.begin(
+            session: session,
+            snappingToText: options.overrides.resolvesTextSnap(holdsStill: holdsStill, purpose: purpose, finder: textBlocks)
+        )
         for (id, entry) in entries {
             entry.panel.level = OverlayPanel.selectionLevel
             entry.view.reset(
@@ -1547,13 +1547,10 @@ public final class OverlayController {
     }
 
     func presentLoadedFrameIfCurrent(
-        _ frame: CapturedFrame, on display: DisplayInfo, index: Int, focusIndex: Int, session: Int,
-        acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
+        _ frame: CapturedFrame, on display: DisplayInfo,
+        presentation: OverlayDisplayFrameLoader.FramePresentation
     ) -> Bool {
-        displayFrameLoader.presentLoadedFrameIfCurrent(
-            frame, on: display, index: index, focusIndex: focusIndex, session: session,
-            acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
-        )
+        displayFrameLoader.presentLoadedFrameIfCurrent(frame, on: display, presentation: presentation)
     }
 
     private func presentFrame(_ frame: CapturedFrame, on display: DisplayInfo) {
@@ -1600,33 +1597,6 @@ public final class OverlayController {
     ) -> Bool {
         let liveWindowIsReady = !holdsStill && hasInput && hasNativeWindowSnapshot
         return !firstFrameArrived && !windowPickerIsOpen && !liveWindowIsReady
-    }
-
-    /// Finds the blocks of text in a display's frozen frame, off the main actor and at low priority, when this
-    /// session snaps selections to text. Nothing snaps until the blocks are in; a session that has ended, or
-    /// that a new one replaced, drops them.
-    private func findTextBlocks(in frame: CapturedFrame, on display: DisplayInfo, session: Int) {
-        guard snapsToText, let find = textBlocks?.find else { return }
-        let image = frame.image, area = frame.frame, scale = frame.pixelsPerPoint
-        let probe = LatencyProbe("overlay.textblocks")
-        let detection = Task.detached(priority: .utility) { await find(image) }
-        textDetections.append(detection)
-        Task { [weak self] in
-            let found = await detection.value
-            guard !detection.isCancelled else { return }
-            probe.end()
-            guard let self, isActive, session == self.session else { return }
-            textBlocksByDisplay[display.id] = found.map { TextSnap.block(fromPixels: $0, in: area, pixelsPerPoint: scale) }
-            textSnap = TextSnap(blocks: textBlocksByDisplay.values.flatMap(\.self))
-            Log.capture.notice("Text blocks: \(found.count, privacy: .public) found on display \(display.id, privacy: .public)")
-        }
-    }
-
-    private func cancelTextDetections() {
-        textDetections.forEach { $0.cancel() }
-        textDetections = []
-        textBlocksByDisplay = [:]
-        textSnap = nil
     }
 
     /// The first frame normally lands within about 50 ms. If it has not after half a second, macOS is
@@ -1906,8 +1876,7 @@ public final class OverlayController {
         pointer = nil
         nudged = false
         keyDisplayID = nil
-        cancelTextDetections()
-        snapsToText = false
+        textSnapSession.cancel()
         #if DEBUG
         injectedFrames = nil
         #endif
@@ -1988,7 +1957,7 @@ extension OverlayController: OverlayDisplayFrameLoaderDelegate {
         injectedFramePresented?(display.id)
         #endif
         // The next display's frame does not wait for text detection on this one.
-        findTextBlocks(in: frame, on: display, session: session)
+        textSnapSession.findTextBlocks(in: frame, on: display.id, session: session, finder: textBlocks)
         if let pending = pendingAnnotation, pending.display == display.id {
             pendingAnnotation = nil
             startAnnotating(on: display.id, area: pending.area)
@@ -2075,7 +2044,7 @@ extension OverlayController {
 
     /// What a drag snaps to now.
     private var dragSnap: TextSnap? {
-        Self.snap(textSnap, whileChoosing: allInOneMode)
+        Self.snap(textSnapSession.snap, whileChoosing: allInOneMode)
     }
 
     /// `snap`, unless All-In-One's first drag is choosing a recording's or a scrolling capture's area: that
@@ -2697,8 +2666,7 @@ extension OverlayController: OverlayViewDelegate {
         allInOneCaptureWindows = []
         selectedWindows = []
         framed = nil
-        cancelTextDetections()
-        snapsToText = false
+        textSnapSession.cancel()
         let point = pointer ?? NSEvent.mouseLocation
         for entry in entries.values {
             entry.view.turnToMeasure(
@@ -2777,7 +2745,7 @@ extension OverlayController: OverlayViewDelegate {
             entry.view.clear()
         }
         frameLeases.removeAll()
-        cancelTextDetections()
+        textSnapSession.cancel()
         if presentsPanels { picker.show(on: display) }
     }
 
