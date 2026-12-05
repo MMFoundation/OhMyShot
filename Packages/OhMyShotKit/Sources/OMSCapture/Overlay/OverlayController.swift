@@ -1185,7 +1185,7 @@ public final class OverlayController {
         } ?? [])
     }
 
-    private func retainFrozenWindowDisplay(_ frame: CapturedFrame) {
+    func retainFrozenWindowDisplay(_ frame: CapturedFrame) {
         windowSnapshotSession.retainFrozenWindowDisplay(
             frame, scene: windowCaptureScene, layout: currentLayout,
             overlayWindowIDs: Set(entries.values.map { CGWindowID(clamping: $0.panel.windowNumber) })
@@ -1378,7 +1378,7 @@ public final class OverlayController {
         displayFrameLoader.presentLoadedFrameIfCurrent(frame, on: display, presentation: presentation)
     }
 
-    private func presentFrame(_ frame: CapturedFrame, on display: DisplayInfo) {
+    func presentFrame(_ frame: CapturedFrame, on display: DisplayInfo) {
         if !hasInput { retainFrozenWindowDisplay(frame) }
         let previewFrame = transientCaptureSnapshots.isEmpty
             ? frame
@@ -1391,7 +1391,7 @@ public final class OverlayController {
         displayFrameArrived = true
     }
 
-    private func captureOverlayDisplay(
+    func captureOverlayDisplay(
         _ display: DisplayInfo, showsCursor: Bool, includingOwnWindowID: CGWindowID?
     ) async throws -> CapturedFrame {
         #if DEBUG
@@ -1403,7 +1403,7 @@ public final class OverlayController {
         )
     }
 
-    private func needsFrame(on displayID: CGDirectDisplayID) -> Bool {
+    func needsFrame(on displayID: CGDirectDisplayID) -> Bool {
         guard let hostID = (setup?.superview as? OverlayView)?.display.id ?? annotatedDisplay else { return true }
         return holdsStill && hostID == displayID && entries[displayID]?.view.frame() == nil
     }
@@ -1749,64 +1749,6 @@ public final class OverlayController {
         windowCaptureScene = nil
         windowSnapshotSession.clearOverlaySessionData()
         captureOwnWindowID = nil
-    }
-}
-
-extension OverlayController: OverlayDisplayFrameLoaderDelegate {
-    func canLoadOverlayFrame(at index: Int, session: Int) -> Bool {
-        guard isActive, session == self.session, windowPicker == nil else { return false }
-        guard index > 0 else { return true }
-        // Continue to the frozen setup's host. The loader skips intervening displays.
-        if setup is AllInOneSetupView { return holdsStill }
-        guard setup == nil else { return false }
-        return !isAnnotating
-    }
-
-    func needsOverlayFrame(on displayID: CGDirectDisplayID) -> Bool {
-        needsFrame(on: displayID)
-    }
-
-    func captureOverlayFrame(
-        on display: DisplayInfo, showsCursor: Bool, includingOwnWindowID: CGWindowID?
-    ) async throws -> CapturedFrame {
-        try await captureOverlayDisplay(display, showsCursor: showsCursor, includingOwnWindowID: includingOwnWindowID)
-    }
-
-    func retainOverlayFrameBeforeInput(_ frame: CapturedFrame, session: Int) {
-        guard isActive, session == self.session, !hasInput else { return }
-        retainFrozenWindowDisplay(frame)
-    }
-
-    func presentOverlayFrame(_ frame: CapturedFrame, on display: DisplayInfo, session: Int) {
-        presentFrame(frame, on: display)
-    }
-
-    func didPresentOverlayFrame(_ frame: CapturedFrame, on display: DisplayInfo, session: Int) {
-        #if DEBUG
-        injectedFramePresented?(display.id)
-        #endif
-        // The next display's frame does not wait for text detection on this one.
-        textSnapSession.findTextBlocks(in: frame, on: display.id, session: session, finder: textBlocks)
-        if let pending = pendingAnnotation, pending.display == display.id {
-            pendingAnnotation = nil
-            startAnnotating(on: display.id, area: pending.area)
-        }
-    }
-
-    func cancelOverlayAfterFirstFrameFailure(session: Int) -> Bool {
-        guard isActive, session == self.session, windowPicker == nil else { return false }
-        end(.cancelled)
-        return true
-    }
-
-    func acceptOverlayInput(
-        session: Int, probe: LatencyProbe, focusDeadline: Task<Void, Never>?, onFirstFrame: () -> Void
-    ) {
-        guard focusDeadline?.isCancelled != true else { return }
-        guard isActive, session == self.session, windowPicker == nil else { return }
-        focusDeadline?.cancel()
-        probe.end()
-        onFirstFrame()
     }
 }
 

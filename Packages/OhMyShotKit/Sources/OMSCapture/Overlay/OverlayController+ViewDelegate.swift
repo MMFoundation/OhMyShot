@@ -75,33 +75,39 @@ extension OverlayController: OverlayViewDelegate {
         let clicked = drag.crossedSelectionThreshold ? nil : releasedWindow
         guard let rect = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else {
             regionSelection.resetSelection()
-            if let clicked {
-                if isAllInOne, allInOneMode == nil, purpose == .screenshot, modifiers.contains(.shift) {
-                    automaticWindowSelection.toggle(clicked.window, on: view)
-                    automaticWindowSelection.updateHover(at: drag.point)
-                    showSelection()
-                    return
-                }
-                if isAllInOne, allInOneMode == nil, !allInOneSelectedWindows.isEmpty {
-                    var targets = allInOneSelectedWindows
-                    if !targets.contains(clicked.window) { targets.append(clicked.window) }
-                    overlayView(view, didSelectWindows: targets, modifiers: modifiers)
-                    return
-                }
-                // A click on the window All-In-One highlights frames that window.
-                return automaticWindowSelection.frame(clicked, modifiers: modifiers)
-            }
-            showSelection()
-            updateCursorVisibility(at: drag.point)
-            // A click, not a drag: recording takes the whole display.
-            if purpose == .record { startRecordingSetup(on: display, target: .display) }
-            automaticWindowSelection.updateHover(at: drag.point)
+            completeClickRelease(clicked, on: view, display: display, at: drag.point, modifiers: modifiers)
             return
         }
         allInOneSelectedWindows = []
         automaticWindowSelection.showHover()
         logSelection(rect, from: display, endingAt: drag.point, highest: drag.top)
         select(rect, startingOn: display, modifiers: modifiers)
+    }
+
+    private func completeClickRelease(
+        _ clicked: HoveredWindow?, on view: OverlayView, display: DisplayInfo, at point: CGPoint,
+        modifiers: NSEvent.ModifierFlags
+    ) {
+        guard let clicked else {
+            showSelection()
+            updateCursorVisibility(at: point)
+            if purpose == .record { startRecordingSetup(on: display, target: .display) }
+            automaticWindowSelection.updateHover(at: point)
+            return
+        }
+        if isAllInOne, allInOneMode == nil, purpose == .screenshot, modifiers.contains(.shift) {
+            automaticWindowSelection.toggle(clicked.window, on: view)
+            automaticWindowSelection.updateHover(at: point)
+            showSelection()
+            return
+        }
+        if isAllInOne, allInOneMode == nil, !allInOneSelectedWindows.isEmpty {
+            var targets = allInOneSelectedWindows
+            if !targets.contains(clicked.window) { targets.append(clicked.window) }
+            overlayView(view, didSelectWindows: targets, modifiers: modifiers)
+            return
+        }
+        automaticWindowSelection.frame(clicked, modifiers: modifiers)
     }
 
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {
@@ -552,17 +558,24 @@ extension OverlayController: OverlayViewDelegate {
         }
         for entry in entries.values {
             entry.view.switchMode(to: mode, windows: windows)
-            if !holdsStill, windowCaptureScene?.targets.contains(where: \.isFocusSensitive) == true {
-                showPreservedTransientWindows(on: entry.view)
-            }
+            showTransientWindowsAfterModeSwitch(on: entry.view, mode: mode)
         }
         let point = pointer ?? NSEvent.mouseLocation
-        if presentsPanels {
-            if mode == .window { NSCursor.arrow.set() }
-            cursorVisibility.begin(drawsPointer: purpose != .text && mode == .area, overControls: wantsSystemCursor(at: point))
-        }
+        configureCursorForModeSwitch(mode, at: point)
         loadHoverWindows()
         automaticWindowSelection.updateHover(at: point)
+    }
+
+    private func configureCursorForModeSwitch(_ mode: OverlayView.Mode, at point: CGPoint) {
+        guard presentsPanels else { return }
+        if mode == .window { NSCursor.arrow.set() }
+        cursorVisibility.begin(drawsPointer: purpose != .text && mode == .area, overControls: wantsSystemCursor(at: point))
+    }
+
+    private func showTransientWindowsAfterModeSwitch(on view: OverlayView, mode: OverlayView.Mode) {
+        guard mode == .window, !holdsStill,
+              windowCaptureScene?.targets.contains(where: \.isFocusSensitive) == true else { return }
+        showPreservedTransientWindows(on: view)
     }
 
     func overlayViewDidToggleKeys(_ view: OverlayView) {
