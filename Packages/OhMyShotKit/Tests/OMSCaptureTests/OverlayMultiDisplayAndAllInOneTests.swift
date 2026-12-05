@@ -88,7 +88,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             TransientWindow(id: 43, ownerPID: 2, frame: secondRegion, keepsWhenPresent: false),
         ]
 
-        let snapshots = OverlayController.transientCaptureSnapshots(for: windows, capturedFrames: [frame])
+        let snapshots = OverlayTransientCapture.makeSnapshots(for: windows, capturedFrames: [frame])
 
         #expect(snapshots.count == 2)
         #expect(snapshots.map(\.windowID) == [42, 43])
@@ -108,17 +108,17 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         let captured = TransientCaptureSnapshot(frame: displayFrame, regions: [otherArea])
         let popup = TransientCaptureSnapshot(frame: popupFrame, regions: [popupArea], compositing: .over)
 
-        let merged = OverlayController.mergingTransientCaptureSnapshots([captured], with: [popup])
+        let merged = OverlayTransientCapture.mergingSnapshots([captured], with: [popup])
 
         #expect(merged.count == 2)
         let last = try #require(merged.last)
         #expect(last.frame.frame == popupArea)
-        #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 2)
+        #expect(OverlayTransientCapture.mergingSnapshots(merged, with: [popup]).count == 2)
         let desktopWithPopup = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea])
-        let alreadyRestored = OverlayController.mergingTransientCaptureSnapshots([desktopWithPopup], with: [popup])
+        let alreadyRestored = OverlayTransientCapture.mergingSnapshots([desktopWithPopup], with: [popup])
         #expect(alreadyRestored.count == 1 && alreadyRestored.first?.compositing == .replace)
         let partial = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea.insetBy(dx: 1, dy: 1)])
-        #expect(OverlayController.mergingTransientCaptureSnapshots([partial], with: [popup]).count == 2)
+        #expect(OverlayTransientCapture.mergingSnapshots([partial], with: [popup]).count == 2)
     }
 
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
@@ -134,8 +134,8 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             var releaseIterator = release.stream.makeAsyncIterator()
             _ = await releaseIterator.next()
             return controller.presentLoadedFrameIfCurrent(
-                frame, on: Self.displayA, index: 0, focusIndex: 0, session: 1,
-                acceptInput: {}, scheduleFocusDeadline: {}
+                frame, on: Self.displayA,
+                presentation: .init(index: 0, focusIndex: 0, session: 1, acceptInput: {}, scheduleFocusDeadline: {})
             )
         }
         var startedIterator = started.stream.makeAsyncIterator()
@@ -341,7 +341,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
 
     @Test func retryContinuesWhenCatalogRefreshFails() async throws {
         var didRefresh = false
-        try await OverlayController.refreshSnapshotCatalogBestEffort {
+        try await OverlayWindowSnapshotSession.refreshSnapshotCatalogBestEffort {
             didRefresh = true
             throw CatalogRefreshError.unavailable
         }
@@ -350,7 +350,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
 
     @Test func retryPropagatesCatalogRefreshCancellation() async {
         do {
-            try await OverlayController.refreshSnapshotCatalogBestEffort { throw CancellationError() }
+            try await OverlayWindowSnapshotSession.refreshSnapshotCatalogBestEffort { throw CancellationError() }
             Issue.record("Expected cancellation to propagate")
         } catch is CancellationError {
         } catch {
@@ -362,11 +362,11 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         var popup = WindowTarget(id: 1, frame: .zero, ownerName: "Menu", title: nil, pid: 10)
         popup.isPopupMenu = true
         let ordinary = WindowTarget(id: 2, frame: .zero, ownerName: "App", title: nil, pid: 11)
-        let filtered = OverlayController.filterWindowSelectionTargets(
+        let filtered = OverlayWindowTargeting.filterSelectionTargets(
             [popup, ordinary], purpose: .screenshot, allInOneMode: .record
         )
         #expect(filtered.map(\.id) == [ordinary.id])
-        let scrolling = OverlayController.filterWindowSelectionTargets(
+        let scrolling = OverlayWindowTargeting.filterSelectionTargets(
             [popup, ordinary], purpose: .scroll, allInOneMode: nil
         )
         #expect(scrolling.map(\.id) == [ordinary.id])
@@ -406,7 +406,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let fourth = window(6, 100_100, 400)
         let tooLarge = window(7, 100_000, 500, width: 4_000, height: 4_000)
         let pointer = CGPoint(x: 100_450, y: 150)
-        #expect(OverlayController.startupWindowTargets(
+        #expect(OverlayWindowSnapshotSession.startupWindowTargets(
             [front, covered, underPointer, otherDisplay, tooLarge, third, fourth], on: display, near: pointer, shadow: true
         ) == [underPointer, front, third])
     }
@@ -425,14 +425,14 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let nearby = window(3, x: 100_350)
         let atPointer = window(4, x: 100_150)
         let alsoAtPointer = window(5, x: 100_160)
-        #expect(OverlayController.transientPregrabTargets(
+        #expect(OverlayWindowSnapshotSession.transientPregrabTargets(
             [ordinary, elsewhere, nearby, atPointer, alsoAtPointer], near: point, on: Self.displayA
         ) == [atPointer, alsoAtPointer, nearby])
     }
 
     @Test func thePickerWaitsForTransientCaptureBeforeTakingFocus() async {
         var captureCompleted = false
-        await OverlayController.beforeTakingFocus {
+        await OverlayWindowSnapshotSession.beforeTakingFocus {
             try? await Task.sleep(for: .milliseconds(10))
             captureCompleted = !Task.isCancelled
         }
@@ -465,7 +465,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
     @Test func theFocusDeadlineReleasesInputWhileAMenuRequestIsStillPending() async {
         let (release, signal) = AsyncStream<Void>.makeStream()
         let (done, completion) = AsyncStream<Bool>.makeStream()
-        await OverlayController.beforeTakingFocus(timeout: .milliseconds(35)) {
+        await OverlayWindowSnapshotSession.beforeTakingFocus(timeout: .milliseconds(35)) {
             for await _ in release {}
             completion.yield(Task.isCancelled)
             completion.finish()
@@ -492,7 +492,9 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         defer { gate.finishStartup?.resume() }
         try await waitUntil(100, interval: .milliseconds(2)) { controller.keyDisplayID != nil }
         controller.injectHoverWindows([target])
-        controller.startWindowPrefetch([target], on: Self.displayA, near: point)
+        controller.windowSnapshotSession.startWindowPrefetch(
+            controller: controller, [target], on: Self.displayA, near: point
+        )
         try await waitUntil(100, interval: .milliseconds(2)) { gate.finishStartup != nil }
         let resume = try #require(gate.finishStartup)
         let view = try #require(controller.overlayView(for: Self.displayA.id))
@@ -551,7 +553,9 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         let point = CGPoint(x: frame.midX, y: frame.midY)
         controller.injectHoverWindows([front, back])
-        controller.startWindowPrefetch([front], on: Self.displayA, near: point)
+        controller.windowSnapshotSession.startWindowPrefetch(
+            controller: controller, [front], on: Self.displayA, near: point
+        )
         for _ in 0..<100 where cleanRequests.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
         #expect(cleanRequests == [front.id])
         #expect(cursorRequests.isEmpty)

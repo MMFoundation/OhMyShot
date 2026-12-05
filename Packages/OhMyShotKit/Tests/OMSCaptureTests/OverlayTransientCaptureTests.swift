@@ -7,22 +7,22 @@ import Testing
 @MainActor
 struct OverlayTransientCaptureTests {
     @Test func transientPrecaptureIsLimitedToLiveAreaScreenshotsWithWindowsToPreserve() {
-        #expect(OverlayController.shouldCaptureLiveTransientContent(
+        #expect(OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .area, purpose: .screenshot, holdsStill: false, allInOne: false, windowCount: 1
         ))
-        #expect(!OverlayController.shouldCaptureLiveTransientContent(
+        #expect(!OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .area, purpose: .screenshot, holdsStill: true, allInOne: false, windowCount: 1
         ))
-        #expect(!OverlayController.shouldCaptureLiveTransientContent(
+        #expect(!OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .area, purpose: .screenshot, holdsStill: false, allInOne: false, windowCount: 0
         ))
-        #expect(!OverlayController.shouldCaptureLiveTransientContent(
+        #expect(!OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .window, purpose: .screenshot, holdsStill: false, allInOne: false, windowCount: 1
         ))
-        #expect(!OverlayController.shouldCaptureLiveTransientContent(
+        #expect(!OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .area, purpose: .text, holdsStill: false, allInOne: false, windowCount: 1
         ))
-        #expect(!OverlayController.shouldCaptureLiveTransientContent(
+        #expect(!OverlayTransientCapture.shouldCaptureLiveContent(
             mode: .area, purpose: .screenshot, holdsStill: false, allInOne: true, windowCount: 1
         ))
     }
@@ -32,8 +32,8 @@ struct OverlayTransientCaptureTests {
             id: 50, ownerPID: 7, frame: CGRect(x: 10, y: 20, width: 30, height: 40), keepsWhenPresent: false
         )
         let visible = [OnScreenWindowOwner(id: 50, ownerPID: 7)]
-        #expect(OverlayController.shouldObserveTransientDisappearance([panel], onScreenOwners: visible))
-        #expect(!OverlayController.shouldObserveTransientDisappearance([panel], onScreenOwners: []))
+        #expect(OverlayTransientCapture.shouldObserveDisappearance([panel], onScreenOwners: visible))
+        #expect(!OverlayTransientCapture.shouldObserveDisappearance([panel], onScreenOwners: []))
         #expect(WindowCatalog.transientWindowsToRestore([panel], onScreenOwners: []).map(\.id) == [50])
     }
 
@@ -53,7 +53,7 @@ struct OverlayTransientCaptureTests {
         ))
         let injected = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: 9, frame: display)
         var captureCalled = false
-        let selected = try await OverlayController.captureFrame(injected: injected) {
+        let selected = try await OverlayTransientCapture.captureFrame(injected: injected) {
             captureCalled = true
             return injected
         }
@@ -62,7 +62,7 @@ struct OverlayTransientCaptureTests {
 
         enum ExpectedFailure: Error { case capture }
         do {
-            _ = try await OverlayController.captureFrame(injected: nil) {
+            _ = try await OverlayTransientCapture.captureFrame(injected: nil) {
                 captureCalled = true
                 throw ExpectedFailure.capture
             }
@@ -75,10 +75,10 @@ struct OverlayTransientCaptureTests {
 
     @Test func ownWindowExceptionIsLimitedToAreaScreenshots() {
         let requested: CGWindowID = 42
-        #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .screenshot, requested: requested) == requested)
-        #expect(OverlayController.scopedOwnWindowID(mode: .window, purpose: .screenshot, requested: requested) == nil)
-        #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .record, requested: requested) == nil)
-        #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .text, requested: requested) == nil)
+        #expect(OverlayTransientCapture.scopedOwnWindowID(mode: .area, purpose: .screenshot, requested: requested) == requested)
+        #expect(OverlayTransientCapture.scopedOwnWindowID(mode: .window, purpose: .screenshot, requested: requested) == nil)
+        #expect(OverlayTransientCapture.scopedOwnWindowID(mode: .area, purpose: .record, requested: requested) == nil)
+        #expect(OverlayTransientCapture.scopedOwnWindowID(mode: .area, purpose: .text, requested: requested) == nil)
     }
 
     @Test func pendingTransientComparisonAllowsOnlyEscapeInput() {
