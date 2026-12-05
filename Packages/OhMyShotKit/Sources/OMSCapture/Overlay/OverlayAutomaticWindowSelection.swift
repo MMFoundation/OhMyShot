@@ -52,10 +52,8 @@ final class OverlayAutomaticWindowSelection {
         wasCycled = false
     }
 
-    func pointerHitsWindow(
-        _ target: WindowTarget, at point: CGPoint, isActive: Bool, hasActiveDrag: Bool, hasWindowPicker: Bool
-    ) -> Bool {
-        guard isActive, !hasActiveDrag, !hasWindowPicker else { return target.frame.contains(point) }
+    func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint, usesPreciseHitTesting: Bool) -> Bool {
+        guard usesPreciseHitTesting else { return target.frame.contains(point) }
         return pointerHitTester?.hits(target, at: point) ?? target.frame.contains(point)
     }
 

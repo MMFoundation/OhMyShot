@@ -236,6 +236,12 @@ public final class OverlayController {
     /// Whether this session (or the one just ended) set up a recording, so whoever began it knows a cancel left a
     /// camera preview to put away.
     public private(set) var didSetUpRecording = false
+
+    func prepareWindowPickerRecordingSetup() {
+        if isAllInOne { onWillSetUpRecording?() }
+        didSetUpRecording = true
+    }
+
     /// What All-In-One's next area is for, when a mode was chosen before dragging; nil frames it to choose then.
     private(set) var allInOneMode: AllInOneChoice?
     // Direct window pointing still uses OverlayView.Mode.window. This is the policy when returning to area mode.
@@ -288,7 +294,7 @@ public final class OverlayController {
     }
 
     private let layoutProvider: () -> DisplayLayout
-    private let capturer: ScreenCapturer
+    let capturer: ScreenCapturer
     private let spaceNotifications: NotificationCenter
     private let panelRefreshDelay: Duration
     private let panelRefreshSleep: OverlayPanelLifecycle.Sleep
@@ -340,6 +346,7 @@ public final class OverlayController {
     /// Attribution for recording an area framed by a window click.
     var framed: (window: WindowTarget, area: CGRect)?
     var windowPicker: WindowPickerController?
+    private lazy var windowPickerSession = OverlayWindowPickerSession(controller: self)
     private var isWindowPickerSession = false
     private let pointerSnapshotScheduler = WindowSnapshotScheduler()
     let windowSnapshotSession = OverlayWindowSnapshotSession()
@@ -2106,8 +2113,8 @@ extension OverlayController: OverlayViewDelegate {
 
     func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
         automaticWindowSelection.pointerHitsWindow(
-            target, at: point, isActive: isActive,
-            hasActiveDrag: regionSelection.hasActiveDrag, hasWindowPicker: windowPicker != nil
+            target, at: point,
+            usesPreciseHitTesting: isActive && !regionSelection.hasActiveDrag && windowPicker == nil
         )
     }
 
@@ -2493,42 +2500,10 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func showWindowPicker(on display: DisplayInfo, returningTo mode: Mode? = nil) {
-        let records = purpose == .record || allInOneMode == .record
-        if records {
-            if isAllInOne { onWillSetUpRecording?() }
-            didSetUpRecording = true
-        }
-        let layout = currentLayout
-        let store = records ? nil : windowSnapshotSession.snapshotStore
-        let snapshotChoices = records ? nil : windowSnapshotSession.loadSnapshotChoices
-        let cursorStore = records ? nil : windowSnapshotSession.cursorSnapshotStore
-        windowSnapshotSession.cancelHoverSnapshot()
-        windowSnapshotSession.cancelStartupSnapshots()
-        windowSnapshotSession.clearSelectionSnapshots(controller: self)
-        let picker = WindowPickerController(
-            layout: layout, recording: records ? recordingChoices : nil,
-            preferredProcessID: previousApp?.processIdentifier, offersBack: mode != nil,
-            load: { [capturer] in
-                if let snapshotChoices { return try await snapshotChoices(false) }
-                return try await capturer.availableWindows(in: layout)
-            },
-            preview: { [capturer] target in try await capturer.windowPreview(target) }
-        )
-        if let store {
-            configureSnapshotPreview(picker, store: store, cursorStore: cursorStore, loadChoices: snapshotChoices)
-        }
-        picker.onCancel = { [weak self] in self?.cancel() }
-        configurePickerReturn(picker, mode: mode)
-        picker.onRecordingChange = { [weak self] target, choices in
-            guard let self, let display = target.display(in: currentLayout) else { return }
-            recordingChoices = choices
-            onRecordingSetupChange?(.window(target), display, choices)
-        }
-        picker.onCameraCommand = { [weak self] command in self?.onRecordingCameraCommand?(command) }
-        picker.cameraFills = { [weak self] in self?.recordingCameraFills() ?? false }
-        picker.onChoose = { [weak self, weak picker] target, choices, modifiers in
-            self?.confirmPickedWindow(target, choices: choices, modifiers: modifiers, snapshot: picker?.confirmedSnapshot)
-        }
+        windowPickerSession.show(on: display, returningTo: mode)
+    }
+
+    func presentWindowPicker(_ picker: WindowPickerController, on display: DisplayInfo) {
         windowPicker = picker
         // Choosing an off-Space window needs no screen-sized overlay and no frame over the wrong app.
         cursorVisibility.end()
@@ -2542,9 +2517,12 @@ extension OverlayController: OverlayViewDelegate {
         if presentsPanels { picker.show(on: display) }
     }
 
-    private func configurePickerReturn(_ picker: WindowPickerController, mode: Mode?) {
+    func configureWindowPickerReturn(_ picker: WindowPickerController, mode: Mode?) {
         guard let completion else { return }
-        let purpose = purpose, options = options, chosenMode = allInOneMode, areaOnly = allInOneAreaOnly
+        let purpose = purpose
+        let options = options
+        let chosenMode = allInOneMode
+        let areaOnly = allInOneAreaOnly
         let restart: (Mode) -> Void = { [weak self] mode in
             guard let self else { return }
             let handoff = windowCaptureScene?.targets.compactMap { target -> WindowSnapshot? in
@@ -2560,72 +2538,13 @@ extension OverlayController: OverlayViewDelegate {
                 restoringAllInOneMode: chosenMode, restoringAllInOneAreaOnly: areaOnly,
                 completion: completion
             )
-            for entry in entries.values { entry.view.markPurpose(chosenMode.flatMap(AllInOneBar.Choice.init(purpose:))) }
+            for entry in entries.values {
+                entry.view.markPurpose(chosenMode.flatMap(AllInOneBar.Choice.init(purpose:)))
+            }
             updateHover(at: pointer ?? NSEvent.mouseLocation)
         }
         picker.onSelectOnScreen = { restart(.window) }
         if let mode { picker.onBack = { restart(mode) } }
-    }
-
-    private func confirmPickedWindow(
-        _ target: WindowTarget, choices: RecordingChoices?, modifiers: NSEvent.ModifierFlags, snapshot: WindowSnapshot?
-    ) {
-        guard isActive else { return }
-        if let choices {
-            confirmRecordingWindow(target, choices: choices)
-            return
-        }
-        guard windowSnapshotSession.snapshotStore != nil else {
-            end(.window(target, modifiers: modifiers))
-            return
-        }
-        confirmSnapshotWindow(target, snapshot: snapshot, modifiers: modifiers)
-    }
-
-    private func confirmRecordingWindow(_ target: WindowTarget, choices: RecordingChoices) {
-        guard !target.isOnScreenPopup else {
-            end(.cancelled)
-            return
-        }
-        guard let display = target.display(in: currentLayout) else {
-            end(.cancelled)
-            return
-        }
-        end(.record(.window(target), display: display, choices: choices))
-    }
-
-    private func confirmSnapshotWindow(
-        _ target: WindowTarget, snapshot: WindowSnapshot?, modifiers: NSEvent.ModifierFlags
-    ) {
-        guard let snapshot else { return }
-        if isAllInOne {
-            end(.allInOneWindowSnapshots(
-                [snapshot], action: nil, area: nil, display: nil, attribution: target, modifiers: modifiers
-            ))
-            return
-        }
-        windowSnapshotSession.confirmPickerSnapshot(snapshot)
-        end(.window(target, modifiers: modifiers))
-    }
-
-    private func configureSnapshotPreview(
-        _ picker: WindowPickerController, store: WindowSnapshotStore, cursorStore: WindowSnapshotStore?,
-        loadChoices: ((Bool) async throws -> [WindowCatalog.Choice])?
-    ) {
-        let refreshPixels = !holdsStill
-        picker.onPreviewReset = {
-            store.retainPins(for: [])
-            if refreshPixels { store.discardUnpinned() }
-            cursorStore?.retainPins(for: [])
-            cursorStore?.discardUnpinned()
-        }
-        picker.refreshWindowList = {
-            store.discardUnpinned()
-            return try await loadChoices?(true) ?? []
-        }
-        picker.previewSnapshot = { target in
-            try await Self.previewSnapshot(for: target, store: store, cursorStore: cursorStore)
-        }
     }
 
     func overlayView(_ view: OverlayView, didSwitchTo mode: OverlayView.Mode) {
