@@ -500,7 +500,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.overlayView(view, didMovePointerTo: point)
         #expect(view.highlightedWindow?.window == target)
-        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didBeginSelectionAt: point, usingKeyboard: false)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
         _ = setup.debugAct("return")
@@ -615,7 +615,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         }
         #expect(view.debugBlurredWindowPreviewIDs == [target.id])
         #expect(view.debugWindowPreviewOcclusion[target.id] == [front.frame.intersection(frame.insetBy(dx: -24, dy: -24))])
-        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didBeginSelectionAt: point, usingKeyboard: false)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
         for _ in 0..<100 where !view.debugWindowPreviewUses(original.image) {

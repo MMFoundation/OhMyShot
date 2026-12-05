@@ -47,7 +47,7 @@ extension OverlayView {
         if let measure {
             measure.beginBox(at: corner, usingKeyboard: true)
         } else {
-            delegate?.overlayView(self, didAnchorKeyboardAt: global(corner))
+            delegate?.overlayView(self, didBeginSelectionAt: global(corner), usingKeyboard: true)
         }
         VoiceOver.announce(String(localized: "First corner set. Use the arrows to extend the other corner, then press Return.", bundle: .module), from: self)
         return true

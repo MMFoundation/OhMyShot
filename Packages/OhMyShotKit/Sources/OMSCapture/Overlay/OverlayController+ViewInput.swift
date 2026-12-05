@@ -6,15 +6,11 @@ extension OverlayController: OverlayViewDelegate {}
 
 extension OverlayController {
 
-    func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) {
-        beginSelection(on: view, at: point, usingKeyboard: true)
-    }
-
     func minimumKeyboardAreaSide(for view: OverlayView) -> CGFloat {
         purpose == .scroll || (isAllInOne && allInOneMode == nil) ? options.overrides.minimumAreaSide(on: view.display) : 0
     }
 
-    func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
+    func overlayView(_ view: OverlayView, didBeginSelectionAt point: CGPoint, usingKeyboard: Bool) {
         Log.capture.notice("Selection began at \(NSStringFromPoint(point), privacy: .public) on display \(view.display.id, privacy: .public)")
         automaticWindowSelection.press(at: point, on: view.display, previousPointer: pointer)
         regionSelection.start(

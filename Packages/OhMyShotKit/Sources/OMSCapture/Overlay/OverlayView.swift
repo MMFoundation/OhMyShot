@@ -936,7 +936,7 @@ final class OverlayView: NSView {
         case .measure:
             measure?.beginBox(at: point)
         case .screenshot, .text, .annotate, .record, .scroll:
-            delegate?.overlayView(self, didPressAt: global(point))
+            delegate?.overlayView(self, didBeginSelectionAt: global(point), usingKeyboard: false)
         }
     }
 

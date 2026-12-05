@@ -75,7 +75,6 @@ struct WindowPartsTests {
         final class ElementDelegate: OverlayViewDelegate {
             var selectedElements: [CGRect] = []
             var selectedWindows: [WindowTarget] = []
-            func overlayView(_ view: OverlayView, didPressAt point: CGPoint) {}
             func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) {}
             func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {}
             func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {}

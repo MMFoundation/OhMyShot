@@ -36,7 +36,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         #expect(viewB.currentPointer != nil)
 
         // While dragging on Display B, moving onto Display A does NOT steal key focus.
-        controller.overlayView(viewB, didPressAt: pointOnB)
+        controller.overlayView(viewB, didBeginSelectionAt: pointOnB, usingKeyboard: false)
         controller.overlayView(viewB, didMovePointerTo: CGPoint(x: 100_300, y: 250))
         #expect(controller.keyDisplayID == Self.displayB.id)
         controller.overlayViewDidResetDrag(viewB)
@@ -67,7 +67,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         let press = CGPoint(x: 100_200, y: 250)
         let lateDrag = CGPoint(x: 100_360, y: 310)
-        controller.overlayView(view, didPressAt: press)
+        controller.overlayView(view, didBeginSelectionAt: press, usingKeyboard: false)
         controller.overlayViewDidResetDrag(view)
 
         controller.overlayView(view, didDragTo: lateDrag, modifiers: [])
