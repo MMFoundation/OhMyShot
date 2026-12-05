@@ -88,7 +88,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
             TransientWindow(id: 43, ownerPID: 2, frame: secondRegion, keepsWhenPresent: false),
         ]
 
-        let snapshots = OverlayController.transientCaptureSnapshots(for: windows, capturedFrames: [frame])
+        let snapshots = OverlayTransientCapture.makeSnapshots(for: windows, capturedFrames: [frame])
 
         #expect(snapshots.count == 2)
         #expect(snapshots.map(\.windowID) == [42, 43])
@@ -108,17 +108,17 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         let captured = TransientCaptureSnapshot(frame: displayFrame, regions: [otherArea])
         let popup = TransientCaptureSnapshot(frame: popupFrame, regions: [popupArea], compositing: .over)
 
-        let merged = OverlayController.mergingTransientCaptureSnapshots([captured], with: [popup])
+        let merged = OverlayTransientCapture.mergingSnapshots([captured], with: [popup])
 
         #expect(merged.count == 2)
         let last = try #require(merged.last)
         #expect(last.frame.frame == popupArea)
-        #expect(OverlayController.mergingTransientCaptureSnapshots(merged, with: [popup]).count == 2)
+        #expect(OverlayTransientCapture.mergingSnapshots(merged, with: [popup]).count == 2)
         let desktopWithPopup = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea])
-        let alreadyRestored = OverlayController.mergingTransientCaptureSnapshots([desktopWithPopup], with: [popup])
+        let alreadyRestored = OverlayTransientCapture.mergingSnapshots([desktopWithPopup], with: [popup])
         #expect(alreadyRestored.count == 1 && alreadyRestored.first?.compositing == .replace)
         let partial = TransientCaptureSnapshot(frame: displayFrame, regions: [popupArea.insetBy(dx: 1, dy: 1)])
-        #expect(OverlayController.mergingTransientCaptureSnapshots([partial], with: [popup]).count == 2)
+        #expect(OverlayTransientCapture.mergingSnapshots([partial], with: [popup]).count == 2)
     }
 
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {

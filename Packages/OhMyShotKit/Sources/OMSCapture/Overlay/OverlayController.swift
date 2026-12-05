@@ -203,7 +203,8 @@ public final class OverlayController {
     public var hiddenChrome = HiddenChrome.none
     private var sessionHiddenChrome: HiddenChrome { purpose == .screenshot ? hiddenChrome : .none }
     /// Transient window pixels captured before a live area selection took input.
-    public private(set) var transientCaptureSnapshots: [TransientCaptureSnapshot] = []
+    private let transientCapture = OverlayTransientCapture()
+    public var transientCaptureSnapshots: [TransientCaptureSnapshot] { transientCapture.snapshots }
     /// Whether screenshots show the pointer. A frozen screen is captured with it, where it was when the shortcut was
     /// pressed, so the area is cut from a screen that has it; a live one is captured later, by whoever began.
     public var showsPointer = false
@@ -311,7 +312,6 @@ public final class OverlayController {
     private var windowCaptureScene: WindowCatalog.CaptureScene?
     private var frameLoadingTask: Task<Void, Never>?
     private var startupWatchdog: Task<Void, Never>?
-    private var captureTransientWantsHDR = false
     var previousApp: NSRunningApplication?
     var session = 0
     private var displayFrameArrived = false
@@ -559,8 +559,12 @@ public final class OverlayController {
             includesOtherDisplays: purpose != .text || freezesScreen
         )
         let requestedOwnWindowID = captureOwnWindowID
-        let transientWindows = snapshotLiveTransientWindows(layout: layout, mode: mode, holdsStill: holdsStill)
-        let capturesTransients = Self.shouldCaptureLiveTransientContent(
+        let transientWindows = OverlayTransientCapture.windowsToPreserve(
+            layout: layout, mode: mode, purpose: purpose, holdsStill: holdsStill,
+            allInOne: isAllInOne, fixedSize: options.overrides.isFixedSize, presentsPanels: presentsPanels,
+            frontmostPID: previousApp?.processIdentifier, includingOwnWindowID: captureOwnWindowID
+        )
+        let capturesTransients = OverlayTransientCapture.shouldCaptureLiveContent(
             mode: mode, purpose: purpose, holdsStill: holdsStill, allInOne: isAllInOne, windowCount: transientWindows.count
         )
         // Only a frozen screen holds still for its text to be found; the live one may change under a snapped edge.
@@ -771,9 +775,10 @@ public final class OverlayController {
         session += 1
         displayFrameArrived = false
         self.purpose = purpose
-        captureOwnWindowID = Self.scopedOwnWindowID(mode: mode, purpose: purpose, requested: includingOwnWindowID)
-        captureTransientWantsHDR = mode == .area && purpose == .screenshot && transientCaptureWantsHDR
-        transientCaptureSnapshots = []
+        captureOwnWindowID = OverlayTransientCapture.scopedOwnWindowID(
+            mode: mode, purpose: purpose, requested: includingOwnWindowID
+        )
+        transientCapture.beginSession(wantsHDR: mode == .area && purpose == .screenshot && transientCaptureWantsHDR)
         windowCaptureScene = nil
         let handoff = windowSnapshotSession.beginOverlaySession()
         // Said once here, so nothing after asks the purpose again: All-In-One's modes are a screenshot's.
@@ -1294,40 +1299,13 @@ public final class OverlayController {
             guard let frame = frozenWindowSnapshot(for: target)?.frame, frame.displayID == view.display.id else { return nil }
             return TransientCaptureSnapshot(frame: frame, regions: [frame.frame], windowID: target.id)
         } ?? []
-        let visiblePatches = Self.mergingTransientCaptureSnapshots(transientCaptureSnapshots, with: patches)
-        if !holdsStill { transientCaptureSnapshots = visiblePatches }
+        let visiblePatches = transientCapture.merge(patches, storing: !holdsStill)
         view.showTransientContent(from: visiblePatches, showsInWindowMode: true)
     }
 
     private func showPreservedTransientWindows(on view: OverlayView, whenReturningTo mode: OverlayView.Mode) {
         guard mode == .window else { return }
         showPreservedTransientWindows(on: view)
-    }
-
-    static func mergingTransientCaptureSnapshots(
-        _ snapshots: [TransientCaptureSnapshot], with additions: [TransientCaptureSnapshot]
-    ) -> [TransientCaptureSnapshot] {
-        var merged = snapshots
-        for addition in additions {
-            let repeats = merged.contains {
-                $0.regions == addition.regions && $0.frame.frame == addition.frame.frame
-                    && $0.compositing == addition.compositing && $0.windowID == addition.windowID
-            }
-            guard !repeats else { continue }
-            // A desktop patch already contains the popup composited with the desktop.
-            // Blending the same translucent pixels over it would increase their opacity.
-            let visible = addition.regions.filter { region in
-                addition.compositing == .replace || !merged.contains { snapshot in
-                    snapshot.compositing == .replace && snapshot.frame.frame.contains(region)
-                        && snapshot.regions.contains { $0.contains(region) }
-                }
-            }
-            guard !visible.isEmpty else { continue }
-            merged.append(TransientCaptureSnapshot(
-                frame: addition.frame, regions: visible, compositing: addition.compositing, windowID: addition.windowID
-            ))
-        }
-        return merged
     }
 
     /// Whether every display's frame has arrived, for scripted checks.
@@ -1340,124 +1318,59 @@ public final class OverlayController {
         }.sorted().joined(separator: "; ")
     }
 
-    static func shouldCaptureLiveTransientContent(
-        mode: Mode, purpose: Purpose, holdsStill: Bool, allInOne: Bool, windowCount: Int
-    ) -> Bool {
-        mode == .area && purpose == .screenshot && !holdsStill && !allInOne && windowCount > 0
-    }
-
-    static func shouldObserveTransientDisappearance(
-        _ candidates: [TransientWindow], onScreenOwners: [OnScreenWindowOwner]
-    ) -> Bool {
-        candidates.contains { candidate in
-            !candidate.keepsWhenPresent && onScreenOwners.contains {
-                $0.id == candidate.id && $0.ownerPID == candidate.ownerPID
-            }
-        }
-    }
-
-    #if DEBUG
-    static func captureFrame(
-        injected: CapturedFrame?, using capture: () async throws -> CapturedFrame
-    ) async throws -> CapturedFrame {
-        if let injected { return injected }
-        return try await capture()
-    }
-    #endif
-
-    static func scopedOwnWindowID(mode: Mode, purpose: Purpose, requested: CGWindowID?) -> CGWindowID? {
-        mode == .area && purpose == .screenshot ? requested : nil
-    }
-
     private func captureTransientFrames(
         _ windows: [TransientWindow], displays: [DisplayInfo], pointerDisplay: DisplayInfo?,
         session: Int, probe: LatencyProbe, requestedOwnWindowID: CGWindowID?
     ) async {
         guard isActive, session == self.session else { return }
         let transientProbe = LatencyProbe("overlay.transient")
-        guard let resolved = await transientCaptureTargets(windows, requestedOwnWindowID: requestedOwnWindowID, session: session) else { return }
-        let candidates = resolved.windows
-        let capturedFrames = await captureTransientDisplayFrames(
-            candidates, displays: displays, ownWindowID: resolved.ownWindowID, session: session
+        let request = OverlayTransientCapture.CaptureRequest(
+            windows: windows, displays: displays,
+            fallbackDisplays: { [weak self] in
+                guard let self else { return [] }
+                return self.windowFallbackDisplays(in: self.currentLayout)
+            },
+            requestedOwnWindowID: requestedOwnWindowID,
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.isActive && self.session == session
+            },
+            canCaptureOwnWindow: { [capturer] windowID in
+                try await capturer.hasOwnWindow(withID: windowID)
+            },
+            captureDisplay: { [weak self] display, ownWindowID, wantsHDR in
+                guard let self else { throw CancellationError() }
+                #if DEBUG
+                return try await OverlayTransientCapture.captureFrame(injected: self.injectedFrames?[display.id]) {
+                    try await self.capturer.captureDisplay(
+                        display,
+                        dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: wantsHDR, on: display),
+                        includingOwnWindowID: ownWindowID, hiding: self.sessionHiddenChrome
+                    )
+                }
+                #else
+                return try await self.capturer.captureDisplay(
+                    display,
+                    dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: wantsHDR, on: display),
+                    includingOwnWindowID: ownWindowID, hiding: self.sessionHiddenChrome
+                )
+                #endif
+            },
+            didCaptureFrame: { [weak self] frame in
+                guard let self else { return }
+                self.retainFrozenWindowDisplay(frame)
+                self.displayFrameArrived = true
+            }
         )
-        guard isActive, session == self.session else { return }
+        guard let capture = await transientCapture.capture(request), isActive, session == self.session else { return }
         await finishTransientCapture(
-            candidates, capturedFrames: capturedFrames, displays: displays, pointerDisplay: pointerDisplay,
+            capture, displays: displays, pointerDisplay: pointerDisplay,
             session: session, probe: probe, transientProbe: transientProbe
         )
     }
 
-    private func transientCaptureTargets(
-        _ windows: [TransientWindow], requestedOwnWindowID: CGWindowID?, session: Int
-    ) async -> (windows: [TransientWindow], ownWindowID: CGWindowID?)? {
-        guard let requestedOwnWindowID, windows.contains(where: { $0.id == requestedOwnWindowID }) else {
-            return (windows, nil)
-        }
-        do {
-            let canIncludeWindow = try await capturer.hasOwnWindow(withID: requestedOwnWindowID)
-            guard isActive, session == self.session else { return nil }
-            if canIncludeWindow { return (windows, requestedOwnWindowID) }
-        } catch {
-            guard isActive, session == self.session else { return nil }
-        }
-        return (windows.filter { $0.id != requestedOwnWindowID }, nil)
-    }
-
-    private func captureTransientDisplayFrames(
-        _ candidates: [TransientWindow], displays: [DisplayInfo], ownWindowID: CGWindowID?, session: Int
-    ) async -> [CapturedFrame] {
-        var capturedFrames: [CapturedFrame] = []
-        let fallbackDisplays = windowFallbackDisplays(in: currentLayout)
-        await OverlayWindowSnapshotSession.beforeTakingFocus {
-            for display in displays {
-                guard !Task.isCancelled else { return }
-                guard self.isActive else { return }
-                guard session == self.session else { return }
-                let regions = candidates.filter { $0.frame.intersects(display.frame) }.map(\.frame)
-                if regions.isEmpty, !fallbackDisplays.contains(display.id) { continue }
-                if let frame = await self.captureTransientDisplayFrame(
-                    display, regions: regions, ownWindowID: ownWindowID, session: session
-                ) { capturedFrames.append(frame) }
-            }
-        }
-        return capturedFrames
-    }
-
-    private func captureTransientDisplayFrame(
-        _ display: DisplayInfo, regions: [CGRect], ownWindowID: CGWindowID?, session: Int
-    ) async -> CapturedFrame? {
-        do {
-            let frame: CapturedFrame
-            #if DEBUG
-            frame = try await Self.captureFrame(injected: injectedFrames?[display.id]) {
-                try await capturer.captureDisplay(
-                    display, dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: captureTransientWantsHDR, on: display),
-                    includingOwnWindowID: ownWindowID, hiding: sessionHiddenChrome
-                )
-            }
-            #else
-            frame = try await capturer.captureDisplay(
-                display, dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: captureTransientWantsHDR, on: display),
-                includingOwnWindowID: ownWindowID, hiding: sessionHiddenChrome
-            )
-            #endif
-            guard !Task.isCancelled else { return nil }
-            guard isActive else { return nil }
-            guard session == self.session else { return nil }
-            retainFrozenWindowDisplay(frame)
-            displayFrameArrived = true
-            return regions.isEmpty ? nil : frame
-        } catch {
-            guard !Task.isCancelled else { return nil }
-            guard isActive else { return nil }
-            guard session == self.session else { return nil }
-            Log.capture.error("Transient frame for display \(display.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-    }
-
     private func finishTransientCapture(
-        _ candidates: [TransientWindow], capturedFrames: [CapturedFrame], displays: [DisplayInfo],
+        _ capture: OverlayTransientCapture.CaptureResult, displays: [DisplayInfo],
         pointerDisplay: DisplayInfo?, session: Int, probe: LatencyProbe, transientProbe: LatencyProbe
     ) async {
         guard isActive, session == self.session else { return }
@@ -1467,16 +1380,16 @@ public final class OverlayController {
         await nextAppKitEventLoopTurn()
         guard isActive, session == self.session else { return }
         var visibleOwners = WindowCatalog.onScreenWindowOwners()
-        if Self.shouldObserveTransientDisappearance(candidates, onScreenOwners: visibleOwners) {
+        if OverlayTransientCapture.shouldObserveDisappearance(capture.candidates, onScreenOwners: visibleOwners) {
             try? await Task.sleep(for: .milliseconds(100))
             guard isActive, session == self.session else { return }
             visibleOwners = WindowCatalog.onScreenWindowOwners()
         }
-        let retainedWindows = WindowCatalog.transientWindowsToRestore(candidates, onScreenOwners: visibleOwners)
-        let snapshots = Self.transientCaptureSnapshots(for: retainedWindows, capturedFrames: capturedFrames)
+        let retainedWindows = WindowCatalog.transientWindowsToRestore(capture.candidates, onScreenOwners: visibleOwners)
+        let snapshots = OverlayTransientCapture.makeSnapshots(for: retainedWindows, capturedFrames: capture.frames)
         transientProbe.end()
         guard isActive, session == self.session else { return }
-        transientCaptureSnapshots = Self.mergingTransientCaptureSnapshots(snapshots, with: transientCaptureSnapshots)
+        transientCapture.merge(snapshots)
         for entry in entries.values { entry.view.showTransientContent(from: transientCaptureSnapshots) }
         for entry in entries.values {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
@@ -1488,18 +1401,6 @@ public final class OverlayController {
                 for: displays, session: session, probe: probe, cancelsOnFirstFailure: false,
                 preFocusDisplays: prioritized
             ) {}
-        }
-    }
-
-    static func transientCaptureSnapshots(
-        for windows: [TransientWindow], capturedFrames: [CapturedFrame]
-    ) -> [TransientCaptureSnapshot] {
-        capturedFrames.flatMap { frame in
-            windows.compactMap { window in
-                let region = window.frame.intersection(frame.frame)
-                guard !region.isNull, !region.isEmpty else { return nil }
-                return TransientCaptureSnapshot(frame: frame, regions: [region], windowID: window.id)
-            }
         }
     }
 
@@ -1901,11 +1802,10 @@ public final class OverlayController {
 
     private func clearEndedSessionData() {
         currentSelfTimerDelay = nil
-        transientCaptureSnapshots = []
+        transientCapture.clear()
         windowCaptureScene = nil
         windowSnapshotSession.clearOverlaySessionData()
         captureOwnWindowID = nil
-        captureTransientWantsHDR = false
     }
 }
 
