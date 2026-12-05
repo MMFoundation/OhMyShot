@@ -148,16 +148,34 @@ final class OverlayAutomaticWindowSelection {
     func showHover() {
         guard let controller else { return }
         let shown = controller.regionSelection.hasActiveDrag ? pressed : hovered
+        updateHoverViews(controller, shown: shown)
+        updateWindowSnapshot(controller, shown: shown)
+    }
+
+    private func updateHoverViews(_ controller: OverlayController, shown: OverlayController.HoveredWindow?) {
         let syncSelection = controller.isAllInOne && controller.allInOneMode == nil
             && controller.entries.values.allSatisfy { $0.view.mode == .area }
         let pointsAtWindow = shown != nil || (syncSelection && !controller.allInOneSelectedWindows.isEmpty)
         for (id, entry) in controller.entries {
-            if syncSelection { entry.view.setSelectedWindows(controller.allInOneSelectedWindows) }
-            entry.view.highlight(id == shown?.display.id ? shown : nil)
-            if controller.isAllInOne {
-                entry.view.markSelection(window: pointsAtWindow, areaOnly: controller.allInOneAreaOnly)
-            }
+            updateHoverView(
+                entry.view, displayID: id, controller: controller, shown: shown,
+                syncSelection: syncSelection, pointsAtWindow: pointsAtWindow
+            )
         }
+    }
+
+    private func updateHoverView(
+        _ view: OverlayView, displayID: CGDirectDisplayID, controller: OverlayController,
+        shown: OverlayController.HoveredWindow?, syncSelection: Bool, pointsAtWindow: Bool
+    ) {
+        if syncSelection { view.setSelectedWindows(controller.allInOneSelectedWindows) }
+        view.highlight(displayID == shown?.display.id ? shown : nil)
+        if controller.isAllInOne {
+            view.markSelection(window: pointsAtWindow, areaOnly: controller.allInOneAreaOnly)
+        }
+    }
+
+    private func updateWindowSnapshot(_ controller: OverlayController, shown: OverlayController.HoveredWindow?) {
         controller.windowSnapshotSession.updateHoverSnapshot(
             controller: controller,
             for: controller.allInOneMode == nil && controller.windowPicker == nil ? shown?.window : nil
