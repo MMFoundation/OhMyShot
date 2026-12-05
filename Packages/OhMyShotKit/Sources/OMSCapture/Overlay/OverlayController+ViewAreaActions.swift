@@ -3,6 +3,10 @@ import OMSCore
 import OSLog
 
 extension OverlayController {
+    func overlayView(_ view: OverlayView, didPressAt point: CGPoint) {
+        beginSelection(on: view, at: point, usingKeyboard: false)
+    }
+
     func overlayViewDidRequestSizing(_ view: OverlayView) {
         guard isActive, hasInput, purpose.opensSizeControl(allInOne: isAllInOne), !isAnnotating else { return }
         let at = pointer ?? NSEvent.mouseLocation
