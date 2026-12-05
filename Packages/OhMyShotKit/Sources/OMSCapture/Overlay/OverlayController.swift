@@ -631,7 +631,7 @@ public final class OverlayController {
         windowCaptureScene?.targets.filter { target in
             target.isFocusSensitive && (!refreshing || pregrabbedWindow(for: target) != nil
                 || frozenWindowSnapshot(for: target) != nil)
-        }.map { resolvedWindowTarget($0) } ?? []
+        }.map { OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0)) } ?? []
     }
 
     private func beginWindowPickerIfNeeded(
@@ -924,7 +924,9 @@ public final class OverlayController {
             }
             probe.end()
             guard let self, isActive, session == self.session, hoverCatalogRequestID == requestID, windowPicker == nil else { return }
-            hoverWindows = windows.map { resolvedWindowTarget($0) }
+            hoverWindows = windows.map {
+                OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0))
+            }
             updateHover(at: pointer ?? NSEvent.mouseLocation)
             if let display, let start {
                 windowSnapshotSession.startWindowPrefetch(
@@ -1155,16 +1157,8 @@ public final class OverlayController {
 
     func windowSelectionTargets(in layout: DisplayLayout) -> [WindowTarget] {
         let targets = windowCaptureScene?.targets ?? windowSnapshot(layout, windowsExcluded)
-        return Self.filterWindowSelectionTargets(targets, purpose: purpose, allInOneMode: allInOneMode)
-            .map { resolvedWindowTarget($0) }
-    }
-
-    static func filterWindowSelectionTargets(
-        _ targets: [WindowTarget], purpose: Purpose, allInOneMode: AllInOneChoice?
-    ) -> [WindowTarget] {
-        targets.filter {
-            !($0.isOnScreenPopup && (purpose == .record || purpose == .scroll || allInOneMode == .record || allInOneMode == .scroll))
-        }
+        return OverlayWindowTargeting.filterSelectionTargets(targets, purpose: purpose, allInOneMode: allInOneMode)
+            .map { OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0)) }
     }
 
     static func previewSnapshot(
@@ -1196,18 +1190,6 @@ public final class OverlayController {
         }
     }
 
-    private func resolvedWindowTarget(_ target: WindowTarget) -> WindowTarget {
-        guard target.hasPaddedPopupBounds, let snapshot = pregrabbedWindow(for: target),
-              snapshot.frame.frame != snapshot.target.frame else { return target }
-        var tight = WindowTarget(id: target.id, frame: snapshot.frame.frame, ownerName: target.ownerName,
-                                 title: target.title, pid: target.pid)
-        tight.isPopupMenu = target.isPopupMenu
-        tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
-        tight.isFocusSensitive = target.isFocusSensitive
-        tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
-        return tight
-    }
-
     private static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
         abs(captured.minX - expected.minX) <= 1 && abs(captured.minY - expected.minY) <= 1
             && abs(captured.maxX - expected.maxX) <= 1 && abs(captured.maxY - expected.maxY) <= 1
@@ -1228,8 +1210,12 @@ public final class OverlayController {
     }
 
     private func updateAfterTransientPregrab() {
-        hoverWindows = hoverWindows.map(resolvedWindowTarget)
-        windows = windows.map(resolvedWindowTarget)
+        hoverWindows = hoverWindows.map {
+            OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0))
+        }
+        windows = windows.map {
+            OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0))
+        }
         for entry in entries.values { updateAfterTransientPregrab(entry.view) }
     }
 
@@ -1856,16 +1842,18 @@ extension OverlayController {
 extension OverlayController {
     /// Sets the selection to `rect`, as a drag from its top-left corner to its bottom-right would.
     private func place(_ rect: CGRect, startingOn display: DisplayInfo) {
-        regionSelection.place(
-            rect,
-            startingOn: display,
-            in: currentLayout,
+        regionSelection.start(on: display, using: regionSelectionContext, as: .place(rect))
+        showSelection()
+    }
+
+    private var regionSelectionContext: OverlayRegionSelectionInteraction.SelectionContext {
+        .init(
+            layout: currentLayout,
             purpose: purpose,
             isAllInOne: isAllInOne,
             lockedAspectRatio: options.overrides.lockedAspectRatio,
             keptShape: keptShape
         )
-        showSelection()
     }
 
     /// The display a drag over `rect` from its top-left corner would begin on.
@@ -1901,27 +1889,6 @@ extension OverlayController {
         }
     }
 
-    /// The window All-In-One highlights at `point` on `display`: the frontmost of `windows` there, cut to the display;
-    /// nil where there is none, or too little of it is on the display to frame.
-    static func hoveredWindow(
-        at point: CGPoint, in windows: [WindowTarget], on display: DisplayInfo,
-        hits: ((WindowTarget, CGPoint) -> Bool)? = nil
-    ) -> HoveredWindow? {
-        guard display.frame.contains(point) else { return nil }
-        for window in windows where hits?(window, point) ?? window.frame.contains(point) {
-            if let area = AreaFrame.fitted(window.frame, in: display.frame) {
-                return HoveredWindow(window: window, area: area, display: display)
-            }
-        }
-        return nil
-    }
-
-    /// The window a press keeps to frame as it is released: kept while the selection it drags out is still a click (too
-    /// small to be a drag), and let go for good once it is a drag, so a drag brought back to where it began frames nothing.
-    static func pressedWindow(_ window: HoveredWindow?, after selection: SelectionModel) -> HoveredWindow? {
-        selection.isTooSmall ? window : nil
-    }
-
     /// Whether Auto can select windows in the current overlay state.
     var canSelectAutomaticWindow: Bool {
         isActive && isAllInOne && !allInOneAreaOnly && hasInput && !regionSelection.hasActiveDrag && windowPicker == nil
@@ -1936,7 +1903,9 @@ extension OverlayController {
     /// Highlights the window under `point`, while All-In-One highlights windows, on the display under it.
     private func updateHover(at point: CGPoint) {
         hovered = highlightsWindows(at: point)
-            ? currentLayout.display(at: point).flatMap { Self.hoveredWindow(at: point, in: hoverWindows, on: $0, hits: pointerHitsWindow) }
+            ? currentLayout.display(at: point).flatMap {
+                OverlayWindowTargeting.hoveredWindow(at: point, in: hoverWindows, on: $0, hits: pointerHitsWindow)
+            }
             : nil
         showHover()
     }
@@ -2063,20 +2032,17 @@ extension OverlayController: OverlayViewDelegate {
             if pointer == point, let hovered, hovered.display.id == view.display.id, hovered.area.contains(point) {
                 pressedWindow = hovered
             } else {
-                pressedWindow = Self.hoveredWindow(at: point, in: hoverWindows, on: view.display, hits: pointerHitsWindow)
+                pressedWindow = OverlayWindowTargeting.hoveredWindow(
+                    at: point, in: hoverWindows, on: view.display, hits: pointerHitsWindow
+                )
             }
         } else {
             pressedWindow = nil
         }
-        regionSelection.begin(
+        regionSelection.start(
             on: view.display,
-            at: point,
-            usingKeyboard: usingKeyboard,
-            in: currentLayout,
-            purpose: purpose,
-            isAllInOne: isAllInOne,
-            lockedAspectRatio: options.overrides.lockedAspectRatio,
-            keptShape: keptShape
+            using: regionSelectionContext,
+            as: .drag(at: point, usingKeyboard: usingKeyboard)
         )
         pointer = point
         nudged = false
@@ -2125,7 +2091,8 @@ extension OverlayController: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {
         guard let drag = regionSelection.drag, let display = regionSelection.dragDisplay else { return }
         regionSelection.cancelDrag()
-        let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: regionSelection.selection)
+        let clicked = drag.crossedSelectionThreshold ? nil
+            : OverlayWindowTargeting.pressedWindow(pressedWindow, after: regionSelection.selection)
         pressedWindow = nil
         guard let rect = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else {
             regionSelection.resetSelection()

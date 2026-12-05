@@ -3,6 +3,19 @@ import OMSCore
 
 /// Owns the model and pointer state for drawing an area selection.
 struct OverlayRegionSelectionInteraction {
+    struct SelectionContext {
+        let layout: DisplayLayout
+        let purpose: OverlayController.Purpose
+        let isAllInOne: Bool
+        let lockedAspectRatio: AspectRatio?
+        let keptShape: AspectRatio?
+    }
+
+    enum StartingAction {
+        case drag(at: CGPoint, usingKeyboard: Bool)
+        case place(CGRect)
+    }
+
     struct Drag {
         /// Where the pointer is now, in global space, and the highest it went.
         var point: CGPoint
@@ -26,65 +39,27 @@ struct OverlayRegionSelectionInteraction {
         drag = nil
     }
 
-    mutating func startSelection(
+    mutating func start(
         on display: DisplayInfo,
-        in layout: DisplayLayout,
-        purpose: OverlayController.Purpose,
-        isAllInOne: Bool,
-        lockedAspectRatio: AspectRatio?,
-        keptShape: AspectRatio?
+        using context: SelectionContext,
+        as action: StartingAction
     ) {
-        let displays = purpose.selectsOnOneDisplay || isAllInOne ? [display] : layout.displays
+        let displays = context.purpose.selectsOnOneDisplay || context.isAllInOne ? [display] : context.layout.displays
         selection = SelectionModel(
             bounds: displays.reduce(CGRect.null) { $0.union($1.frame) },
             pixelsPerPoint: displays.map(\.pixelsPerPoint).max() ?? display.pixelsPerPoint,
             displays: displays.map { .init(frame: $0.frame, pixelsPerPoint: $0.pixelsPerPoint) }
         )
-        selection.shape = (lockedAspectRatio ?? keptShape)?.value ?? 1
+        selection.shape = (context.lockedAspectRatio ?? context.keptShape)?.value ?? 1
         dragDisplay = display
-    }
-
-    mutating func place(
-        _ rect: CGRect,
-        startingOn display: DisplayInfo,
-        in layout: DisplayLayout,
-        purpose: OverlayController.Purpose,
-        isAllInOne: Bool,
-        lockedAspectRatio: AspectRatio?,
-        keptShape: AspectRatio?
-    ) {
-        startSelection(
-            on: display,
-            in: layout,
-            purpose: purpose,
-            isAllInOne: isAllInOne,
-            lockedAspectRatio: lockedAspectRatio,
-            keptShape: keptShape
-        )
-        selection.begin(at: CGPoint(x: rect.minX, y: rect.maxY))
-        selection.drag(to: CGPoint(x: rect.maxX, y: rect.minY))
-    }
-
-    mutating func begin(
-        on display: DisplayInfo,
-        at point: CGPoint,
-        usingKeyboard: Bool,
-        in layout: DisplayLayout,
-        purpose: OverlayController.Purpose,
-        isAllInOne: Bool,
-        lockedAspectRatio: AspectRatio?,
-        keptShape: AspectRatio?
-    ) {
-        startSelection(
-            on: display,
-            in: layout,
-            purpose: purpose,
-            isAllInOne: isAllInOne,
-            lockedAspectRatio: lockedAspectRatio,
-            keptShape: keptShape
-        )
-        selection.begin(at: point, usingKeyboard: usingKeyboard)
-        drag = Drag(point: point, top: point.y)
+        switch action {
+        case let .drag(point, usingKeyboard):
+            selection.begin(at: point, usingKeyboard: usingKeyboard)
+            drag = Drag(point: point, top: point.y)
+        case let .place(rect):
+            selection.begin(at: CGPoint(x: rect.minX, y: rect.maxY))
+            selection.drag(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
     }
 
     static func modifiers(

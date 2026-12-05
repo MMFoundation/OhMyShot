@@ -362,11 +362,11 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         var popup = WindowTarget(id: 1, frame: .zero, ownerName: "Menu", title: nil, pid: 10)
         popup.isPopupMenu = true
         let ordinary = WindowTarget(id: 2, frame: .zero, ownerName: "App", title: nil, pid: 11)
-        let filtered = OverlayController.filterWindowSelectionTargets(
+        let filtered = OverlayWindowTargeting.filterSelectionTargets(
             [popup, ordinary], purpose: .screenshot, allInOneMode: .record
         )
         #expect(filtered.map(\.id) == [ordinary.id])
-        let scrolling = OverlayController.filterWindowSelectionTargets(
+        let scrolling = OverlayWindowTargeting.filterSelectionTargets(
             [popup, ordinary], purpose: .scroll, allInOneMode: nil
         )
         #expect(scrolling.map(\.id) == [ordinary.id])
