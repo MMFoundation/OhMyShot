@@ -326,7 +326,7 @@ public final class OverlayController {
     var windows: [WindowTarget] = []
     /// Windows locked with Shift-click across all displays during a multi-window selection session.
     private var selectedWindows: [WindowTarget] = []
-    let automaticWindowSelection = OverlayAutomaticWindowSelection()
+    lazy var automaticWindowSelection = OverlayAutomaticWindowSelection(controller: self)
     /// The candidates All-In-One highlights under the pointer, front to back, with OhMyShot's own left out.
     var hoverWindows: [WindowTarget] { automaticWindowSelection.candidates }
     /// The window highlighted under the pointer while All-In-One has nothing chosen and no button is down.
@@ -640,7 +640,7 @@ public final class OverlayController {
                 guard let snapshot = pregrab ?? cleanExportStore?.peek(target), !snapshot.isFrozenDisplayCrop else { return nil }
                 return snapshot
             },
-            didResolve: { [weak self] in self?.refreshPointerHit() }
+            didResolve: { [weak self] in self?.automaticWindowSelection.refreshPointerHit() }
         )
         automaticWindowSelection.installPointerHitTester(hitTester)
     }
@@ -886,7 +886,7 @@ public final class OverlayController {
         // All-In-One highlights the window under the pointer until something is chosen; an area given to `begin` is chosen now.
         if chosenAhead == nil {
             loadHoverWindows(prefetchingOn: currentLayout.display(at: pointer), near: pointer)
-            if isAllInOne { updateHover(at: pointer) }
+            if isAllInOne { automaticWindowSelection.updateHover(at: pointer) }
         }
         // An area given to `begin` is framed now: its bar takes the keyboard and pointer from the overlay.
         if let chosen = chosenAhead {
@@ -1600,7 +1600,7 @@ public final class OverlayController {
         }
         if isAllInOne {
             loadHoverWindows()
-            updateHover(at: pointer)
+            automaticWindowSelection.updateHover(at: pointer)
         }
         CATransaction.flush()
         let missing = layout.displays.filter { entries[$0.id]?.view.frame() == nil }
@@ -1831,10 +1831,7 @@ extension OverlayController: OverlayViewDelegate {
 
     private func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
         Log.capture.notice("Selection began at \(NSStringFromPoint(point), privacy: .public) on display \(view.display.id, privacy: .public)")
-        automaticWindowSelection.press(
-            at: point, on: view.display, previousPointer: pointer,
-            isEnabled: highlightsWindows(at: point), hits: pointerHitsWindow
-        )
+        automaticWindowSelection.press(at: point, on: view.display, previousPointer: pointer)
         regionSelection.start(
             on: view.display,
             using: regionSelectionContext,
@@ -1842,7 +1839,7 @@ extension OverlayController: OverlayViewDelegate {
         )
         pointer = point
         nudged = false
-        showHover()
+        automaticWindowSelection.showHover()
         showSelection()
         updateCursorVisibility(at: point)
     }
@@ -1868,7 +1865,7 @@ extension OverlayController: OverlayViewDelegate {
         pressedWindow = nil
         allInOneSelectedWindows = []
         windowSnapshotSession.clearSelectionSnapshots(controller: self)
-        showHover()
+        automaticWindowSelection.showHover()
     }
 
     /// Puts the crosshair and magnifier on the corner being dragged: the pointer, or where the arrow keys moved the
@@ -1893,8 +1890,8 @@ extension OverlayController: OverlayViewDelegate {
             regionSelection.resetSelection()
             if let clicked {
                 if isAllInOne, allInOneMode == nil, purpose == .screenshot, modifiers.contains(.shift) {
-                    toggleAllInOneWindow(clicked.window, on: view)
-                    updateHover(at: drag.point)
+                    automaticWindowSelection.toggle(clicked.window, on: view)
+                    automaticWindowSelection.updateHover(at: drag.point)
                     showSelection()
                     return
                 }
@@ -1905,17 +1902,17 @@ extension OverlayController: OverlayViewDelegate {
                     return
                 }
                 // A click on the window All-In-One highlights frames that window.
-                return frameWindow(clicked, modifiers: modifiers)
+                return automaticWindowSelection.frame(clicked, modifiers: modifiers)
             }
             showSelection()
             updateCursorVisibility(at: drag.point)
             // A click, not a drag: recording takes the whole display.
             if purpose == .record { startRecordingSetup(on: display, target: .display) }
-            updateHover(at: drag.point)
+            automaticWindowSelection.updateHover(at: drag.point)
             return
         }
         allInOneSelectedWindows = []
-        showHover()
+        automaticWindowSelection.showHover()
         logSelection(rect, from: display, endingAt: drag.point, highest: drag.top)
         select(rect, startingOn: display, modifiers: modifiers)
     }
@@ -1942,7 +1939,7 @@ extension OverlayController: OverlayViewDelegate {
         }
         focusDisplay(at: point)
         updateCursorVisibility(at: point)
-        updateHover(at: point)
+        automaticWindowSelection.updateHover(at: point)
     }
 
     func overlayView(_ view: OverlayView, didPickColorAt point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool) {
@@ -1983,7 +1980,7 @@ extension OverlayController: OverlayViewDelegate {
         }
         focusDisplay(at: next)
         updateCursorVisibility(at: next)
-        updateHover(at: next)
+        automaticWindowSelection.updateHover(at: next)
         if let under = layout.display(at: next) { entries[under.id]?.view.announceValue() }
     }
 
@@ -2135,7 +2132,7 @@ extension OverlayController: OverlayViewDelegate {
         if let pointer {
             if wasKeyboardFraming { focusDisplay(at: pointer) }
             updateCursorVisibility(at: pointer)
-            updateHover(at: pointer)
+            automaticWindowSelection.updateHover(at: pointer)
         }
     }
 
@@ -2223,7 +2220,7 @@ extension OverlayController: OverlayViewDelegate {
         let mark = next.flatMap(AllInOneBar.Choice.init(purpose:))
         for entry in entries.values { entry.view.markPurpose(mark) }
         loadHoverWindows()
-        updateHover(at: pointer ?? NSEvent.mouseLocation)
+        automaticWindowSelection.updateHover(at: pointer ?? NSEvent.mouseLocation)
         VoiceOver.announce(allInOneSelectionAnnouncement, from: view)
     }
 
@@ -2347,7 +2344,7 @@ extension OverlayController: OverlayViewDelegate {
             for entry in entries.values {
                 entry.view.markPurpose(chosenMode.flatMap(AllInOneBar.Choice.init(purpose:)))
             }
-            updateHover(at: pointer ?? NSEvent.mouseLocation)
+            automaticWindowSelection.updateHover(at: pointer ?? NSEvent.mouseLocation)
         }
         picker.onSelectOnScreen = { restart(.window) }
         if let mode { picker.onBack = { restart(mode) } }
@@ -2362,7 +2359,7 @@ extension OverlayController: OverlayViewDelegate {
         selectedWindows = []
         allInOneSelectedWindows = []
         windowSnapshotSession.clearSelectionSnapshots(controller: self)
-        showHover()
+        automaticWindowSelection.showHover()
         if mode == .window {
             windows = windowSelectionTargets(in: currentLayout)
         }
@@ -2378,7 +2375,7 @@ extension OverlayController: OverlayViewDelegate {
             cursorVisibility.begin(drawsPointer: purpose != .text && mode == .area, overControls: wantsSystemCursor(at: point))
         }
         loadHoverWindows()
-        updateHover(at: point)
+        automaticWindowSelection.updateHover(at: point)
     }
 
     func overlayViewDidToggleKeys(_ view: OverlayView) {

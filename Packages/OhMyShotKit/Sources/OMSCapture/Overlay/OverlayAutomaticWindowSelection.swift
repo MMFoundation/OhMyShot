@@ -1,9 +1,12 @@
 import AppKit
 import OMSCore
+import OSLog
 
 /// Owns the candidates and transient state for All-In-One's automatic window hover and click selection.
 @MainActor
 final class OverlayAutomaticWindowSelection {
+    private weak var controller: OverlayController?
+
     private(set) var candidates: [WindowTarget] = []
     var hovered: OverlayController.HoveredWindow?
     var pressed: OverlayController.HoveredWindow?
@@ -12,6 +15,10 @@ final class OverlayAutomaticWindowSelection {
     private var catalogRequested = false
     private var catalogRequestID = UUID()
     private var pointerHitTester: WindowPointerHitTester?
+
+    init(controller: OverlayController) {
+        self.controller = controller
+    }
 
     func beginSession() {
         candidates = []
@@ -57,7 +64,7 @@ final class OverlayAutomaticWindowSelection {
         return pointerHitTester?.hits(target, at: point) ?? target.frame.contains(point)
     }
 
-    func updateHover(
+    func setHoveredWindow(
         at point: CGPoint, isEnabled: Bool, in layout: DisplayLayout,
         hits: ((WindowTarget, CGPoint) -> Bool)? = nil
     ) {
@@ -83,6 +90,18 @@ final class OverlayAutomaticWindowSelection {
         }
     }
 
+    func press(at point: CGPoint, on display: DisplayInfo, previousPointer: CGPoint?) {
+        guard let controller else {
+            pressed = nil
+            return
+        }
+        let isEnabled = canSelectWindowAutomatically && !controller.wantsSystemCursor(at: point)
+        press(
+            at: point, on: display, previousPointer: previousPointer,
+            isEnabled: isEnabled, hits: pointerHitsWindow
+        )
+    }
+
     func release(after selection: SelectionModel) -> OverlayController.HoveredWindow? {
         defer { pressed = nil }
         return OverlayWindowTargeting.pressedWindow(pressed, after: selection)
@@ -101,6 +120,119 @@ final class OverlayAutomaticWindowSelection {
         wasCycled = true
         hovered = OverlayController.HoveredWindow(window: target, area: area, display: display)
         return true
+    }
+
+    var canSelectWindowAutomatically: Bool {
+        guard let controller else { return false }
+        return controller.isActive && controller.isAllInOne && !controller.allInOneAreaOnly
+            && controller.hasInputForKeyboardFocus && !controller.regionSelection.hasActiveDrag
+            && controller.windowPicker == nil && controller.setup?.superview == nil && !controller.isAnnotating
+            && controller.entries.values.allSatisfy { $0.view.mode == .area }
+    }
+
+    func updateHover(at point: CGPoint) {
+        guard let controller else { return }
+        setHoveredWindow(
+            at: point,
+            isEnabled: canSelectWindowAutomatically && !controller.wantsSystemCursor(at: point),
+            in: controller.currentLayout,
+            hits: pointerHitsWindow
+        )
+        showHover()
+    }
+
+    func cycleWindow(at point: CGPoint, on display: DisplayInfo, backward: Bool) -> Bool {
+        cycle(at: point, on: display, backward: backward, hits: pointerHitsWindow)
+    }
+
+    func showHover() {
+        guard let controller else { return }
+        let shown = controller.regionSelection.hasActiveDrag ? pressed : hovered
+        let syncSelection = controller.isAllInOne && controller.allInOneMode == nil
+            && controller.entries.values.allSatisfy { $0.view.mode == .area }
+        let pointsAtWindow = shown != nil || (syncSelection && !controller.allInOneSelectedWindows.isEmpty)
+        for (id, entry) in controller.entries {
+            if syncSelection { entry.view.setSelectedWindows(controller.allInOneSelectedWindows) }
+            entry.view.highlight(id == shown?.display.id ? shown : nil)
+            if controller.isAllInOne {
+                entry.view.markSelection(window: pointsAtWindow, areaOnly: controller.allInOneAreaOnly)
+            }
+        }
+        controller.windowSnapshotSession.updateHoverSnapshot(
+            controller: controller,
+            for: controller.allInOneMode == nil && controller.windowPicker == nil ? shown?.window : nil
+        )
+    }
+
+    func toggle(_ target: WindowTarget, on view: OverlayView) {
+        guard let controller else { return }
+        controller.allInOneSelectedWindows = OverlayController.toggledWindow(
+            target, in: controller.allInOneSelectedWindows
+        )
+        controller.windowSnapshotSession.acquireShiftSelectionSnapshots(
+            controller: controller, controller.allInOneSelectedWindows
+        )
+        showHover()
+        view.announceValue()
+    }
+
+    func frame(_ clicked: OverlayController.HoveredWindow, modifiers: NSEvent.ModifierFlags) {
+        guard let controller, controller.validateLiveTargets([clicked.window]) else { return }
+        hovered = nil
+        showHover()
+        controller.place(clicked.area, startingOn: clicked.display)
+        guard let rect = controller.regionSelection.selection.rect,
+              !controller.regionSelection.selection.isTooSmall else { return }
+        controller.framed = (clicked.window, rect)
+        Log.capture.notice("All-In-One window \(clicked.window.id, privacy: .public) clicked: \(NSStringFromRect(rect), privacy: .public) on display \(clicked.display.id, privacy: .public)")
+        controller.select(rect, startingOn: clicked.display, modifiers: modifiers, targets: [clicked.window])
+    }
+
+    func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
+        guard let controller else { return target.frame.contains(point) }
+        return pointerHitsWindow(
+            target, at: point,
+            usesPreciseHitTesting: controller.isActive && !controller.regionSelection.hasActiveDrag
+                && controller.windowPicker == nil
+        )
+    }
+
+    func refreshPointerHit() {
+        guard let controller, controller.isActive, controller.hasInputForKeyboardFocus,
+              !controller.regionSelection.hasActiveDrag, controller.windowPicker == nil,
+              !wasCycled else { return }
+        let point = controller.pointer ?? NSEvent.mouseLocation
+        for entry in controller.entries.values where entry.view.mode == .window {
+            entry.view.movePointer(to: point)
+        }
+        updateHover(at: point)
+    }
+
+    func cycleBackward(_ backward: Bool, on view: OverlayView) -> Bool {
+        guard canSelectWindowAutomatically, let controller else { return false }
+        let point = controller.pointer ?? NSEvent.mouseLocation
+        guard cycleWindow(at: point, on: view.display, backward: backward) else { return false }
+        controller.pointer = point
+        showHover()
+        view.announceValue()
+        return true
+    }
+
+    func confirm(on view: OverlayView, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard canSelectWindowAutomatically, let hovered, hovered.display.id == view.display.id else { return false }
+        frame(hovered, modifiers: modifiers)
+        return true
+    }
+
+    func didCycle(to target: WindowTarget?, from view: OverlayView) {
+        guard let controller else { return }
+        wasCycled = true
+        for entry in controller.entries.values where entry.view !== view {
+            entry.view.setHoveredWindow(target)
+        }
+        if let targetDisplay = target?.display(in: controller.currentLayout), targetDisplay.id != view.display.id {
+            controller.giveKeyboard(to: targetDisplay)
+        }
     }
 
     func loadCandidates(
@@ -133,7 +265,7 @@ final class OverlayAutomaticWindowSelection {
                 OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: controller.pregrabbedWindow(for: $0))
             }
             let point = controller.pointer ?? NSEvent.mouseLocation
-            controller.updateHover(at: point)
+            self.updateHover(at: point)
             if let display, let start {
                 controller.windowSnapshotSession.startWindowPrefetch(
                     controller: controller, candidates.filter { !$0.isPopupMenu }, on: display, near: start
