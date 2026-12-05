@@ -309,7 +309,7 @@ public final class OverlayController {
     private(set) var entries: [CGDirectDisplayID: Entry] = [:]
     private var completion: ((Outcome, CGWindowID?) -> Void)?
     var captureOwnWindowID: CGWindowID?
-    private var windowCaptureScene: WindowCatalog.CaptureScene?
+    var windowCaptureScene: WindowCatalog.CaptureScene?
     private var frameLoadingTask: Task<Void, Never>?
     private var startupWatchdog: Task<Void, Never>?
     var previousApp: NSRunningApplication?
@@ -320,15 +320,19 @@ public final class OverlayController {
     var windows: [WindowTarget] = []
     /// Windows locked with Shift-click across all displays during a multi-window selection session.
     private var selectedWindows: [WindowTarget] = []
-    /// The windows All-In-One highlights under the pointer, front to back, OhMyShot's own left out: read off the main
-    /// thread once the overlay has input, so neither its panels nor its frozen frame wait for the window list.
-    private(set) var hoverWindows: [WindowTarget] = []
-    private var hoverCatalogRequested = false
-    private var hoverCatalogRequestID = UUID()
+    private let automaticWindowSelection = OverlayAutomaticWindowSelection()
+    /// The candidates All-In-One highlights under the pointer, front to back, with OhMyShot's own left out.
+    var hoverWindows: [WindowTarget] { automaticWindowSelection.candidates }
     /// The window highlighted under the pointer while All-In-One has nothing chosen and no button is down.
-    var hovered: HoveredWindow?
+    var hovered: HoveredWindow? {
+        get { automaticWindowSelection.hovered }
+        set { automaticWindowSelection.hovered = newValue }
+    }
     /// The window under the press, which the release frames while the press stays a click.
-    var pressedWindow: HoveredWindow?
+    var pressedWindow: HoveredWindow? {
+        get { automaticWindowSelection.pressed }
+        set { automaticWindowSelection.pressed = newValue }
+    }
     /// Windows selected with Shift while All-In-One stays in its live, area-mode hover picker.
     var allInOneSelectedWindows: [WindowTarget] = []
     /// The selected windows carried through All-In-One's frozen setup bar, until its final action is chosen.
@@ -340,8 +344,10 @@ public final class OverlayController {
     private let pointerSnapshotScheduler = WindowSnapshotScheduler()
     let windowSnapshotSession = OverlayWindowSnapshotSession()
     private lazy var displayFrameLoader = OverlayDisplayFrameLoader(delegate: self)
-    private var pointerHitTester: WindowPointerHitTester?
-    var pointerSelectionWasCycled = false
+    var pointerSelectionWasCycled: Bool {
+        get { automaticWindowSelection.wasCycled }
+        set { automaticWindowSelection.wasCycled = newValue }
+    }
     /// An error from an interactive window capture; selecting or confirming the window again lets the user retry.
     public var onWindowSnapshotError: ((CGRect) -> Void)?
     /// What a key could not do (no last area to bring back, no edges to fit to, no upload destination), for the app
@@ -616,15 +622,20 @@ public final class OverlayController {
         let options = windowSnapshotOptions
         let cleanExportStore = options?.shadow == false && options?.showsCursor == false
             ? windowSnapshotSession.snapshotStore : nil
-        pointerHitTester = WindowPointerHitTester(store: store, layout: layout, cachedSnapshot: { [weak self] target in
-            let hasCleanPregrab = options?.showsCursor != true
-                && (self?.windowSnapshotSession.transientSnapshot(for: target)?.target.hasPaddedPopupBounds == true || options?.shadow != true)
-            let pregrab = hasCleanPregrab ? self?.pregrabbedWindow(for: target) : nil
-            guard let snapshot = pregrab ?? cleanExportStore?.peek(target), !snapshot.isFrozenDisplayCrop else { return nil }
-            return snapshot
-        }) { [weak self] in
-            self?.refreshPointerHit()
-        }
+        let hitTester = WindowPointerHitTester(
+            store: store,
+            layout: layout,
+            cachedSnapshot: { [weak self] target in
+                let hasCleanPregrab = options?.showsCursor != true
+                    && (self?.windowSnapshotSession.transientSnapshot(for: target)?.target.hasPaddedPopupBounds == true
+                        || options?.shadow != true)
+                let pregrab = hasCleanPregrab ? self?.pregrabbedWindow(for: target) : nil
+                guard let snapshot = pregrab ?? cleanExportStore?.peek(target), !snapshot.isFrozenDisplayCrop else { return nil }
+                return snapshot
+            },
+            didResolve: { [weak self] in self?.refreshPointerHit() }
+        )
+        automaticWindowSelection.installPointerHitTester(hitTester)
     }
 
     func visibleWindowSnapshotChoices(refreshing: Bool) -> [WindowTarget] {
@@ -777,11 +788,7 @@ public final class OverlayController {
         didSetUpRecording = false
         chosenAhead = nil
         keyDisplayID = nil
-        hoverWindows = []
-        hoverCatalogRequested = false
-        hoverCatalogRequestID = UUID()
-        hovered = nil
-        pressedWindow = nil
+        automaticWindowSelection.beginSession()
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
         framed = nil
@@ -904,36 +911,7 @@ public final class OverlayController {
 
     /// Reads the windows All-In-One highlights, off the main thread, then highlights the one under the pointer.
     private func loadHoverWindows(prefetchingOn display: DisplayInfo? = nil, near start: CGPoint? = nil) {
-        guard isAllInOne, !allInOneAreaOnly, !hoverCatalogRequested, windowPicker == nil,
-              entries.values.allSatisfy({ $0.view.mode == .area }) else { return }
-        hoverCatalogRequested = true
-        let requestID = UUID()
-        hoverCatalogRequestID = requestID
-        let session = self.session, layout = currentLayout
-        let snapshot = windowSnapshot
-        let probe = LatencyProbe("overlay.windows")
-        let sceneTargets = windowCaptureScene?.targets.filter { $0.pid != getpid() }
-        Task { [weak self] in
-            let windows: [WindowTarget]
-            if let sceneTargets {
-                windows = sceneTargets
-            } else {
-                windows = await Task.detached(priority: .userInitiated) {
-                    snapshot(layout, getpid())
-                }.value
-            }
-            probe.end()
-            guard let self, isActive, session == self.session, hoverCatalogRequestID == requestID, windowPicker == nil else { return }
-            hoverWindows = windows.map {
-                OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0))
-            }
-            updateHover(at: pointer ?? NSEvent.mouseLocation)
-            if let display, let start {
-                windowSnapshotSession.startWindowPrefetch(
-                    controller: self, hoverWindows.filter { !$0.isPopupMenu }, on: display, near: start
-                )
-            }
-        }
+        automaticWindowSelection.loadCandidates(for: self, prefetchingOn: display, near: start)
     }
 
     public func cancel() {
@@ -1019,10 +997,8 @@ public final class OverlayController {
     }
 
     func injectHoverWindows(_ targets: [WindowTarget]) {
-        hoverCatalogRequestID = UUID()
         windowSnapshot = { _, _ in targets }
-        hoverWindows = targets
-        hoverCatalogRequested = true
+        automaticWindowSelection.setCandidates(targets, loadedByInjection: true)
     }
 
     func injectPregrabbedWindow(_ snapshot: WindowSnapshot) {
@@ -1210,7 +1186,7 @@ public final class OverlayController {
     }
 
     private func updateAfterTransientPregrab() {
-        hoverWindows = hoverWindows.map {
+        automaticWindowSelection.mapCandidates {
             OverlayWindowTargeting.resolvedTarget($0, pregrabbedWindow: pregrabbedWindow(for: $0))
         }
         windows = windows.map {
@@ -1707,9 +1683,7 @@ public final class OverlayController {
         startupWatchdog?.cancel()
         startupWatchdog = nil
         windowSnapshotSession.clearSelectionSnapshots(controller: self)
-        pointerHitTester?.close()
-        pointerHitTester = nil
-        pointerSelectionWasCycled = false
+        automaticWindowSelection.closePointerHitTester()
         windowSnapshotSession.close()
     }
 
@@ -1747,9 +1721,7 @@ public final class OverlayController {
         windowLease = nil
         windows = []
         selectedWindows = []
-        hoverWindows = []
-        hovered = nil
-        pressedWindow = nil
+        automaticWindowSelection.clearCandidates()
     }
 
     private func restoreAppFocusAfterEnd() {
@@ -1901,13 +1873,15 @@ extension OverlayController {
     }
 
     /// Highlights the window under `point`, while All-In-One highlights windows, on the display under it.
-    private func updateHover(at point: CGPoint) {
-        hovered = highlightsWindows(at: point)
-            ? currentLayout.display(at: point).flatMap {
-                OverlayWindowTargeting.hoveredWindow(at: point, in: hoverWindows, on: $0, hits: pointerHitsWindow)
-            }
-            : nil
+    func updateHover(at point: CGPoint) {
+        automaticWindowSelection.updateHover(
+            at: point, isEnabled: highlightsWindows(at: point), in: currentLayout, hits: pointerHitsWindow
+        )
         showHover()
+    }
+
+    func cycleAutomaticWindow(at point: CGPoint, on display: DisplayInfo, backward: Bool) -> Bool {
+        automaticWindowSelection.cycle(at: point, on: display, backward: backward, hits: pointerHitsWindow)
     }
 
     /// Draws the window highlighted (during a press, the one pressed on while the press is a click) on its display alone.
@@ -2028,17 +2002,10 @@ extension OverlayController: OverlayViewDelegate {
 
     private func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
         Log.capture.notice("Selection began at \(NSStringFromPoint(point), privacy: .public) on display \(view.display.id, privacy: .public)")
-        if highlightsWindows(at: point) {
-            if pointer == point, let hovered, hovered.display.id == view.display.id, hovered.area.contains(point) {
-                pressedWindow = hovered
-            } else {
-                pressedWindow = OverlayWindowTargeting.hoveredWindow(
-                    at: point, in: hoverWindows, on: view.display, hits: pointerHitsWindow
-                )
-            }
-        } else {
-            pressedWindow = nil
-        }
+        automaticWindowSelection.press(
+            at: point, on: view.display, previousPointer: pointer,
+            isEnabled: highlightsWindows(at: point), hits: pointerHitsWindow
+        )
         regionSelection.start(
             on: view.display,
             using: regionSelectionContext,
@@ -2091,9 +2058,8 @@ extension OverlayController: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {
         guard let drag = regionSelection.drag, let display = regionSelection.dragDisplay else { return }
         regionSelection.cancelDrag()
-        let clicked = drag.crossedSelectionThreshold ? nil
-            : OverlayWindowTargeting.pressedWindow(pressedWindow, after: regionSelection.selection)
-        pressedWindow = nil
+        let releasedWindow = automaticWindowSelection.release(after: regionSelection.selection)
+        let clicked = drag.crossedSelectionThreshold ? nil : releasedWindow
         guard let rect = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else {
             regionSelection.resetSelection()
             if let clicked {
@@ -2139,8 +2105,10 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
-        guard isActive, !regionSelection.hasActiveDrag, windowPicker == nil else { return target.frame.contains(point) }
-        return pointerHitTester?.hits(target, at: point) ?? target.frame.contains(point)
+        automaticWindowSelection.pointerHitsWindow(
+            target, at: point, isActive: isActive,
+            hasActiveDrag: regionSelection.hasActiveDrag, hasWindowPicker: windowPicker != nil
+        )
     }
 
     private func refreshPointerHit() {
@@ -2481,15 +2449,12 @@ extension OverlayController: OverlayViewDelegate {
         purpose = .measure
         options.allInOne = nil
         windowSnapshotSession.clearSelectionSnapshots(controller: self)
-        pointerHitTester?.close()
-        pointerHitTester = nil
+        automaticWindowSelection.closePointerHitTester()
         pointerSelectionWasCycled = false
         windowSnapshotSession.close()
         allInOneMode = nil
         regionSelection.resetSession()
-        hoverWindows = []
-        hovered = nil
-        pressedWindow = nil
+        automaticWindowSelection.clearCandidates()
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
         selectedWindows = []
