@@ -58,6 +58,23 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         }
     }
 
+    @Test func lateDragEventsAfterResetDoNotMoveThePointer() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+
+        controller.freezesScreen = false
+        controller.begin(mode: .area, purpose: .screenshot) { _ in }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let press = CGPoint(x: 100_200, y: 250)
+        let lateDrag = CGPoint(x: 100_360, y: 310)
+        controller.overlayView(view, didPressAt: press)
+        controller.overlayViewDidResetDrag(view)
+
+        controller.overlayView(view, didDragTo: lateDrag, modifiers: [])
+
+        #expect(controller.debugPointer == press)
+    }
+
     /// `F-02`: In window mode, moving the pointer onto another display clears stale `pointer` and non-spanning
     /// `hoveredWindow` on the old display, while keeping a spanning window highlighted without late-exit flicker.
     @Test func windowModeClearsNonSpanningHoverAndPreservesSpanningWindowAcrossDisplays() throws {

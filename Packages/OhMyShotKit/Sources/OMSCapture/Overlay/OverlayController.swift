@@ -361,27 +361,8 @@ public final class OverlayController {
     private var annotatedDisplay: CGDirectDisplayID?
     /// The frame with its bar hosted over a display (`host`), while its view holds it.
     weak var setup: NSView?
-    /// The selection being dragged out: one for every display, since a drag may carry it onto another.
-    /// In-place annotation keeps it on the display it began on, where its interface lives.
-    private var selection = SelectionModel(bounds: .zero, pixelsPerPoint: 1)
-    /// The display the last drag began on, which the selection it left stays on.
-    private var dragDisplay: DisplayInfo?
-
-    /// A drag going on.
-    private struct Drag {
-        /// Where the pointer is now, in global space, and the highest it went.
-        var point: CGPoint
-        var top: CGFloat
-        /// Space held moves the selection instead of resizing it.
-        var spaceHeld = false
-        var crossedSelectionThreshold = false
-        /// The keys held at the last move or change of keys: the arrow keys redraw the selection under them.
-        var modifiers: NSEvent.ModifierFlags = []
-    }
-
-    /// Nil while no drag is going on.
-    private var drag: Drag?
-    var hasActiveDrag: Bool { drag != nil }
+    private var regionSelection = OverlayRegionSelectionInteraction()
+    var hasActiveDrag: Bool { regionSelection.hasActiveDrag }
     private let textSnapSession = OverlayTextSnapSession()
     private var snapsToText: Bool { textSnapSession.isEnabled }
     /// The pointer in global space, and whether the arrow keys moved the crosshair since the mouse last
@@ -787,9 +768,7 @@ public final class OverlayController {
         self.currentSelfTimerDelay = options.selfTimerDelay.map { max($0, 1) }
         self.options.selfTimerDelay = self.currentSelfTimerDelay
         pendingAnnotation = nil
-        selection = SelectionModel(bounds: .zero, pixelsPerPoint: 1)
-        dragDisplay = nil
-        drag = nil
+        regionSelection.resetSession()
         pointer = nil
         nudged = false
         self.completion = completion
@@ -814,8 +793,8 @@ public final class OverlayController {
     private func choose(_ area: CGRect) -> (area: CGRect, display: DisplayInfo)? {
         guard let display = startDisplay(of: area) else { return nil }
         place(area, startingOn: display)
-        guard let placed = selection.rect, !selection.isTooSmall else {
-            selection.reset()
+        guard let placed = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else {
+            regionSelection.resetSelection()
             showSelection()
             return nil
         }
@@ -1068,7 +1047,7 @@ public final class OverlayController {
     public func simulateSelection(_ rect: CGRect) {
         guard isActive, purpose != .annotate, let display = startDisplay(of: rect) else { return }
         place(rect, startingOn: display)
-        guard let placed = selection.rect else { return }
+        guard let placed = regionSelection.selection.rect else { return }
         select(placed, startingOn: display, modifiers: [])
     }
 
@@ -1169,7 +1148,7 @@ public final class OverlayController {
     public func simulateAnnotation(selection rect: CGRect) {
         guard isActive, purpose == .annotate, let display = startDisplay(of: rect) else { return }
         place(rect, startingOn: display)
-        guard let placed = selection.rect else { return }
+        guard let placed = regionSelection.selection.rect else { return }
         startAnnotating(on: display.id, area: placed)
     }
     #endif
@@ -1603,15 +1582,14 @@ public final class OverlayController {
         guard isActive else { return }
         setup?.removeFromSuperview()
         setup = nil
-        selection.reset()
+        regionSelection.resetSelectionAndCancelDrag()
         selectedWindows = []
         hovered = nil
         pressedWindow = nil
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
         framed = nil
-        drag = nil
-        dragDisplay = nil
+        regionSelection.clearStartingDisplay()
         allInOneMode = nil
         let pointer = NSEvent.mouseLocation
         self.pointer = pointer
@@ -1759,7 +1737,7 @@ public final class OverlayController {
         chosenAhead = nil
         pendingAnnotation = nil
         annotatedDisplay = nil
-        drag = nil
+        regionSelection.cancelDrag()
         pointer = nil
         nudged = false
         keyDisplayID = nil
@@ -1876,24 +1854,17 @@ extension OverlayController {
 // MARK: - Selecting
 
 extension OverlayController {
-    /// A fresh selection for a drag that begins on `display`: free to cross onto every display, at the
-    /// sharpest intersected display's pixels, except in place, where it stays on its own display.
-    private func startSelection(on display: DisplayInfo) {
-        let displays = purpose.selectsOnOneDisplay || isAllInOne ? [display] : currentLayout.displays
-        selection = SelectionModel(
-            bounds: displays.reduce(CGRect.null) { $0.union($1.frame) },
-            pixelsPerPoint: displays.map(\.pixelsPerPoint).max() ?? display.pixelsPerPoint,
-            displays: displays.map { .init(frame: $0.frame, pixelsPerPoint: $0.pixelsPerPoint) }
-        )
-        selection.shape = (options.overrides.lockedAspectRatio ?? keptShape)?.value ?? 1
-        dragDisplay = display
-    }
-
     /// Sets the selection to `rect`, as a drag from its top-left corner to its bottom-right would.
     private func place(_ rect: CGRect, startingOn display: DisplayInfo) {
-        startSelection(on: display)
-        selection.begin(at: CGPoint(x: rect.minX, y: rect.maxY))
-        selection.drag(to: CGPoint(x: rect.maxX, y: rect.minY))
+        regionSelection.place(
+            rect,
+            startingOn: display,
+            in: currentLayout,
+            purpose: purpose,
+            isAllInOne: isAllInOne,
+            lockedAspectRatio: options.overrides.lockedAspectRatio,
+            keptShape: keptShape
+        )
         showSelection()
     }
 
@@ -1908,24 +1879,12 @@ extension OverlayController {
     /// under the middle of the selection's bottom edge, or else the pointer's.
     private func showSelection() {
         let layout = currentLayout
-        let reading = selection.rect.flatMap { rect in
-            layout.display(at: CGPoint(x: rect.midX, y: rect.minY)) ?? drag.flatMap { layout.display(at: $0.point) } ?? dragDisplay
+        let reading = regionSelection.selection.rect.flatMap { rect in
+            layout.display(at: CGPoint(x: rect.midX, y: rect.minY)) ?? regionSelection.drag.flatMap { layout.display(at: $0.point) } ?? regionSelection.dragDisplay
         }
         for (id, entry) in entries {
-            entry.view.show(selection: selection, showsReading: id == reading?.id, isDragging: drag != nil)
+            entry.view.show(selection: regionSelection.selection, showsReading: id == reading?.id, isDragging: regionSelection.hasActiveDrag)
         }
-    }
-
-    /// Shift keeps the selection's shape (a square, unless Settings keep another); Option grows it from the center,
-    /// except when copying text, where Option means "open the OCR panel" when the mouse is released; Command keeps
-    /// edges from snapping to text for the rest of the drag.
-    private func selectionModifiers(_ flags: NSEvent.ModifierFlags) -> SelectionModel.Modifiers {
-        var modifiers: SelectionModel.Modifiers = []
-        if flags.contains(.shift) || options.overrides.lockedAspectRatio != nil { modifiers.insert(.square) }
-        if flags.contains(.option), purpose != .text { modifiers.insert(.fromCenter) }
-        // Command places edges freely: the model keeps them so for the rest of the drag.
-        if flags.contains(.command) { modifiers.insert(.unsnapped) }
-        return modifiers
     }
 
     /// What a drag snaps to now.
@@ -1965,7 +1924,7 @@ extension OverlayController {
 
     /// Whether Auto can select windows in the current overlay state.
     var canSelectAutomaticWindow: Bool {
-        isActive && isAllInOne && !allInOneAreaOnly && hasInput && drag == nil && windowPicker == nil
+        isActive && isAllInOne && !allInOneAreaOnly && hasInput && !regionSelection.hasActiveDrag && windowPicker == nil
             && setup?.superview == nil && !isAnnotating
             && entries.values.allSatisfy { $0.view.mode == .area }
     }
@@ -1984,7 +1943,7 @@ extension OverlayController {
 
     /// Draws the window highlighted (during a press, the one pressed on while the press is a click) on its display alone.
     func showHover() {
-        let shown = drag == nil ? hovered : pressedWindow
+        let shown = regionSelection.hasActiveDrag ? pressedWindow : hovered
         let syncSelection = isAllInOne && allInOneMode == nil && entries.values.allSatisfy { $0.view.mode == .area }
         let pointsAtWindow = shown != nil || (syncSelection && !allInOneSelectedWindows.isEmpty)
         updateHoverHighlights(shown: shown, pointsAtWindow: pointsAtWindow, syncingSelection: syncSelection)
@@ -2019,7 +1978,7 @@ extension OverlayController {
         hovered = nil
         showHover()
         place(clicked.area, startingOn: clicked.display)
-        guard let rect = selection.rect, !selection.isTooSmall else { return }
+        guard let rect = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else { return }
         framed = (clicked.window, rect)
         Log.capture.notice("All-In-One window \(clicked.window.id, privacy: .public) clicked: \(NSStringFromRect(rect), privacy: .public) on display \(clicked.display.id, privacy: .public)")
         select(rect, startingOn: clicked.display, modifiers: modifiers, targets: [clicked.window])
@@ -2109,9 +2068,16 @@ extension OverlayController: OverlayViewDelegate {
         } else {
             pressedWindow = nil
         }
-        startSelection(on: view.display)
-        selection.begin(at: point, usingKeyboard: usingKeyboard)
-        drag = Drag(point: point, top: point.y)
+        regionSelection.begin(
+            on: view.display,
+            at: point,
+            usingKeyboard: usingKeyboard,
+            in: currentLayout,
+            purpose: purpose,
+            isAllInOne: isAllInOne,
+            lockedAspectRatio: options.overrides.lockedAspectRatio,
+            keptShape: keptShape
+        )
         pointer = point
         nudged = false
         showHover()
@@ -2120,24 +2086,22 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) {
-        guard var drag else { return }
-        drag.modifiers = modifiers
-        if drag.spaceHeld {
-            selection.move(by: CGVector(dx: point.x - drag.point.x, dy: point.y - drag.point.y))
-        } else {
-            selection.drag(to: point, modifiers: selectionModifiers(modifiers), snapping: dragSnap)
-        }
-        drag.point = point
-        drag.top = max(drag.top, point.y)
-        self.drag = drag
+        guard regionSelection.hasActiveDrag else { return }
+        regionSelection.updateDrag(
+            to: point,
+            modifiers: modifiers,
+            selectionModifiers: OverlayRegionSelectionInteraction.modifiers(
+                for: modifiers, purpose: purpose, lockedAspectRatio: options.overrides.lockedAspectRatio
+            ),
+            snapping: dragSnap
+        )
         commitRegionDragIfNeeded()
         showSelection()
         showCorner(pointer: point)
     }
 
     private func commitRegionDragIfNeeded() {
-        guard isAllInOne, drag?.crossedSelectionThreshold == false, !selection.isTooSmall else { return }
-        drag?.crossedSelectionThreshold = true
+        guard regionSelection.markAllInOneDragIfNeeded(isAllInOne: isAllInOne) else { return }
         windowSnapshotSession.cancelStartupSnapshots()
         pressedWindow = nil
         allInOneSelectedWindows = []
@@ -2149,9 +2113,9 @@ extension OverlayController: OverlayViewDelegate {
     /// corner to. Drag events reach only the display the press began on, so they follow the corner onto whichever
     /// display it is over. The crosshair is what a color is taken at (C), so the controller's pointer is the corner too.
     private func showCorner(pointer point: CGPoint) {
-        let shown = selection.isNudged ? (selection.corner ?? point) : point
+        let shown = regionSelection.selection.isNudged ? (regionSelection.selection.corner ?? point) : point
         pointer = shown
-        nudged = selection.isNudged
+        nudged = regionSelection.selection.isNudged
         for entry in entries.values {
             entry.view.movePointer(to: shown)
         }
@@ -2159,12 +2123,12 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {
-        guard let drag, let display = dragDisplay else { return }
-        self.drag = nil
-        let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: selection)
+        guard let drag = regionSelection.drag, let display = regionSelection.dragDisplay else { return }
+        regionSelection.cancelDrag()
+        let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: regionSelection.selection)
         pressedWindow = nil
-        guard let rect = selection.rect, !selection.isTooSmall else {
-            selection.reset()
+        guard let rect = regionSelection.selection.rect, !regionSelection.selection.isTooSmall else {
+            regionSelection.resetSelection()
             if let clicked {
                 if isAllInOne, allInOneMode == nil, purpose == .screenshot, modifiers.contains(.shift) {
                     toggleAllInOneWindow(clicked.window, on: view)
@@ -2195,20 +2159,25 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {
-        guard let drag, !drag.spaceHeld else { return }
-        self.drag?.modifiers = modifiers
-        selection.drag(to: drag.point, modifiers: selectionModifiers(modifiers), snapping: dragSnap)
+        guard regionSelection.hasActiveDrag else { return }
+        regionSelection.updateModifiers(
+            modifiers,
+            selectionModifiers: OverlayRegionSelectionInteraction.modifiers(
+                for: modifiers, purpose: purpose, lockedAspectRatio: options.overrides.lockedAspectRatio
+            ),
+            snapping: dragSnap
+        )
         commitRegionDragIfNeeded()
         showSelection()
     }
 
     func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
-        guard isActive, drag == nil, windowPicker == nil else { return target.frame.contains(point) }
+        guard isActive, !regionSelection.hasActiveDrag, windowPicker == nil else { return target.frame.contains(point) }
         return pointerHitTester?.hits(target, at: point) ?? target.frame.contains(point)
     }
 
     private func refreshPointerHit() {
-        guard isActive, hasInput, drag == nil, windowPicker == nil, !pointerSelectionWasCycled else { return }
+        guard isActive, hasInput, !regionSelection.hasActiveDrag, windowPicker == nil, !pointerSelectionWasCycled else { return }
         let point = pointer ?? NSEvent.mouseLocation
         for entry in entries.values where entry.view.mode == .window {
             entry.view.movePointer(to: point)
@@ -2237,8 +2206,8 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didNudge pixels: CGVector) {
-        if let drag {
-            nudgeDraggedCorner(by: pixels, in: drag)
+        if regionSelection.hasActiveDrag {
+            nudgeDraggedCorner(by: pixels)
             return
         }
         let base = pointer ?? NSEvent.mouseLocation
@@ -2274,20 +2243,22 @@ extension OverlayController: OverlayViewDelegate {
     /// can be set to the pixel. The corner stays that far from the pointer for the rest of the drag. Shift and Option
     /// keep their say: the shape still holds, and a selection from the center still grows both ways. While Space moves the
     /// selection, no corner is being set.
-    private func nudgeDraggedCorner(by pixels: CGVector, in drag: Drag) {
-        guard !drag.spaceHeld else { return }
+    private func nudgeDraggedCorner(by pixels: CGVector) {
+        guard let drag = regionSelection.nudgeDraggedCorner(
+            by: pixels,
+            purpose: purpose,
+            lockedAspectRatio: options.overrides.lockedAspectRatio
+        ) else { return }
         let last = drag.point
-        let scale = selection.pixelsPerPoint
-        selection.nudge(by: CGVector(dx: pixels.dx / scale, dy: -pixels.dy / scale), modifiers: selectionModifiers(drag.modifiers))
         commitRegionDragIfNeeded()
         showSelection()
         showCorner(pointer: last)
-        if selection.usesKeyboard, purpose == .text, presentsPanels, let corner = selection.corner {
+        if regionSelection.selection.usesKeyboard, purpose == .text, presentsPanels, let corner = regionSelection.selection.corner {
             CGWarpMouseCursorPosition(currentLayout.flipped(corner))
         }
         // VoiceOver hears the size the corner made.
         let layout = currentLayout
-        if let rect = selection.rect, let display = layout.display(at: CGPoint(x: rect.midX, y: rect.minY)) ?? layout.display(at: last) {
+        if let rect = regionSelection.selection.rect, let display = layout.display(at: CGPoint(x: rect.midX, y: rect.minY)) ?? layout.display(at: last) {
             entries[display.id]?.view.announceValue()
         }
     }
@@ -2354,7 +2325,9 @@ extension OverlayController: OverlayViewDelegate {
         let at = pointer ?? NSEvent.mouseLocation
         let display: DisplayInfo
         var dragged: CGRect?
-        if drag != nil, let began = dragDisplay, let rect = selection.rect.flatMap({ AreaFrame.fitted($0, in: began.frame) }) {
+        if let began = regionSelection.dragDisplay,
+           regionSelection.hasActiveDrag,
+           let rect = regionSelection.selection.rect.flatMap({ AreaFrame.fitted($0, in: began.frame) }) {
             // The drag in hand becomes the frame, on the display it began on.
             display = began
             dragged = rect
@@ -2362,17 +2335,21 @@ extension OverlayController: OverlayViewDelegate {
             // Nothing dragged yet (or too little): a start around the crosshair, for the size to be typed.
             display = currentLayout.display(at: at) ?? view.display
         }
-        let start = resolvedSizingStart(dragged: dragged, on: display, around: at, shiftHeld: drag?.modifiers.contains(.shift) ?? false)
+        let start = resolvedSizingStart(
+            dragged: dragged,
+            on: display,
+            around: at,
+            shiftHeld: regionSelection.drag?.modifiers.contains(.shift) ?? false
+        )
         // The press that began the drag may still be down: its moves and its end are no longer the selection's.
-        drag = nil
-        selection.reset()
+        regionSelection.resetSelectionAndCancelDrag()
         showSelection()
         Log.capture.notice("Area framed to size: \(NSStringFromRect(start.area), privacy: .public) on display \(display.id, privacy: .public)")
         startAllInOneSetup(on: display, area: start.area, sizing: true, ratio: start.ratio)
     }
 
     func overlayViewDidRequestLastArea(_ view: OverlayView) {
-        guard isActive, hasInput, drag == nil, purpose.recallsLastArea, !isAnnotating else {
+        guard isActive, hasInput, !regionSelection.hasActiveDrag, purpose.recallsLastArea, !isAnnotating else {
             NSSound.beep()
             return
         }
@@ -2402,11 +2379,10 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidResetDrag(_ view: OverlayView) {
-        guard drag != nil else { return }
-        let wasKeyboardFraming = selection.usesKeyboard
-        drag = nil
+        guard regionSelection.hasActiveDrag else { return }
+        let wasKeyboardFraming = regionSelection.selection.usesKeyboard
         pressedWindow = nil
-        selection.reset()
+        regionSelection.resetSelectionAndCancelDrag()
         showSelection()
         if let pointer {
             if wasKeyboardFraming { focusDisplay(at: pointer) }
@@ -2427,8 +2403,8 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) {
-        if drag != nil {
-            drag?.spaceHeld = true
+        if regionSelection.hasActiveDrag {
+            regionSelection.setSpaceHeld(true)
         } else if !isRepeat {
             if isAllInOne, view.mode == .area {
                 setAllInOneSelection(areaOnly: !allInOneAreaOnly, purpose: allInOneMode, from: view)
@@ -2439,7 +2415,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidReleaseSpace(_ view: OverlayView) {
-        drag?.spaceHeld = false
+        regionSelection.setSpaceHeld(false)
     }
 
     func overlayViewDidRequestDisplayCapture(_ view: OverlayView) {
@@ -2483,7 +2459,7 @@ extension OverlayController: OverlayViewDelegate {
     private func setAllInOneSelection(
         areaOnly: Bool, purpose next: AllInOneChoice?, from view: OverlayView, returnsToArea: Bool = false
     ) {
-        guard isAllInOne, drag == nil else { return }
+        guard isAllInOne, !regionSelection.hasActiveDrag else { return }
         let leavesWindowMode = returnsToArea && view.mode == .window
         guard leavesWindowMode || areaOnly != allInOneAreaOnly || next != allInOneMode else { return }
         allInOneAreaOnly = areaOnly
@@ -2525,7 +2501,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestMeasure(_ view: OverlayView) {
-        guard isAllInOne, drag == nil else { return }
+        guard isAllInOne, !regionSelection.hasActiveDrag else { return }
         turnToMeasure()
     }
 
@@ -2543,8 +2519,7 @@ extension OverlayController: OverlayViewDelegate {
         pointerSelectionWasCycled = false
         windowSnapshotSession.close()
         allInOneMode = nil
-        selection = SelectionModel(bounds: .zero, pixelsPerPoint: 1)
-        dragDisplay = nil
+        regionSelection.resetSession()
         hoverWindows = []
         hovered = nil
         pressedWindow = nil
@@ -2568,7 +2543,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestWindowPicker(_ view: OverlayView) {
-        guard isActive, windowPicker == nil, drag == nil, !isAnnotating,
+        guard isActive, windowPicker == nil, !regionSelection.hasActiveDrag, !isAnnotating,
               purpose == .screenshot || purpose == .record else { return }
         if allInOneMode == .text || allInOneMode == .scroll {
             overlayView(view, didSwitchTo: .window)
@@ -2726,9 +2701,8 @@ extension OverlayController: OverlayViewDelegate {
         // Once an area is chosen for annotation, even while its frame is still on the way, it stays chosen.
         guard pendingAnnotation == nil, !isAnnotating else { return }
         noteCaptureMethod(mode == .window ? .window : .area)
-        selection.reset()
+        regionSelection.resetSelectionAndCancelDrag()
         selectedWindows = []
-        drag = nil
         allInOneSelectedWindows = []
         windowSnapshotSession.clearSelectionSnapshots(controller: self)
         showHover()
@@ -2762,7 +2736,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidCancel(_ view: OverlayView) {
-        Log.capture.notice("Overlay cancelled with Escape\(self.drag == nil ? "" : " during a drag", privacy: .public)")
+        Log.capture.notice("Overlay cancelled with Escape\(self.regionSelection.hasActiveDrag ? " during a drag" : "", privacy: .public)")
         end(.cancelled)
     }
 
