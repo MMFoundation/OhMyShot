@@ -33,7 +33,7 @@ nonisolated public struct WindowTarget: Equatable, Sendable {
 
     public static func == (lhs: WindowTarget, rhs: WindowTarget) -> Bool {
         lhs.id == rhs.id && lhs.frame == rhs.frame && lhs.ownerName == rhs.ownerName
-            && lhs.title == rhs.title && lhs.pid == rhs.pid && lhs.globalAlpha == rhs.globalAlpha
+            && lhs.title == rhs.title && lhs.pid == rhs.pid
     }
 
     func fillsDisplay(in layout: DisplayLayout) -> Bool {

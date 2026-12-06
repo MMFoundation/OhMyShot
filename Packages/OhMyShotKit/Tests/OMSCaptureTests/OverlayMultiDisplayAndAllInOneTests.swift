@@ -338,18 +338,6 @@ private enum CatalogRefreshError: Error {
 
 @MainActor
 struct OverlayStartupTests: OverlayControllerTestSupport {
-    struct HoverAlphaCase: Sendable {
-        let action: String
-        let pixelAlpha: CGFloat
-        let globalAlpha: CGFloat
-    }
-
-    nonisolated static let hoverAlphaCases = ["return", "o"].flatMap { action in
-        [(CGFloat(0), CGFloat(1)), (0.5, 1), (1, 1), (0, 0), (0.5, 0.5), (1, 0)].map {
-            HoverAlphaCase(action: action, pixelAlpha: $0.0, globalAlpha: $0.1)
-        }
-    }
-
 
     @Test func retryContinuesWhenCatalogRefreshFails() async throws {
         var didRefresh = false
@@ -585,13 +573,8 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(captures.last?.frame.image === cursor.image)
     }
 
-    @Test(arguments: hoverAlphaCases)
-    func setupHandsOffTheConfirmedWindowSnapshotEvenWhenSourcePixelsChange(
-        alphaCase: HoverAlphaCase
-    ) async throws {
-        let action = alphaCase.action
-        let frontPixelAlpha = alphaCase.pixelAlpha
-        let frontGlobalAlpha = alphaCase.globalAlpha
+    @Test(arguments: ["return", "o"])
+    func setupHandsOffTheConfirmedWindowSnapshotEvenWhenSourcePixelsChange(action: String) async throws {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = true
@@ -603,63 +586,46 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
         var frameIterator = frames.makeAsyncIterator()
         #expect(await frameIterator.next() == Self.displayA.id)
-        func pixels(_ frame: CGRect, red: CGFloat, blue: CGFloat, alpha: CGFloat = 1) throws -> CapturedFrame {
-            let width = Int(frame.width * 2), height = Int(frame.height * 2)
-            let context = try #require(CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            context.setFillColor(CGColor(srgbRed: red, green: 0, blue: blue, alpha: alpha))
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.displayA.id, frame: frame)
-        }
+        let original = try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0)
+        let replacement = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
         var captureCount = 0
         controller.injectWindowSnapshots { sessionID, target in
-            let windowPixels: CapturedFrame
-            if target.id == 71 {
-                captureCount += 1
-                windowPixels = try pixels(target.frame, red: captureCount == 1 ? 1 : 0, blue: captureCount == 1 ? 0 : 1)
-            } else {
-                windowPixels = try pixels(target.frame, red: 0, blue: 1, alpha: frontPixelAlpha)
-            }
+            captureCount += 1
+            let pixels = captureCount == 1 ? original : replacement
+            let windowPixels = CapturedFrame(image: pixels.image, hdrImage: nil, displayID: pixels.displayID, frame: target.frame)
             return WindowSnapshot(
                 sessionID: sessionID, target: target, frame: windowPixels,
-                pictureFrame: target.frame, pixelsPerPoint: 2, capturedAt: Date()
+                pictureFrame: target.frame.insetBy(dx: -24, dy: -24), pixelsPerPoint: 2, capturedAt: Date()
             )
         }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         let point = CGPoint(x: 100_720, y: 300)
         let frame = CGRect(x: 100_700, y: 220, width: 250, height: 180)
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        var front = WindowTarget(id: 72, frame: frame.offsetBy(dx: 125, dy: 0), ownerName: "Front", title: nil)
-        front.globalAlpha = frontGlobalAlpha
+        let front = WindowTarget(id: 72, frame: frame.offsetBy(dx: 125, dy: 0), ownerName: "Front", title: nil)
         controller.injectHoverWindows([front, target])
         controller.overlayView(view, didMovePointerTo: point)
         #expect(view.highlightedWindow?.window == target)
-        for _ in 0..<120 where view.debugWindowPreviewCount == 0 {
+        // Known before the window's own pixels arrive; the part covered here lies on the other display.
+        #expect(view.debugWindowPreviewOcclusion[target.id] == [front.frame.intersection(frame)])
+        #expect(view.occludedWindowOutline.path == nil)
+        for _ in 0..<120 where !view.debugWindowPreviewUses(original.image) {
             try await Task.sleep(for: .milliseconds(5))
         }
-        if frontPixelAlpha > 0 && frontGlobalAlpha > 0 {
-            for _ in 0..<120 where !view.debugRevealedWindowPreviewIDs.contains(target.id) {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        } else {
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        #expect(view.debugRevealedWindowPreviewIDs.contains(target.id) == (frontPixelAlpha > 0 && frontGlobalAlpha > 0))
-        #expect(view.debugWindowPreviewOcclusion[target.id] == (frontGlobalAlpha > 0 ? [front.frame.intersection(frame)] : nil))
+        #expect(view.debugWindowPreviewUses(original.image))
+        #expect(view.debugWindowPreviewOcclusion[target.id] == [front.frame.intersection(frame.insetBy(dx: -24, dy: -24))])
         controller.overlayView(view, didPressAt: point)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
-        for _ in 0..<100 where view.debugWindowPreviewCount == 0 {
+        for _ in 0..<100 where !view.debugWindowPreviewUses(original.image) {
             try await Task.sleep(for: .milliseconds(2))
         }
-        #expect(view.debugWindowPreviewCount > 0)
+        #expect(view.debugWindowPreviewUses(original.image))
         #expect(view.debugWindowPreviewIsAboveDimming)
         #expect(view.debugWindowPreviewOcclusion.isEmpty)
-        #expect(view.debugRevealedWindowPreviewIDs.isEmpty)
+        #expect(view.occludedWindowOutline.path == nil)
         #expect(setup.area == frame.intersection(Self.displayA.frame))
-        #expect(setup.barSummary.contains("500") && setup.barSummary.contains("360"))
+        #expect(setup.barSummary.contains("1600") && setup.barSummary.contains("1200"))
         _ = setup.debugAct(action)
         for _ in 0..<100 where outcome == nil { try await Task.sleep(for: .milliseconds(2)) }
 
@@ -680,8 +646,8 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             Issue.record("Expected one native window snapshot")
             return
         }
-        #expect(snapshots.count == 1 && snapshots.first?.frame.image.width == 500)
-        #expect(snapshots.first?.pictureFrame == frame)
+        #expect(snapshots.count == 1 && snapshots.first?.frame.image === original.image)
+        #expect(snapshots.first?.pictureFrame == frame.insetBy(dx: -24, dy: -24))
         #expect(captureCount == 1)
         #expect(area == frame.intersection(Self.displayA.frame))
         #expect(snapshots.first?.frame.frame == frame)

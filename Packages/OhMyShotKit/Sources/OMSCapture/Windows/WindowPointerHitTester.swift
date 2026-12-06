@@ -38,23 +38,6 @@ nonisolated struct WindowAlphaMask: Sendable {
 
     var byteCount: Int { pixels.count }
 
-    func hasVisiblePixels(in rect: CGRect, frame: CGRect) -> Bool {
-        let clipped = rect.intersection(frame)
-        guard !clipped.isNull, !clipped.isEmpty else { return false }
-        let left = max(0, Int(((clipped.minX - frame.minX) / frame.width * CGFloat(width)).rounded(.down)))
-        let right = min(width, Int(((clipped.maxX - frame.minX) / frame.width * CGFloat(width)).rounded(.up)))
-        let top = max(0, Int(((frame.maxY - clipped.maxY) / frame.height * CGFloat(height)).rounded(.down)))
-        let bottom = min(height, Int(((frame.maxY - clipped.minY) / frame.height * CGFloat(height)).rounded(.up)))
-        guard left < right, top < bottom else { return false }
-        for y in top..<bottom {
-            for x in left..<right {
-                let index = y * width + x
-                if pixels[index / 8] & (1 << (index % 8)) != 0 { return true }
-            }
-        }
-        return false
-    }
-
     func contains(_ point: CGPoint, in frame: CGRect) -> Bool {
         guard frame.contains(point) else { return false }
         let x = min(width - 1, Int((point.x - frame.minX) / frame.width * CGFloat(width)))

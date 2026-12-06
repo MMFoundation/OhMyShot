@@ -78,6 +78,7 @@ extension OverlayView {
             room.path = roomPath
             outline.path = nil
             border.path = nil
+            showCoveredEdge(nil)
             snapEdges.path = nil
             sizePill.layer.isHidden = true
             setAccessibilityValue(isDraggingSelection && selection.usesKeyboard ? keyboardAreaReading : nil)
@@ -104,13 +105,12 @@ extension OverlayView {
         roomPath.addPath(windowMaskPath ?? (windowPath.isEmpty ? CGPath(rect: rect, transform: nil) : windowPath))
         room.path = roomPath
         var edge = windowPath.isEmpty ? CGPath(rect: rect, transform: nil) : windowPath
-        occludedWindowOutline.path = nil
-        if let highlight = windowPreview.highlight,
-           let overlaps = windowPreviewOcclusion[highlight.window.id], !overlaps.isEmpty {
-            let windowRect = local(highlight.area)
-            let split = Self.perimeterPaths(windowRect, occludedBy: overlaps.map(local))
+        showCoveredEdge(nil)
+        if purpose != .text, let highlight = windowPreview.highlight,
+           let covers = windowPreviewOcclusion[highlight.window.id], !covers.isEmpty {
+            let split = Self.splitEdge(edge, of: local(highlight.area), coveredBy: covers.map(local))
             edge = split.visible
-            occludedWindowOutline.path = split.occluded
+            showCoveredEdge(split.covered)
         }
         let inset = Self.textSelectionEdge(increasedContrast: increasedContrast) / 2
         let drawn = purpose == .text ? rect.integral.insetBy(dx: inset, dy: inset) : rect
@@ -119,43 +119,22 @@ extension OverlayView {
         snapEdges.path = mode == .area && windowPreview.highlight == nil ? Self.path(of: selection.snappedEdges, in: drawn) : nil
     }
 
-    private static func perimeterPaths(_ frame: CGRect, occludedBy overlaps: [CGRect]) -> (visible: CGPath, occluded: CGPath) {
-        let visible = CGMutablePath()
-        let occluded = CGMutablePath()
-        let edges: [(CGPoint, CGPoint, Bool)] = [
-            (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY), true),
-            (CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY), true),
-            (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY), false),
-            (CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY), false)
-        ]
-        for (start, end, horizontal) in edges {
-            let lower = horizontal ? start.x : start.y
-            let upper = horizontal ? end.x : end.y
-            let cuts = overlaps.flatMap { overlap in
-                horizontal ? [overlap.minX, overlap.maxX] : [overlap.minY, overlap.maxY]
-            }.filter { $0 > lower && $0 < upper }
-            let positions = ([lower] + cuts + [upper]).sorted()
-            for pair in zip(positions, positions.dropFirst()) {
-                let midpoint = (pair.0 + pair.1) / 2
-                let isOccluded = overlaps.contains { overlap in
-                    if horizontal {
-                        return overlap.minY <= start.y && overlap.maxY >= start.y
-                            && overlap.minX <= midpoint && overlap.maxX >= midpoint
-                    }
-                    return overlap.minX <= start.x && overlap.maxX >= start.x
-                        && overlap.minY <= midpoint && overlap.maxY >= midpoint
-                }
-                let path = isOccluded ? occluded : visible
-                if horizontal {
-                    path.move(to: CGPoint(x: pair.0, y: start.y))
-                    path.addLine(to: CGPoint(x: pair.1, y: start.y))
-                } else {
-                    path.move(to: CGPoint(x: start.x, y: pair.0))
-                    path.addLine(to: CGPoint(x: start.x, y: pair.1))
-                }
-            }
+    /// Splits a window's edge where windows in front of it cover it: `visible` is drawn solid as ever, `covered` dashed.
+    /// The rounded corners are kept. A cover reaching the window's side is carried past it, so the stroke along that
+    /// side falls inside it rather than on its border.
+    static func splitEdge(_ edge: CGPath, of window: CGRect, coveredBy covers: [CGRect]) -> (visible: CGPath, covered: CGPath?) {
+        let past: CGFloat = 2
+        let region = CGMutablePath()
+        for cover in covers where !cover.isNull && !cover.isEmpty {
+            let minX = cover.minX <= window.minX + 0.5 ? min(cover.minX, window.minX - past) : cover.minX
+            let minY = cover.minY <= window.minY + 0.5 ? min(cover.minY, window.minY - past) : cover.minY
+            let maxX = cover.maxX >= window.maxX - 0.5 ? max(cover.maxX, window.maxX + past) : cover.maxX
+            let maxY = cover.maxY >= window.maxY - 0.5 ? max(cover.maxY, window.maxY + past) : cover.maxY
+            region.addRect(CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
         }
-        return (visible, occluded)
+        guard !region.isEmpty else { return (edge, nil) }
+        let covered = edge.lineIntersection(region, using: .winding)
+        return (edge.lineSubtracting(region, using: .winding), covered.isEmpty ? nil : covered)
     }
 
     private func selectionReading(_ globalRect: CGRect, element: WindowElement?, preview: WindowPreview) -> String {
@@ -279,12 +258,12 @@ extension OverlayView {
             outline.path = hoverEdge
             border.path = purpose == .text ? CGPath(rect: drawn, transform: nil) : hoverEdge
             border.lineDashPattern = [6, 4]
-            occludedWindowOutline.path = nil
+            showCoveredEdge(nil)
         } else {
             outline.path = nil
             border.path = nil
             border.lineDashPattern = nil
-            occludedWindowOutline.path = nil
+            showCoveredEdge(nil)
         }
         snapEdges.path = nil
     }
