@@ -473,8 +473,7 @@ public final class OverlayController {
     }
 
     private func cancelStaleLiveSessionAfterSpaceChange() {
-        guard !holdsStill, !isWindowPickerSession, windowPicker == nil,
-              recordingSetup == nil, scrollingSetup == nil else { return }
+        guard !holdsStill, !isWindowPickerSession, windowPicker == nil else { return }
         previousApp = nil
         cancel()
     }

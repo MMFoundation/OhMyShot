@@ -103,7 +103,7 @@ struct OverlayPanelLifecycleTests {
     }
 
     @Test(arguments: [OverlayController.Purpose.record, .scroll])
-    func aSpaceChangePreservesFramedRecordingAndScrollingSetup(purpose: OverlayController.Purpose) throws {
+    func aSpaceChangeCancelsFramedRecordingAndScrollingSetup(purpose: OverlayController.Purpose) throws {
         let notifications = NotificationCenter()
         let displays = Fixtures.displays()
         let controller = OverlayController(
@@ -118,24 +118,26 @@ struct OverlayPanelLifecycleTests {
         controller.lastArea = area
         defer { controller.cancel() }
 
-        controller.begin(mode: .area, purpose: purpose) { _ in }
+        var outcome: OverlayController.Outcome?
+        controller.begin(mode: .area, purpose: purpose) { outcome = $0 }
         let view = try #require(controller.overlayView(for: displays[0].id))
         controller.overlayViewDidRequestLastArea(view)
 
         if purpose == .record {
-            let setup = try #require(controller.recordingSetup)
-            notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-
-            #expect(controller.isActive)
-            #expect(controller.recordingSetup === setup)
-            #expect(setup.target == .area(area))
+            _ = try #require(controller.recordingSetup)
         } else {
-            let setup = try #require(controller.scrollingSetup)
-            notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+            _ = try #require(controller.scrollingSetup)
+        }
 
-            #expect(controller.isActive)
-            #expect(controller.scrollingSetup === setup)
-            #expect(setup.area == area)
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
+        #expect(!controller.isActive)
+        #expect(controller.recordingSetup == nil)
+        #expect(controller.scrollingSetup == nil)
+        if case .cancelled = outcome {
+            #expect(true)
+        } else {
+            Issue.record("A live recording or scrolling setup should be cancelled after changing Spaces")
         }
     }
 
