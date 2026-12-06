@@ -314,7 +314,7 @@ struct OverlayAllInOneWindowSelectionTests: OverlayControllerTestSupport {
         controller.overlayView(view, didMovePointerTo: point)
         #expect(controller.overlayView(view, cycleAutomaticWindowBackward: false))
 
-        controller.overlayView(view, didBeginSelectionAt: point, usingKeyboard: false)
+        controller.overlayView(view, didPressAt: point)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
         #expect(setup.area == frame)
@@ -381,7 +381,7 @@ struct OverlayAllInOneWindowSelectionTests: OverlayControllerTestSupport {
         #expect(source.captureCount == 1)
 
         source.image = preview
-        controller.overlayView(view, didBeginSelectionAt: point, usingKeyboard: false)
+        controller.overlayView(view, didPressAt: point)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
         try await waitUntil(100, interval: .milliseconds(2)) { source.captureCount >= 2 }

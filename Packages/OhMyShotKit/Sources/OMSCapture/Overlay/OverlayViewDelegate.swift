@@ -2,9 +2,10 @@ import AppKit
 import OMSCore
 
 protocol OverlayViewDelegate: AnyObject {
-    /// A mouse press or keyboard anchor in area mode, at a point in global space. The selection is shared by every
-    /// display since a drag may carry it onto another one.
-    func overlayView(_ view: OverlayView, didBeginSelectionAt point: CGPoint, usingKeyboard: Bool)
+    /// A press in area mode, at a point in global space: a selection begins. The selection is the
+    /// controller's, shared by every display, since a drag may carry it onto another one.
+    func overlayView(_ view: OverlayView, didPressAt point: CGPoint)
+    func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint)
     func minimumKeyboardAreaSide(for view: OverlayView) -> CGFloat
     /// The pointer dragged on, perhaps onto another display.
     func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags)
@@ -68,7 +69,7 @@ protocol OverlayViewDelegate: AnyObject {
 }
 
 extension OverlayViewDelegate {
-    func overlayView(_ view: OverlayView, didBeginSelectionAt point: CGPoint, usingKeyboard: Bool) {}
+    func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) {}
     func minimumKeyboardAreaSide(for view: OverlayView) -> CGFloat { 0 }
     func overlayViewDidRequestDisplayCapture(_ view: OverlayView) {
         overlayView(view, didSelect: view.display.frame, modifiers: [])

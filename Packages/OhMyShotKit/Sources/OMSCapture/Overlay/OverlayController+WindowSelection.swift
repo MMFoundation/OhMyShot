@@ -1,6 +1,5 @@
 import AppKit
 import OMSCore
-import OSLog
 
 extension OverlayController {
     static func framedWindow(_ framed: (window: WindowTarget, area: CGRect)?, matching area: CGRect) -> WindowTarget? {
@@ -39,8 +38,7 @@ extension OverlayController {
                target.isFocusSensitive, pregrabbedWindow(for: target) != nil { return true }
             return visible.contains { current in
                 guard current.id == target.id, target.pid == nil || current.pid == target.pid else { return false }
-                return current.frame == target.frame
-                    || (target.isOnScreenPopup && current.frame.insetBy(dx: -1, dy: -1).contains(target.frame))
+                return current.frame == target.frame || (target.isOnScreenPopup && current.frame.insetBy(dx: -1, dy: -1).contains(target.frame))
             }
         }) else {
             previousApp = nil
@@ -78,7 +76,7 @@ extension OverlayController {
             startRecordingSetup(on: targetDisplay, target: .window(target))
         case .scroll:
             // A window's frame where it is on screen: its title bar and toolbar stay put, as a header does.
-            startScrollingSetup(on: targetDisplay, area: target.frame, windowID: target.id, windowTarget: target)
+            startScrollingSetup(on: targetDisplay, area: target.frame, windowID: target.id)
         case .annotate:
             // A window is annotated where it is on the frozen screen.
             annotateVisibleWindow(target.frame, on: targetDisplay)
@@ -143,19 +141,35 @@ extension OverlayController {
         }
     }
 
-    func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
-        automaticWindowSelection.pointerHitsWindow(target, at: point)
-    }
-
     func overlayView(_ view: OverlayView, cycleAutomaticWindowBackward backward: Bool) -> Bool {
-        automaticWindowSelection.cycleBackward(backward, on: view)
+        guard canSelectAutomaticWindow else { return false }
+        let point = pointer ?? NSEvent.mouseLocation
+        let candidates = hoverWindows.filter { AreaFrame.fitted($0.frame, in: view.display.frame) != nil }
+        guard let target = WindowCatalog.cycledTarget(
+            from: hovered?.window, at: point, in: candidates, backward: backward, hits: pointerHitsWindow
+        ),
+              let area = AreaFrame.fitted(target.frame, in: view.display.frame) else { return false }
+        pointer = point
+        pointerSelectionWasCycled = true
+        hovered = HoveredWindow(window: target, area: area, display: view.display)
+        showHover()
+        view.announceValue()
+        return true
     }
 
     func overlayView(_ view: OverlayView, confirmAutomaticWindowWith modifiers: NSEvent.ModifierFlags) -> Bool {
-        automaticWindowSelection.confirm(on: view, modifiers: modifiers)
+        guard canSelectAutomaticWindow, let hovered, hovered.display.id == view.display.id else { return false }
+        frameWindow(hovered, modifiers: modifiers)
+        return true
     }
 
     func overlayView(_ view: OverlayView, didCycleWindow target: WindowTarget?) {
-        automaticWindowSelection.didCycle(to: target, from: view)
+        pointerSelectionWasCycled = true
+        for entry in entries.values where entry.view !== view {
+            entry.view.setHoveredWindow(target)
+        }
+        if let targetDisplay = target?.display(in: currentLayout), targetDisplay.id != view.display.id {
+            giveKeyboard(to: targetDisplay)
+        }
     }
 }

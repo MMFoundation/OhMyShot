@@ -201,10 +201,10 @@ struct WindowPointerHitTesterTests {
         defer { tester.close() }
         _ = tester.hits(overlay, at: visiblePoint)
         await iterator.next()
-        #expect(OverlayWindowTargeting.hoveredWindow(
+        #expect(OverlayController.hoveredWindow(
             at: visiblePoint, in: [overlay, behind], on: display, hits: tester.hits
         )?.window == overlay)
-        #expect(OverlayWindowTargeting.hoveredWindow(
+        #expect(OverlayController.hoveredWindow(
             at: clearPoint, in: [overlay, behind], on: display, hits: tester.hits
         )?.window == behind)
     }

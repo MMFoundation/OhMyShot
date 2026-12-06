@@ -111,7 +111,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         #expect(view.highlightedWindow?.window == back)
 
         let initialPointer = try #require(controller.debugPointer)
-        controller.overlayView(view, didBeginSelectionAt: initialPointer, usingKeyboard: false)
+        controller.overlayView(view, didPressAt: initialPointer)
         controller.overlayView(view, didReleaseWith: [])
         #expect(controller.allInOneSetup?.area == back.frame)
     }
@@ -144,7 +144,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         #expect(left.debugToolbarChoices == [.area])
         #expect(right.debugToolbarChoices == [.area])
         #expect(left.accessibilityHelp()?.contains("Press Space or click Auto") == true)
-        controller.overlayView(left, didBeginSelectionAt: point, usingKeyboard: false)
+        controller.overlayView(left, didPressAt: point)
         controller.overlayView(left, didReleaseWith: [])
         #expect(controller.allInOneSetup == nil)
 
@@ -166,9 +166,9 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         controller.injectHoverWindows([window])
 
         controller.overlayView(left, didMovePointerTo: point)
-        controller.overlayView(left, didBeginSelectionAt: point, usingKeyboard: false)
+        controller.overlayView(left, didPressAt: point)
         controller.overlayView(left, didReleaseWith: [.shift])
-        controller.overlayView(left, didBeginSelectionAt: point, usingKeyboard: false)
+        controller.overlayView(left, didPressAt: point)
         controller.overlayView(left, didDragTo: CGPoint(x: 100_320, y: 260), modifiers: [])
         #expect(left.debugToolbarChoices == [.auto] && right.debugToolbarChoices == [.auto])
         controller.overlayView(left, didDragTo: point, modifiers: [])
@@ -224,7 +224,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         controller.begin(options: .init(allInOne: .init())) { _ in }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.injectHoverWindows([])
-        controller.overlayView(view, didBeginSelectionAt: CGPoint(x: 100_200, y: 200), usingKeyboard: false)
+        controller.overlayView(view, didPressAt: CGPoint(x: 100_200, y: 200))
         controller.overlayView(view, didDragTo: CGPoint(x: 100_300, y: 280), modifiers: [])
         view.keyDown(with: try key(" ", code: 49))
         controller.overlayView(view, didDragTo: CGPoint(x: 100_340, y: 300), modifiers: [])
@@ -293,7 +293,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         controller.injectHoverWindows([WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)])
         controller.overlayView(view, didMovePointerTo: empty)
         #expect(controller.overlayView(view, cycleAutomaticWindowBackward: false))
-        controller.overlayView(view, didBeginSelectionAt: empty, usingKeyboard: false)
+        controller.overlayView(view, didPressAt: empty)
         controller.overlayView(view, didReleaseWith: [])
         #expect(controller.allInOneSetup == nil)
         #expect(controller.overlayView(view, cycleAutomaticWindowBackward: false))

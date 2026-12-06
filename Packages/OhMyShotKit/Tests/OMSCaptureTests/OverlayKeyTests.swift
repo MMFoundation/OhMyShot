@@ -17,9 +17,8 @@ struct OverlayKeyTests {
         /// The modifiers forwarded with the last window or multi-window selection.
         var lastWindowModifiers: NSEvent.ModifierFlags?
 
-        func overlayView(_ view: OverlayView, didBeginSelectionAt point: CGPoint, usingKeyboard: Bool) {
-            heard.append(usingKeyboard ? "anchor" : "press")
-        }
+        func overlayView(_ view: OverlayView, didPressAt point: CGPoint) { heard.append("press") }
+        func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) { heard.append("anchor") }
         func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) { heard.append("drag") }
         func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) { heard.append("release") }
         func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) { heard.append("modifiers") }

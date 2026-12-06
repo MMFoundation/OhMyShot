@@ -36,7 +36,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         #expect(viewB.currentPointer != nil)
 
         // While dragging on Display B, moving onto Display A does NOT steal key focus.
-        controller.overlayView(viewB, didBeginSelectionAt: pointOnB, usingKeyboard: false)
+        controller.overlayView(viewB, didPressAt: pointOnB)
         controller.overlayView(viewB, didMovePointerTo: CGPoint(x: 100_300, y: 250))
         #expect(controller.keyDisplayID == Self.displayB.id)
         controller.overlayViewDidResetDrag(viewB)
@@ -56,23 +56,6 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         } else {
             Issue.record("Expected fullscreen All-In-One capture on Display B, got \(String(describing: outcomes.first))")
         }
-    }
-
-    @Test func lateDragEventsAfterResetDoNotMoveThePointer() throws {
-        let controller = try makeController()
-        defer { controller.cancel() }
-
-        controller.freezesScreen = false
-        controller.begin(mode: .area, purpose: .screenshot) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
-        let press = CGPoint(x: 100_200, y: 250)
-        let lateDrag = CGPoint(x: 100_360, y: 310)
-        controller.overlayView(view, didBeginSelectionAt: press, usingKeyboard: false)
-        controller.overlayViewDidResetDrag(view)
-
-        controller.overlayView(view, didDragTo: lateDrag, modifiers: [])
-
-        #expect(controller.debugPointer == press)
     }
 
     /// `F-02`: In window mode, moving the pointer onto another display clears stale `pointer` and non-spanning

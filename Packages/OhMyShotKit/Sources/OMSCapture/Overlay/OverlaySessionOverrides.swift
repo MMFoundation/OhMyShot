@@ -45,6 +45,15 @@ extension OverlayController {
         return Self.fixedArea(pixelSize: fixedPixelSize, around: pointer, on: pointerDisplay)
     }
 
+    func snapshotLiveTransientWindows(layout: DisplayLayout, mode: Mode, holdsStill: Bool) -> [TransientWindow] {
+        guard presentsPanels, mode == .area, purpose == .screenshot, !holdsStill, !isAllInOne, !options.overrides.isFixedSize else {
+            return []
+        }
+        return WindowCatalog.transientWindows(
+            layout: layout, frontmostPID: previousApp?.processIdentifier, includingOwnWindowID: captureOwnWindowID
+        )
+    }
+
     func applyChosenAhead(_ chosen: (area: CGRect, display: DisplayInfo)) {
         if isAllInOne {
             startAllInOneSetup(on: chosen.display, area: chosen.area, restoring: true)

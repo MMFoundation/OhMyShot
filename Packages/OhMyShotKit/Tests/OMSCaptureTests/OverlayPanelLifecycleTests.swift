@@ -117,9 +117,8 @@ struct OverlayPanelLifecycleTests {
         let area = CGRect(x: 120, y: 120, width: 320, height: 200)
         controller.lastArea = area
         defer { controller.cancel() }
-        var outcome: OverlayController.Outcome?
 
-        controller.begin(mode: .area, purpose: purpose) { outcome = $0 }
+        controller.begin(mode: .area, purpose: purpose) { _ in }
         let view = try #require(controller.overlayView(for: displays[0].id))
         controller.overlayViewDidRequestLastArea(view)
 
@@ -137,49 +136,6 @@ struct OverlayPanelLifecycleTests {
             #expect(controller.isActive)
             #expect(controller.scrollingSetup === setup)
             #expect(setup.area == area)
-            setup.debugStart(autoScrolls: false)
-            if case .scroll = outcome {
-                #expect(true)
-            } else {
-                Issue.record("An area-only scrolling setup should remain startable after changing Spaces")
-            }
-        }
-    }
-
-    @Test func aWindowBackedScrollingSetupDoesNotStartAfterItsWindowLeavesTheSpace() throws {
-        let notifications = NotificationCenter()
-        let display = Fixtures.displays()[0]
-        let controller = OverlayController(
-            layoutProvider: { DisplayLayout(displays: [display]) },
-            capturer: ScreenCapturer(content: ShareableContentCache()),
-            spaceNotifications: notifications
-        )
-        controller.presentsPanels = false
-        controller.freezesScreen = false
-        controller.injectedFrames = try Fixtures.frameDictionary(for: [display])
-        let target = WindowTarget(
-            id: 71, frame: CGRect(x: 120, y: 120, width: 320, height: 200), ownerName: "App", title: nil
-        )
-        controller.injectHoverWindows([target])
-        defer { controller.cancel() }
-        var outcome: OverlayController.Outcome?
-
-        controller.begin(mode: .window, purpose: .scroll) { outcome = $0 }
-        let view = try #require(controller.overlayView(for: display.id))
-        controller.overlayView(view, didSelectWindow: target, modifiers: [])
-        let setup = try #require(controller.scrollingSetup)
-        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        #expect(controller.isActive)
-        #expect(controller.scrollingSetup === setup)
-
-        controller.injectHoverWindows([])
-        setup.debugStart(autoScrolls: false)
-
-        #expect(!controller.isActive)
-        if case .cancelled = outcome {
-            #expect(true)
-        } else {
-            Issue.record("A window-backed scrolling setup should cancel when its window is no longer visible")
         }
     }
 
