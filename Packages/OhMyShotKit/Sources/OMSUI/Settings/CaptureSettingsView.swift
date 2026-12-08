@@ -102,6 +102,7 @@ struct CaptureSettingsView: View {
 
             SettingsRow(String(localized: "Windows", bundle: .module), help: [
                 HelpTopic(String(localized: "Windows", bundle: .module), Text("Include window shadow captures the window’s native shadow; Background around windows is added outside the captured window. Screenshot background uses the automatic background from Screenshots, except Rounded corners and shadow is skipped because windows already have native rounded corners and a separately controlled native shadow. Hold Option as you click a window to toggle the chosen background off or on (a saved preset becomes transparent); in All-in-One, Shift adds or removes windows from the selection.", bundle: .module)),
+                HelpTopic(String(localized: "All-In-One captures a window in one click", bundle: .module), Text("In All-In-One’s Auto, a click on the highlighted window captures it right away, as Capture would, without framing it first. Windows chosen with Shift are captured together with the one you click. Without it, a click frames the window so you can choose what to do with it.", bundle: .module)),
             ]) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $settings.windowShadow) {
@@ -116,6 +117,9 @@ struct CaptureSettingsView: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                    Toggle(isOn: $settings.allInOneCapturesClickedWindow) {
+                        Text("All-In-One captures a window in one click", bundle: .module)
+                    }
                 }
             }
         }

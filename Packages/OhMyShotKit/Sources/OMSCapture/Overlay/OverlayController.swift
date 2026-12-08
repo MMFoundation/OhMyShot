@@ -181,15 +181,18 @@ public final class OverlayController {
         public var windowSnapshots: WindowSnapshotOptions?
         /// Default Self-Timer countdown delay (seconds) offered by All-In-One's timer tool.
         public var selfTimerDelay: Int
+        /// A click on a window in Auto captures it at once, as Capture on the bar would, instead of framing it.
+        public var capturesClickedWindow: Bool
 
         public init(
             offersUpload: Bool = false, showsCopy: Bool = true, windowSnapshots: WindowSnapshotOptions? = nil,
-            selfTimerDelay: Int = 5
+            selfTimerDelay: Int = 5, capturesClickedWindow: Bool = false
         ) {
             self.offersUpload = offersUpload
             self.showsCopy = showsCopy
             self.windowSnapshots = windowSnapshots
             self.selfTimerDelay = max(selfTimerDelay, 1)
+            self.capturesClickedWindow = capturesClickedWindow
         }
     }
 
@@ -2780,31 +2783,39 @@ extension OverlayController {
         }
     }
 
-    private func capturePointedWindowSnapshot(_ target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
-        guard let store = snapshotStore else { return }
+    /// Captures the windows a click chose in All-In-One at once, as Capture on the bar captures them framed: their own
+    /// pixels (the pointer's with them, over one, while Settings show it), named after the first chosen, `area` kept as
+    /// the area last taken. Without window pixels this session, they are captured once the overlay has gone.
+    func captureClickedWindows(
+        _ targets: [WindowTarget], area: CGRect, on display: DisplayInfo, modifiers: NSEvent.ModifierFlags
+    ) {
+        guard let store = snapshotStore, let attribution = targets.first else {
+            endAllInOne(.screenshot(nil), area, on: display, targets: targets)
+            return
+        }
+        let ordered = orderedForComposition(targets)
+        let cursorTarget = Self.cursorSnapshotTarget(in: ordered, at: pointer ?? NSEvent.mouseLocation)
+        let cursorStore = cursorSnapshotStore
+        let layout = currentLayout
         cancelHoverSnapshot()
-        clearSelectionSnapshots(retaining: holdsStill ? [target] : [])
+        clearSelectionSnapshots(retaining: holdsStill ? ordered : [])
         if !holdsStill { store.discardUnpinned() }
-        let point = pointer ?? NSEvent.mouseLocation
-        let cursorStore = !target.isFocusSensitive && target.frame.contains(point) ? cursorSnapshotStore : nil
         selectionSnapshotTask = Task { [weak self] in
             do {
-                let withCursor = try? await cursorStore?.snapshot(for: target, priority: .selection)
-                let snapshot: WindowSnapshot
-                if let withCursor {
-                    snapshot = withCursor
-                } else {
-                    snapshot = try await store.snapshot(for: target, priority: .selection)
+                let snapshots = try await Self.loadSetupSnapshots(
+                    ordered, store: store, cursorStore: cursorStore, cursorTarget: cursorTarget
+                )
+                guard WindowSnapshot.fitsCompositeCanvas(snapshots, in: layout) else {
+                    throw WindowSnapshotStore.StoreError.budgetExceeded
                 }
-                try Task.checkCancellation()
                 guard let self, store === snapshotStore else { return }
                 end(.allInOneWindowSnapshots(
-                    [snapshot], action: nil, area: nil, display: nil, attribution: target, modifiers: modifiers
+                    snapshots, action: nil, area: area, display: display, attribution: attribution, modifiers: modifiers
                 ))
             } catch {
                 guard let self, store === snapshotStore, !Task.isCancelled else { return }
                 selectionSnapshotTask = nil
-                onWindowSnapshotError?(target.frame)
+                onWindowSnapshotError?(area)
             }
         }
     }
@@ -2948,11 +2959,16 @@ extension OverlayController {
     }
 
     /// Frames the window a click in All-In-One was on, its part on the display clicked on, as a drag over it would have:
-    /// every way to take an area, and a mode chosen first, apply to it.
+    /// every way to take an area, and a mode chosen first, apply to it. With Settings' one-click window capture and
+    /// nothing chosen yet, the window is captured at once instead.
     func frameWindow(_ clicked: HoveredWindow, modifiers: NSEvent.ModifierFlags) {
         guard validateLiveTargets([clicked.window]) else { return }
         hovered = nil
         showHover()
+        if capturesClickedWindows {
+            Log.capture.notice("All-In-One window \(clicked.window.id, privacy: .public) clicked: captured at once on display \(clicked.display.id, privacy: .public)")
+            return captureClickedWindows([clicked.window], area: clicked.area, on: clicked.display, modifiers: modifiers)
+        }
         place(clicked.area, startingOn: clicked.display)
         guard let rect = selection.rect, !selection.isTooSmall else { return }
         framed = (clicked.window, rect)

@@ -52,6 +52,12 @@ extension OverlayController {
         isAllInOne && allInOneMode == nil && purpose == .screenshot
     }
 
+    /// Whether windows clicked with nothing chosen yet are captured at once rather than framed: Settings' one-click
+    /// window capture.
+    var capturesClickedWindows: Bool {
+        framesScreenshotWindows && options.allInOne?.capturesClickedWindow == true
+    }
+
     private func visibleArea(of rect: CGRect, on display: DisplayInfo) -> CGRect? {
         let area = rect.intersection(display.frame)
         guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
@@ -101,7 +107,7 @@ extension OverlayController {
         guard validateLiveTargets(targets) else { return }
         let unionFrame = targets.dropFirst().reduce(first.frame) { $0.union($1.frame) }
         if framesScreenshotWindows {
-            frameWindows(targets, in: unionFrame)
+            frameWindows(targets, in: unionFrame, modifiers: modifiers)
             return
         }
         if isAllInOne, let mode = allInOneMode {
@@ -128,9 +134,16 @@ extension OverlayController {
         end(.windows(targets, modifiers: modifiers))
     }
 
-    private func frameWindows(_ targets: [WindowTarget], in unionFrame: CGRect) {
+    /// Frames the windows chosen together, their part on the display most of them are on, to choose what to do with
+    /// them; with Settings' one-click window capture they are captured at once instead.
+    private func frameWindows(_ targets: [WindowTarget], in unionFrame: CGRect, modifiers: NSEvent.ModifierFlags) {
         guard let display = Self.displayForSetup(targets: targets, in: currentLayout) else { return }
-        startAllInOneSetup(on: display, area: unionFrame.intersection(display.frame), targets: targets)
+        let area = unionFrame.intersection(display.frame)
+        if capturesClickedWindows {
+            captureClickedWindows(targets, area: area, on: display, modifiers: modifiers)
+        } else {
+            startAllInOneSetup(on: display, area: area, targets: targets)
+        }
     }
 
     private func finishVisibleWindows(_ mode: AllInOneChoice, in rect: CGRect, on display: DisplayInfo,

@@ -3821,6 +3821,40 @@
         }
       }
     },
+    "All-In-One captures a window in one click" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo en uno captura una ventana con un clic"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout-en-un capture une fenêtre en un clic"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンでクリックしたウインドウをすぐにキャプチャ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一点按一下即截取窗口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「多合一」按一下即擷取視窗"
+          }
+        }
+      }
+    },
     "All-In-One opens with the area it last took, framed to adjust or take again. Without it, All-In-One opens with nothing chosen, and L brings back the last area you took since OhMyShot opened." : {
       "localizations" : {
         "es" : {
@@ -20595,6 +20629,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已輸入「%@」"
+          }
+        }
+      }
+    },
+    "In All-In-One’s Auto, a click on the highlighted window captures it right away, as Capture would, without framing it first. Windows chosen with Shift are captured together with the one you click. Without it, a click frames the window so you can choose what to do with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el modo Auto de Todo en uno, al hacer clic en la ventana resaltada se captura al instante, como haría Capturar, sin enmarcarla antes. Las ventanas elegidas con Mayúsculas se capturan junto con la que pulses. Sin esto, un clic enmarca la ventana para que elijas qué hacer con ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En mode Auto de Tout-en-un, un clic sur la fenêtre en surbrillance la capture aussitôt, comme le ferait Capturer, sans l’encadrer d’abord. Les fenêtres choisies avec Maj sont capturées avec celle sur laquelle vous cliquez. Sans cela, un clic encadre la fenêtre pour que vous choisissiez quoi en faire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの自動モードでは、ハイライトされたウインドウをクリックすると、「キャプチャ」を押したときと同じように、枠で囲まずにすぐにキャプチャします。Shift キーで選択したウインドウは、クリックしたウインドウと一緒にキャプチャされます。オフのときは、クリックするとウインドウが枠で囲まれ、どうするかを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在多合一的自动模式下，点按高亮显示的窗口会立即截取它，如同点按“截取”，不会先框出窗口。按住 Shift 选中的窗口会与你点按的窗口一起截取。不勾选时，点按窗口会将其框出，以便你选择如何处理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「多合一」的自動模式下，按一下反白顯示的視窗會立即擷取它，如同按一下「擷取」，不會先框出視窗。按住 Shift 選取的視窗會與你按一下的視窗一起擷取。不勾選時，按一下視窗會將其框出，讓你選擇要如何處理。"
           }
         }
       }

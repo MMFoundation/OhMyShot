@@ -86,6 +86,7 @@ extension SettingsTab {
                     String(localized: "Screenshot background", bundle: .module),
                     String(localized: "Transparent background", bundle: .module),
                     String(localized: "Desktop wallpaper", bundle: .module),
+                    String(localized: "All-In-One captures a window in one click", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_WINDOWS", defaultValue: "window screenshot, drop shadow, padding, no background", bundle: .module)),
             ]
         case .screenshots:

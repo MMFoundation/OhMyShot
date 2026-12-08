@@ -544,6 +544,12 @@ public final class SettingsStore {
         didSet { defaults.set(windowBackground.rawValue, forKey: Key.windowBackground) }
     }
 
+    /// A click on a window in All-In-One's Auto captures it at once, as Capture on the bar would, rather than framing it
+    /// to choose what to do with it. Off by default: a click frames the window.
+    public var allInOneCapturesClickedWindow: Bool {
+        didSet { defaults.set(allInOneCapturesClickedWindow, forKey: Key.allInOneCapturesClickedWindow) }
+    }
+
     /// All-In-One opens with the area it last captured, framed to adjust or take again. Off by default: All-In-One opens
     /// with nothing chosen.
     public var allInOneRemembersArea: Bool {
@@ -730,6 +736,7 @@ public final class SettingsStore {
             .recordingsHideMenuBar: false,
             .recordingsHideDock: false,
             .windowShadow: true,
+            .allInOneCapturesClickedWindow: false,
             .selfTimerDelay: Default.selfTimerDelay,
             .pinCornerRadius: 12.0,
             .pinShadow: true,
@@ -847,6 +854,7 @@ public final class SettingsStore {
         lastCaptureMethod = defaults.string(forKey: Key.lastCaptureMethod).flatMap(CaptureMethod.init(rawValue:)) ?? .area
         windowShadow = defaults.bool(forKey: Key.windowShadow)
         windowBackground = defaults.string(forKey: Key.windowBackground).flatMap(WindowBackground.init(rawValue:)) ?? .asScreenshots
+        allInOneCapturesClickedWindow = defaults.bool(forKey: Key.allInOneCapturesClickedWindow)
         // Only while it is remembered: an area kept before (when remembering was on by default, too) would otherwise come
         // back with L long after it was taken.
         allInOneArea = remembersArea
@@ -1009,6 +1017,7 @@ public final class SettingsStore {
         replaySound = fresh.replaySound
         windowShadow = fresh.windowShadow
         windowBackground = fresh.windowBackground
+        allInOneCapturesClickedWindow = fresh.allInOneCapturesClickedWindow
         allInOneRemembersArea = fresh.allInOneRemembersArea
         remembersCaptureMethod = fresh.remembersCaptureMethod
         screenshotsHideMenuBar = fresh.screenshotsHideMenuBar
@@ -1142,6 +1151,7 @@ public final class SettingsStore {
         case lastCaptureMethod
         case windowShadow
         case windowBackground
+        case allInOneCapturesClickedWindow
         case allInOneArea
         case quickAccessCorner
         case quickAccessSize

@@ -38,17 +38,12 @@ public final class ScreenCapturer {
             let configuration = SCStreamConfiguration()
             configuration.captureDynamicRange = .SDR
             configuration.showsCursor = showsCursor
-            configuration.ignoreShadowsSingleWindow = !shadow
-            if sourceRect != nil {
-                configuration.ignoreGlobalClipSingleWindow = !shadow
-                configuration.sourceRect = sourceRect!
-                configuration.includeChildWindows = false
-            }
-            if let size {
-                configuration.width = Int(size.width)
-                configuration.height = Int(size.height)
-            }
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            ScreenCapturer.configureLegacyWindowShot(
+                configuration, shadow: shadow, sourceRect: sourceRect, size: size,
+                content: filter.contentRect, pixelsPerPoint: CGFloat(filter.pointPixelScale)
+            )
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            return sourceRect == nil && size == nil ? await WindowPicture.trimmed(image) : image
         }
     }
 
@@ -426,6 +421,41 @@ public final class ScreenCapturer {
     ) {
         configuration.ignoreShadows = !shadow
         if isDisplayBound { configuration.ignoreClipping = !shadow }
+    }
+
+    /// The room, in points, a stream screenshot leaves all round an independent window: more than a window's shadow
+    /// reaches (34 pt at its sides and 42 pt below it on macOS 15).
+    static let legacyWindowRoom: CGFloat = 64
+
+    /// Sets up a stream screenshot of a window, as macOS before 26 takes one. Unlike a screenshot configuration's, a
+    /// stream's picture is 1920 × 1080 pixels unless told otherwise, with an independent window at its top-left corner,
+    /// scaled down only when it does not fit, so the window would sit off to one side of a screen-sized picture. A
+    /// display-bound window's part of the display (`sourceRect`) is asked for at its own pixels; an independent window
+    /// with `legacyWindowRoom` all round for its shadow, the room cut away once taken (`WindowPicture.trimmed`); a
+    /// `size` given is kept.
+    static func configureLegacyWindowShot(
+        _ configuration: SCStreamConfiguration, shadow: Bool, sourceRect: CGRect?, size: CGSize?,
+        content: CGRect, pixelsPerPoint: CGFloat
+    ) {
+        configuration.ignoreShadowsSingleWindow = !shadow
+        if let sourceRect {
+            configuration.ignoreGlobalClipSingleWindow = !shadow
+            configuration.sourceRect = sourceRect
+            configuration.includeChildWindows = false
+        }
+        let pixels = size ?? legacyShotSize(
+            content: sourceRect ?? content, pixelsPerPoint: pixelsPerPoint, room: sourceRect == nil ? legacyWindowRoom : 0
+        )
+        configuration.width = Int(pixels.width)
+        configuration.height = Int(pixels.height)
+    }
+
+    /// The pixels a stream screenshot of `content` (points) is asked for at `pixelsPerPoint`, with `room` points all
+    /// round: whole pixels, rounded up, so the window is never scaled down to fit.
+    nonisolated static func legacyShotSize(content: CGRect, pixelsPerPoint: CGFloat, room: CGFloat) -> CGSize {
+        let scale = pixelsPerPoint.isFinite && pixelsPerPoint > 0 ? pixelsPerPoint : 1
+        let width = (content.width + 2 * room) * scale, height = (content.height + 2 * room) * scale
+        return CGSize(width: max(width.rounded(.up), 1), height: max(height.rounded(.up), 1))
     }
 
     /// Resolves a live global frame from an `SCWindow` frame (CG top-left coordinates), falling back to `fallback` if empty.
