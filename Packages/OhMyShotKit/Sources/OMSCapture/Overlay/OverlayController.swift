@@ -185,18 +185,23 @@ public final class OverlayController {
         /// Which chips the bar under the area shows, and in what order (Settings › Capture › All-In-One › Customize
         /// Toolbar…).
         public var toolbar: ItemLayout
+        /// Which modes the bar at the foot of the screen shows before an area is chosen, and in what order, after Auto,
+        /// Area, Window, and Screen (Customize Toolbar… too).
+        public var modes: ItemLayout
         /// A click on a window in Auto captures it at once, as Capture on the bar would, instead of framing it.
         public var capturesClickedWindow: Bool
 
         public init(
             offersUpload: Bool = false, showsCopy: Bool = true, windowSnapshots: WindowSnapshotOptions? = nil,
-            selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout(), capturesClickedWindow: Bool = false
+            selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout(), modes: ItemLayout = ItemLayout(),
+            capturesClickedWindow: Bool = false
         ) {
             self.offersUpload = offersUpload
             self.showsCopy = showsCopy
             self.windowSnapshots = windowSnapshots
             self.selfTimerDelay = max(selfTimerDelay, 1)
             self.toolbar = toolbar
+            self.modes = modes
             self.capturesClickedWindow = capturesClickedWindow
         }
     }
@@ -590,6 +595,7 @@ public final class OverlayController {
                 measureTolerance: measureTolerance,
                 measureSnapsToContent: measureSnapsToContent,
                 allInOne: isAllInOne,
+                modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay
             )
@@ -801,6 +807,7 @@ public final class OverlayController {
                 measureTolerance: measureTolerance,
                 measureSnapsToContent: measureSnapsToContent,
                 allInOne: isAllInOne,
+                modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay
             )

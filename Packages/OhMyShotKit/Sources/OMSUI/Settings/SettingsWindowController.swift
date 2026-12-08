@@ -74,9 +74,9 @@ public struct SettingsDependencies {
     public let acknowledgments: URL?
     /// The menu bar launcher's tiles, for Settings › General › Menu bar › Customize Tiles…; nil leaves the button out.
     public let launcherTiles: (() -> LauncherTileChoices)?
-    /// The buttons of the toolbar under All-In-One's area, in their own order, for Settings › Capture › All-In-One ›
+    /// All-In-One's modes and the buttons under its area, each in their own order, for Settings › Capture › All-In-One ›
     /// Customize Toolbar…; nil leaves the row out.
-    public let allInOneToolbar: (() -> [LayoutChoice])?
+    public let allInOneToolbar: (() -> AllInOneToolbarChoices)?
 
     /// What Settings › Sharing does with a finished upload.
     public struct UploadRecordActions {
@@ -153,7 +153,7 @@ public struct SettingsDependencies {
         updates: UpdateStatus? = nil,
         acknowledgments: URL? = nil,
         launcherTiles: (() -> LauncherTileChoices)? = nil,
-        allInOneToolbar: (() -> [LayoutChoice])? = nil
+        allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil
     ) {
         self.settings = settings
         self.customShortcuts = customShortcuts ?? CustomCaptureShortcutStore()

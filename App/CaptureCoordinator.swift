@@ -293,7 +293,8 @@ final class CaptureCoordinator {
                 offersUpload: canUpload?() ?? false, showsCopy: !effective.copies,
                 windowSnapshots: .init(shadow: effective.windowShadow, showsCursor: effective.showsPointer),
                 selfTimerDelay: effective.selfTimerDelay,
-                toolbar: settings.allInOneToolbar, capturesClickedWindow: settings.allInOneCapturesClickedWindow
+                toolbar: settings.allInOneToolbar, modes: settings.allInOneModes,
+                capturesClickedWindow: settings.allInOneCapturesClickedWindow
             ),
             overrides: sessionOverrides(for: captureOptions)
         )

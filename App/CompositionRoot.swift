@@ -1219,9 +1219,12 @@ final class CompositionRoot {
             acknowledgments: Bundle.main.url(forResource: "Acknowledgments", withExtension: "md"),
             launcherTiles: { [weak self] in self?.statusItem?.launcherTileChoices() ?? .none },
             allInOneToolbar: {
-                AllInOneToolbarItem.allCases.map {
-                    LayoutChoice(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage, hiddenByDefault: $0.isHiddenByDefault)
-                }
+                AllInOneToolbarChoices(
+                    modes: AllInOneModeItem.allCases.map { LayoutChoice(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage) },
+                    actions: AllInOneToolbarItem.allCases.map {
+                        LayoutChoice(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage, hiddenByDefault: $0.isHiddenByDefault)
+                    }
+                )
             }
         ))
         controller.onClose = MemoryRelief.releasingOnNextTurn { [weak self] in self?.settingsWindow = nil }

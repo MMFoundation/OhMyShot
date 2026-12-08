@@ -152,9 +152,86 @@ struct AllInOneToolbarTests {
     }
 }
 
+/// The modes on the All-In-One bar before an area is chosen, as Customize Toolbar… arranges them: as they always read
+/// until chosen, after Auto, Area, Window, and Screen, which always show; the divider before them gone with none left.
+@MainActor
+struct AllInOneModesBarTests {
+    private let howAnAreaIsChosen: [AllInOneBar.Choice] = [.auto, .area, .window, .fullscreen]
+    private let modes: [AllInOneBar.Choice] = [.markUp, .text, .translate, .scroll, .record, .selfTimer, .color, .measure]
+
+    private func bar(_ layout: ItemLayout = ItemLayout(), allInOne: Bool = true) -> AllInOneBar {
+        let bar = AllInOneBar()
+        bar.showModes(allInOne, layout: layout)
+        return bar
+    }
+
+    @Test func leftAsItIsTheBarReadsAsItAlwaysHas() {
+        #expect(bar().shownRuns == [howAnAreaIsChosen, modes, [.cancel]])
+        #expect(AllInOneBar.Choice.modeChoices == modes)
+        #expect(AllInOneModeItem.allCases.map(\.choice) == modes)
+        #expect(AllInOneBar.Choice.allCases.compactMap(\.mode) == AllInOneModeItem.allCases)
+    }
+
+    @Test func anOrderChosenArrangesTheModes() {
+        let order = ["measure", "record", "markUp", "text", "translate", "scroll", "selfTimer", "color"]
+        #expect(bar(ItemLayout(order: order)).shownRuns == [
+            howAnAreaIsChosen, [.measure, .record, .markUp, .text, .translate, .scroll, .selfTimer, .color], [.cancel],
+        ])
+    }
+
+    @Test func modesLeftOutGoAndWithNoneLeftSoDoesTheirDivider() {
+        #expect(bar(ItemLayout(hidden: ["text", "measure"])).shownRuns == [
+            howAnAreaIsChosen, [.markUp, .translate, .scroll, .record, .selfTimer, .color], [.cancel],
+        ])
+        #expect(bar(ItemLayout(hidden: Set(AllInOneModeItem.allCases.map(\.rawValue)))).shownRuns == [howAnAreaIsChosen, [.cancel]])
+    }
+
+    /// Auto, Area, Window, and Screen aren't the layout's to move or leave out: names it gives them change nothing.
+    @Test func howAnAreaIsChosenAlwaysShowsFirst() {
+        let layout = ItemLayout(order: ["fullscreen", "area", "record"], hidden: ["auto", "area", "window", "fullscreen", "text"])
+        #expect(bar(layout).shownRuns == [howAnAreaIsChosen, [.record, .markUp, .translate, .scroll, .selfTimer, .color, .measure], [.cancel]])
+    }
+
+    /// Capture Area's bar has Area, Window, and Screen alone, whatever All-In-One's layout; and each session arranges the
+    /// bar afresh.
+    @Test func captureAreasBarKeepsItsThreeAndEachSessionArrangesTheBarAfresh() {
+        let bar = bar(ItemLayout(order: ["measure"], hidden: ["text", "record"]), allInOne: false)
+        #expect(bar.shownRuns == [[.area, .window, .fullscreen], [.cancel]])
+        bar.showModes(true, layout: ItemLayout(order: ["measure"], hidden: ["text", "record"]))
+        #expect(bar.shownRuns == [howAnAreaIsChosen, [.measure, .markUp, .translate, .scroll, .selfTimer, .color], [.cancel]])
+        bar.showModes(true)
+        #expect(bar.shownRuns == [howAnAreaIsChosen, modes, [.cancel]])
+    }
+
+    @Test func everyModeHasItsSymbolNameAndHelp() {
+        let bar = bar()
+        for mode in AllInOneModeItem.allCases {
+            #expect(NSImage(systemSymbolName: mode.systemImage, accessibilityDescription: nil) != nil, "\(mode)")
+            #expect(bar.help(for: mode.choice) == mode.help, "\(mode)")
+        }
+        #expect(Set(AllInOneModeItem.allCases.map(\.title)).count == AllInOneModeItem.allCases.count)
+    }
+}
+
 /// Settings' toolbar as an All-In-One session shows it, and Copy & Close ending the session.
 @MainActor
 struct OverlayAllInOneToolbarTests: OverlayControllerTestSupport {
+    /// Settings' modes reach the bar before an area is chosen, and a mode left out keeps its letter.
+    @Test func modesLeftOutKeepTheirLetters() throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        controller.begin(options: .init(allInOne: .init(modes: ItemLayout(order: ["record"], hidden: ["text", "translate"])))) { _ in }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        #expect(view.toolbar.shownRuns == [
+            [.auto, .area, .window, .fullscreen], [.record, .markUp, .scroll, .selfTimer, .color, .measure], [.cancel],
+        ])
+        view.keyDown(with: try key("o", code: 31))
+        #expect(controller.allInOneMode == .text)
+        view.keyDown(with: try key("t", code: 17))
+        #expect(controller.allInOneMode == .translate)
+    }
+
     @Test func copyAndCloseEndsTheSessionWithTheArea() throws {
         let controller = try makeController()
         defer { controller.cancel() }
