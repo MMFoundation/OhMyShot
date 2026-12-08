@@ -304,14 +304,15 @@ extension CompositionRoot {
     }
 
     /// Counts a feature's use in usage data, unless running it now only stops what it started: a recording or its
-    /// countdown, a Self-Timer countdown, or a scrolling capture.
+    /// countdown, a Self-Timer countdown, a scrolling capture, or the measurements pinned from Measure, which its shortcut
+    /// and menu item clear.
     private func recordUse(of feature: String, from source: UsageTelemetry.Source) {
         let stops = switch feature {
         case "recordScreen": recordings.isRecording || recordings.isCountingDown
         case "selfTimer": captures.isSelfTimerRunning
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive
-        case "measure": clearsPinnedMeasurements
+        case "measure": source != .automation && clearsPinnedMeasurements
         default: false
         }
         if !stops { usageTelemetry?.recordFeature(feature, from: source) }
@@ -406,12 +407,8 @@ extension CompositionRoot {
             captures.cancelSelfTimer()
             colorPicker.pickColor()
         case .measure:
-            if clearsPinnedMeasurements {
-                pinnedMeasurements.clear()
-            } else {
-                captures.cancelSelfTimer()
-                measurer.measure()
-            }
+            captures.cancelSelfTimer()
+            measurer.measure()
         case .drawOnScreen:
             toggleScreenDrawing()
         case .screenGuides:
