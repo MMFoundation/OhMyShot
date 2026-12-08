@@ -79,7 +79,7 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
                     String(localized: "Customize Toolbar…", bundle: .module),
                     String(localized: "All-In-One Toolbar", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, reorder, rearrange, copy and close, copy & close", bundle: .module)),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close", bundle: .module)),
                 SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
                     String(localized: "Size", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),

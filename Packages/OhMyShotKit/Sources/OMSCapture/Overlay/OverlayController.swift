@@ -185,16 +185,20 @@ public final class OverlayController {
         /// Which chips the bar under the area shows, and in what order (Settings › Capture › All-In-One › Customize
         /// Toolbar…).
         public var toolbar: ItemLayout
+        /// Which modes the bar at the foot of the screen shows before an area is chosen, and in what order, after Auto,
+        /// Area, Window, and Screen (Customize Toolbar… too).
+        public var modes: ItemLayout
 
         public init(
             offersUpload: Bool = false, showsCopy: Bool = true, windowSnapshots: WindowSnapshotOptions? = nil,
-            selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout()
+            selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout(), modes: ItemLayout = ItemLayout()
         ) {
             self.offersUpload = offersUpload
             self.showsCopy = showsCopy
             self.windowSnapshots = windowSnapshots
             self.selfTimerDelay = max(selfTimerDelay, 1)
             self.toolbar = toolbar
+            self.modes = modes
         }
     }
 
@@ -587,6 +591,7 @@ public final class OverlayController {
                 measureTolerance: measureTolerance,
                 measureSnapsToContent: measureSnapsToContent,
                 allInOne: isAllInOne,
+                modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay
             )
@@ -798,6 +803,7 @@ public final class OverlayController {
                 measureTolerance: measureTolerance,
                 measureSnapsToContent: measureSnapsToContent,
                 allInOne: isAllInOne,
+                modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay
             )

@@ -105,7 +105,7 @@ Once an area is framed:
 | ? | Shows these keys. |
 | Escape | Ends an adjustment, then cancels. |
 
-A chip left out of the bar under the area (Settings › Capture › All-In-One › Customize Toolbar…) keeps its key.
+A mode or a chip left out of All-In-One's bars (Settings › Capture › All-In-One › Customize Toolbar…) keeps its key.
 Copy & Close, which copies the capture and ends without a Quick Access card, has no key.
 
 ## Capture Text

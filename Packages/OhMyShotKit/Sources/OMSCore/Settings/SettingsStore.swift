@@ -564,6 +564,16 @@ public final class SettingsStore {
         }
     }
 
+    /// Which of All-In-One's modes the bar at the foot of the screen shows before an area is chosen, and in what order,
+    /// after Auto, Area, Window, and Screen (Customize Toolbar… too): every mode in its own order until chosen. None is
+    /// hidden until chosen, so only the order and the modes left out are kept.
+    public var allInOneModes: ItemLayout {
+        didSet {
+            defaults.set(allInOneModes.order, forKey: Key.allInOneModesOrder)
+            defaults.set(allInOneModes.hidden.sorted(), forKey: Key.allInOneModesHidden)
+        }
+    }
+
     /// Screenshots of an area or a display leave out the menu bar and the Dock, the wallpaper showing in their place.
     /// Off by default: a screenshot is the screen as it shows. A window's capture never has them anyway.
     public var screenshotsHideMenuBar: Bool {
@@ -738,6 +748,8 @@ public final class SettingsStore {
             .allInOneToolbarOrder: [String](),
             .allInOneToolbarHidden: [String](),
             .allInOneToolbarShown: [String](),
+            .allInOneModesOrder: [String](),
+            .allInOneModesHidden: [String](),
             .remembersCaptureMethod: false,
             .screenshotsHideMenuBar: false,
             .screenshotsHideDock: false,
@@ -857,6 +869,10 @@ public final class SettingsStore {
             order: defaults.stringArray(forKey: Key.allInOneToolbarOrder) ?? [],
             hidden: Set(defaults.stringArray(forKey: Key.allInOneToolbarHidden) ?? []),
             shown: Set(defaults.stringArray(forKey: Key.allInOneToolbarShown) ?? [])
+        )
+        allInOneModes = ItemLayout(
+            order: defaults.stringArray(forKey: Key.allInOneModesOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.allInOneModesHidden) ?? [])
         )
         remembersCaptureMethod = defaults.bool(forKey: Key.remembersCaptureMethod)
         screenshotsHideMenuBar = defaults.bool(forKey: Key.screenshotsHideMenuBar)
@@ -1030,6 +1046,7 @@ public final class SettingsStore {
         windowBackground = fresh.windowBackground
         allInOneRemembersArea = fresh.allInOneRemembersArea
         allInOneToolbar = fresh.allInOneToolbar
+        allInOneModes = fresh.allInOneModes
         remembersCaptureMethod = fresh.remembersCaptureMethod
         screenshotsHideMenuBar = fresh.screenshotsHideMenuBar
         screenshotsHideDock = fresh.screenshotsHideDock
@@ -1157,6 +1174,8 @@ public final class SettingsStore {
         case allInOneToolbarOrder
         case allInOneToolbarHidden
         case allInOneToolbarShown
+        case allInOneModesOrder
+        case allInOneModesHidden
         case remembersCaptureMethod
         case screenshotsHideMenuBar
         case screenshotsHideDock

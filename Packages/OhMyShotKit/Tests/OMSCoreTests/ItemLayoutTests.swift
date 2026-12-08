@@ -115,4 +115,24 @@ struct ItemLayoutTests {
         #expect(settings.allInOneToolbar.isDefault)
         #expect(SettingsStore(defaults: defaults).allInOneToolbar.isDefault)
     }
+
+    /// Customize Toolbar…'s modes, before an area is chosen: kept in two lists of names of their own, apart from the
+    /// buttons under the area, read back as they were set, and put back by Reset.
+    @MainActor
+    @Test func settingsKeepTheAllInOneModesAndResetPutsThemBack() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.allInOneModes.isDefault)
+        let chosen = ItemLayout(order: ["measure", "markUp"], hidden: ["text", "record"])
+        settings.allInOneModes = chosen
+        #expect(defaults.stringArray(forKey: "allInOneModesOrder") == ["measure", "markUp"])
+        #expect(defaults.stringArray(forKey: "allInOneModesHidden") == ["record", "text"])
+        #expect(SettingsStore(defaults: defaults).allInOneModes == chosen)
+        #expect(SettingsStore(defaults: defaults).allInOneToolbar.isDefault)
+        settings.resetToDefaults()
+        #expect(settings.allInOneModes.isDefault)
+        #expect(SettingsStore(defaults: defaults).allInOneModes.isDefault)
+    }
 }
