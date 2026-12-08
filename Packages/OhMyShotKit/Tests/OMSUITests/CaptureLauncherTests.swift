@@ -398,4 +398,41 @@ struct CaptureLauncherTests {
         #expect(titles(false).first == String(localized: "Fill the Recording with the Camera", bundle: .module))
         #expect(controller.makeRecordingMenu(actions: .init(stop: {}), paused: false).items.count == 1)
     }
+
+    /// The launcher watches for a click in another app while it is open, once however often it is shown, and such a
+    /// click closes it: a transient popover misses one while this app isn't the active one.
+    @Test func aClickInAnotherAppClosesTheOpenLauncher() {
+        let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
+        var started = 0, stopped = 0
+        var click: (() -> Void)?
+        controller.watchClicksElsewhere = { onClick in
+            started += 1
+            click = onClick
+            return { stopped += 1 }
+        }
+        controller.launcherOpened()
+        #expect(started == 1 && stopped == 0)
+        controller.launcherOpened()
+        #expect(started == 2 && stopped == 1)
+        controller.launcherClosed()
+        controller.launcherClosed()
+        #expect(stopped == 2)
+
+        controller.launcherOpened()
+        click?()
+        #expect(started == 3 && stopped == 3)
+        controller.dismissLauncher()
+        #expect(stopped == 3)
+    }
+
+    @Test func theClickWatchEndsWithTheController() {
+        var stopped = 0
+        var controller: StatusItemController? = StatusItemController(
+            captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {}
+        )
+        controller?.watchClicksElsewhere = { _ in { stopped += 1 } }
+        controller?.launcherOpened()
+        controller = nil
+        #expect(stopped == 1)
+    }
 }
