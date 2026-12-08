@@ -54,13 +54,13 @@ struct OverlayOneClickWindowTests: OverlayControllerTestSupport {
         }
         #expect(controller.allInOneSetup == nil)
         try await waitUntil(200, interval: .milliseconds(2)) { outcome != nil }
-        guard case .allInOneWindowSnapshots(let snapshots, let action, let area, let display, let attribution, let modifiers) = outcome else {
+        guard case .allInOneWindowSnapshots(let snapshots, let choice, let area, let display, let attribution, let modifiers) = outcome else {
             Issue.record("Expected the clicked window's own pixels")
             return
         }
         #expect(snapshots.map(\.target) == [target])
         #expect(snapshots.first?.frame.image === pixels.image)
-        #expect(action == nil)
+        #expect(choice == .screenshot(nil))
         // Kept as the area last taken, as the framed window's is once it is captured.
         #expect(area == frame)
         #expect(display?.id == Self.displayA.id)

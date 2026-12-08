@@ -73,7 +73,7 @@ final class AllInOneBar: NSView {
             case .scroll: self = .scroll
             case .record: self = .record
             case .selfTimer: self = .selfTimer
-            case .screenshot, .color: return nil
+            case .screenshot, .copyAndClose, .color: return nil
             }
         }
 

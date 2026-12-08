@@ -70,8 +70,8 @@ extension CaptureCoordinator {
     ) {
         remember(area, on: display)
         switch choice {
-        case .screenshot(let action):
-            takeAllInOneScreenshot(action, windows: windows, area: area, display: display, frozen: frozen,
+        case .screenshot, .copyAndClose:
+            takeAllInOneScreenshot(choice, windows: windows, area: area, display: display, frozen: frozen,
                                    context: context, desktopHide: desktopHide)
         case .text:
             desktopHide?.release()
@@ -91,12 +91,11 @@ extension CaptureCoordinator {
     }
 
     private func takeAllInOneScreenshot(
-        _ action: CaptureAction?, windows: [WindowTarget], area: CGRect, display: DisplayInfo, frozen: CapturedFrame?,
+        _ choice: AllInOneChoice, windows: [WindowTarget], area: CGRect, display: DisplayInfo, frozen: CapturedFrame?,
         context: OverlayCaptureContext, desktopHide: TemporaryDesktopHide?
     ) {
         previousArea = area
-        var followUp = context.followUp
-        followUp.action = action
+        let followUp = context.followUp.doing(choice)
         if !windows.isEmpty {
             desktopHide?.release()
             captureAllInOneWindows(windows, display: display, copiesToClipboard: context.copiesToClipboard, followUp: followUp)

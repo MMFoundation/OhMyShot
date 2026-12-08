@@ -30,7 +30,8 @@ extension OverlayController {
             showsCopy: options.allInOne?.showsCopy ?? true, kind: sizing ? .sizing : .allInOne,
             ratio: (sizing ? ratio : nil) ?? options.overrides.lockedAspectRatio, windowFrames: targets.map(\.frame),
             annotates: sizing && purpose == .annotate,
-            defaultSelfTimerDelay: options.allInOne?.selfTimerDelay ?? 5
+            defaultSelfTimerDelay: options.allInOne?.selfTimerDelay ?? 5,
+            toolbar: options.allInOne?.toolbar ?? ItemLayout()
         )
         setup.onShapeKept = { [weak self] shape in self?.keepShapeIfUnlocked(shape) }
         setup.onAreaAdjusted = { [weak self, weak setup] _ in

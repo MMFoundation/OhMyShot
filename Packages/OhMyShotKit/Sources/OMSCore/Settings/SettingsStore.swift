@@ -16,7 +16,8 @@ public final class SettingsStore {
         didSet { defaults.set(showMenuBarIcon, forKey: Key.showMenuBarIcon) }
     }
 
-    /// Which tiles the menu bar launcher shows, and in what order: every tile in its own order until chosen.
+    /// Which tiles the menu bar launcher shows, and in what order: every tile in its own order until chosen. None is
+    /// hidden until chosen, so only the order and the tiles left out are kept.
     public var launcherTiles: LauncherTileLayout {
         didSet {
             defaults.set(launcherTiles.order, forKey: Key.launcherTileOrder)
@@ -559,6 +560,16 @@ public final class SettingsStore {
         }
     }
 
+    /// Which buttons the toolbar under All-In-One's area shows, and in what order (Settings › Capture › All-In-One ›
+    /// Customize Toolbar…): every button in its own order, Copy & Close left out, until chosen.
+    public var allInOneToolbar: ItemLayout {
+        didSet {
+            defaults.set(allInOneToolbar.order, forKey: Key.allInOneToolbarOrder)
+            defaults.set(allInOneToolbar.hidden.sorted(), forKey: Key.allInOneToolbarHidden)
+            defaults.set(allInOneToolbar.shown.sorted(), forKey: Key.allInOneToolbarShown)
+        }
+    }
+
     /// Screenshots of an area or a display leave out the menu bar and the Dock, the wallpaper showing in their place.
     /// Off by default: a screenshot is the screen as it shows. A window's capture never has them anyway.
     public var screenshotsHideMenuBar: Bool {
@@ -730,6 +741,9 @@ public final class SettingsStore {
             .snapSelectionToText: false,
             .showsCodesInSelection: true,
             .allInOneRemembersArea: false,
+            .allInOneToolbarOrder: [String](),
+            .allInOneToolbarHidden: [String](),
+            .allInOneToolbarShown: [String](),
             .remembersCaptureMethod: false,
             .screenshotsHideMenuBar: false,
             .screenshotsHideDock: false,
@@ -846,6 +860,11 @@ public final class SettingsStore {
         hidesDesktopIcons = defaults.bool(forKey: Key.hidesDesktopIcons)
         let remembersArea = defaults.bool(forKey: Key.allInOneRemembersArea)
         allInOneRemembersArea = remembersArea
+        allInOneToolbar = ItemLayout(
+            order: defaults.stringArray(forKey: Key.allInOneToolbarOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.allInOneToolbarHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.allInOneToolbarShown) ?? [])
+        )
         remembersCaptureMethod = defaults.bool(forKey: Key.remembersCaptureMethod)
         screenshotsHideMenuBar = defaults.bool(forKey: Key.screenshotsHideMenuBar)
         screenshotsHideDock = defaults.bool(forKey: Key.screenshotsHideDock)
@@ -1019,6 +1038,7 @@ public final class SettingsStore {
         windowBackground = fresh.windowBackground
         allInOneCapturesClickedWindow = fresh.allInOneCapturesClickedWindow
         allInOneRemembersArea = fresh.allInOneRemembersArea
+        allInOneToolbar = fresh.allInOneToolbar
         remembersCaptureMethod = fresh.remembersCaptureMethod
         screenshotsHideMenuBar = fresh.screenshotsHideMenuBar
         screenshotsHideDock = fresh.screenshotsHideDock
@@ -1143,6 +1163,9 @@ public final class SettingsStore {
         case copyAfterCapture
         case hidesDesktopIcons
         case allInOneRemembersArea
+        case allInOneToolbarOrder
+        case allInOneToolbarHidden
+        case allInOneToolbarShown
         case remembersCaptureMethod
         case screenshotsHideMenuBar
         case screenshotsHideDock

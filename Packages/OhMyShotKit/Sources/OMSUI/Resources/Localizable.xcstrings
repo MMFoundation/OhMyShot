@@ -3821,6 +3821,40 @@
         }
       }
     },
+    "All-In-One Toolbar" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra de herramientas de Todo en uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barre d’outils Tout-en-un"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンのツールバー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一工具栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一工具列"
+          }
+        }
+      }
+    },
     "All-In-One captures a window in one click" : {
       "localizations" : {
         "es" : {
@@ -8165,6 +8199,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請在工具列中選擇其他語言。"
+          }
+        }
+      }
+    },
+    "Choose the buttons on the toolbar under an All-In-One area, and their order. Copy & Close, left out until you choose it, copies the capture and ends there, without a Quick Access card. A button left out keeps its key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones de la barra de herramientas bajo un área de Todo en uno y su orden. Copiar y cerrar, que no aparece hasta que lo eliges, copia la captura y termina ahí, sin tarjeta de Acceso rápido. Un botón que quites conserva su tecla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons de la barre d’outils sous une zone Tout-en-un, et leur ordre. Copier et fermer, absent tant que vous ne le choisissez pas, copie la capture et s’arrête là, sans carte Accès rapide. Un bouton retiré garde sa touche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの範囲の下にあるツールバーのボタンと、その順序を選びます。「コピーして閉じる」は選ぶまで表示されません。キャプチャをコピーしてそこで終了し、クイックアクセスカードは表示しません。表示しないボタンもキーはそのまま使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择多合一区域下方工具栏中的按钮及其顺序。“拷贝并关闭”在你勾选前不会显示；它拷贝截图后就此结束，不显示快速访问卡片。隐藏的按钮仍保留其按键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇「多合一」區域下方工具列中的按鈕及其順序。「拷貝並關閉」在你勾選前不會顯示；它拷貝擷取內容後就此結束，不顯示快速取用卡片。隱藏的按鈕仍保留其按鍵。"
+          }
+        }
+      }
+    },
+    "Choose the buttons the toolbar under an All-In-One area shows, and drag them into the order you want. A button left out keeps its key. Copy shows only while screenshots aren’t copied after capture, and Upload once a destination is set up." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones que muestra la barra de herramientas bajo un área de Todo en uno y arrástralos para ordenarlos como quieras. Un botón que quites conserva su tecla. Copiar solo aparece cuando las capturas no se copian automáticamente, y Subir cuando hay un destino configurado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons qu’affiche la barre d’outils sous une zone Tout-en-un et faites-les glisser dans l’ordre voulu. Un bouton retiré garde sa touche. Copier n’apparaît que lorsque les captures ne sont pas copiées automatiquement, et Téléverser une fois une destination configurée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの範囲の下にあるツールバーに表示するボタンを選び、ドラッグして好きな順序に並べ替えます。表示しないボタンもキーはそのまま使えます。「コピー」はスクリーンショット後に自動でコピーしないときだけ、「アップロード」はアップロード先を設定すると表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择多合一区域下方工具栏显示的按钮，并拖移它们排成你想要的顺序。隐藏的按钮仍保留其按键。“拷贝”仅在截图后不自动拷贝时显示，“上传”在设置好上传目标后显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇「多合一」區域下方工具列顯示的按鈕，並拖移它們排成你想要的順序。隱藏的按鈕仍保留其按鍵。「拷貝」僅在截圖後不自動拷貝時顯示，「上傳」在設定好目的地後顯示。"
           }
         }
       }
@@ -13023,6 +13125,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自訂磚塊…"
+          }
+        }
+      }
+    },
+    "Customize Toolbar…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar barra de herramientas…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnaliser la barre d’outils…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツールバーをカスタマイズ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定工具栏…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂工具列…"
           }
         }
       }
@@ -34916,6 +35052,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "連結, URL, 分享連結, 剪貼板"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_ALL_IN_ONE" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "toolbar, buttons, reorder, rearrange, copy and close, copy & close"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barra de herramientas, botones, reordenar, ordenar, copiar y cerrar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barre d’outils, boutons, réorganiser, ordre, copier et fermer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツールバー, ボタン, 並べ替え, 並び替え, コピーして閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具栏, 按钮, 排序, 重新排列, 拷贝并关闭, 复制并关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具列, 按鈕, 排序, 重新排列, 拷貝並關閉, 複製並關閉"
           }
         }
       }

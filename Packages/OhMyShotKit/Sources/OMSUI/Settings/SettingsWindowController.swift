@@ -74,6 +74,9 @@ public struct SettingsDependencies {
     public let acknowledgments: URL?
     /// The menu bar launcher's tiles, for Settings › General › Menu bar › Customize Tiles…; nil leaves the button out.
     public let launcherTiles: (() -> LauncherTileChoices)?
+    /// The buttons of the toolbar under All-In-One's area, in their own order, for Settings › Capture › All-In-One ›
+    /// Customize Toolbar…; nil leaves the row out.
+    public let allInOneToolbar: (() -> [LayoutChoice])?
 
     /// What Settings › Sharing does with a finished upload.
     public struct UploadRecordActions {
@@ -149,7 +152,8 @@ public struct SettingsDependencies {
         cloudModels: CloudModelStore? = nil,
         updates: UpdateStatus? = nil,
         acknowledgments: URL? = nil,
-        launcherTiles: (() -> LauncherTileChoices)? = nil
+        launcherTiles: (() -> LauncherTileChoices)? = nil,
+        allInOneToolbar: (() -> [LayoutChoice])? = nil
     ) {
         self.settings = settings
         self.customShortcuts = customShortcuts ?? CustomCaptureShortcutStore()
@@ -168,6 +172,7 @@ public struct SettingsDependencies {
         self.updates = updates
         self.acknowledgments = acknowledgments
         self.launcherTiles = launcherTiles
+        self.allInOneToolbar = allInOneToolbar
     }
 }
 
@@ -365,7 +370,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
                 launcherTiles: dependencies.launcherTiles
             ))
         case .capture:
-            host(CaptureSettingsView(settings: dependencies.settings))
+            host(CaptureSettingsView(settings: dependencies.settings, allInOneToolbar: dependencies.allInOneToolbar))
         case .screenshots:
             host(ScreenshotsSettingsView(
                 settings: dependencies.settings,
