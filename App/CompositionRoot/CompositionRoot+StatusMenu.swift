@@ -100,15 +100,7 @@ extension CompositionRoot {
         ]
         let toolEntries: [StatusItemController.Entry] = [
             .init(title: String(localized: "Pick Color"), systemImage: "eyedropper", shortcut: .pickColor) { [weak self] in self?.handle(.pickColor, from: .menu) },
-            .init(
-                title: String(localized: "Measure"),
-                systemImage: "ruler",
-                shortcut: .measure,
-                currentTitle: { [weak self] in
-                    self?.clearsPinnedMeasurements == true ? String(localized: "Clear Pinned Measurements") : String(localized: "Measure")
-                },
-                isActiveStatus: { [weak self] in self?.clearsPinnedMeasurements == true }
-            ) { [weak self] in self?.handle(.measure, from: .menu) },
+            measureEntry(),
             .init(
                 title: String(localized: "Draw on Screen"),
                 // Its own symbol: `pencil.and.scribble` is Annotate's everywhere, and Annotate Area is a tile beside this one.
@@ -334,6 +326,19 @@ extension CompositionRoot {
                 }
             }
         }
+    }
+
+    /// Measure, which reads Clear Pinned Measurements, and clears them, while its shortcut would.
+    private func measureEntry() -> StatusItemController.Entry {
+        .init(
+            title: String(localized: "Measure"),
+            systemImage: "ruler",
+            shortcut: .measure,
+            currentTitle: { [weak self] in
+                self?.clearsPinnedMeasurements == true ? String(localized: "Clear Pinned Measurements") : String(localized: "Measure")
+            },
+            isActiveStatus: { [weak self] in self?.clearsPinnedMeasurements == true }
+        ) { [weak self] in self?.handle(.measure, from: .menu) }
     }
 
     /// The replay's menu bar entries: the displays to keep (with how saved clips sound), and Save.

@@ -197,25 +197,9 @@ final class OverlayView: NSView {
         isAllInOne = allInOne
         self.snapsToText = snapsToText
         if purpose == .measure {
-            let measure = self.measure ?? MeasureOverlay(display: display)
-            measure.onRedraw = nil
-            measure.clear()
-            if measure.layer.superlayer == nil {
-                layer?.insertSublayer(measure.layer, below: crosshairOutline)
-                layer?.insertSublayer(measure.pinnedLayer, below: measure.layer)
-            }
-            measure.showPinned(delegate?.pinnedMeasurements(for: self)?.marks(on: display.id) ?? [])
-            measure.unit = measureUnit
-            measure.tolerance = measureTolerance
-            measure.snapsToContent = measureSnapsToContent
-            measure.onRedraw = { [weak self] in self?.updateMeasureCrosshair() }
-            self.measure = measure
+            setUpMeasure(unit: measureUnit, tolerance: measureTolerance, snapsToContent: measureSnapsToContent)
         } else {
-            measure?.onRedraw = nil
-            measure?.clear()
-            measure?.layer.removeFromSuperlayer()
-            measure?.pinnedLayer.removeFromSuperlayer()
-            measure = nil
+            removeMeasure()
         }
         // The size reading and hint pill steer clear of the bars.
         configureToolbars(shown: showsToolbar, selfTimerDelay: selfTimerDelay)
@@ -239,6 +223,31 @@ final class OverlayView: NSView {
             updatePointer(showsPointer && display.frame.contains(globalPointer) ? local(globalPointer) : nil)
             updateHintPill()
         }
+    }
+
+    /// Measure's ruler, cleared, under the crosshair, with the measurements pinned on this display under it.
+    private func setUpMeasure(unit: MeasureUnit, tolerance: MeasureTolerance, snapsToContent: Bool) {
+        let measure = self.measure ?? MeasureOverlay(display: display)
+        measure.onRedraw = nil
+        measure.clear()
+        if measure.layer.superlayer == nil {
+            layer?.insertSublayer(measure.layer, below: crosshairOutline)
+            layer?.insertSublayer(measure.pinnedLayer, below: measure.layer)
+        }
+        measure.showPinned(delegate?.pinnedMeasurements(for: self)?.marks(on: display.id) ?? [])
+        measure.unit = unit
+        measure.tolerance = tolerance
+        measure.snapsToContent = snapsToContent
+        measure.onRedraw = { [weak self] in self?.updateMeasureCrosshair() }
+        self.measure = measure
+    }
+
+    private func removeMeasure() {
+        measure?.onRedraw = nil
+        measure?.clear()
+        measure?.layer.removeFromSuperlayer()
+        measure?.pinnedLayer.removeFromSuperlayer()
+        measure = nil
     }
 
     private func configureToolbars(shown: Bool, selfTimerDelay: Int?) {

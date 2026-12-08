@@ -141,6 +141,28 @@ struct PinnedMeasurementsTests {
         #expect(store.count == 1 && store.debugPanels[moved.id]?.frame == movedNow.frame)
         store.clear()
     }
+
+    /// A reading said for a moment stands in for the box's size, or else for the length across, or the length down when
+    /// it tells of that; a line left out stays out.
+    @Test func aReadingSaidForAMomentStandsInForTheOneItTellsOf() {
+        let across = RulerLine(at: 5.5, from: 0, to: 40, reading: "40 pt"), down = RulerLine(at: 20.5, from: 0, to: 30, reading: "30 pt")
+        var saidAcross = across, saidDown = down
+        saidAcross.reading = "Copied"
+        saidDown.reading = "Copied"
+        let lines = RulerMarks.lines(across: across, down: down)
+        #expect(lines.saying("Copied", onDown: false) == .lines(across: saidAcross, down: down))
+        #expect(lines.saying("Copied", onDown: true) == .lines(across: across, down: saidDown))
+        #expect(Self.line.saying("Copied", onDown: true) == Self.line)
+        #expect(Self.box.saying("Copied", onDown: true) == .box(CGRect(x: 10, y: 10, width: 20, height: 10), reading: "Copied"))
+    }
+
+    /// Pinning one line says so for a moment in that line's reading alone.
+    @Test func pinningALineSaysSoInItsReadingAlone() async throws {
+        let ruler = try await ruler(on: display(1))
+        #expect(ruler.flashPinned(.down) == "Pinned 20 pt")
+        let texts = readings(in: ruler.layer).compactMap { $0.string as? String }
+        #expect(texts.contains("Pinned 20 pt") && texts.contains("40 pt") && !texts.contains("20 pt"))
+    }
 }
 
 #if DEBUG

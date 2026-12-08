@@ -424,20 +424,9 @@ final class MeasureOverlay {
 
     /// `marks` as the ruler shows them: a reading flashed in place of its own, and a box still finding its edges saying so.
     private func shown(_ marks: RulerMarks?) -> RulerMarks? {
-        let flash = flashed.flatMap { $0.about == nil || $0.about == marks ? $0 : nil }
-        switch marks {
-        case .box(let box, let reading):
-            if let flash { return .box(box, reading: flash.text) }
-            if isFindingEdges { return .box(box, reading: String(localized: "\(reading) · Finding edges…", bundle: .module)) }
-            return marks
-        case .lines(var across, var down):
-            if let flash {
-                if flash.onDown { down?.reading = flash.text } else { across?.reading = flash.text }
-            }
-            return .lines(across: across, down: down)
-        case nil:
-            return nil
-        }
+        if let flashed, flashed.about == nil || flashed.about == marks { return marks?.saying(flashed.text, onDown: flashed.onDown) }
+        guard isFindingEdges, case .box(let box, let reading) = marks else { return marks }
+        return .box(box, reading: String(localized: "\(reading) · Finding edges…", bundle: .module))
     }
 
     private func hideAll() {

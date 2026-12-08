@@ -45,6 +45,17 @@ enum RulerMarks: Equatable {
         }
     }
 
+    /// These marks with `text` for a reading: the box's, or else the line across's, or with `onDown` the line down's.
+    func saying(_ text: String, onDown: Bool) -> RulerMarks {
+        switch self {
+        case .box(let rect, _):
+            return .box(rect, reading: text)
+        case .lines(var across, var down):
+            if onDown { down?.reading = text } else { across?.reading = text }
+            return .lines(across: across, down: down)
+        }
+    }
+
     /// Where the lines lie, their caps included, or the box: in its display's points.
     var bounds: CGRect {
         switch self {

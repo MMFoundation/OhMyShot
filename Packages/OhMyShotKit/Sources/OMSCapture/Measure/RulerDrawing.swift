@@ -93,8 +93,45 @@ final class RulerDrawing {
     }
 
     private func drawLines(across: RulerLine?, down: RulerLine?) {
+        let path = Self.path(across: across, down: down)
+        lines.path = path
+        linesHalo.path = path
+        for layer in [linesHalo, lines] { layer.isHidden = false }
+        placeReadings(across: across, down: down)
+    }
+
+    /// Each length by its line: above the middle of the line across, right of the middle of the line down; on the other
+    /// side where the display's edge is too close. A line left out leaves its length hidden.
+    private func placeReadings(across: RulerLine?, down: RulerLine?) {
+        var acrossFrame: CGRect?
+        if let across {
+            widthReading.text = across.reading
+            let readingSize = widthReading.layer.bounds.size
+            let y = Self.beside(across.at, length: readingSize.height, edge: size.height)
+            let origin = clamped(CGPoint(x: (across.from + across.to) / 2 - readingSize.width / 2, y: y), size: readingSize)
+            widthReading.layer.frame.origin = origin
+            acrossFrame = CGRect(origin: origin, size: readingSize)
+        }
+        widthReading.layer.isHidden = across == nil
+        if let down {
+            heightReading.text = down.reading
+            let readingSize = heightReading.layer.bounds.size
+            let x = Self.beside(down.at, length: readingSize.width, edge: size.width)
+            var origin = clamped(CGPoint(x: x, y: (down.to + down.from) / 2 - readingSize.height / 2), size: readingSize)
+            // On something small both lines' middles are near the pointer: the length down steps below the line across
+            // rather than overlap the length across.
+            if let across, let acrossFrame, acrossFrame.insetBy(dx: -2, dy: -2).intersects(CGRect(origin: origin, size: readingSize)) {
+                origin = clamped(CGPoint(x: origin.x, y: across.at - 8 - readingSize.height), size: readingSize)
+            }
+            heightReading.layer.frame.origin = origin
+        }
+        heightReading.layer.isHidden = down == nil
+    }
+
+    /// The lines, each with a cap across both ends.
+    private static func path(across: RulerLine?, down: RulerLine?) -> CGPath {
         let path = CGMutablePath()
-        let cap = Self.capLength / 2
+        let cap = capLength / 2
         if let across {
             path.addLines(between: [CGPoint(x: across.from, y: across.at), CGPoint(x: across.to, y: across.at)])
             path.addLines(between: [CGPoint(x: across.from, y: across.at - cap), CGPoint(x: across.from, y: across.at + cap)])
@@ -105,37 +142,13 @@ final class RulerDrawing {
             path.addLines(between: [CGPoint(x: down.at - cap, y: down.from), CGPoint(x: down.at + cap, y: down.from)])
             path.addLines(between: [CGPoint(x: down.at - cap, y: down.to), CGPoint(x: down.at + cap, y: down.to)])
         }
-        lines.path = path
-        linesHalo.path = path
-        for layer in [linesHalo, lines] { layer.isHidden = false }
+        return path
+    }
 
-        // Each length by its line: above the middle of the line across, right of the middle of the line down; on the
-        // other side where the display's edge is too close.
-        var acrossFrame: CGRect?
-        if let across {
-            widthReading.text = across.reading
-            let readingSize = widthReading.layer.bounds.size
-            var origin = CGPoint(x: (across.from + across.to) / 2 - readingSize.width / 2, y: across.at + 8)
-            if origin.y + readingSize.height > size.height - 6 { origin.y = across.at - 8 - readingSize.height }
-            origin = clamped(origin, size: readingSize)
-            widthReading.layer.frame.origin = origin
-            acrossFrame = CGRect(origin: origin, size: readingSize)
-        }
-        widthReading.layer.isHidden = across == nil
-        if let down {
-            heightReading.text = down.reading
-            let readingSize = heightReading.layer.bounds.size
-            var origin = CGPoint(x: down.at + 8, y: (down.to + down.from) / 2 - readingSize.height / 2)
-            if origin.x + readingSize.width > size.width - 6 { origin.x = down.at - 8 - readingSize.width }
-            origin = clamped(origin, size: readingSize)
-            // On something small both lines' middles are near the pointer: the length down steps below the line across
-            // rather than overlap the length across.
-            if let across, let acrossFrame, acrossFrame.insetBy(dx: -2, dy: -2).intersects(CGRect(origin: origin, size: readingSize)) {
-                origin = clamped(CGPoint(x: origin.x, y: across.at - 8 - readingSize.height), size: readingSize)
-            }
-            heightReading.layer.frame.origin = origin
-        }
-        heightReading.layer.isHidden = down == nil
+    /// Where a reading `length` long goes beside a line at `at`: 8 pt past it, or 8 pt before it where past it would come
+    /// within 6 pt of the display's far `edge`.
+    private static func beside(_ at: CGFloat, length: CGFloat, edge: CGFloat) -> CGFloat {
+        at + 8 + length > edge - 6 ? at - 8 - length : at + 8
     }
 
     private func drawBox(_ box: CGRect, reading: String, opacity: Float) {
