@@ -187,4 +187,23 @@ public extension CloudModel {
             CloudModel(kind: kind, name: self == .other ? "" : title, address: address, model: model, preset: self)
         }
     }
+
+    /// A model chosen for a use of its own, such as translating (Settings › Text › Cloud translation): by its id, and by
+    /// the origin it had when it was chosen, so that text never goes to an address the choice wasn't made for. The model
+    /// is `CloudModelStore`'s; `CloudModelStore.model(chosen:)` finds it again.
+    struct Choice: Codable, Hashable, Sendable {
+        public var id: UUID
+        public var origin: String
+
+        public init(id: UUID, origin: String) {
+            self.id = id
+            self.origin = origin
+        }
+
+        /// The choice of `model`; nil for one without an address requests can go to.
+        public init?(_ model: CloudModel) {
+            guard let origin = model.origin else { return nil }
+            self.init(id: model.id, origin: origin)
+        }
+    }
 }

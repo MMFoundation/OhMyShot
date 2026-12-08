@@ -430,6 +430,9 @@ struct CaptureFollowUp {
     var asksForName: Bool
     /// Per-shortcut capture and delivery overrides; nil inherits `SettingsStore` directly.
     var options: ResolvedCaptureOptions?
+    /// All-In-One's Copy & Close: `action` is Copy, and the capture goes no further than the clipboard: no card, and
+    /// nothing saved, uploaded, pinned, or opened after it. History keeps it as it keeps every capture.
+    var copiesAndCloses = false
 
     static var none: CaptureFollowUp { CaptureFollowUp() }
 
@@ -456,6 +459,15 @@ struct CaptureFollowUp {
 
     func finish(_ entry: HistoryItem?) {
         done?(entry)
+    }
+
+    /// This follow-up for the screenshot All-In-One's `choice` takes: its action beside what Settings say, and with Copy &
+    /// Close, nothing after the copy.
+    func doing(_ choice: AllInOneChoice) -> CaptureFollowUp {
+        var followUp = self
+        followUp.action = choice.screenshotAction
+        followUp.copiesAndCloses = choice == .copyAndClose
+        return followUp
     }
 }
 

@@ -106,33 +106,61 @@ public final class Uploader: Sendable {
         }
     }
 
-    /// Removes an uploaded file from its storage with a signed DELETE (S3, WebDAV). A file that is already
-    /// gone counts as removed. Records of the other kinds are deleted by opening their deletion address.
+    /// Removes an uploaded file from its storage: with a signed DELETE (S3, WebDAV), where a file that is already
+    /// gone counts as removed, or with a custom server's deletion request and the credential its answer gave, done
+    /// only when the server says so. Records of the other kinds are deleted by opening their deletion address.
+    ///
+    /// No deletion follows a redirect: it is confirmed at the address it was sent to, or not at all.
     ///
     /// - Throws: `UploadError`, or `CancellationError` when the calling task is cancelled.
     @concurrent
     public func delete(_ record: UploadRecord, from destination: UploadDestination) async throws {
-        guard let key = record.remoteKey else {
-            throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
-        }
-        guard let identity = record.storageIdentity, record.destinationID == destination.id, identity == destination.storageIdentity else {
-            throw UploadError.invalidConfiguration(String(localized: "The original storage location can’t be verified. No file was deleted.", bundle: .module))
-        }
+        let deletion = try Deletion(of: record, from: destination)
         let lease = resources.acquire(.upload)
         defer { lease.end() }
         let session = URLSession(configuration: makeConfiguration())
         defer { session.finishTasksAndInvalidate() }
-        let transport = Transport(session: session, progress: nil)
+        let transport = Transport(session: session, progress: nil, followsRedirects: false)
         Log.upload.notice("Delete from \(destination.kindName, privacy: .public) started")
-        switch destination.configuration {
-        case .s3(let settings):
+        switch deletion {
+        case .s3(let settings, let key):
             try await deleteFromS3(key: key, destination: destination, settings: settings, transport: transport)
-        case .webDAV(let settings):
+        case .webDAV(let settings, let key):
             try await deleteFromWebDAV(key: key, destination: destination, settings: settings, transport: transport)
-        case .customHTTP:
-            throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
+        case .customHTTP(let settings, let address):
+            try await deleteWithCustomHTTP(record, at: address, destination: destination, settings: settings, transport: transport)
         }
         Log.upload.notice("Delete from \(destination.kindName, privacy: .public) finished")
+    }
+
+    /// What deleting an upload sends, checked before anything is: the file's key in the storage it went to (S3,
+    /// WebDAV), or the address of a custom server's deletion request.
+    private enum Deletion {
+        case s3(S3Settings, key: String)
+        case webDAV(WebDAVSettings, key: String)
+        case customHTTP(CustomHTTPSettings, address: URL)
+
+        init(of record: UploadRecord, from destination: UploadDestination) throws {
+            switch destination.configuration {
+            case .s3(let settings):
+                self = .s3(settings, key: try Self.storedKey(of: record, in: destination))
+            case .webDAV(let settings):
+                self = .webDAV(settings, key: try Self.storedKey(of: record, in: destination))
+            case .customHTTP(let settings):
+                self = .customHTTP(settings, address: try destination.deletionAddress(for: record))
+            }
+        }
+
+        /// The key a signed DELETE removes, once the record is known to be from the storage the destination points at.
+        private static func storedKey(of record: UploadRecord, in destination: UploadDestination) throws -> String {
+            guard let key = record.remoteKey else {
+                throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
+            }
+            guard let identity = record.storageIdentity, record.destinationID == destination.id, identity == destination.storageIdentity else {
+                throw UploadError.invalidConfiguration(String(localized: "The original storage location can’t be verified. No file was deleted.", bundle: .module))
+            }
+            return key
+        }
     }
 
     // MARK: Helpers shared by the backends
@@ -193,13 +221,16 @@ public final class Uploader: Sendable {
 struct Transport: Sendable {
     let session: URLSession
     let progress: (@Sendable (Double) -> Void)?
+    /// Whether a redirect is followed (within the rules of `ProgressDelegate`). A deletion's never is: it is
+    /// confirmed where it was sent, and the headers it carries go nowhere else.
+    var followsRedirects = true
 
     /// A cap on the answer kept: links and error messages are short, and the rest is not needed.
     private static let answerLimit = 256 * 1024
 
     func send(_ request: URLRequest, body fileURL: URL? = nil) async throws -> UploadResponse {
         let host = request.url.map { Uploader.hostWithPort(of: $0) } ?? ""
-        let delegate = ProgressDelegate(report: progress)
+        let delegate = ProgressDelegate(report: progress, followsRedirects: followsRedirects)
         do {
             let (data, response): (Data, URLResponse)
             if let fileURL {
@@ -224,15 +255,17 @@ struct Transport: Sendable {
 /// main actor for every packet.
 private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let report: (@Sendable (Double) -> Void)?
+    private let followsRedirects: Bool
     private let last = Mutex<Double>(-1)
 
-    init(report: (@Sendable (Double) -> Void)?) {
+    init(report: (@Sendable (Double) -> Void)?, followsRedirects: Bool) {
         self.report = report
+        self.followsRedirects = followsRedirects
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard task.originalRequest?.httpMethod != "DELETE" else { completionHandler(nil); return }
+        guard followsRedirects, task.originalRequest?.httpMethod != "DELETE" else { completionHandler(nil); return }
         if task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil,
            let from = task.originalRequest?.url, let to = request.url,
            UploadAddress.origin(from) != UploadAddress.origin(to) {

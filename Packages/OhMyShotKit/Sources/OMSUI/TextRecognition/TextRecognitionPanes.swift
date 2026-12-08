@@ -702,6 +702,9 @@ struct TranslationPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            if case .failed(let cloud, let message, let canRetry) = model.cloudTranslation, !model.isTranslating {
+                CloudTranslationNotice(model: model, cloud: cloud, message: message, canRetry: canRetry)
+            }
         }
         // The system's sheet for a download, asked for by a Download button in this window.
         .translationTask(model.download) { session in

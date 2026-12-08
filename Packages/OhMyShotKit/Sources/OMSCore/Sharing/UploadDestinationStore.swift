@@ -91,6 +91,7 @@ public final class UploadDestinationStore {
             guard let url = UploadAddress.http(settings.requestURL), url.fragment == nil else {
                 throw UploadError.invalidConfiguration(String(localized: "the request URL isn’t an http or https address", bundle: .module))
             }
+            if let issue = settings.deletionRequest?.issue { throw UploadError.invalidConfiguration(issue) }
         }
     }
 

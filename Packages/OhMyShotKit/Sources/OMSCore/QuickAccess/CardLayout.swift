@@ -143,7 +143,8 @@ public enum QuickAccessPlacement {
 /// Close and More buttons, and each button has a place of its own there, so none moves while the pointer is over
 /// the card (an upload that starts or ends leaves its place empty rather than moving the others up). A card too
 /// short for a button's place leaves it to its menu, which has every action anyway. On a taller card each column
-/// spreads out, from the card's top to its bottom.
+/// spreads out, from the card's top to its bottom. Which buttons a card has, and in what order they take places, is
+/// Settings › Quick Access › Customize Buttons…'s to choose (`ItemLayout`).
 public enum CardControlLayout {
     public static let buttonSize: CGFloat = 24
     /// The least room between a column's buttons, on a card too short to spread them.
@@ -167,14 +168,54 @@ public enum CardControlLayout {
         }
     }
 
-    /// The side buttons a card can have.
-    public enum Extra: Equatable, Sendable {
+    /// The side buttons a card can have, by the names Settings › Quick Access › Customize Buttons… keeps them under.
+    public enum Extra: String, CaseIterable, Equatable, Sendable {
         /// Annotate, or Edit or Play on a recording.
         case annotate
         case pin
         case upload
         case recognizeText
         case trash
+        case airDrop
+        case share
+
+        /// Whether a card shows it only once Settings choose it: AirDrop and Share…, which its menu has anyway.
+        public var isHiddenByDefault: Bool { self == .airDrop || self == .share }
+    }
+
+    /// The capsules in the middle of a card, from the top, by the names Settings › Quick Access › Customize Buttons…
+    /// keeps them under.
+    public enum Capsule: String, CaseIterable, Equatable, Sendable {
+        case copy
+        case save
+    }
+
+    /// The side buttons a capture can have, in their own order: Pin and Recognize Text only on a screenshot, Upload only
+    /// with a destination to upload to.
+    public static func available(onRecording: Bool, uploads: Bool) -> [Extra] {
+        Extra.allCases.filter { extra in
+            switch extra {
+            case .pin, .recognizeText: !onRecording
+            case .upload: uploads
+            case .annotate, .trash, .airDrop, .share: true
+            }
+        }
+    }
+
+    /// The side buttons a card has, in the order they take places: of `available`, those `layout` shows, in its order.
+    public static func arrangement(of available: [Extra], in layout: ItemLayout) -> [Extra] {
+        layout.arranged(available, id: \.rawValue, hiddenByDefault: \.isHiddenByDefault)
+    }
+
+    /// The side buttons a card has as they are until Settings choose others: a screenshot's editor, Pin, Upload,
+    /// Recognize Text, and Trash; a recording's editor, Upload, and Trash.
+    public static func defaultArrangement(onRecording: Bool) -> [Extra] {
+        arrangement(of: available(onRecording: onRecording, uploads: true), in: ItemLayout())
+    }
+
+    /// The capsules a card shows in its middle, from the top, as `layout` has them.
+    public static func capsules(in layout: ItemLayout) -> [Capsule] {
+        layout.arranged(Capsule.allCases, id: \.rawValue)
     }
 
     /// How many buttons fit in a column of a card `height` tall below its corner button, with `reserve` points
@@ -185,40 +226,44 @@ public enum CardControlLayout {
         return Int((room + gap) / (buttonSize + gap))
     }
 
-    /// A button's place, whether or not the card has room for it. A screenshot's editor, Pin, and Upload run down
-    /// the leading side and Recognize Text and Trash down the trailing one; a recording's editor and Upload run down
-    /// the leading side and Trash stands under More. Trash is never beside Close, and Upload is last on its side,
-    /// the first to give way on a short card, since its badge and the menu have it too.
-    public static func place(of extra: Extra, onRecording: Bool) -> Slot? {
-        switch (extra, onRecording) {
-        case (.annotate, _): Slot(side: .leading, row: 0)
-        case (.pin, false): Slot(side: .leading, row: 1)
-        case (.upload, false): Slot(side: .leading, row: 2)
-        case (.recognizeText, false): Slot(side: .trailing, row: 0)
-        case (.trash, false): Slot(side: .trailing, row: 1)
-        case (.upload, true): Slot(side: .leading, row: 1)
-        case (.trash, true): Slot(side: .trailing, row: 0)
-        case (.pin, true), (.recognizeText, true): nil
-        }
+    /// A button's place, whether or not the card has room for it, among `arrangement`: the side buttons the card has, in
+    /// the order they take places (`defaultArrangement(onRecording:)` unless given). The first half of them, the larger,
+    /// run down the leading side under Close, and the rest down the trailing side under More. So a screenshot's editor,
+    /// Pin, and Upload run down the leading side and Recognize Text and Trash down the trailing one; a recording's
+    /// editor and Upload run down the leading side and Trash stands under More. As they are, Trash is never beside
+    /// Close, and Upload is last on its side, the first to give way on a short card, since its badge and the menu have
+    /// it too.
+    public static func place(of extra: Extra, onRecording: Bool, arrangement: [Extra]? = nil) -> Slot? {
+        let arrangement = arrangement ?? defaultArrangement(onRecording: onRecording)
+        guard let index = arrangement.firstIndex(of: extra) else { return nil }
+        let leading = (arrangement.count + 1) / 2
+        return index < leading ? Slot(side: .leading, row: index) : Slot(side: .trailing, row: index - leading)
     }
 
-    /// The room between the buttons of a column that holds its corner button and the places of `extras` on `side`: as
-    /// much as runs them from the card's top inset to its bottom one (above `reserve`), so a column of three stands
-    /// at the top, the middle, and the bottom; never less than `gap`.
-    public static func spacing(on side: Side, for extras: [Extra], onRecording: Bool, height: CGFloat, reserve: CGFloat = 0) -> CGFloat {
-        let rows = extras.compactMap { place(of: $0, onRecording: onRecording) }.filter { $0.side == side }.map(\.row)
+    /// The room between the buttons of a column that holds its corner button and the places of `extras` (among
+    /// `arrangement`) on `side`: as much as runs them from the card's top inset to its bottom one (above `reserve`), so a
+    /// column of three stands at the top, the middle, and the bottom; never less than `gap`.
+    public static func spacing(
+        on side: Side, for extras: [Extra], onRecording: Bool, height: CGFloat, reserve: CGFloat = 0, arrangement: [Extra]? = nil
+    ) -> CGFloat {
+        let rows = extras.compactMap { place(of: $0, onRecording: onRecording, arrangement: arrangement) }
+            .filter { $0.side == side }.map(\.row)
         guard let last = rows.max() else { return gap }
         let places = CGFloat(last + 2)
         let room = height - inset * 2 - reserve - places * buttonSize
         return max(gap, (room / (places - 1)).rounded(.down))
     }
 
-    /// The place of each of `extras` on a card `height` tall, or nil for one it has no room for. `leadingReserve` is
-    /// the height the leading column keeps free at the bottom (a recording's length badge stands there).
-    public static func slots(for extras: [Extra], onRecording: Bool, height: CGFloat, leadingReserve: CGFloat = 0) -> [Slot?] {
+    /// The place of each of `extras` among `arrangement` on a card `height` tall, or nil for one it has no room for.
+    /// `leadingReserve` is the height the leading column keeps free at the bottom (a recording's length badge stands
+    /// there).
+    public static func slots(
+        for extras: [Extra], onRecording: Bool, height: CGFloat, leadingReserve: CGFloat = 0, arrangement: [Extra]? = nil
+    ) -> [Slot?] {
         let rows: [Side: Int] = [.leading: rows(height: height, reserve: leadingReserve), .trailing: rows(height: height)]
         return extras.map { extra in
-            guard let slot = place(of: extra, onRecording: onRecording), slot.row < rows[slot.side] ?? 0 else { return nil }
+            guard let slot = place(of: extra, onRecording: onRecording, arrangement: arrangement),
+                  slot.row < rows[slot.side] ?? 0 else { return nil }
             return slot
         }
     }

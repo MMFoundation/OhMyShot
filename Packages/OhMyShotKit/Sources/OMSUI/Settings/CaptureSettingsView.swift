@@ -5,6 +5,10 @@ import SwiftUI
 /// Settings › Capture: choosing what to capture, and how a window is taken.
 struct CaptureSettingsView: View {
     @Bindable var settings: SettingsStore
+    /// All-In-One's modes and the buttons under its area, each in their own order, for Customize Toolbar…; nil leaves
+    /// the row out.
+    var allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil
+    @State private var customizesToolbar = false
 
     var body: some View {
         SettingsPane {
@@ -62,6 +66,20 @@ struct CaptureSettingsView: View {
                     }
                 }
             }
+            if let allInOneToolbar {
+                SettingsRow(String(localized: "All-In-One", bundle: .module), help: [
+                    HelpTopic(String(localized: "Customize Toolbar…", bundle: .module), Text("Choose the buttons on All-In-One’s two bars, and their order: the modes at the foot of the screen before an area is chosen, and the buttons under the area. Copy & Close, left out until you choose it, copies the capture and ends there, without a Quick Access card. A button left out keeps its key.", bundle: .module)),
+                ]) {
+                    Button {
+                        customizesToolbar = true
+                    } label: {
+                        Text("Customize Toolbar…", bundle: .module)
+                    }
+                    .sheet(isPresented: $customizesToolbar) {
+                        AllInOneToolbarSheet(settings: settings, choices: allInOneToolbar())
+                    }
+                }
+            }
             SettingsRow(String(localized: "Magnifier", bundle: .module)) {
                 HStack(spacing: 6) {
                     Picker(selection: $settings.captureLoupeStyle) {
@@ -102,6 +120,7 @@ struct CaptureSettingsView: View {
 
             SettingsRow(String(localized: "Windows", bundle: .module), help: [
                 HelpTopic(String(localized: "Windows", bundle: .module), Text("Include window shadow captures the window’s native shadow; Background around windows is added outside the captured window. Screenshot background uses the automatic background from Screenshots, except Rounded corners and shadow is skipped because windows already have native rounded corners and a separately controlled native shadow. Hold Option as you click a window to toggle the chosen background off or on (a saved preset becomes transparent); in All-in-One, Shift adds or removes windows from the selection.", bundle: .module)),
+                HelpTopic(String(localized: "All-In-One captures a window in one click", bundle: .module), Text("In All-In-One’s Auto, a click on the highlighted window captures it right away, as Capture would, without framing it first. Windows chosen with Shift are captured together with the one you click. Without it, a click frames the window so you can choose what to do with it.", bundle: .module)),
             ]) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $settings.windowShadow) {
@@ -116,6 +135,9 @@ struct CaptureSettingsView: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                    Toggle(isOn: $settings.allInOneCapturesClickedWindow) {
+                        Text("All-In-One captures a window in one click", bundle: .module)
+                    }
                 }
             }
         }

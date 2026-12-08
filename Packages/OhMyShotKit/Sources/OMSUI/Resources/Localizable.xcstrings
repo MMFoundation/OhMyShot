@@ -3685,6 +3685,40 @@
         }
       }
     },
+    "AirDrop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隔空投送"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        }
+      }
+    },
     "All" : {
       "localizations" : {
         "es" : {
@@ -3817,6 +3851,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "多合一"
+          }
+        }
+      }
+    },
+    "All-In-One Toolbar" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra de herramientas de Todo en uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barre d’outils Tout-en-un"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンのツールバー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一工具栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一工具列"
+          }
+        }
+      }
+    },
+    "All-In-One captures a window in one click" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo en uno captura una ventana con un clic"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout-en-un capture une fenêtre en un clic"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンでクリックしたウインドウをすぐにキャプチャ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一点按一下即截取窗口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「多合一」按一下即擷取視窗"
           }
         }
       }
@@ -4543,6 +4645,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "標註剪貼簿中的影像"
+          }
+        }
+      }
+    },
+    "Annotate or Edit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anotar o editar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annoter ou modifier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈または編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注或编辑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註或編輯"
           }
         }
       }
@@ -5740,6 +5876,40 @@
         }
       }
     },
+    "Before an area is chosen" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes de elegir un área"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avant de choisir une zone"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲を選ぶ前"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择区域之前"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇區域之前"
+          }
+        }
+      }
+    },
     "Below selection" : {
       "localizations" : {
         "es" : {
@@ -6246,6 +6416,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "內建快速鍵將會回復為預設值。您的自訂擷取快速鍵會保留，但衝突的按鍵會被清除。"
+          }
+        }
+      }
+    },
+    "Buttons" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Botones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boutons"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボタン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按钮"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按鈕"
           }
         }
       }
@@ -7549,6 +7753,40 @@
         }
       }
     },
+    "Card Buttons" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Botones de la tarjeta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boutons de la carte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カードのボタン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按钮"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按鈕"
+          }
+        }
+      }
+    },
     "Cards stand on the display the capture was taken on. With this on they stand on the display where the pointer is when the capture is taken." : {
       "localizations" : {
         "es" : {
@@ -8131,6 +8369,142 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請在工具列中選擇其他語言。"
+          }
+        }
+      }
+    },
+    "Choose the buttons a Quick Access card shows, and drag them into the order you want. Down the sides, the first half stand under Close and the rest under More; a button a short card has no room for stays in its More menu, which has every action. Upload shows once a destination is set up, and Pin to Screen and Recognize Text only on screenshots." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones que muestra una tarjeta de Acceso rápido y arrástralos para ordenarlos como quieras. A los lados, la primera mitad se coloca bajo Cerrar y el resto bajo Más; un botón que no cabe en una tarjeta baja queda en su menú Más, que tiene todas las acciones. Subir aparece cuando hay un destino configurado, y Fijar en pantalla y Reconocer texto solo en capturas de pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons qu’affiche une carte d’Accès rapide et faites-les glisser dans l’ordre voulu. Sur les côtés, la première moitié se place sous Fermer et le reste sous Plus. Un bouton qui ne tient pas sur une carte peu haute reste dans son menu Plus, qui propose toutes les actions. Téléverser apparaît une fois une destination configurée, et Épingler à l’écran et Reconnaître le texte seulement sur les captures d’écran."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスのカードに表示するボタンを選び、ドラッグして好きな順序に並べ替えます。両側では、前半が「閉じる」の下に、残りが「その他」の下に並びます。高さが足りないカードに収まらないボタンは、すべての操作がある「その他」メニューに残ります。「アップロード」はアップロード先を設定すると表示され、「画面にピン留め」と「テキストを認識」はスクリーンショットにだけ表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择快速访问卡片显示的按钮，并拖移它们排成你想要的顺序。两侧的按钮中，前一半位于“关闭”下方，其余位于“更多”下方；较矮的卡片放不下的按钮会留在其“更多”菜单中，那里有所有操作。“上传”在设置好上传目标后显示，“贴到屏幕上”和“识别文字”只在截图（而非录制）上显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇快速取用卡片顯示的按鈕，並拖移它們排成你想要的順序。兩側的按鈕中，前一半位於「關閉」下方，其餘位於「更多」下方；較矮的卡片放不下的按鈕會留在其「更多」選單中，那裡有所有動作。「上傳」在設定好目的地後顯示，「釘選到螢幕」和「辨識文字」只在截圖（而非錄製）上顯示。"
+          }
+        }
+      }
+    },
+    "Choose the buttons each All-In-One bar shows, and drag them into the order you want. Auto, Area, Window, and Screen always show before an area is chosen. A button left out keeps its key. Copy shows only while screenshots aren’t copied after capture, and Upload once a destination is set up." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones que muestra cada barra de Todo en uno y arrástralos para ordenarlos como quieras. Automático, Área, Ventana y Pantalla siempre aparecen antes de elegir un área. Un botón que quites conserva su tecla. Copiar solo aparece cuando las capturas no se copian automáticamente, y Subir cuando hay un destino configurado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons qu’affiche chaque barre Tout-en-un et faites-les glisser dans l’ordre voulu. Auto, Zone, Fenêtre et Écran s’affichent toujours avant de choisir une zone. Un bouton retiré garde sa touche. Copier n’apparaît que lorsque les captures ne sont pas copiées automatiquement, et Téléverser une fois une destination configurée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの各バーに表示するボタンを選び、ドラッグして好きな順序に並べ替えます。範囲を選ぶ前の「自動」「範囲」「ウインドウ」「画面」は常に表示されます。表示しないボタンもキーはそのまま使えます。「コピー」はスクリーンショット後に自動でコピーしないときだけ、「アップロード」はアップロード先を設定すると表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择每条多合一栏显示的按钮，并拖移它们排成你想要的顺序。选择区域之前，“自动”“区域”“窗口”和“屏幕”始终显示。隐藏的按钮仍保留其按键。“拷贝”仅在截图后不自动拷贝时显示，“上传”在设置好上传目标后显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇每條「多合一」列顯示的按鈕，並拖移它們排成你想要的順序。選擇區域之前，「自動」、「區域」、「視窗」和「螢幕」一律顯示。隱藏的按鈕仍保留其按鍵。「拷貝」僅在截圖後不自動拷貝時顯示，「上傳」在設定好目的地後顯示。"
+          }
+        }
+      }
+    },
+    "Choose the buttons on All-In-One’s two bars, and their order: the modes at the foot of the screen before an area is chosen, and the buttons under the area. Copy & Close, left out until you choose it, copies the capture and ends there, without a Quick Access card. A button left out keeps its key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones de las dos barras de Todo en uno y su orden: los modos al pie de la pantalla antes de elegir un área y los botones bajo el área. Copiar y cerrar, que no aparece hasta que lo eliges, copia la captura y termina ahí, sin tarjeta de Acceso rápido. Un botón que quites conserva su tecla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons des deux barres de Tout-en-un, et leur ordre : les modes au bas de l’écran avant de choisir une zone, et les boutons sous la zone. Copier et fermer, absent tant que vous ne le choisissez pas, copie la capture et s’arrête là, sans carte Accès rapide. Un bouton retiré garde sa touche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの2つのバーのボタンと、その順序を選びます。範囲を選ぶ前に画面下部に表示されるモードと、範囲の下に表示されるボタンです。「コピーして閉じる」は選ぶまで表示されません。キャプチャをコピーしてそこで終了し、クイックアクセスカードは表示しません。表示しないボタンもキーはそのまま使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择多合一两条栏中的按钮及其顺序：选择区域之前屏幕底部的模式，以及区域下方的按钮。“拷贝并关闭”在你勾选前不会显示；它拷贝截图后就此结束，不显示快速访问卡片。隐藏的按钮仍保留其按键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇「多合一」兩條列中的按鈕及其順序：選擇區域之前螢幕底部的模式，以及區域下方的按鈕。「拷貝並關閉」在你勾選前不會顯示；它拷貝擷取內容後就此結束，不顯示快速取用卡片。隱藏的按鈕仍保留其按鍵。"
+          }
+        }
+      }
+    },
+    "Choose the buttons on a Quick Access card and their order: Copy and Save in its middle, and down its sides the editor, Pin to Screen, Upload, Recognize Text, and Move to Trash, with AirDrop and Share… left out until you choose them. A button left out keeps its key, and the card’s More menu still has it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones de una tarjeta de Acceso rápido y su orden: Copiar y Guardar en el centro, y a los lados el editor, Fijar en pantalla, Subir, Reconocer texto y Trasladar a la papelera, con AirDrop y Compartir… fuera hasta que los elijas. Un botón que quites conserva su tecla, y el menú Más de la tarjeta lo sigue teniendo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons d’une carte d’Accès rapide et leur ordre : Copier et Enregistrer au centre, et sur les côtés l’éditeur, Épingler à l’écran, Téléverser, Reconnaître le texte et Placer dans la corbeille, AirDrop et Partager… restant absents jusqu’à ce que vous les choisissiez. Un bouton retiré garde sa touche, et le menu Plus de la carte le propose toujours."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスのカードのボタンとその順序を選びます。中央には「コピー」と「保存」、両側にはエディタ、「画面にピン留め」、「アップロード」、「テキストを認識」、「ゴミ箱に入れる」が並び、「AirDrop」と「共有…」は選ぶまで表示されません。表示しないボタンもキーはそのまま使え、カードの「その他」メニューからも使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择快速访问卡片上的按钮及其顺序：中间是“拷贝”和“存储”，两侧是编辑器、“贴到屏幕上”、“上传”、“识别文字”和“移到废纸篓”；“隔空投送”和“共享…”在你选择前不显示。隐藏的按钮仍保留其按键，卡片的“更多”菜单中也仍有它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇快速取用卡片上的按鈕及其順序：中間是「拷貝」和「儲存」，兩側是編輯器、「釘選到螢幕」、「上傳」、「辨識文字」和「丟到垃圾桶」；「AirDrop」和「分享…」在你選擇前不顯示。隱藏的按鈕仍保留其按鍵，卡片的「更多」選單中也仍有它。"
           }
         }
       }
@@ -9137,6 +9511,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "雲端讀取"
+          }
+        }
+      }
+    },
+    "Cloud translation" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducción en la nube"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduction dans le cloud"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウド翻訳"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "云端翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雲端翻譯"
           }
         }
       }
@@ -12443,6 +12851,114 @@
         }
       }
     },
+    "Couldn’t translate with %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で翻訳できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %@ 翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %@ 翻譯"
+          }
+        }
+      }
+    },
+    "Couldn’t translate with %@ · Return opens a window" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %@ · Retorno abre una ventana"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %@ · Retour ouvre une fenêtre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で翻訳できませんでした · returnキーでウインドウを開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %@ 翻译 · 按 Return 键在窗口中打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %@ 翻譯 · 按 Return 鍵在視窗中打開"
+          }
+        }
+      }
+    },
+    "Couldn’t translate with %@. Translated into %@ on this Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn’t translate with %1$@. Translated into %2$@ on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %1$@. Traducido al %2$@ en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %1$@. Traduit en %2$@ sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@で翻訳できませんでした。このMacで%2$@に翻訳しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %1$@ 翻译。已在这台 Mac 上翻译成%2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %1$@ 翻譯。已在這台 Mac 上翻譯成%2$@。"
+          }
+        }
+      }
+    },
     "Countdown" : {
       "localizations" : {
         "es" : {
@@ -12649,6 +13165,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "建立自訂擷取快速鍵，為各快速鍵個別覆寫指標、選取範圍、格式與擷取後動作。"
+          }
+        }
+      }
+    },
+    "Credential" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credencial"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identifiant"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除キー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除凭证"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除憑證"
           }
         }
       }
@@ -12959,6 +13509,40 @@
         }
       }
     },
+    "Customize Buttons…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar botones…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnaliser les boutons…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボタンをカスタマイズ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定按钮…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂按鈕…"
+          }
+        }
+      }
+    },
     "Customize Tiles…" : {
       "localizations" : {
         "es" : {
@@ -12989,6 +13573,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自訂磚塊…"
+          }
+        }
+      }
+    },
+    "Customize Toolbar…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar barra de herramientas…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnaliser la barre d’outils…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツールバーをカスタマイズ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定工具栏…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂工具列…"
           }
         }
       }
@@ -13976,6 +14594,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除"
+          }
+        }
+      }
+    },
+    "Deletion" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除リクエスト"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除请求"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除請求"
+          }
+        }
+      }
+    },
+    "Deletion address" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección de eliminación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse de suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除先のアドレス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除位址"
           }
         }
       }
@@ -20599,6 +21285,40 @@
         }
       }
     },
+    "In All-In-One’s Auto, a click on the highlighted window captures it right away, as Capture would, without framing it first. Windows chosen with Shift are captured together with the one you click. Without it, a click frames the window so you can choose what to do with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el modo Auto de Todo en uno, al hacer clic en la ventana resaltada se captura al instante, como haría Capturar, sin enmarcarla antes. Las ventanas elegidas con Mayúsculas se capturan junto con la que pulses. Sin esto, un clic enmarca la ventana para que elijas qué hacer con ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En mode Auto de Tout-en-un, un clic sur la fenêtre en surbrillance la capture aussitôt, comme le ferait Capturer, sans l’encadrer d’abord. Les fenêtres choisies avec Maj sont capturées avec celle sur laquelle vous cliquez. Sans cela, un clic encadre la fenêtre pour que vous choisissiez quoi en faire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンの自動モードでは、ハイライトされたウインドウをクリックすると、「キャプチャ」を押したときと同じように、枠で囲まずにすぐにキャプチャします。Shift キーで選択したウインドウは、クリックしたウインドウと一緒にキャプチャされます。オフのときは、クリックするとウインドウが枠で囲まれ、どうするかを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在多合一的自动模式下，点按高亮显示的窗口会立即截取它，如同点按“截取”，不会先框出窗口。按住 Shift 选中的窗口会与你点按的窗口一起截取。不勾选时，点按窗口会将其框出，以便你选择如何处理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「多合一」的自動模式下，按一下反白顯示的視窗會立即擷取它，如同按一下「擷取」，不會先框出視窗。按住 Shift 選取的視窗會與你按一下的視窗一起擷取。不勾選時，按一下視窗會將其框出，讓你選擇要如何處理。"
+          }
+        }
+      }
+    },
     "In Keyboard Settings, open Keyboard Shortcuts, then Screenshots." : {
       "localizations" : {
         "en" : {
@@ -24154,6 +24874,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "麥克風、相機等其他權限，只會在使用相關功能時要求。"
+          }
+        }
+      }
+    },
+    "Middle" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Centro"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Centre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中央"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中間"
           }
         }
       }
@@ -28125,6 +28879,40 @@
         }
       }
     },
+    "Optional. An address in the server’s answer that deletes the file when it’s opened in your browser, as in ShareX: {json:data.delete_url}. It’s opened when no deletion request can be sent." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Una dirección de la respuesta del servidor que elimina el archivo al abrirla en el navegador, como en ShareX: {json:data.delete_url}. Se abre cuando no se puede enviar una solicitud de eliminación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. Une adresse de la réponse du serveur qui supprime le fichier lorsqu’elle est ouverte dans votre navigateur, comme dans ShareX : {json:data.delete_url}. Elle est ouverte quand aucune requête de suppression ne peut être envoyée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "省略可能。サーバの応答に含まれる、ブラウザで開くとファイルが削除されるアドレス。ShareXと同様に{json:data.delete_url}のように指定します。削除リクエストを送信できないときに開かれます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选。服务器响应中的一个地址，在浏览器中打开即可删除文件，写法同 ShareX：{json:data.delete_url}。无法发送删除请求时会打开它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選用。伺服器回應中的位址，在瀏覽器中開啟即可刪除檔案，與 ShareX 相同：{json:data.delete_url}。無法送出刪除請求時會開啟它。"
+          }
+        }
+      }
+    },
     "Optional. Shown when the server answers with an error, so a failed upload says why." : {
       "localizations" : {
         "es" : {
@@ -28155,6 +28943,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選用。伺服器回應錯誤時顯示，讓失敗的上傳說明原因。"
+          }
+        }
+      }
+    },
+    "Optional. The request Delete from Storage… sends, with the headers above; {key} is the upload’s deletion credential. Test Upload deletes its image with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. La solicitud que envía «Eliminar del almacenamiento…», con las cabeceras de arriba; {key} es la credencial de eliminación de la subida. «Probar subida» elimina su imagen de prueba con ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. La requête qu’envoie « Supprimer du stockage… », avec les en-têtes ci-dessus ; {key} est l’identifiant de suppression du téléversement. « Tester le téléversement » supprime son image de test avec elle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "省略可能。「ストレージから削除…」が送信するリクエストで、上のヘッダも一緒に送信されます。{key}はアップロードの削除キーです。「テストアップロード」もこれでテスト画像を削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选。“从存储中删除…”发送的请求，会带上上面的标头；{key} 是这次上传的删除凭证。“测试上传”也会用它删除测试图像。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選用。「從儲存空間刪除…」送出的請求，會一併送出上方的標頭；{key} 是這次上傳的刪除憑證。「測試上傳」也會用它刪除測試影像。"
           }
         }
       }
@@ -34852,6 +35674,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_ALL_IN_ONE" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barra de herramientas, botones, modos, reordenar, ordenar, copiar y cerrar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barre d’outils, boutons, modes, réorganiser, ordre, copier et fermer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツールバー, ボタン, モード, 並べ替え, 並び替え, コピーして閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具栏, 按钮, 模式, 排序, 重新排列, 拷贝并关闭, 复制并关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具列, 按鈕, 模式, 排序, 重新排列, 拷貝並關閉, 複製並關閉"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_APPROVED_APPS" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -35299,6 +36162,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI, 大型語言模型, LLM, OpenAI, 雲端 OCR, GPT, Gemini, Claude, Ollama, Qwen, 通義千問, 本機模型"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_CLOUD_TRANSLATION" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "machine translation, model translation, translate with a model, cloud translate"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "traducción automática, traducción con modelo, traducir con un modelo, traducción en línea"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "traduction automatique, traduction par modèle, traduire avec un modèle, traduction en ligne"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機械翻訳, モデル翻訳, モデルで翻訳, オンライン翻訳"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机器翻译, 模型翻译, 用模型翻译, 在线翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機器翻譯, 模型翻譯, 用模型翻譯, 線上翻譯"
           }
         }
       }
@@ -36488,6 +37392,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "邊緣, 貼邊, 自動隱藏, 隱藏, 收合, 滑入, 浮層"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_QUICK_ACCESS_BUTTONS" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "card buttons, reorder, rearrange, hide buttons, share, sharing, airdrop"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "botones de la tarjeta, reordenar, ordenar, ocultar botones, compartir, airdrop"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "boutons de la carte, réorganiser, ordre, masquer des boutons, partager, partage, airdrop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カードのボタン, 並べ替え, 並び替え, ボタンを隠す, 共有, AirDrop, エアドロップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按钮, 排序, 重新排列, 隐藏按钮, 共享, 分享, 隔空投送, AirDrop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按鈕, 排序, 重新排列, 隱藏按鈕, 分享, 共享, AirDrop, 隔空投送"
           }
         }
       }
@@ -39594,6 +40539,40 @@
         }
       }
     },
+    "Set up a model under Cloud reading to translate with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un modelo en Lectura en la nube para traducir con él."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurez un modèle dans Lecture dans le cloud pour traduire avec."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「クラウド読み取り」でモデルを設定すると、そのモデルで翻訳できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“云端读取”中设置一个模型，即可用它翻译。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「雲端讀取」中設定一個模型，即可用它翻譯。"
+          }
+        }
+      }
+    },
     "Sets the automatic background for new captures. Rounded corners and shadow rounds area and display captures and adds a soft shadow. Window captures keep native rounded corners; their native shadow is controlled separately in Capture › Windows. In Capture › Windows, Screenshot background uses the saved preset selected here, skipping Rounded corners and shadow for windows. Save a background as a preset with the editor’s Background tool." : {
       "localizations" : {
         "es" : {
@@ -41298,6 +42277,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "左右排列"
+          }
+        }
+      }
+    },
+    "Sides" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Côtés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両側"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩側"
           }
         }
       }
@@ -45322,6 +46335,46 @@
         }
       }
     },
+    "Translated from %@ to %@ by %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Translated from %1$@ to %2$@ by %3$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducido del %1$@ al %2$@ por %3$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit par %3$@ (%1$@ → %2$@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%3$@が%1$@から%2$@に翻訳しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由 %3$@ 从%1$@翻译成%2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由 %3$@ 從%1$@翻譯成%2$@"
+          }
+        }
+      }
+    },
     "Translated image copied" : {
       "localizations" : {
         "es" : {
@@ -45424,6 +46477,46 @@
         }
       }
     },
+    "Translated on this Mac, %@: couldn’t translate with %@. Return opens the text in a window. Escape closes it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Translated on this Mac, %1$@: couldn’t translate with %2$@. Return opens the text in a window. Escape closes it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducido en este Mac, %1$@: no se ha podido traducir con %2$@. Retorno abre el texto en una ventana. Escape lo cierra."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit sur ce Mac, %1$@ : impossible de traduire avec %2$@. Retour ouvre le texte dans une fenêtre. Échap le ferme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacで翻訳しました、%1$@。%2$@で翻訳できませんでした。returnキーでテキストをウインドウで開きます。escキーで閉じます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在这台 Mac 上翻译，%1$@：无法用 %2$@ 翻译。按 Return 键在窗口中打开文字。按 Esc 键关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在這台 Mac 上翻譯，%1$@：無法用 %2$@ 翻譯。按 Return 鍵可在視窗中打開文字。按 Esc 鍵可關閉。"
+          }
+        }
+      }
+    },
     "Translated, %@. Escape closes it." : {
       "localizations" : {
         "es" : {
@@ -45522,6 +46615,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已翻譯，%@。部分行已縮短；按 Return 鍵可全部展開。按 Esc 鍵可關閉。"
+          }
+        }
+      }
+    },
+    "Translates with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the model can’t translate, this Mac translates and says why." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Cuando el modelo no puede traducir, este Mac traduce y explica por qué."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Quand le modèle ne peut pas traduire, ce Mac traduit et indique pourquoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacの代わりに、「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。モデルが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。模型无法翻译时，由这台 Mac 翻译，并说明原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。模型無法翻譯時，由這台 Mac 翻譯，並說明原因。"
           }
         }
       }
@@ -46458,6 +47585,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "烏克蘭文與英文"
+          }
+        }
+      }
+    },
+    "Under the area" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bajo el área"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sous la zone"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲の下"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "区域下方"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域下方"
           }
         }
       }
@@ -48488,6 +49649,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "放開後，截圖卡片會出現在右上角，可直接拷貝、儲存或標註。"
+          }
+        }
+      }
+    },
+    "Where the deletion credential is in the server’s JSON answer, such as data.delete_hash or image_id. Empty uses the file’s link." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dónde está la credencial de eliminación en la respuesta JSON del servidor, como data.delete_hash o image_id. Si está vacío, se usa el enlace del archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Où se trouve l’identifiant de suppression dans la réponse JSON du serveur, par exemple data.delete_hash ou image_id. Si ce champ est vide, le lien du fichier est utilisé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバのJSON応答で削除キーがある場所（例：data.delete_hash、image_id）。空の場合はファイルのリンクを使います。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除凭证在服务器 JSON 响应中的位置，例如 data.delete_hash 或 image_id。留空则使用文件的链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除憑證在伺服器 JSON 回應中的位置，例如 data.delete_hash 或 image_id。留空則使用檔案的連結。"
           }
         }
       }

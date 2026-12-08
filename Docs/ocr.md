@@ -319,6 +319,45 @@ lines (`inferredWraps`) follows the same list rules; the benchmark does not join
 
 On the ten real screenshots (2000–4112 px wide; Chinese pages translated into English, English pages into Chinese, as Automatic chose): 3–53 units translated per page, no spurious download prompt, a terminal and a code editor left alone apart from their prose (3–6 units), 0–15 units shortened per page; translating took 0.1–0.7 s and drawing 0.02–0.6 s. Still open: short labels translated alone keep the wrong sense when a page has no other short text to batch them with; Chinese into English roughly doubles the length, so dense interfaces shrink and shorten; a flat background patch shows on photos and gradients; vertical text is left as it is.
 
+### Translation with a cloud model (#101, 2026-12-08)
+
+Settings › Text › Cloud translation chooses one of the models set up under Cloud reading (below) to translate with in
+place of the system's models. It is Off until a model is chosen; with none set up, the menu is disabled and says where
+to set one up. The menu lists the model kept for each service, in the service menu's order, that has an address, a
+model's name, and a key where it needs one; which saved models have a key is kept beside them (`cloudModelsWithKey`,
+noted as a key is looked up, stored, or removed), so the menu is drawn without asking the Keychain. The choice is the
+model's id and the origin it had when it was chosen (`SettingsStore.translationModel`, `CloudModel.Choice`), and
+`CloudModelStore.model(chosen:)` finds it only while that model is still set up at that origin: a model whose address
+changes stops translating, as it stops reading by itself, and a choice that finds no model translates on this Mac.
+Resetting the settings turns it Off.
+
+`Translator.translate(_:to:preferred:with:)` chooses the target as the system's path does, leaves out the units surely
+in it already (read as it with confidence or by their Chinese, Japanese, or Korean characters, or bilingual labels with
+a part in it), and sends every other unit, whatever its language, so nothing needs a download. A word or two in Latin
+letters read as the target only by a guess goes too ("Bonjour" takes English, the page's or the first preferred
+language that writes its letters, `Translator.languages`): the model tells, and one it gives back as it was is in the
+target; one it translates is named by Natural Language's likeliest reading after the target. Only text goes, never the
+picture. `CloudReader.translate` (`CloudTranslation.swift`) sends the texts as a JSON array of `{"i": index, "text": …}`
+after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), up to 40 texts or about 2,000 characters to
+a request, three requests at a time, through what reading uses (the address, the key's header, the model's name, the
+timeouts, redirects kept to the origin, the `.cloudReading` lease, the streamed answer, the errors); the text goes to
+Chat Completions as a plain string, which models that read no pictures take too. The answer is read wherever the
+model put the array: in a Markdown fence, among words, inside an object, as an object keyed by index, as bare strings
+one for each text, or cut off at the length limit (inside an object or not), when the items whole before the cut are
+taken. An index not asked
+for, a second one, and an empty translation or one that isn't text are passed over, and a text the model leaves out
+stays as read. An answer with no translation in it is `CloudReadingError.noTranslation`, a refusal
+`.translationRefused`; one request failing fails them all. Neither the texts nor their translations are logged.
+
+When the model can't translate (any error but a cancellation), this Mac translates instead and says so, as a cloud
+reading that fails leaves this Mac's: Translate Area's lens shows "Couldn’t translate with Claude · Return opens a
+window", which VoiceOver hears with the languages, and the Recognized Text window, which Return opens, asks the model
+again and shows under the translation why it couldn't, with Try Again where trying again may help. A translation the
+model made is named in the window's summary ("English → Chinese, Simplified · Claude"). Translate Area run by
+automation and the windows it opens (`allowsCloud: false`) translate on this Mac only. Not done yet: the window opened
+from a lens asks the model again rather than taking the lens's translation; languages the system doesn't translate
+aren't offered as targets.
+
 ## Annotation readings (`TextRecognition`, 2026-10-10)
 
 The redaction suggestions (`SensitiveTextScanner`) and the lines the highlighter snaps to
@@ -1565,6 +1604,7 @@ dense tables, complex layouts). `CloudModel`, `CloudModelStore`, `CloudPicture`,
 (`CloudReading/`), `MarkdownTables` in OMSOCR; the panel's side in OMSUI (`CloudReadingViews.swift`, the model's
 `readsInCloud`), Settings › Text › Cloud reading (`CloudReadingSettingsView.swift`), and Capture Text in the app's
 `TextCaptureCoordinator`. DESIGN.md › OCR Panel, › Cloud Reading, and › Text Selection describe what the person sees.
+The same model can translate what was read: Translation › Translation with a cloud model, above.
 
 **One model, woven into the reading there is.** The first cut (34f042b) added a list of models, a sheet to edit one, a
 line under the panel's text with Read with, an alert before the first picture to each host, and a switch between the

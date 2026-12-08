@@ -55,31 +55,56 @@ nonisolated enum DebugCloudDemo {
         guard model.host == host else { return nil }
         let behavior = behavior.withLock { $0 }
         return { progress in
-            switch behavior {
-            case .hang:
-                try await Task.sleep(for: .seconds(3600))
-                throw CancellationError()
-            case .fail:
-                try await Task.sleep(for: .milliseconds(400))
-                throw CloudReadingError.keyRejected("invalid x-api-key")
-            case .busy:
-                try await Task.sleep(for: .milliseconds(400))
-                throw CloudReadingError.overloaded(nil)
-            case .empty:
+            try await fail(as: behavior)
+            if behavior == .empty {
                 try await Task.sleep(for: .milliseconds(400))
                 return CloudReading(text: "", model: model.model, isComplete: true, inputTokens: 1840, outputTokens: 1)
-            case .succeed, .incomplete:
-                var sent = 0
-                for step in 1...5 {
-                    try await Task.sleep(for: .milliseconds(200))
-                    sent = demoText.count * step / 5
-                    progress(sent)
-                }
-                return CloudReading(
-                    text: demoText, model: model.model, isComplete: behavior == .succeed,
-                    inputTokens: 2691, outputTokens: 214
-                )
             }
+            var sent = 0
+            for step in 1...5 {
+                try await Task.sleep(for: .milliseconds(200))
+                sent = demoText.count * step / 5
+                progress(sent)
+            }
+            return CloudReading(
+                text: demoText, model: model.model, isComplete: behavior == .succeed,
+                inputTokens: 2691, outputTokens: 214
+            )
+        }
+    }
+
+    /// The translations of a model at demo.invalid, each text after its target in brackets ("[zh-Hans] Plan"), every
+    /// other one left out while it stops at its length limit; nil for any other model.
+    static func translationStub(for model: CloudModel) -> (@Sendable ([Int: String], String) async throws -> [Int: String])? {
+        guard model.host == host else { return nil }
+        let behavior = behavior.withLock { $0 }
+        return { texts, target in
+            try await fail(as: behavior)
+            if behavior == .empty {
+                try await Task.sleep(for: .milliseconds(400))
+                throw CloudReadingError.noTranslation
+            }
+            try await Task.sleep(for: .milliseconds(600))
+            let answered = behavior == .incomplete ? texts.filter { $0.key.isMultiple(of: 2) } : texts
+            return answered.mapValues { "[\(target)] \($0)" }
+        }
+    }
+
+    /// Fails as a model at demo.invalid told to hang, refuse its key, or be busy does, after as long; returns at once for
+    /// one told to answer.
+    private static func fail(as behavior: Behavior) async throws {
+        switch behavior {
+        case .hang:
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        case .fail:
+            try await Task.sleep(for: .milliseconds(400))
+            throw CloudReadingError.keyRejected("invalid x-api-key")
+        case .busy:
+            try await Task.sleep(for: .milliseconds(400))
+            throw CloudReadingError.overloaded(nil)
+        case .succeed, .incomplete, .empty:
+            return
         }
     }
 

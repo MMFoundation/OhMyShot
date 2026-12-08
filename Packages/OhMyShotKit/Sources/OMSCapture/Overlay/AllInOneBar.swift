@@ -73,12 +73,18 @@ final class AllInOneBar: NSView {
             case .scroll: self = .scroll
             case .record: self = .record
             case .selfTimer: self = .selfTimer
-            case .screenshot, .color: return nil
+            case .screenshot, .copyAndClose, .color: return nil
             }
         }
 
-        /// Tool chips shown in All-In-One's second section (compact icon chips with hover tags).
-        static let modeChoices: [Choice] = [.markUp, .text, .translate, .scroll, .record, .selfTimer, .color, .measure]
+        /// Tool chips shown in All-In-One's second section (compact icon chips with hover tags), in their own order.
+        static let modeChoices: [Choice] = AllInOneModeItem.allCases.map(\.choice)
+
+        /// The mode it is as Customize Toolbar… lists it; none for Auto, Area, Window, Screen, and Cancel, which always
+        /// show.
+        var mode: AllInOneModeItem? {
+            AllInOneModeItem.allCases.first { $0.choice == self }
+        }
 
         var isIconOnly: Bool {
             self == .cancel || Self.modeChoices.contains(self)
@@ -191,11 +197,13 @@ final class AllInOneBar: NSView {
 
     /// Shows All-In-One's modes (text, scrolling, recording, and measuring) beside area, window, and screen; Capture
     /// Area's bar has only those three. A and F choose Area and Screen only in All-In-One, so only there do their
-    /// tooltips name them.
-    func showModes(_ shows: Bool) {
+    /// tooltips name them. `modes` (Settings › Capture › All-In-One › Customize Toolbar…) leaves modes out and puts them
+    /// in another order, after Auto, Area, Window, and Screen, which always show in their own order; a mode left out
+    /// keeps its letter, and with none left the divider before them goes too.
+    func showModes(_ shows: Bool, layout modes: ItemLayout = ItemLayout()) {
         stack.rearrange(in: stack.frame) {
-            for choice in [Choice.auto] + Choice.modeChoices { buttons[choice]?.isHidden = !shows }
-            modesDivider.isHidden = !shows
+            buttons[.auto]?.isHidden = !shows
+            arrange(modes, showing: shows)
         }
         let (area, screen) = switch taking {
         case .capture:
@@ -208,6 +216,25 @@ final class AllInOneBar: NSView {
         setHelp(shows ? String(localized: "Select only an area (A)", bundle: .module) : area, for: .area)
         setHelp(shows ? String(localized: "Capture this whole screen (F)", bundle: .module) : screen, for: .fullscreen)
         needsLayout = true
+    }
+
+    /// Puts the modes after Screen in `modes`' order, each showing while `shows` unless left out. The room before the
+    /// divider at Cancel goes after the last mode showing, or after Screen with none, and then the divider before the
+    /// modes goes too.
+    private func arrange(_ modes: ItemLayout, showing shows: Bool) {
+        guard let fullscreen = buttons[.fullscreen], var place = stack.arrangedSubviews.firstIndex(of: modesDivider) else { return }
+        var last: NSView = fullscreen
+        for mode in modes.arranged(AllInOneModeItem.allCases, includingHidden: true, id: \.rawValue) {
+            guard let button = buttons[mode.choice] else { continue }
+            place += 1
+            stack.removeArrangedSubview(button)
+            stack.insertArrangedSubview(button, at: place)
+            stack.setCustomSpacing(NSStackView.useDefaultSpacing, after: button)
+            button.isHidden = !shows || !modes.shows(mode.rawValue)
+            if !button.isHidden { last = button }
+        }
+        modesDivider.isHidden = last === fullscreen
+        stack.setCustomSpacing(8, after: last)
     }
 
     /// Window opens the picker for independent captures and points directly for visible-region tools.
@@ -276,6 +303,19 @@ final class AllInOneBar: NSView {
     /// The chips showing, in their order on the bar, for tests.
     var shownChoices: [Choice] {
         stack.arrangedSubviews.filter { !$0.isHidden }.compactMap { view in buttons.first { $0.value === view }?.key }
+    }
+
+    /// The chips showing, in runs between the dividers showing, for tests.
+    var shownRuns: [[Choice]] {
+        var runs: [[Choice]] = [[]]
+        for view in stack.arrangedSubviews where !view.isHidden {
+            if view is NSBox {
+                runs.append([])
+            } else if let choice = buttons.first(where: { $0.value === view })?.key {
+                runs[runs.count - 1].append(choice)
+            }
+        }
+        return runs
     }
 
     private func restyle() {
@@ -370,25 +410,21 @@ final class AllInOneBar: NSView {
             ("macwindow", String(localized: "Window", bundle: .module), String(localized: "All Windows (W) · Space selects on screen", bundle: .module))
         case .fullscreen:
             ("display", String(localized: "Screen", bundle: .module), String(localized: "Capture this whole screen", bundle: .module))
-        case .markUp:
-            ("pencil.and.scribble", String(localized: "Mark Up", bundle: .module), String(localized: "Drag over an area to mark it up in place (E)", bundle: .module))
-        case .text:
-            ("text.viewfinder", String(localized: "Text", bundle: .module), String(localized: "Drag over text to copy it (O)", bundle: .module))
-        case .translate:
-            ("translate", String(localized: "Translate", bundle: .module), String(localized: "Drag over text to translate it (T)", bundle: .module))
-        case .scroll:
-            ("arrow.up.and.down.text.horizontal", String(localized: "Scrolling", bundle: .module), String(localized: "Drag over the part that scrolls to capture all of it (S)", bundle: .module))
-        case .record:
-            ("record.circle", String(localized: "Record", bundle: .module), String(localized: "Drag over an area to record it (R)", bundle: .module))
-        case .selfTimer:
-            ("timer", String(localized: "Self-Timer", bundle: .module), String(localized: "Capture after a countdown delay (D)", bundle: .module))
-        case .color:
-            ("eyedropper", String(localized: "Pick Color", bundle: .module), String(localized: "Pick a color from the screen (I)", bundle: .module))
-        case .measure:
-            ("ruler", String(localized: "Measure", bundle: .module), String(localized: "Point at something to measure it (M)", bundle: .module))
+        case .markUp: Self.labels(of: .markUp)
+        case .text: Self.labels(of: .text)
+        case .translate: Self.labels(of: .translate)
+        case .scroll: Self.labels(of: .scroll)
+        case .record: Self.labels(of: .record)
+        case .selfTimer: Self.labels(of: .selfTimer)
+        case .color: Self.labels(of: .color)
+        case .measure: Self.labels(of: .measure)
         case .cancel:
             ("xmark", String(localized: "Cancel", bundle: .module), String(localized: "Cancel (Esc)", bundle: .module))
         }
+    }
+
+    private static func labels(of mode: AllInOneModeItem) -> (symbol: String, title: String, help: String) {
+        (mode.systemImage, mode.title, mode.help)
     }
 
     @objc private func clicked(_ sender: NSButton) {

@@ -316,7 +316,35 @@ struct UploadDestinationEditor: View {
             TextField(text: $draft.errorMessageTemplate, prompt: Text(verbatim: "{json:error}")) { Text("Error text", bundle: .module) }
                 .labelsHidden()
         }
-        EditorRow(Text("Deletion link", bundle: .module)) {
+        SettingsDivider()
+        EditorRow(
+            Text("Deletion", bundle: .module),
+            info: Text("Optional. The request Delete from Storage… sends, with the headers above; {key} is the upload’s deletion credential. Test Upload deletes its image with it.", bundle: .module)
+        ) {
+            Picker(selection: $draft.deletionMethod) {
+                ForEach(CustomHTTPSettings.DeletionRequest.Method.allCases, id: \.self) { method in
+                    Text(verbatim: method.rawValue).tag(method)
+                }
+            } label: {
+                Text("Method", bundle: .module)
+            }
+            .labelsHidden()
+            .fixedSize()
+            TextField(text: $draft.deletionRequestURL, prompt: Text(verbatim: "https://example.com/delete/{key}")) { Text("Deletion address", bundle: .module) }
+                .labelsHidden()
+        }
+        EditorRow(
+            Text("Credential", bundle: .module),
+            info: Text("Where the deletion credential is in the server’s JSON answer, such as data.delete_hash or image_id. Empty uses the file’s link.", bundle: .module)
+        ) {
+            TextField(text: $draft.deletionCredentialPath, prompt: Text(verbatim: "data.delete_hash")) { Text("Credential", bundle: .module) }
+                .labelsHidden()
+                .disabled(!draft.sendsDeletionRequest)
+        }
+        EditorRow(
+            Text("Deletion link", bundle: .module),
+            info: Text("Optional. An address in the server’s answer that deletes the file when it’s opened in your browser, as in ShareX: {json:data.delete_url}. It’s opened when no deletion request can be sent.", bundle: .module)
+        ) {
             TextField(text: $draft.deletionURLTemplate, prompt: Text("Optional", bundle: .module)) { Text("Deletion link", bundle: .module) }
                 .labelsHidden()
         }
@@ -324,16 +352,18 @@ struct UploadDestinationEditor: View {
 
     // MARK: Test
 
+    /// Whether Test Upload deletes its image afterward: a custom server only with a deletion request.
+    private var testDeletesItsImage: Bool {
+        draft.kind != .customHTTP || draft.sendsDeletionRequest
+    }
+
     private var testRow: some View {
-        let help = switch draft.kind {
-        case .amazonS3, .s3Compatible, .webDAV:
-            Text("Uploads a small test image to this destination and deletes it afterward.", bundle: .module)
-        case .customHTTP:
-            Text("Uploads a small test image to this destination. It stays there.", bundle: .module)
-        }
+        let help = testDeletesItsImage
+            ? Text("Uploads a small test image to this destination and deletes it afterward.", bundle: .module)
+            : Text("Uploads a small test image to this destination. It stays there.", bundle: .module)
         return SettingsTestRow(
             state: test, title: Text("Test Upload", bundle: .module),
-            help: help, succeedsWithLink: draft.kind == .customHTTP,
+            help: help, succeedsWithLink: !testDeletesItsImage,
             cancel: cancelTest,
             run: runTest
         )
@@ -353,7 +383,7 @@ struct UploadDestinationEditor: View {
             return
         }
         test = .running
-        let kind = draft.kind
+        let showsLink = !testDeletesItsImage
         let uploader = Uploader(secrets: draft.secretStore(over: destinations.secrets))
         let id = UUID(), testedDraft = draft
         testID = id
@@ -361,7 +391,7 @@ struct UploadDestinationEditor: View {
             let outcome: SettingsTestState
             do {
                 let result = try await uploader.testUpload(to: built.destination)
-                if kind == .customHTTP {
+                if showsLink {
                     outcome = .succeeded(result.link.absoluteString)
                 } else {
                     outcome = .succeeded(String(localized: "Test image uploaded and removed.", bundle: .module))

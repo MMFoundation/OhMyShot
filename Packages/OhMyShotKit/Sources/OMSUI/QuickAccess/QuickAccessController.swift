@@ -716,6 +716,7 @@ public final class QuickAccessController {
         stack.size = size
         stack.corner = preferences.corner
         stack.deletesImmediately = preferences.deletesImmediately
+        stack.buttons = preferences.buttons
         guard let panel else { return }
         let cornerFrame = QuickAccessPlacement.panelFrame(
             corner: preferences.corner, visible: visible, panelWidth: CardStackView.width(for: size),
