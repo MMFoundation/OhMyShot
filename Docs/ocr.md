@@ -331,15 +331,20 @@ model's id and the origin it had when it was chosen (`SettingsStore.translationM
 changes stops translating, as it stops reading by itself, and a choice that finds no model translates on this Mac.
 Resetting the settings turns it Off.
 
-`Translator.translate(_:to:preferred:with:)` chooses the target and leaves out the units already in it as the system's
-path does, and sends every other unit, whatever its language, so nothing needs a download. Only text goes, never the
+`Translator.translate(_:to:preferred:with:)` chooses the target as the system's path does, leaves out the units surely
+in it already (read as it with confidence or by their Chinese, Japanese, or Korean characters, or bilingual labels with
+a part in it), and sends every other unit, whatever its language, so nothing needs a download. A word or two in Latin
+letters read as the target only by a guess goes too ("Bonjour" takes English, the page's or the first preferred
+language that writes its letters, `Translator.languages`): the model tells, and one it gives back as it was is in the
+target; one it translates is named by Natural Language's likeliest reading after the target. Only text goes, never the
 picture. `CloudReader.translate` (`CloudTranslation.swift`) sends the texts as a JSON array of `{"i": index, "text": …}`
 after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), up to 40 texts or about 2,000 characters to
 a request, three requests at a time, through what reading uses (the address, the key's header, the model's name, the
 timeouts, redirects kept to the origin, the `.cloudReading` lease, the streamed answer, the errors); the text goes to
 Chat Completions as a plain string, which models that read no pictures take too. The answer is read wherever the
 model put the array: in a Markdown fence, among words, inside an object, as an object keyed by index, as bare strings
-one for each text, or cut off at the length limit, when the items whole before the cut are taken. An index not asked
+one for each text, or cut off at the length limit (inside an object or not), when the items whole before the cut are
+taken. An index not asked
 for, a second one, and an empty translation or one that isn't text are passed over, and a text the model leaves out
 stays as read. An answer with no translation in it is `CloudReadingError.noTranslation`, a refusal
 `.translationRefused`; one request failing fails them all. Neither the texts nor their translations are logged.

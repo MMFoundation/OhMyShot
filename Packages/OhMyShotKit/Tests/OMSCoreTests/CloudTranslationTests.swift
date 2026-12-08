@@ -59,12 +59,19 @@ struct CloudTranslationTests {
         #expect(try CloudTranslation.translations(in: cut, of: batch) == [0: "打开", 1: "免费"])
         let one = #"[{"i":0,"text":"打开"},{"i":1,"text":"免"#
         #expect(try CloudTranslation.translations(in: one, of: batch) == [0: "打开"])
+        // Inside an object, and with braces and quotes inside a translation.
+        let wrapped = #"{"translations":[{"i":0,"text":"打开"},{"i":1,"text":"{plan} \"免"},{"i":2,"text":"套"#
+        #expect(try CloudTranslation.translations(in: wrapped, of: batch) == [0: "打开", 1: #"{plan} "免"#])
     }
 
     @Test func anAnswerWithNoTranslationIsSaid() {
         for answer in ["", "Sorry, I can’t help with that.", #"["打开","免费"]"#, #"[{"i":9,"text":"打开"}]"#, #"{"error":"busy"}"#, #"{"translation":"打开"}"#] {
             #expect(throws: CloudReadingError.noTranslation, "\(answer)") { try CloudTranslation.translations(in: answer, of: batch) }
         }
+        // Indices given that can't be read don't fall back to the texts' order.
+        let unreadable = #"[{"i":true,"text":"打开"},{"i":1.5,"text":"免费"},{"id":"plan","text":"套餐"}]"#
+        #expect(throws: CloudReadingError.noTranslation) { try CloudTranslation.translations(in: unreadable, of: batch) }
+        #expect(throws: CloudReadingError.noTranslation) { try CloudTranslation.translations(in: #"{"i":"one","translation":"打开"}"#, of: [(5, "Open")]) }
     }
 }
 

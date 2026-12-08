@@ -105,6 +105,14 @@ final class TextRecognitionModel {
         case translated(CloudModel)
         /// It couldn't, and this Mac translated instead: why, and whether asking again may help.
         case failed(CloudModel, message: String, canRetry: Bool)
+
+        /// How the log names it.
+        var logName: String {
+            switch self {
+            case .translated: "translated"
+            case .failed: "failed"
+            }
+        }
     }
 
     /// What a found item's button does, named for what the item is.
@@ -1115,6 +1123,25 @@ final class TextRecognitionModel {
         return setup.store.model(chosen: settings.translationModel)
     }
 
+    /// The cloud model what was read is translated with (`translationCloudModel`), and how.
+    private var translationCloud: (model: CloudModel, translate: Translator.Cloud)? {
+        guard let model = translationCloudModel, let translate = cloudSetup?.translate else { return nil }
+        return (model, { texts, target in try await translate(texts, target, model) })
+    }
+
+    /// Whether the translation shown no longer answers what is asked: there is none, it failed or the cloud model
+    /// couldn't make it (its key may have been put right since), or the target, the text, how it is read, or the cloud
+    /// model to translate with changed since it was made.
+    private var translationIsOutdated: Bool {
+        guard let translation, !translationFailed else { return true }
+        if case .failed = cloudTranslation { return true }
+        let wantsTextOnly = source != .device || edited
+        return translation.choice != settings.translationTarget
+            || translation.isTextOnly != wantsTextOnly
+            || (wantsTextOnly && translation.sourceText != text)
+            || translation.cloudModel != translationCloudModel
+    }
+
     private func translatesChanged() {
         commitPendingTableEdit?()
         if translates {
@@ -1124,15 +1151,8 @@ final class TextRecognitionModel {
                     self?.targets = targets
                 }
             }
-            let wantsTextOnly = source != .device || edited
-            let needsTranslate = translation == nil
-                || translation?.choice != settings.translationTarget
-                || translation?.isTextOnly != wantsTextOnly
-                || (wantsTextOnly && translation?.sourceText != text)
-                || translationFailed
-                || translation?.cloudModel != translationCloudModel
             // Turned off and on again, the same translation is shown again when source and target are unchanged.
-            if needsTranslate { translate() }
+            if translationIsOutdated { translate() }
         } else {
             // A download asked for and not finished is dropped with the view that hands it to the
             // system, so turning translation on again never brings back the system's sheet unasked.
@@ -1181,8 +1201,7 @@ final class TextRecognitionModel {
         let target = settings.translationLanguage
         let translator = translator
         // Asked of the cloud model Settings chose, if any; when it can't, this Mac translates and the window says why.
-        let cloudModel = translationCloudModel
-        let cloudTranslate = cloudSetup?.translate
+        let cloud = translationCloud
         translation = nil
         isTranslating = true
         translationFailed = false
@@ -1192,21 +1211,7 @@ final class TextRecognitionModel {
             var cloudState: CloudTranslationState?
             do {
                 let units = textOnly ? Self.textOnlyUnits(from: snapshotText) : TranslationUnits.group(lines, image: image)
-                let outcome: Translator.Outcome
-                if let cloudModel, let cloudTranslate {
-                    do {
-                        outcome = try await translator.translate(units, to: target) { texts, identifier in
-                            try await cloudTranslate(texts, identifier, cloudModel)
-                        }
-                        cloudState = .translated(cloudModel)
-                    } catch let error where !(error is CancellationError) && !Task.isCancelled {
-                        Log.capture.error("OCR panel couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
-                        cloudState = .failed(cloudModel, message: error.localizedDescription, canRetry: (error as? CloudReadingError)?.isWorthRetrying ?? true)
-                        outcome = try await translator.translate(units, to: target)
-                    }
-                } else {
-                    outcome = try await translator.translate(units, to: target)
-                }
+                let outcome = try await Self.outcome(of: units, to: target, with: translator, cloud: cloud, state: &cloudState)
                 let rendering: TranslationOverlay.Rendering? = (textOnly || outcome.translations.isEmpty) ? nil : await TranslationOverlay.render(
                     image, lines: lines, units: units, translations: outcome.translations, language: outcome.target, scale: scale
                 )
@@ -1215,24 +1220,12 @@ final class TextRecognitionModel {
                 let (text, translated) = Translator.text(of: units, outcome)
                 translation = Translation(
                     choice: choice, outcome: outcome, units: units, text: text, translated: translated,
-                    image: rendering?.image, isTextOnly: textOnly, sourceText: textOnly ? snapshotText : nil, cloudModel: cloudModel
+                    image: rendering?.image, isTextOnly: textOnly, sourceText: textOnly ? snapshotText : nil, cloudModel: cloud?.model
                 )
                 cloudTranslation = cloudState
                 isTranslating = false
-                let cloud = switch cloudState {
-                case nil: "none"
-                case .translated: "translated"
-                case .failed: "failed"
-                }
-                Log.capture.notice("OCR panel translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (textOnly: \(textOnly, privacy: .public), cloud: \(cloud, privacy: .public)); \(outcome.inTarget.count, privacy: .public) already in it, \(outcome.needsDownload.count, privacy: .public) languages to download, \(rendering?.truncated.count ?? 0, privacy: .public) shortened")
-                let into = Translator.name(of: outcome.target)
-                if case .failed(let model, _, _) = cloudState {
-                    announce(outcome.translations.isEmpty
-                        ? String(localized: "Couldn’t translate with \(model.displayName)", bundle: .module)
-                        : String(localized: "Couldn’t translate with \(model.displayName). Translated into \(into) on this Mac.", bundle: .module))
-                } else if !outcome.translations.isEmpty {
-                    announce(String(localized: "Translated into \(into)", bundle: .module))
-                }
+                Log.capture.notice("OCR panel translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (textOnly: \(textOnly, privacy: .public), cloud: \(cloudState?.logName ?? "none", privacy: .public)); \(outcome.inTarget.count, privacy: .public) already in it, \(outcome.needsDownload.count, privacy: .public) languages to download, \(rendering?.truncated.count ?? 0, privacy: .public) shortened")
+                announceTranslation(outcome, cloud: cloudState)
             } catch {
                 guard !Task.isCancelled else { return }
                 Log.capture.error("OCR panel translation failed: \(String(describing: error), privacy: .public)")
@@ -1240,6 +1233,38 @@ final class TextRecognitionModel {
                 self?.isTranslating = false
                 self?.translationFailed = true
             }
+        }
+    }
+
+    /// Translates `units` with `cloud`'s model when there is one, else on this Mac; when the model can't, this Mac
+    /// translates in its place. `state`: what the model made of it.
+    private static func outcome(
+        of units: [TranslationUnit], to target: Locale.Language?, with translator: Translator,
+        cloud: (model: CloudModel, translate: Translator.Cloud)?, state: inout CloudTranslationState?
+    ) async throws -> Translator.Outcome {
+        if let cloud {
+            do {
+                let outcome = try await translator.translate(units, to: target, with: cloud.translate)
+                state = .translated(cloud.model)
+                return outcome
+            } catch let error where !(error is CancellationError) && !Task.isCancelled {
+                Log.capture.error("OCR panel couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
+                state = .failed(cloud.model, message: error.localizedDescription, canRetry: (error as? CloudReadingError)?.isWorthRetrying ?? true)
+            }
+        }
+        return try await translator.translate(units, to: target)
+    }
+
+    /// Tells VoiceOver what a translation came to: the language it is in, and, when the cloud model couldn't translate,
+    /// that this Mac did in its place.
+    private func announceTranslation(_ outcome: Translator.Outcome, cloud: CloudTranslationState?) {
+        let into = Translator.name(of: outcome.target)
+        if case .failed(let model, _, _) = cloud {
+            announce(outcome.translations.isEmpty
+                ? String(localized: "Couldn’t translate with \(model.displayName)", bundle: .module)
+                : String(localized: "Couldn’t translate with \(model.displayName). Translated into \(into) on this Mac.", bundle: .module))
+        } else if !outcome.translations.isEmpty {
+            announce(String(localized: "Translated into \(into)", bundle: .module))
         }
     }
 

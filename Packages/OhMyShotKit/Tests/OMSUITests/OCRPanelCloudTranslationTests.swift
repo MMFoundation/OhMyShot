@@ -103,10 +103,13 @@ struct OCRPanelCloudTranslationTests {
         #expect(model.cloudTranslation == .failed(claude, message: CloudReadingError.keyRejected("invalid x-api-key").localizedDescription, canRetry: false))
         #expect(model.translationSummary?.contains("Claude") == false)
 
-        // Busy, it may answer next time: Try Again asks it again, and its translation takes this Mac's place.
+        // A refused key offers no Try Again; once it is put right, turning Translate off and on asks the model again.
         service.failure = CloudReadingError.overloaded(nil)
-        model.translate()
+        model.translates = false
+        model.translates = true
         await Self.settle { model.translation != nil && !model.isTranslating }
+        #expect(service.asked.count == 2)
+        // Busy, it may answer next time: Try Again asks it again, and its translation takes this Mac's place.
         #expect(model.cloudTranslation == .failed(claude, message: CloudReadingError.overloaded(nil).localizedDescription, canRetry: true))
         service.failure = nil
         model.translate()
@@ -114,6 +117,12 @@ struct OCRPanelCloudTranslationTests {
         #expect(service.asked.count == 3)
         #expect(model.translation?.text == "雲：简体中文第一段")
         #expect(model.cloudTranslation == .translated(claude))
+
+        // Its translation is kept: turned off and on again, the model isn't asked again.
+        model.translates = false
+        model.translates = true
+        #expect(model.translation?.text == "雲：简体中文第一段")
+        #expect(service.asked.count == 3)
     }
 
     @Test func nothingGoesToTheCloudUnlessChosenAndAllowed() async throws {

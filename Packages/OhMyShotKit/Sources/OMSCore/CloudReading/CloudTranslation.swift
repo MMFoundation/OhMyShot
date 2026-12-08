@@ -83,97 +83,117 @@ enum CloudTranslation {
     /// object in it that reads as an item.
     private static func items(in answer: String, order: [Int]) -> [Item] {
         let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        var candidates = [Substring(trimmed)]
-        for (open, close) in [("[", "]"), ("{", "}")] {
-            if let start = trimmed.firstIndex(of: Character(open)), let end = trimmed.lastIndex(of: Character(close)), start < end {
-                candidates.append(trimmed[start...end])
-            }
-        }
-        for candidate in candidates {
-            guard let value = try? JSONSerialization.jsonObject(with: Data(candidate.utf8)), let items = items(of: value, order: order) else { continue }
-            return items
-        }
-        return salvaged(from: trimmed)
+        let candidates = [trimmed[...], enclosed(in: trimmed, from: "[", to: "]"), enclosed(in: trimmed, from: "{", to: "}")]
+        let whole = candidates.lazy.compactMap { $0.flatMap(json).flatMap { items(of: $0, order: order) } }.first
+        return whole ?? salvaged(from: trimmed)
     }
 
-    /// The items in a JSON value: an array of items or of bare strings, an object holding such an array, an object of
-    /// translations by index, or an item alone (without its index only when it answers the one text asked). Nil for
-    /// anything else.
+    /// The part of `text` from the first `open` to the last `close`, when it has both in that order.
+    private static func enclosed(in text: String, from open: Character, to close: Character) -> Substring? {
+        guard let start = text.firstIndex(of: open), let end = text.lastIndex(of: close), start < end else { return nil }
+        return text[start...end]
+    }
+
+    /// The JSON value `text` is, if it is one.
+    private static func json(_ text: Substring) -> Any? {
+        try? JSONSerialization.jsonObject(with: Data(text.utf8))
+    }
+
+    /// The items in a JSON value: an array of them, an object holding such an array, an object of translations by
+    /// index, or an item alone. Nil for anything else.
     private static func items(of value: Any, order: [Int]) -> [Item]? {
-        if let array = value as? [Any] {
-            if let strings = array as? [String] {
-                return strings.count == order.count ? zip(order, strings).map { Item(index: $0, text: $1) } : nil
-            }
-            var items = array.compactMap { ($0 as? [String: Any]).flatMap(item(of:)) }
-            // Objects without their indices, one for each text: in the texts' order.
-            if items.count == order.count, items.allSatisfy({ $0.index == nil }) {
-                items = zip(order, items).map { Item(index: $0, text: $1.text) }
-            }
-            return items.isEmpty ? nil : items
-        }
-        guard let object = value as? [String: Any] else { return nil }
-        if let item = item(of: object) {
-            if item.index != nil { return [item] }
-            if order.count == 1 { return [Item(index: order[0], text: item.text)] }
-        }
-        if let inner = object.values.lazy.compactMap({ $0 as? [Any] }).first { return items(of: inner, order: order) }
-        let byIndex = object.compactMap { key, value -> Item? in
-            guard let index = Int(key.trimmingCharacters(in: .whitespaces)), let text = value as? String else { return nil }
-            return Item(index: index, text: text)
-        }
-        return byIndex.isEmpty ? nil : byIndex.sorted { ($0.index ?? 0) < ($1.index ?? 0) }
+        if let array = value as? [Any] { return items(inArray: array, order: order) }
+        return (value as? [String: Any]).flatMap { items(inObject: $0, order: order) }
     }
 
-    /// An object read as an item: its translation as text under `text` or `translation`, and its index, if it has one.
+    /// An array's items: objects with their indices; or bare strings or objects without their indices, one for each
+    /// text, in the texts' order.
+    private static func items(inArray array: [Any], order: [Int]) -> [Item]? {
+        if let strings = array as? [String] {
+            return strings.count == order.count ? zip(order, strings).map { Item(index: $0, text: $1) } : nil
+        }
+        let items = array.compactMap { ($0 as? [String: Any]).flatMap(item(of:)) }
+        if items.count == order.count, items.allSatisfy({ $0.index == nil }) {
+            return zip(order, items).map { Item(index: $0, text: $1.text) }
+        }
+        return items.isEmpty ? nil : items
+    }
+
+    /// An object's items: itself as an item (without its index only when it answers the one text asked), the items of
+    /// the array it holds, or its translations by index.
+    private static func items(inObject object: [String: Any], order: [Int]) -> [Item]? {
+        if let item = item(of: object), item.index != nil || order.count == 1 {
+            return [Item(index: item.index ?? order[0], text: item.text)]
+        }
+        if let inner = object.values.lazy.compactMap({ $0 as? [Any] }).first { return items(inArray: inner, order: order) }
+        let byIndex = object.compactMap { key, value in
+            Int(key.trimmingCharacters(in: .whitespaces)).flatMap { index in (value as? String).map { Item(index: index, text: $0) } }
+        }
+        return byIndex.isEmpty ? nil : byIndex
+    }
+
+    /// An object read as an item: its translation as text under `text` or `translation`, and its index, if it gives
+    /// one. Nil for an object whose index can't be read: where it goes can't be told, not even by its place.
     private static func item(of object: [String: Any]) -> Item? {
         guard let text = ["text", "translation", "translated"].lazy.compactMap({ object[$0] as? String }).first else { return nil }
-        let index = ["i", "index", "id"].lazy.compactMap { key -> Int? in
-            if let number = object[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-                let value = number.doubleValue
-                return value == value.rounded() ? Int(exactly: value) : nil
-            }
-            return (object[key] as? String).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        }.first
-        return Item(index: index, text: text)
+        let given = ["i", "index", "id"].compactMap { object[$0] }
+        let readable = given.lazy.compactMap(index(in:)).first
+        guard readable != nil || given.isEmpty else { return nil }
+        return Item(index: readable, text: text)
     }
 
-    /// The objects in text that isn't JSON as a whole (an array cut off at the length limit, items with words between
-    /// them) that read as items with an index. Quotes count only inside an object, where they hold its strings.
+    /// A JSON value read as an index: a whole number, or one written as text. Nil for anything else, true and false too.
+    private static func index(in value: Any) -> Int? {
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return Int(exactly: number.doubleValue) }
+        return (value as? String).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
+
+    /// The objects in text that isn't JSON as a whole (an array cut off at the length limit, inside an object or not,
+    /// or items with words between them) that read as items with an index.
     private static func salvaged(from text: String) -> [Item] {
-        var items: [Item] = []
-        var depth = 0
-        var start: String.Index?
-        var inString = false
-        var escaped = false
-        var position = text.startIndex
-        while position < text.endIndex {
-            let character = text[position]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else if character == "\"" {
-                    inString = false
-                }
-            } else if character == "\"", depth > 0 {
-                inString = true
-            } else if character == "{" {
-                if depth == 0 { start = position }
-                depth += 1
-            } else if character == "}", depth > 0 {
-                depth -= 1
-                if depth == 0, let begin = start {
-                    if let object = try? JSONSerialization.jsonObject(with: Data(text[begin...position].utf8)) as? [String: Any],
-                       let item = item(of: object), item.index != nil {
-                        items.append(item)
-                    }
-                    start = nil
-                }
-            }
-            position = text.index(after: position)
+        var scanner = ObjectScanner()
+        return text.indices.compactMap { position in
+            scanner.read(text[position], at: position).flatMap { indexedItem(in: text[$0...position]) }
         }
-        return items
+    }
+
+    /// The item an object written out in text reads as, when it gives its index.
+    private static func indexedItem(in object: Substring) -> Item? {
+        guard let item = (json(object) as? [String: Any]).flatMap(item(of:)), item.index != nil else { return nil }
+        return item
+    }
+
+    /// Reads text a character at a time for the objects in it, however deep, each whole once its closing brace is read.
+    /// Quotes count only inside an object, where they hold its strings.
+    private struct ObjectScanner {
+        /// Where each object begun and not yet closed begins, the innermost last.
+        private var starts: [String.Index] = []
+        private var inString = false
+        private var escaped = false
+
+        /// Reads the character at `position`: where the object it closes begins, when it closes one.
+        mutating func read(_ character: Character, at position: String.Index) -> String.Index? {
+            if inString {
+                readInString(character)
+            } else if character == "{" {
+                starts.append(position)
+            } else if character == "}" {
+                return starts.popLast()
+            } else if character == "\"" {
+                inString = !starts.isEmpty
+            }
+            return nil
+        }
+
+        private mutating func readInString(_ character: Character) {
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else {
+                inString = character != "\""
+            }
+        }
     }
 }
 

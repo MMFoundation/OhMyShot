@@ -105,15 +105,7 @@ public final class TranslationLens {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
-        if let cloudFailure {
-            VoiceOver.announce(String(localized: "Translated on this Mac, \(summary): couldn’t translate with \(cloudFailure). Return opens the text in a window. Escape closes it.", bundle: .module))
-        } else if needsDownload {
-            VoiceOver.announce(String(localized: "Translated, \(summary). Some languages need a download; Return opens the text in a window. Escape closes it.", bundle: .module))
-        } else {
-            VoiceOver.announce(shortened
-                ? String(localized: "Translated, \(summary). Some lines are shortened; Return opens them all. Escape closes it.", bundle: .module)
-                : String(localized: "Translated, \(summary). Escape closes it.", bundle: .module))
-        }
+        VoiceOver.announce(Self.announcement(summary: summary, shortened: shortened, needsDownload: needsDownload, cloudFailure: cloudFailure))
     }
 
     private func configureActions(for view: LensView, image: CGImage, scale: CGFloat, text: String) {
@@ -147,6 +139,19 @@ public final class TranslationLens {
             open?()
         }
         view.onClose = { [weak self] in self?.close(animated: true) }
+    }
+
+    /// What VoiceOver says as the lens opens: the languages, and where to read what the lens can't show.
+    static func announcement(summary: String, shortened: Bool, needsDownload: Bool, cloudFailure: String?) -> String {
+        if let cloudFailure {
+            return String(localized: "Translated on this Mac, \(summary): couldn’t translate with \(cloudFailure). Return opens the text in a window. Escape closes it.", bundle: .module)
+        }
+        if needsDownload {
+            return String(localized: "Translated, \(summary). Some languages need a download; Return opens the text in a window. Escape closes it.", bundle: .module)
+        }
+        return shortened
+            ? String(localized: "Translated, \(summary). Some lines are shortened; Return opens them all. Escape closes it.", bundle: .module)
+            : String(localized: "Translated, \(summary). Escape closes it.", bundle: .module)
     }
 
     static func badgeText(shortened: Bool, needsDownload: Bool, cloudFailure: String? = nil) -> String? {

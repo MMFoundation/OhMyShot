@@ -52,6 +52,36 @@ struct TranslatorCloudTests {
         #expect(Translator.text(of: units, outcome).text.hasSuffix("\nOpen the settings to change how it looks."))
     }
 
+    /// "Bonjour" is too short to be read with confidence, and takes the page's English: the model tells it apart, and
+    /// gives back a word already in English as it was. A short Chinese label is told by its characters, and stays.
+    @Test func aWordOrTwoReadAsTheTargetOnlyByAGuessGoesForTheModelToTell() async throws {
+        let english = Locale.Language(identifier: "en")
+        let units = [
+            TranslationUnit(lines: [0], text: "Bonjour", box: .zero),
+            TranslationUnit(lines: [1], text: "Plan", box: .zero),
+            TranslationUnit(lines: [2], text: "Open the settings to change how it looks.", box: .zero),
+        ]
+        let asked = Asked()
+        let outcome = try await Translator().translate(units, to: english, preferred: preferred) { texts, target in
+            asked.ask(texts, target)
+            return [0: "Hello", 1: "Plan"]
+        }
+        #expect(asked.target == "en")
+        #expect(asked.texts == [0: "Bonjour", 1: "Plan"])
+        #expect(outcome.translations == [0: "Hello"])
+        #expect(outcome.inTarget == [1, 2])
+        #expect(outcome.sources.map(\.languageCode) == [.french])
+
+        let label = [TranslationUnit(lines: [0], text: "设置", box: .zero)]
+        let none = Asked()
+        let chinese = try await Translator().translate(label, to: hans, preferred: preferred) { texts, target in
+            none.ask(texts, target)
+            return [:]
+        }
+        #expect(none.target == nil)
+        #expect(chinese.inTarget == [0])
+    }
+
     @Test func theAutomaticTargetIsChosenAsOnThisMac() async throws {
         let units = [TranslationUnit(lines: [0], text: "Quick Access keeps every capture one click away.", box: .zero)]
         let asked = Asked()

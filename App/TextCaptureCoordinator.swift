@@ -747,20 +747,8 @@ final class TextCaptureCoordinator {
         }
         // Asked of the cloud model Settings chose, if any; when it can't, this Mac translates and the lens says so.
         let cloud = allowsCloud ? cloudTranslation?() : nil
-        var cloudFailed = false
         do {
-            let outcome: Translator.Outcome
-            if let cloud {
-                do {
-                    outcome = try await translator.translate(units, to: target, with: cloud.translate)
-                } catch let error where !(error is CancellationError) && !Task.isCancelled {
-                    Log.capture.error("Translate Area couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
-                    cloudFailed = true
-                    outcome = try await translator.translate(units, to: target)
-                }
-            } else {
-                outcome = try await translator.translate(units, to: target)
-            }
+            let (outcome, cloudFailed) = try await translation(of: units, to: target, with: cloud)
             // Escape stopped it (the highlight has gone): nothing is laid over the area, nor the panel opened.
             try Task.checkCancellation()
             guard lensGeneration == generation else { return }
@@ -835,6 +823,22 @@ final class TextCaptureCoordinator {
                 openPanelInstead()
             }
         }
+    }
+
+    /// Translates `units` with `cloud`'s model when there is one, else on this Mac; when the model can't, this Mac
+    /// translates in its place (`cloudFailed`).
+    private func translation(
+        of units: [TranslationUnit], to target: Locale.Language?, with cloud: (model: CloudModel, translate: Translator.Cloud)?
+    ) async throws -> (outcome: Translator.Outcome, cloudFailed: Bool) {
+        if let cloud {
+            do {
+                return (try await translator.translate(units, to: target, with: cloud.translate), false)
+            } catch let error where !(error is CancellationError) && !Task.isCancelled {
+                Log.capture.error("Translate Area couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
+                return (try await translator.translate(units, to: target), true)
+            }
+        }
+        return (try await translator.translate(units, to: target), false)
     }
 
     private func changeLensTargetLanguage(

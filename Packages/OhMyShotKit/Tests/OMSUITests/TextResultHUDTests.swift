@@ -298,6 +298,9 @@ struct TextResultHUDTests {
         #expect(failed == TranslationLens.badgeText(shortened: false, needsDownload: false, cloudFailure: "Claude"))
         #expect(failed?.contains("Claude") == true)
         #expect(failed != TranslationLens.badgeText(shortened: false, needsDownload: true))
+        let heard = TranslationLens.announcement(summary: "English → Chinese, Simplified", shortened: true, needsDownload: true, cloudFailure: "Claude")
+        #expect(heard.contains("Claude") && heard.contains("English → Chinese, Simplified"))
+        #expect(heard != TranslationLens.announcement(summary: "English → Chinese, Simplified", shortened: true, needsDownload: true, cloudFailure: nil))
     }
 
     @Test func translationLensLanguageSwitcherMatchingAndLayoutExpansion() {

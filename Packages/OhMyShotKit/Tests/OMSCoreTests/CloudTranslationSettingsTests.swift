@@ -49,6 +49,25 @@ struct CloudTranslationSettingsTests {
         #expect(relaunched.configuredModels.map(\.id) == [claude.id, ollama.id])
     }
 
+    @Test func modelsSavedWithTheirKeysBeforeKeysWereKeptAreOffered() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let secrets = InMemorySecretStore()
+        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        store.choose(.anthropic)
+        try store.setKey("sk-ant")
+        let claude = try #require(store.model)
+        store.choose(nil)
+        // As saved by a version that didn't keep which models have a key.
+        defaults.removeObject(forKey: "cloudModelsWithKey")
+
+        let updated = CloudModelStore(defaults: defaults, secrets: secrets)
+        #expect(updated.model == nil)
+        #expect(updated.configuredModels == [claude])
+        #expect(defaults.stringArray(forKey: "cloudModelsWithKey") == [claude.id.uuidString])
+    }
+
     @Test func aChoiceFindsItsModelOnlyWhereItWasChosen() throws {
         let suite = "OMSCoreTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

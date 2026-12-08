@@ -202,6 +202,25 @@ public final class CloudReader: Sendable {
     enum Part {
         case text(String)
         case picture(CloudPicture.Piece)
+
+        /// The message's content carrying `parts` in `kind`'s protocol. Text alone goes to Chat Completions as a plain
+        /// string, which services whose models read no pictures take too.
+        static func content(_ parts: [Part], for kind: CloudModel.Kind) -> Any {
+            if kind == .openAICompatible, parts.count == 1, case .text(let text) = parts[0] { return text }
+            return parts.map { $0.block(for: kind) }
+        }
+
+        /// The part as one block of a message's content in `kind`'s protocol.
+        private func block(for kind: CloudModel.Kind) -> [String: Any] {
+            switch (self, kind) {
+            case (.text(let text), _):
+                ["type": "text", "text": text]
+            case (.picture(let piece), .openAICompatible):
+                ["type": "image_url", "image_url": ["url": "data:\(piece.mediaType);base64,\(piece.data.base64EncodedString())"]]
+            case (.picture(let piece), .anthropic):
+                ["type": "image", "source": ["type": "base64", "media_type": piece.mediaType, "data": piece.data.base64EncodedString()]]
+            }
+        }
     }
 
     /// A reading's request: each piece of the picture (each after "Part n of m:" when there are several), then the
@@ -217,44 +236,23 @@ public final class CloudReader: Sendable {
     }
 
     /// A request carrying `parts` in the model's protocol: the key where the protocol takes it, the model's name, the
-    /// effort and the fallback where they apply, and the answer asked to stream. Text alone goes to Chat Completions as a
-    /// plain string, which services whose models read no pictures take too.
+    /// effort and the fallback where they apply, and the answer asked to stream.
     static func request(for model: CloudModel, endpoint: URL, key: String?, parts: [Part]) throws -> URLRequest {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let identifier = model.model.trimmingCharacters(in: .whitespaces)
+        let content = Part.content(parts, for: model.kind)
         var body: [String: Any]
         switch model.kind {
         case .openAICompatible:
             if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-            let content: Any
-            if parts.count == 1, case .text(let text) = parts[0] {
-                content = text
-            } else {
-                content = parts.map { part -> [String: Any] in
-                    switch part {
-                    case .text(let text):
-                        return ["type": "text", "text": text]
-                    case .picture(let piece):
-                        return ["type": "image_url", "image_url": ["url": "data:\(piece.mediaType);base64,\(piece.data.base64EncodedString())"]]
-                    }
-                }
-            }
             // No length limit and no temperature: services name the first differently and some models refuse the second.
             body = ["model": identifier, "stream": true, "messages": [["role": "user", "content": content]]]
         case .anthropic:
             if let key, !key.isEmpty { request.setValue(key, forHTTPHeaderField: "x-api-key") }
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            let content = parts.map { part -> [String: Any] in
-                switch part {
-                case .text(let text):
-                    return ["type": "text", "text": text]
-                case .picture(let piece):
-                    return ["type": "image", "source": ["type": "base64", "media_type": piece.mediaType, "data": piece.data.base64EncodedString()]]
-                }
-            }
             // No thinking setting, temperature, or prefill: current models refuse each.
             body = ["model": identifier, "max_tokens": maxTokens, "stream": true, "messages": [["role": "user", "content": content]]]
             if effortModels.contains(where: identifier.hasPrefix) {

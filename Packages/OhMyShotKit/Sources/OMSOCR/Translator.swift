@@ -149,9 +149,10 @@ public actor Translator {
     }
 
     /// Translates as `translate(_:to:preferred:)` does, with `cloud` in place of the system's models: the target is
-    /// chosen the same way, and every unit that is not skipped and not already in it goes, in whatever language it is,
-    /// whether the system translates that language or not, so nothing needs a download. A unit the model leaves out
-    /// stays as read.
+    /// chosen the same way, and every unit that is not skipped and not surely in it already goes, in whatever language
+    /// it is, whether the system translates that language or not, so nothing needs a download. A word or two read as the
+    /// target only by a guess goes too, for the model to tell (`isSurely`); given back as it was, it is in the target.
+    /// A unit the model leaves out stays as read.
     /// - Throws: What `cloud` throws. The system's models don't stand in here: whoever asked says why and translates
     ///   with them (`translate(_:to:preferred:)`), as a cloud reading that fails leaves this Mac's.
     public func translate(
@@ -160,28 +161,66 @@ public actor Translator {
     ) async throws -> Outcome {
         let candidates = units.indices.filter { units[$0].skip == nil }
         let readings = Self.languages(of: candidates.map { units[$0].text }, preferred: preferred)
-        let detected = readings.enumerated().map { (index: candidates[$0], language: $1.language) }
-        let target = target ?? Self.automaticTarget(for: detected.map { (units[$0.index].text, $0.language) }, preferred: preferred)
+        let target = target ?? Self.automaticTarget(for: zip(candidates, readings).map { (units[$0].text, $1.language) }, preferred: preferred)
         var outcome = Outcome(target: target)
         var texts: [Int: String] = [:]
+        // The language each unit that goes was read in; none for one read as the target only by a guess.
         var sources: [Int: Locale.Language] = [:]
-        for (index, language) in detected {
-            guard let source = language else { continue }
-            if Self.isSame(source, target) || Self.isBilingual(units[index].text, in: target) {
+        for (index, reading) in zip(candidates, readings) {
+            guard let source = reading.language else { continue }
+            let text = units[index].text
+            if Self.isSurely(text, in: target, readAs: source, confident: reading.confident, preferred: preferred) {
                 outcome.inTarget.append(index)
-            } else {
-                texts[index] = units[index].text
-                sources[index] = source
+                continue
             }
+            texts[index] = text
+            if !Self.isSame(source, target) { sources[index] = source }
         }
         guard !texts.isEmpty else { return outcome }
         let translated = try await cloud(texts, Self.identifier(of: target))
         for index in texts.keys.sorted() {
-            guard let translation = translated[index], let source = sources[index] else { continue }
-            outcome.translations[index] = Self.finished(translation, of: units[index], into: target)
-            if !outcome.sources.contains(where: { Self.isSame($0, source) }) { outcome.sources.append(source) }
+            guard let translation = translated[index] else { continue }
+            Self.take(translation, of: units[index], at: index, from: sources[index], into: &outcome)
         }
+        outcome.inTarget.sort()
         return outcome
+    }
+
+    /// Whether `text`, read as `source`, is surely in `target` already, so a cloud model needn't be asked: a bilingual
+    /// label with a part in it, or read as the target with confidence or by its characters (Chinese, Japanese, Korean).
+    /// A word or two in Latin letters is read as the page's language or a preferred one only by a guess ("Bonjour" as
+    /// English), which the model can tell apart.
+    static func isSurely(
+        _ text: String, in target: Locale.Language, readAs source: Locale.Language, confident: Bool, preferred: [Locale.Language]
+    ) -> Bool {
+        if isBilingual(text, in: target) { return true }
+        return isSame(source, target) && (confident || writtenLanguage(of: text, preferred: preferred) != nil)
+    }
+
+    /// Puts a cloud model's translation of the unit at `index` in `outcome`. `source`: the language the unit was read
+    /// in, nil when it was read as the target only by a guess; such a unit given back as it was is in the target, and
+    /// one translated was in the language Natural Language finds likeliest after the target.
+    private static func take(
+        _ translation: String, of unit: TranslationUnit, at index: Int, from source: Locale.Language?, into outcome: inout Outcome
+    ) {
+        if source == nil, translation == unit.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+            outcome.inTarget.append(index)
+            return
+        }
+        outcome.translations[index] = finished(translation, of: unit, into: outcome.target)
+        guard let source = source ?? likeliestLanguage(of: unit.text, besides: outcome.target),
+              !outcome.sources.contains(where: { isSame($0, source) }) else { return }
+        outcome.sources.append(source)
+    }
+
+    /// The language Natural Language finds `text` likeliest to be in, other than `language`.
+    static func likeliestLanguage(of text: String, besides language: Locale.Language) -> Locale.Language? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = constraints
+        recognizer.processString(text)
+        return recognizer.languageHypotheses(withMaximum: 3).sorted { $0.value > $1.value }
+            .map { Locale.Language(identifier: $0.key.rawValue) }
+            .first { !isSame($0, language) }
     }
 
     /// A unit's translation as it is shown: tidied for the target, and with the unit's formulas as it wrote them.

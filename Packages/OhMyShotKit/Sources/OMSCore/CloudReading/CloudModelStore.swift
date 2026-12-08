@@ -69,6 +69,11 @@ public final class CloudModelStore {
             savedModels[Self.presetKey(of: model)] = model
         }
         hasKey = model.flatMap(savedKey) != nil
+        if defaults.stringArray(forKey: Key.keyed) == nil {
+            // Saved before which ones have a key was kept: each is looked up once.
+            keyed = Set(savedModels.values.filter { savedKey(for: $0) != nil }.map(\.id))
+            defaults.set(keyed.map(\.uuidString).sorted(), forKey: Key.keyed)
+        }
         if let model { note(hasKey: hasKey, for: model) }
     }
 
