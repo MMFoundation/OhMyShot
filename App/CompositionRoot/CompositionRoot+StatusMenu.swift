@@ -335,9 +335,9 @@ extension CompositionRoot {
             systemImage: "ruler",
             shortcut: .measure,
             currentTitle: { [weak self] in
-                self?.clearsPinnedMeasurements == true ? String(localized: "Clear Pinned Measurements") : String(localized: "Measure")
+                self?.clearsPinnedMeasurements(from: .menu) == true ? String(localized: "Clear Pinned Measurements") : String(localized: "Measure")
             },
-            isActiveStatus: { [weak self] in self?.clearsPinnedMeasurements == true }
+            isActiveStatus: { [weak self] in self?.clearsPinnedMeasurements(from: .menu) == true }
         ) { [weak self] in self?.handle(.measure, from: .menu) }
     }
 

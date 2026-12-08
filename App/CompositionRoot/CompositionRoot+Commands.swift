@@ -79,7 +79,7 @@ extension CompositionRoot {
             // Drawn over the screen, not taken from it: no Screen Recording needed.
             toggleScreenGuides()
             return
-        case .measure where clearsPinnedMeasurements:
+        case .measure where clearsPinnedMeasurements(from: source):
             pinnedMeasurements.clear()
             return
         default:
@@ -278,9 +278,10 @@ extension CompositionRoot {
         recordUse(of: feature, from: source)
     }
 
-    /// Whether Measure's shortcut, or its menu item, clears the measurements pinned from it rather than measure.
-    var clearsPinnedMeasurements: Bool {
-        pinnedMeasurements.clearsOnShortcut(overlayIsUp: overlay.isActive || captures.preparingRequestID != nil)
+    /// Whether Measure, run from `source`, clears the measurements pinned from it rather than measure: from its shortcut or
+    /// its menu item while any are pinned and no overlay is up, and never from the URL API or a Shortcuts action.
+    func clearsPinnedMeasurements(from source: UsageTelemetry.Source) -> Bool {
+        source != .automation && pinnedMeasurements.clearsOnShortcut(overlayIsUp: overlay.isActive || captures.preparingRequestID != nil)
     }
 
     /// Cancels an active overlay when another shortcut fires; returns true if pressing the same shortcut toggled it off.
@@ -312,7 +313,7 @@ extension CompositionRoot {
         case "selfTimer": captures.isSelfTimerRunning
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive
-        case "measure": source != .automation && clearsPinnedMeasurements
+        case "measure": clearsPinnedMeasurements(from: source)
         default: false
         }
         if !stops { usageTelemetry?.recordFeature(feature, from: source) }

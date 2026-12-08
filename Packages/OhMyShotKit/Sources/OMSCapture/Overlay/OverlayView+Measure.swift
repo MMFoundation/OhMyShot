@@ -2,18 +2,21 @@ import AppKit
 import OMSCore
 import OMSDesign
 
-/// Measure's own keys and menu: U switches the ruler's unit, F captures what it measures, and P pins that to the screen;
-/// a right-click opens a menu that pins it, or one of its lines alone, and clears every pinned measurement.
+/// Measure's letters and menu: F captures what the ruler measures and P pins it to the screen; a right-click opens a menu
+/// that pins it, or one of its lines alone, and clears every pinned measurement.
 extension OverlayView {
-    /// U, and P or F without ⌘, ⌃ or ⌥, while measuring: false for any other key, and for P where Measure pins nothing.
-    func handleMeasureCharacter(_ character: String?, event: NSEvent) -> Bool {
-        guard purpose == .measure else { return false }
-        if character == "u" { return toggleRulerUnit() }
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        if character == "p" { return pinMeasurement(.all) }
-        guard character == "f" else { return false }
-        if let imprint = measure?.imprint { delegate?.overlayView(self, didCaptureMeasurement: imprint.measurement, of: imprint.frame) }
-        return true
+    /// F captures what the ruler measures, its lines and readings in the picture, and P pins it: Measure's letters, taken
+    /// without ⌘, ⌃ or ⌥. False for any other key, and for P where Measure pins nothing.
+    func handleMeasureKey(_ character: String?) -> Bool {
+        switch character {
+        case "f":
+            if let imprint = measure?.imprint { delegate?.overlayView(self, didCaptureMeasurement: imprint.measurement, of: imprint.frame) }
+            return true
+        case "p":
+            return pinMeasurement(.all)
+        default:
+            return false
+        }
     }
 
     /// Measure's menu: pin what the ruler shows, all of it or one of its lines, and clear what is pinned. Nil with nothing

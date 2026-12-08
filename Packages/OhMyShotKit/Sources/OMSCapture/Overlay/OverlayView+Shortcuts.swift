@@ -118,7 +118,7 @@ extension OverlayView {
 
     private var canCycleWindow: Bool { mode == .window && !windows.isEmpty }
 
-    func toggleRulerUnit() -> Bool {
+    private func toggleRulerUnit() -> Bool {
         guard let measure else { return false }
         delegate?.overlayView(self, didChangeUnit: measure.unit.toggled)
         return true
@@ -143,6 +143,13 @@ extension OverlayView {
             return
         }
         handleAreaCharacter(character, event: event)
+    }
+
+    private func handleMeasureCharacter(_ character: String?, event: NSEvent) -> Bool {
+        guard purpose == .measure else { return false }
+        if character == "u" { return toggleRulerUnit() }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        return handleMeasureKey(character)
     }
 
     private func handleAreaCharacter(_ character: String?, event: NSEvent) {
