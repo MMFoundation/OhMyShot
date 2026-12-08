@@ -43,18 +43,6 @@ struct CardSwipeTests {
         return card
     }
 
-    /// Swipes `card` right by `distance` in `count` even moves `interval` apart, and lifts the fingers `pause` later.
-    private func swipe(
-        _ card: CaptureCardView, by distance: CGFloat, moves count: Int, every interval: TimeInterval, pause: TimeInterval = 0.004
-    ) {
-        let start: TimeInterval = 1000
-        card.applySwipePhase(.began, deltaX: 0, at: start)
-        for index in 1...count {
-            card.applySwipePhase(.changed, deltaX: distance / CGFloat(count), at: start + interval * Double(index))
-        }
-        card.applySwipePhase(.ended, deltaX: 0, at: start + interval * Double(count) + pause)
-    }
-
     private func closes(_ card: CaptureCardView, _ act: () -> Void) -> Bool {
         var closed = false
         card.onCommand = { if $0 == .close { closed = true } }
@@ -64,23 +52,23 @@ struct CardSwipeTests {
 
     @Test func aSlowSwipePastAThirdOfTheCardClosesIt() {
         let card = card()
-        #expect(closes(card) { swipe(card, by: -70, moves: 50, every: 0.008) })
+        #expect(closes(card) { card.swipe(by: -70, moves: 50, every: 0.008) })
     }
 
     @Test func aShortSlowSwipeSpringsBack() {
         let card = card()
-        #expect(!closes(card) { swipe(card, by: -50, moves: 40, every: 0.008) })
+        #expect(!closes(card) { card.swipe(by: -50, moves: 40, every: 0.008) })
         #expect(card.swipeTranslation == 0)
     }
 
     @Test func aShortQuickFlickClosesIt() {
         let card = card()
-        #expect(closes(card) { swipe(card, by: -40, moves: 4, every: 0.008) })
+        #expect(closes(card) { card.swipe(by: -40, moves: 4, every: 0.008) })
     }
 
     @Test func aTwitchClosesNothingHoweverQuick() {
         let card = card()
-        #expect(!closes(card) { swipe(card, by: -12, moves: 2, every: 0.004) })
+        #expect(!closes(card) { card.swipe(by: -12, moves: 2, every: 0.004) })
     }
 
     @Test func aSwipeThatGoesNowhereClosesNothingWhateverTheCardsWidth() {
@@ -94,17 +82,17 @@ struct CardSwipeTests {
 
     @Test func aQuickSwipeThatStopsBeforeLiftingGoesByDistance() {
         let card = card()
-        #expect(!closes(card) { swipe(card, by: -50, moves: 5, every: 0.008, pause: 0.2) })
+        #expect(!closes(card) { card.swipe(by: -50, moves: 5, every: 0.008, pause: 0.2) })
     }
 
     @Test func aSwipeAwayFromTheEdgeNeverClosesTheCard() {
         let left = card(edgeOnLeft: true)
-        #expect(!closes(left) { swipe(left, by: 150, moves: 5, every: 0.008) })
-        #expect(!closes(left) { swipe(left, by: 150, moves: 100, every: 0.008) })
+        #expect(!closes(left) { left.swipe(by: 150, moves: 5, every: 0.008) })
+        #expect(!closes(left) { left.swipe(by: 150, moves: 100, every: 0.008) })
         let right = card(edgeOnLeft: false)
-        #expect(!closes(right) { swipe(right, by: -150, moves: 5, every: 0.008) })
-        #expect(closes(right) { swipe(right, by: 40, moves: 4, every: 0.008) })
-        #expect(closes(right) { swipe(right, by: 70, moves: 50, every: 0.008) })
+        #expect(!closes(right) { right.swipe(by: -150, moves: 5, every: 0.008) })
+        #expect(closes(right) { right.swipe(by: 40, moves: 4, every: 0.008) })
+        #expect(closes(right) { right.swipe(by: 70, moves: 50, every: 0.008) })
     }
 
     @Test func aGestureTheCardDidNotSeeBeginMovesAndClosesNothing() {
@@ -224,5 +212,17 @@ struct CardSwipeTests {
         #expect(stack.swipeLatch.isWatching)
         stack.show([items[1]], entering: nil)
         #expect(!stack.swipeLatch.isWatching && stack.swipeLatch.owner == nil)
+    }
+}
+
+private extension CaptureCardView {
+    /// Swipes right by `distance` in `count` even moves `interval` apart, and lifts the fingers `pause` later.
+    func swipe(by distance: CGFloat, moves count: Int, every interval: TimeInterval, pause: TimeInterval = 0.004) {
+        let start: TimeInterval = 1000
+        applySwipePhase(.began, deltaX: 0, at: start)
+        for index in 1...count {
+            applySwipePhase(.changed, deltaX: distance / CGFloat(count), at: start + interval * Double(index))
+        }
+        applySwipePhase(.ended, deltaX: 0, at: start + interval * Double(count) + pause)
     }
 }

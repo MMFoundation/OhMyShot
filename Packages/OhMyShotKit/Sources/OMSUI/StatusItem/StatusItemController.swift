@@ -168,11 +168,8 @@ public final class StatusItemController {
     /// The open launcher's commands, for the arrow keys; nil while it is closed.
     var launcherModel: CaptureLauncherModel?
     private var launcherKeyMonitor: Any?
-    /// Starts watching for a click in another app while the launcher is open, and returns what stops it. The launcher
-    /// closes by itself on a click in this app, but this app is seldom the active one while it is open, and a click in
-    /// another app never reaches it then.
-    var watchClicksElsewhere: @MainActor (_ onClick: @escaping () -> Void) -> () -> Void = StatusItemController.watchClicksInOtherApps
-    private var stopWatchingClicks: (() -> Void)?
+    /// Closes the open launcher on a click in another app.
+    var launcherClicks = OutsideClickWatch()
     /// Whether Settings wants the icon; a recording shows it regardless while it runs.
     private var wantsVisible = false
     /// Actions while recording; nil when idle.
@@ -258,10 +255,6 @@ public final class StatusItemController {
         self.editShortcut = editShortcut
         self.quit = quit
         self.debugEntries = debugEntries
-    }
-
-    isolated deinit {
-        stopWatchingClicks?()
     }
 
     public func setVisible(_ visible: Bool) {
@@ -604,7 +597,7 @@ public final class StatusItemController {
     /// Close synchronously before a capture freezes the screen, including captures started by a hotkey.
     public func dismissLauncher() {
         launcher.close()
-        stopClickWatch()
+        launcherClicks.stop()
     }
 
     private func configureLauncherButton(_ item: NSStatusItem) {
@@ -671,28 +664,14 @@ public final class StatusItemController {
     /// The launcher is open: a click in another app closes it, as one in this app does. A row's menu leaves it open,
     /// and the click that closes the menu closes only the menu, as anywhere in macOS.
     func launcherOpened() {
-        stopClickWatch()
-        stopWatchingClicks = watchClicksElsewhere { [weak self] in self?.dismissLauncher() }
+        launcherClicks.start { [weak self] in self?.dismissLauncher() }
     }
 
     /// The launcher closed, however it was closed.
     func launcherClosed() {
         launcher.contentViewController = nil
         stopLauncherKeys()
-        stopClickWatch()
-    }
-
-    private func stopClickWatch() {
-        stopWatchingClicks?()
-        stopWatchingClicks = nil
-    }
-
-    /// Watches for clicks in other apps: a global monitor never sees this app's own, such as one on the menu bar icon.
-    static func watchClicksInOtherApps(_ onClick: @escaping () -> Void) -> () -> Void {
-        let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { _ in onClick() }
-        return {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-        }
+        launcherClicks.stop()
     }
 
     /// While the launcher is open its window's keys pass here first: the arrow keys move the highlight as they move

@@ -999,16 +999,7 @@ public final class QuickAccessController {
         let undoTime = actions.preferences().undoTime
         let hadPanel = panel != nil
         if undoTime > 0 {
-            let wait = waitUnderUndo
-            let sender = Task { [weak self] in
-                try? await wait(.seconds(undoTime))
-                guard !Task.isCancelled else { return }
-                self?.finishTrashing(item.id)
-            }
-            trashing.append((item.id, sender))
-            stack?.setTrashing(true, for: item.id)
-            stack?.updateOverflow(overflowItems)
-            updateCountdowns()
+            holdUnderUndo(item, for: .seconds(undoTime))
         } else {
             goToTrash(item)
         }
@@ -1021,6 +1012,20 @@ public final class QuickAccessController {
         if hadPanel, !failedToGo {
             VoiceOver.announce(CaptureDeletionWording(immediately: actions.preferences().deletesImmediately).done, from: panel)
         }
+    }
+
+    /// Keeps a trashed card under Undo for `time`, and then sends it on.
+    private func holdUnderUndo(_ item: QuickAccessItem, for time: Duration) {
+        let wait = waitUnderUndo
+        let sender = Task { [weak self] in
+            try? await wait(time)
+            guard !Task.isCancelled else { return }
+            self?.finishTrashing(item.id)
+        }
+        trashing.append((item.id, sender))
+        stack?.setTrashing(true, for: item.id)
+        stack?.updateOverflow(overflowItems)
+        updateCountdowns()
     }
 
     /// A card's wait under Undo is over: it goes, and its capture to the Trash.

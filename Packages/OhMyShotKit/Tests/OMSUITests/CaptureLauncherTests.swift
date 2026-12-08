@@ -405,7 +405,7 @@ struct CaptureLauncherTests {
         let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
         var started = 0, stopped = 0
         var click: (() -> Void)?
-        controller.watchClicksElsewhere = { onClick in
+        controller.launcherClicks = OutsideClickWatch { onClick in
             started += 1
             click = onClick
             return { stopped += 1 }
@@ -430,7 +430,7 @@ struct CaptureLauncherTests {
         var controller: StatusItemController? = StatusItemController(
             captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {}
         )
-        controller?.watchClicksElsewhere = { _ in { stopped += 1 } }
+        controller?.launcherClicks = OutsideClickWatch { _ in { stopped += 1 } }
         controller?.launcherOpened()
         controller = nil
         #expect(stopped == 1)
