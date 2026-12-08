@@ -5,7 +5,8 @@ import OSLog
 /// One finished upload, kept so its link can be copied again and the file removed from the storage later.
 ///
 /// Records hold no secrets: a link is as private as the file's name in it (random by default), and a ShareX
-/// deletion address is the key to the file, which the person already has on their Mac.
+/// deletion address or a custom server's deletion credential is the key to that one file, which the person
+/// already has on their Mac.
 public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     /// The capture the file came from, while it is in the history; nil for a file uploaded from elsewhere.
@@ -25,6 +26,9 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
     /// Where the file is in the storage (an S3 key, or a path below the WebDAV folder), for the kinds that can
     /// be deleted with a signed request.
     public var remoteKey: String?
+    /// What a custom server gave for deleting the file with the destination's deletion request; nil when the
+    /// destination sent none when the file was uploaded.
+    public var deletionCredential: DeletionCredential?
 
     public init(
         id: UUID = UUID(),
@@ -46,6 +50,7 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
         deletionURL = result.deletionURL
         expiresAt = result.expiresAt
         remoteKey = result.remoteKey
+        deletionCredential = result.deletionCredential
     }
 
     public func isExpired(at now: Date = .now) -> Bool {
@@ -54,7 +59,8 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
 
     /// How the file can be removed from the storage.
     public enum Removal: Equatable, Sendable {
-        /// A signed DELETE sent to the destination; it has to still exist.
+        /// A request sent to the destination, which has to still exist: a signed DELETE (S3, WebDAV), or a custom
+        /// server's deletion request with the credential its answer gave.
         case request
         /// The address the server gave for deleting, opened in the browser as ShareX does.
         case openAddress(URL)
@@ -62,8 +68,28 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
 
     public var removal: Removal? {
         if remoteKey != nil, storageIdentity != nil { return .request }
+        if deletionCredential?.key != nil { return .request }
         if let deletionURL { return .openAddress(deletionURL) }
         return nil
+    }
+}
+
+/// What a custom server's answer gave for deleting the file it stored, kept with the upload so the destination's
+/// deletion request can be sent for it later.
+///
+/// Kept in the record, not the Keychain: like a ShareX deletion address it can remove that one file and nothing
+/// else, and the Keychain holds a destination's own secrets. A value the upload's request carried, such as a token
+/// the server echoed back, is never kept here.
+public struct DeletionCredential: Codable, Equatable, Sendable {
+    /// What goes in the deletion address as `{key}`; nil when the answer had none where the destination looked.
+    public var key: String?
+    /// The scheme, host and port deletions went to when the file was uploaded. The credential is that server's: a
+    /// destination changed to send deletions elsewhere is refused, as there it could name another file.
+    public var origin: URL?
+
+    public init(key: String?, origin: URL?) {
+        self.key = key
+        self.origin = origin
     }
 }
 
@@ -127,12 +153,15 @@ public final class UploadRecordStore {
     }
 
     /// Forgets `record` once its file was deleted from the storage, with every other upload of that same file: one sent
-    /// again under the same name to the same storage replaced it there, so its link went too. The records forgotten.
+    /// again under the same name to the same storage replaced it there, and one a custom server gave the same deletion
+    /// credential is the same file, so its link went too. The records forgotten.
     @discardableResult
     public func forgetDeleted(_ record: UploadRecord) -> [UploadRecord] {
         let gone = records.filter {
             $0.id == record.id || (record.remoteKey != nil && record.storageIdentity != nil && $0.destinationID == record.destinationID
                 && $0.storageIdentity == record.storageIdentity && $0.remoteKey == record.remoteKey)
+                || (record.deletionCredential?.key != nil && $0.destinationID == record.destinationID
+                    && $0.deletionCredential == record.deletionCredential)
         }
         guard !gone.isEmpty else { return [] }
         records.removeAll { item in gone.contains { $0.id == item.id } }

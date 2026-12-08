@@ -12653,6 +12653,40 @@
         }
       }
     },
+    "Credential" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credencial"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identifiant"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除キー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除凭证"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除憑證"
+          }
+        }
+      }
+    },
     "Current Size" : {
       "localizations" : {
         "es" : {
@@ -13976,6 +14010,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除"
+          }
+        }
+      }
+    },
+    "Deletion" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除リクエスト"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除请求"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除請求"
+          }
+        }
+      }
+    },
+    "Deletion address" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección de eliminación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse de suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除先のアドレス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除位址"
           }
         }
       }
@@ -28125,6 +28227,40 @@
         }
       }
     },
+    "Optional. An address in the server’s answer that deletes the file when it’s opened in your browser, as in ShareX: {json:data.delete_url}. It’s opened when no deletion request can be sent." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Una dirección de la respuesta del servidor que elimina el archivo al abrirla en el navegador, como en ShareX: {json:data.delete_url}. Se abre cuando no se puede enviar una solicitud de eliminación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. Une adresse de la réponse du serveur qui supprime le fichier lorsqu’elle est ouverte dans votre navigateur, comme dans ShareX : {json:data.delete_url}. Elle est ouverte quand aucune requête de suppression ne peut être envoyée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "省略可能。サーバの応答に含まれる、ブラウザで開くとファイルが削除されるアドレス。ShareXと同様に{json:data.delete_url}のように指定します。削除リクエストを送信できないときに開かれます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选。服务器响应中的一个地址，在浏览器中打开即可删除文件，写法同 ShareX：{json:data.delete_url}。无法发送删除请求时会打开它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選用。伺服器回應中的位址，在瀏覽器中開啟即可刪除檔案，與 ShareX 相同：{json:data.delete_url}。無法送出刪除請求時會開啟它。"
+          }
+        }
+      }
+    },
     "Optional. Shown when the server answers with an error, so a failed upload says why." : {
       "localizations" : {
         "es" : {
@@ -28155,6 +28291,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選用。伺服器回應錯誤時顯示，讓失敗的上傳說明原因。"
+          }
+        }
+      }
+    },
+    "Optional. The request Delete from Storage… sends, with the headers above; {key} is the upload’s deletion credential. Test Upload deletes its image with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. La solicitud que envía «Eliminar del almacenamiento…», con las cabeceras de arriba; {key} es la credencial de eliminación de la subida. «Probar subida» elimina su imagen de prueba con ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. La requête qu’envoie « Supprimer du stockage… », avec les en-têtes ci-dessus ; {key} est l’identifiant de suppression du téléversement. « Tester le téléversement » supprime son image de test avec elle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "省略可能。「ストレージから削除…」が送信するリクエストで、上のヘッダも一緒に送信されます。{key}はアップロードの削除キーです。「テストアップロード」もこれでテスト画像を削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选。“从存储中删除…”发送的请求，会带上上面的标头；{key} 是这次上传的删除凭证。“测试上传”也会用它删除测试图像。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選用。「從儲存空間刪除…」送出的請求，會一併送出上方的標頭；{key} 是這次上傳的刪除憑證。「測試上傳」也會用它刪除測試影像。"
           }
         }
       }
@@ -48488,6 +48658,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "放開後，截圖卡片會出現在右上角，可直接拷貝、儲存或標註。"
+          }
+        }
+      }
+    },
+    "Where the deletion credential is in the server’s JSON answer, such as data.delete_hash or image_id. Empty uses the file’s link." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dónde está la credencial de eliminación en la respuesta JSON del servidor, como data.delete_hash o image_id. Si está vacío, se usa el enlace del archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Où se trouve l’identifiant de suppression dans la réponse JSON du serveur, par exemple data.delete_hash ou image_id. Si ce champ est vide, le lien du fichier est utilisé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバのJSON応答で削除キーがある場所（例：data.delete_hash、image_id）。空の場合はファイルのリンクを使います。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除凭证在服务器 JSON 响应中的位置，例如 data.delete_hash 或 image_id。留空则使用文件的链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除憑證在伺服器 JSON 回應中的位置，例如 data.delete_hash 或 image_id。留空則使用檔案的連結。"
           }
         }
       }

@@ -11,7 +11,9 @@ extension Uploader {
         }
     }
 
-    /// Uploads the probe under its own fresh key. A cleanup error retains the successful upload result.
+    /// Uploads the probe under its own fresh key, then deletes it where the destination can: S3, WebDAV, and a custom
+    /// server with a deletion request, which is how that request is tried out. A cleanup error retains the
+    /// successful upload result.
     public func testUpload(to destination: UploadDestination) async throws -> UploadResult {
         let file = temporaryDirectory.appending(path: "OhMyShot-test-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -19,12 +21,13 @@ extension Uploader {
         let result = try await upload(fileAt: file, to: destination, multipartSource: MultipartSource(), isProbe: true)
         switch destination.configuration {
         case .s3, .webDAV:
-            let record = UploadRecord(captureID: nil, date: .now, fileName: result.fileName, destination: destination, result: result)
-            do { try await Task { try await delete(record, from: destination) }.value }
-            catch { throw TestCleanupFailure(uploaded: result, reason: error.localizedDescription) }
-        case .customHTTP:
             break
+        case .customHTTP(let settings):
+            guard settings.deletionRequest != nil else { return result }
         }
+        let record = UploadRecord(captureID: nil, date: .now, fileName: result.fileName, destination: destination, result: result)
+        do { try await Task { try await delete(record, from: destination) }.value }
+        catch { throw TestCleanupFailure(uploaded: result, reason: error.localizedDescription) }
         return result
     }
 

@@ -26,8 +26,9 @@ extension DebugHooks {
         switch hook {
         case "upload-lab":
             // kind=s3|webdav|custom, name=, default=1; per kind: endpoint/bucket/access/secret/prefix/link=presigned/
-            // public= for s3, url/user/pass/public/prefix for webdav, url/body=binary for custom. Defaults point at
-            // the servers of the scratchpad lab on 127.0.0.1 (S3 19000, WebDAV 19001, receiver 19002).
+            // public= for s3, url/user/pass/public/prefix for webdav, url/body=binary for custom, with deletion=<address
+            // with {key}>, credential=<JSON path> and deletemethod=DELETE|GET|POST for its deletion request. Defaults
+            // point at the servers of the scratchpad lab on 127.0.0.1 (S3 19000, WebDAV 19001, receiver 19002).
             _ = privatePasteboard()
             addLabDestination(kind: value("kind") ?? "s3", value: value)
         case "upload-lab-remove":
@@ -159,19 +160,23 @@ extension DebugHooks {
             Log.app.notice("debug.upload-records \(records.count, privacy: .public)")
             for record in records.prefix(20) {
                 let expiry = record.expiresAt.map { "expires \($0.formatted(.iso8601))" } ?? "no expiry"
-                Log.app.notice("debug.upload-record \(record.fileName, privacy: .public) to \(record.destinationName, privacy: .public) (\(record.destinationKind, privacy: .public)) capture \(record.captureID?.uuidString.prefix(8) ?? "none", privacy: .public) \(expiry, privacy: .public) removal \(String(describing: record.removal), privacy: .public) \(record.link.absoluteString, privacy: .public)")
+                let credential = record.deletionCredential.map { $0.key == nil ? "missing" : "kept" } ?? "none"
+                Log.app.notice("debug.upload-record \(record.fileName, privacy: .public) to \(record.destinationName, privacy: .public) (\(record.destinationKind, privacy: .public)) capture \(record.captureID?.uuidString.prefix(8) ?? "none", privacy: .public) \(expiry, privacy: .public) removal \(String(describing: record.removal), privacy: .public) credential \(credential, privacy: .public) \(record.link.absoluteString, privacy: .public)")
             }
         case "upload-seed":
             // Adds a record for the newest capture without uploading: name=, dest=<destination name>, expired=1,
-            // key=<remote key>, link=, deletion=. For states that are hard to reach by uploading.
+            // key=<remote key>, link=, deletion=, credential=<deletion credential, for a custom destination's
+            // deletion request>. For states that are hard to reach by uploading.
             let destination = value("dest").flatMap { name in uploads.destinations.destinations.first { $0.name == name } } ?? uploads.destinations.defaultDestination
             guard let destination else { return true }
             let name = value("name") ?? "seeded.png"
+            let deletionOrigin: URL? = if case .customHTTP(let settings) = destination.configuration { settings.deletionRequest?.origin } else { nil }
             let result = UploadResult(
                 link: URL(string: value("link") ?? "https://files.example.com/\(name)")!,
                 deletionURL: value("deletion").flatMap(URL.init(string:)), fileName: name,
                 expiresAt: value("expired") == "1" ? .now.addingTimeInterval(-3600) : value("expires").flatMap(Double.init).map { .now.addingTimeInterval($0) },
-                remoteKey: value("key")
+                remoteKey: value("key"),
+                deletionCredential: value("credential").map { DeletionCredential(key: $0, origin: deletionOrigin) }
             )
             uploads.records.add(UploadRecord(captureID: latestCaptureID(), date: .now.addingTimeInterval(-Double(value("ago").flatMap(Int.init) ?? 300)), fileName: name, destination: destination, result: result))
             Log.app.notice("debug.upload-seed \(name, privacy: .public)")
@@ -252,7 +257,13 @@ extension DebugHooks {
                 headerNames: [binary ? "X-Token" : "Authorization"],
                 bodyType: binary ? .binary : .multipartFormData,
                 urlTemplate: "{json:data.link}",
-                errorMessageTemplate: "{json:error}"
+                errorMessageTemplate: "{json:error}",
+                deletionRequest: value("deletion").map {
+                    CustomHTTPSettings.DeletionRequest(
+                        method: value("deletemethod").flatMap(CustomHTTPSettings.DeletionRequest.Method.init(rawValue:)) ?? .delete,
+                        urlTemplate: $0, credentialPath: value("credential") ?? ""
+                    )
+                }
             )
             destination = UploadDestination(name: value("name") ?? "Lab Custom", fileNaming: naming, configuration: .customHTTP(settings))
             secrets[SecretField.header(binary ? "X-Token" : "Authorization")] = binary ? "tok123" : "Bearer tok123"

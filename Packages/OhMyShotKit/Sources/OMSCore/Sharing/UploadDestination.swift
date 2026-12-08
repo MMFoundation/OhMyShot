@@ -237,10 +237,43 @@ public struct CustomHTTPSettings: Codable, Equatable, Sendable {
     public var argumentNames: [String]
     /// A template for the link; empty means the whole response is the link.
     public var urlTemplate: String
+    /// A template for an address that deletes the file when it is opened in the browser, as ShareX's
+    /// `DeletionURL` is.
     public var deletionURLTemplate: String
     public var thumbnailURLTemplate: String
     /// A template for a message to show when the server answers with an error.
     public var errorMessageTemplate: String
+    /// The request that deletes an upload from the server; nil when OhMyShot sends none, and Delete from
+    /// Storage… opens the deletion link, if the server gave one.
+    public var deletionRequest: DeletionRequest?
+
+    /// A request that deletes an upload, made from a credential the server's answer gave for it when it was
+    /// uploaded: an id or a delete hash, or the file's link.
+    ///
+    /// The destination's headers go with it, their values read from the Keychain as for an upload; its query
+    /// parameters and form fields don't. Nothing here is secret, and the credential is kept with the upload's
+    /// record (`DeletionCredential`).
+    public struct DeletionRequest: Codable, Equatable, Sendable {
+        public enum Method: String, Codable, CaseIterable, Sendable {
+            case delete = "DELETE"
+            case get = "GET"
+            case post = "POST"
+        }
+
+        public var method: Method
+        /// The address, with `{key}` where the credential goes, percent-encoded. Its scheme and server are written
+        /// before `{key}`, so nothing a server answers decides where the request and the headers go.
+        public var urlTemplate: String
+        /// Where the credential is in the upload's JSON answer, as `data.delete_hash`, `.image_id` or
+        /// `files[0].id`: the paths `{json:}` reads. Empty takes the uploaded file's link as the credential.
+        public var credentialPath: String
+
+        public init(method: Method = .delete, urlTemplate: String, credentialPath: String = "") {
+            self.method = method
+            self.urlTemplate = urlTemplate
+            self.credentialPath = credentialPath
+        }
+    }
 
     public init(
         method: Method = .post,
@@ -253,7 +286,8 @@ public struct CustomHTTPSettings: Codable, Equatable, Sendable {
         urlTemplate: String = "",
         deletionURLTemplate: String = "",
         thumbnailURLTemplate: String = "",
-        errorMessageTemplate: String = ""
+        errorMessageTemplate: String = "",
+        deletionRequest: DeletionRequest? = nil
     ) {
         self.method = method
         self.requestURL = requestURL
@@ -266,6 +300,7 @@ public struct CustomHTTPSettings: Codable, Equatable, Sendable {
         self.deletionURLTemplate = deletionURLTemplate
         self.thumbnailURLTemplate = thumbnailURLTemplate
         self.errorMessageTemplate = errorMessageTemplate
+        self.deletionRequest = deletionRequest
     }
 }
 
@@ -281,13 +316,19 @@ public struct UploadResult: Equatable, Sendable {
     public var expiresAt: Date?
     /// Where the file is in the storage, for the kinds that can delete it with a signed request.
     public var remoteKey: String?
+    /// What a custom server's answer gave for deleting the file, when the destination sends a deletion request.
+    public var deletionCredential: DeletionCredential?
 
-    public init(link: URL, deletionURL: URL? = nil, thumbnailURL: URL? = nil, fileName: String, expiresAt: Date? = nil, remoteKey: String? = nil) {
+    public init(
+        link: URL, deletionURL: URL? = nil, thumbnailURL: URL? = nil, fileName: String, expiresAt: Date? = nil, remoteKey: String? = nil,
+        deletionCredential: DeletionCredential? = nil
+    ) {
         self.link = link
         self.deletionURL = deletionURL
         self.thumbnailURL = thumbnailURL
         self.fileName = fileName
         self.expiresAt = expiresAt
         self.remoteKey = remoteKey
+        self.deletionCredential = deletionCredential
     }
 }

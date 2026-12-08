@@ -2173,6 +2173,40 @@
         }
       }
     },
+    "Enter the deletion address, such as https://example.com/delete/{key}." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce la dirección de eliminación, por ejemplo https://example.com/delete/{key}."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez l’adresse de suppression, par exemple https://example.com/delete/{key}."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除先のアドレスを入力してください（例：https://example.com/delete/{key}）。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入删除地址，例如 https://example.com/delete/{key}。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入刪除位址，例如 https://example.com/delete/{key}。"
+          }
+        }
+      }
+    },
     "Enter the endpoint, such as https://s3.example.com." : {
       "localizations" : {
         "es" : {
@@ -4998,6 +5032,40 @@
         }
       }
     },
+    "The deletion address can only use {key}. Put a token in a header instead: the headers are sent with the deletion request." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La dirección de eliminación solo puede usar {key}. Pon el token en una cabecera en su lugar: las cabeceras se envían con la solicitud de eliminación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’adresse de suppression ne peut utiliser que {key}. Mettez plutôt le jeton dans un en-tête : les en-têtes sont envoyés avec la requête de suppression."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除先のアドレスで使えるのは{key}だけです。トークンは代わりにヘッダに入れてください。ヘッダは削除リクエストと一緒に送信されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除地址只能使用 {key}。请改为把令牌放在标头中：删除请求会带上这些标头。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除位址只能使用 {key}。請改將權杖放在標頭中：刪除請求會一併送出這些標頭。"
+          }
+        }
+      }
+    },
     "The file is too large for this server." : {
       "localizations" : {
         "es" : {
@@ -5578,6 +5646,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "伺服器的回應不是 XML，因此 {xml:} 無法讀取。"
+          }
+        }
+      }
+    },
+    "The server’s answer to this upload had no deletion credential, so OhMyShot can’t delete it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La respuesta del servidor a esta subida no incluía ninguna credencial de eliminación, así que OhMyShot no puede eliminar el archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La réponse du serveur à ce téléversement ne contenait pas d’identifiant de suppression ; OhMyShot ne peut donc pas supprimer le fichier."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアップロードに対するサーバの応答に削除キーがなかったため、OhMyShotではファイルを削除できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器对这次上传的响应中没有删除凭证，因此 OhMyShot 无法删除该文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器對這次上傳的回應中沒有刪除憑證，因此 OhMyShot 無法刪除該檔案。"
           }
         }
       }
@@ -6209,6 +6311,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此目的地的設定不正確：%@"
+          }
+        }
+      }
+    },
+    "This destination now points to different storage. No file was deleted." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino ahora apunta a otro almacenamiento. No se eliminó ningún archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette destination pointe désormais vers un autre stockage. Aucun fichier n’a été supprimé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアップロード先は現在別のストレージを指しています。ファイルは削除されませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此目标当前指向不同的存储位置，未删除任何文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此目的地目前已指向不同的儲存空間，未刪除任何檔案。"
           }
         }
       }
@@ -7168,6 +7304,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存桶名稱為空白"
+          }
+        }
+      }
+    },
+    "the deletion address isn’t an http or https address" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "la dirección de eliminación no es una dirección http ni https"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "l’adresse de suppression n’est pas une adresse http ou https"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除先のアドレスがhttpまたはhttpsのアドレスではありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除地址不是 http 或 https 地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除位址不是 http 或 https 位址"
           }
         }
       }

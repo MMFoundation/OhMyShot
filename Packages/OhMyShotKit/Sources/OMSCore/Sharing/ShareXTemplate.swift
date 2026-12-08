@@ -357,6 +357,37 @@ struct JSONPath: Equatable {
 
     /// The value as text, or nil when the path leads nowhere or to `null`.
     func select(in json: String) throws -> String? {
+        guard let value = try value(in: json) else { return nil }
+        switch value {
+        case is NSNull:
+            return nil
+        case let string as String:
+            return string
+        case let number as NSNumber:
+            return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+        default:
+            // An object or array: its JSON, as ShareX's token.ToString() gives.
+            guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+    }
+
+    /// The value as text when it is a string or a number; nil for `true`, `false`, `null`, an object or an array, and
+    /// when the path leads nowhere.
+    func scalar(in json: String) throws -> String? {
+        guard let value = try value(in: json) else { return nil }
+        switch value {
+        case let string as String:
+            return string
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID():
+            return number.stringValue
+        default:
+            return nil
+        }
+    }
+
+    /// What the path leads to in the parsed answer; nil when it leads nowhere.
+    private func value(in json: String) throws -> Any? {
         guard let data = json.data(using: .utf8),
               var value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         else { throw ShareXTemplateError.responseNotJSON }
@@ -372,17 +403,6 @@ struct JSONPath: Equatable {
                 value = array[resolved]
             }
         }
-        switch value {
-        case is NSNull:
-            return nil
-        case let string as String:
-            return string
-        case let number as NSNumber:
-            return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
-        default:
-            // An object or array: its JSON, as ShareX's token.ToString() gives.
-            guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else { return nil }
-            return String(data: data, encoding: .utf8)
-        }
+        return value
     }
 }

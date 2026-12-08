@@ -331,7 +331,7 @@ final class UploadCoordinator {
     }
 
     private func deletionRecord(for captureID: UUID) -> UploadRecord? {
-        records.records.first { $0.captureID == captureID && ($0.remoteKey != nil || $0.deletionURL != nil) }
+        records.records.first { $0.captureID == captureID && ($0.remoteKey != nil || $0.deletionURL != nil || $0.deletionCredential != nil) }
     }
 
     private func deletionTarget(for record: UploadRecord) -> DeletionTarget {
@@ -340,6 +340,11 @@ final class UploadCoordinator {
         }
         if record.remoteKey != nil, record.storageIdentity == nil {
             return .refused(String(localized: "This older upload didn’t record its storage location. Delete the file directly from the original storage."))
+        }
+        if record.deletionCredential != nil {
+            let target = customRequestTarget(for: record)
+            if case .refused = target, let address = record.deletionURL { return openAddressTarget(address) }
+            return target
         }
         switch record.removal {
         case .request?:
@@ -351,19 +356,37 @@ final class UploadCoordinator {
             }
             return .request(destination)
         case .openAddress(let address)?:
-            guard let parts = URLComponents(url: address, resolvingAgainstBaseURL: false),
-                  ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
-                  let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else {
-                return .refused(String(localized: "The saved deletion link isn’t a valid web address. No link was opened."))
-            }
-            return .openAddress(address)
+            return openAddressTarget(address)
         case nil:
             return .refused(String(localized: "This upload has no deletion link. Delete the file directly from the original storage."))
         }
     }
 
+    /// A custom server's own deletion request, which its destination has to still send, to the server that gave the
+    /// upload its credential. Where it can't be sent, the caller opens the deletion link instead, if there is one.
+    private func customRequestTarget(for record: UploadRecord) -> DeletionTarget {
+        guard let destination = destinations.destination(id: record.destinationID) else {
+            return .refused(String(localized: "That destination was removed, so the file can’t be deleted from here."))
+        }
+        do {
+            _ = try destination.deletionAddress(for: record)
+            return .request(destination)
+        } catch {
+            return .refused(error.localizedDescription)
+        }
+    }
+
+    private func openAddressTarget(_ address: URL) -> DeletionTarget {
+        guard let parts = URLComponents(url: address, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else {
+            return .refused(String(localized: "The saved deletion link isn’t a valid web address. No link was opened."))
+        }
+        return .openAddress(address)
+    }
+
     /// Whether a capture's newest upload can be removed from its storage, and the card or History should offer
-    /// it: a signed delete needs its destination, a deletion address does not.
+    /// it: a request (signed, or a custom server's own) needs its destination, a deletion address does not.
     func canDeleteFromStorage(_ captureID: UUID) -> Bool {
         guard !destinations.destinations.isEmpty, let record = deletionRecord(for: captureID) else { return false }
         return canDelete(record)
@@ -383,8 +406,8 @@ final class UploadCoordinator {
         deleteFromStorage(record)
     }
 
-    /// Asks, then removes the file from its storage: with a signed request, or by opening the address the server
-    /// gave. The record is forgotten once the file is gone.
+    /// Asks, then removes the file from its storage: with a request (signed, or a custom server's own), or by opening
+    /// the address the server gave. The record is forgotten once the file is gone.
     func deleteFromStorage(_ record: UploadRecord) {
         guard deleting.insert(record.id).inserted else { return }
         let asked: Bool

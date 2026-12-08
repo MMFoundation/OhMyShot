@@ -116,8 +116,36 @@ extension Uploader {
             link: link,
             deletionURL: shareURL((try? evaluated(settings.deletionURLTemplate)) ?? "", excluding: excluded),
             thumbnailURL: shareURL((try? evaluated(settings.thumbnailURLTemplate)) ?? "", excluding: excluded),
-            fileName: name
+            fileName: name,
+            deletionCredential: settings.deletionRequest?.credential(in: response, link: link, excluding: excluded)
         )
+    }
+
+    /// Sends the destination's deletion request for `record` to `address`, with the destination's headers, and no
+    /// body. Only a 2xx answer counts: a server that has the file no more is not told apart from one asked at the
+    /// wrong address, so a 404 is an error too.
+    func deleteWithCustomHTTP(
+        _ record: UploadRecord, at address: URL, destination: UploadDestination, settings: CustomHTTPSettings, transport: Transport
+    ) async throws {
+        let context = ShareXTemplate.Context(fileName: record.fileName)
+        var request = URLRequest(url: address)
+        request.httpMethod = (settings.deletionRequest?.method ?? .delete).rawValue
+        for header in settings.headerNames {
+            request.setValue(try Self.evaluateRequest(secret(SecretField.header(header), of: destination), in: context), forHTTPHeaderField: header)
+        }
+        let response = try await transport.send(request)
+        Log.upload.notice("Delete from \(destination.kindName, privacy: .public) answered \(response.status, privacy: .public)")
+        switch response.status {
+        case 200..<300:
+            return
+        case 300..<400:
+            throw UploadError.invalidConfiguration(String(localized: "The server didn’t confirm deletion at the original address.", bundle: .module))
+        default:
+            let message = Self.errorMessage(from: settings.errorMessageTemplate, in: .init(fileName: record.fileName, encodesFileName: true, response: response))
+            throw [401, 403].contains(response.status)
+                ? UploadError.authRejected(detail: message)
+                : UploadError.server(status: response.status, message: message)
+        }
     }
 
     private static func errorMessage(from source: String, in context: ShareXTemplate.Context) -> String? {
