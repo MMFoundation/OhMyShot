@@ -5,11 +5,15 @@ import QuartzCore
 
 /// The ruler on one display, over its frozen frame: lines from the pointer out to the nearest change of
 /// color each way, each with its length, and a box dragged out, snapped to what it holds, with its size.
+/// The measurements pinned on the display show under them, as the live screen shows them.
 ///
 /// Layers only, in the overlay view's coordinates (y up), with implicit animations off, so nothing trails
 /// the pointer.
 final class MeasureOverlay {
     let layer = CALayer()
+    /// The measurements pinned on this display, drawn as they are over the live screen; the overlay puts it under
+    /// `layer`.
+    var pinnedLayer: CALayer { pinned.layer }
 
     var unit: MeasureUnit = .points {
         didSet { if unit != oldValue { redraw() } }
@@ -46,7 +50,7 @@ final class MeasureOverlay {
     }
 
     /// Whether the lines from the pointer are up; they cross at the pointer, in place of the crosshair.
-    var showsLines: Bool { !lines.isHidden }
+    var showsLines: Bool { drawing.showsLines }
 
     private let display: DisplayInfo
     private var frame: CapturedFrame?
@@ -70,41 +74,33 @@ final class MeasureOverlay {
     private var boxPixels: (width: Int, height: Int)?
     /// The two lines through the pointer's pixel, in pixels from the top left: what is copied and captured.
     private var crossing: (x: Int, y: Int, across: ClosedRange<Int>, down: ClosedRange<Int>)?
-    /// While set, the reading says "Copied", as a pin's reading does.
-    private var copiedFeedback: Task<Void, Never>?
+    /// What the ruler shows, its readings as measured: what is pinned of it.
+    private var measured: RulerMarks?
+    /// While set, a reading says something else a moment, as a pin's reading does.
+    private var flashed: Flash?
+    private var flashEnd: Task<Void, Never>?
 
-    private let linesHalo = CAShapeLayer()
-    private let lines = CAShapeLayer()
-    private let boxHalo = CAShapeLayer()
-    private let boxEdge = CAShapeLayer()
-    private let widthReading = ReadingCapsule()
-    private let heightReading = ReadingCapsule()
-    private let boxReading = ReadingCapsule()
+    /// What a reading says for a moment: "Copied" in the box's reading, or else the line across's; what was pinned in the
+    /// reading of what was pinned.
+    private struct Flash {
+        var text: String
+        /// In the line down's reading rather than the line across's.
+        var onDown = false
+        /// The measurement it tells of, while that one shows; nil for one said whatever shows.
+        var about: RulerMarks?
+    }
+
+    private let drawing: RulerDrawing
     private let toleranceReading = ReadingCapsule()
-
-    /// Each line's caps, across it at both ends, in points.
-    private static let capLength: CGFloat = 8
+    private let pinned: PinnedRulerLayer
 
     init(display: DisplayInfo) {
         self.display = display
         layer.frame = CGRect(origin: .zero, size: display.frame.size)
-        for shape in [linesHalo, boxHalo] {
-            shape.strokeColor = .white
-            shape.fillColor = nil
-            shape.lineWidth = 3
-            shape.lineCap = .square
-        }
-        for shape in [lines, boxEdge] {
-            shape.fillColor = nil
-            shape.lineWidth = 1
-            shape.lineCap = .square
-        }
-        for reading in [widthReading, heightReading, boxReading, toleranceReading] {
-            reading.setScale(display.backingScale)
-        }
-        for sublayer in [boxHalo, boxEdge, linesHalo, lines, boxReading.layer, widthReading.layer, heightReading.layer, toleranceReading.layer] {
-            layer.addSublayer(sublayer)
-        }
+        drawing = RulerDrawing(on: layer, size: display.frame.size, backingScale: display.backingScale)
+        pinned = PinnedRulerLayer(size: display.frame.size, backingScale: display.backingScale)
+        toleranceReading.setScale(display.backingScale)
+        layer.addSublayer(toleranceReading.layer)
         hideAll()
     }
 
@@ -138,11 +134,12 @@ final class MeasureOverlay {
         }
     }
 
-    /// Lets the frame and its pixels go, and forgets what was measured.
+    /// Lets the frame and its pixels go, and forgets what was measured and what is pinned.
     func clear() {
         cancelAreaSnap()
-        copiedFeedback?.cancel()
-        copiedFeedback = nil
+        flashEnd?.cancel()
+        flashEnd = nil
+        flashed = nil
         gridBuild?.cancel()
         gridBuild = nil
         frame = nil
@@ -154,29 +151,26 @@ final class MeasureOverlay {
         originalBox = nil
         boxPixels = nil
         crossing = nil
+        measured = nil
         withoutAnimation { hideAll() }
+        pinned.show([])
     }
 
     func applyAppearance(dark: Bool, contrast: Bool, accent: CGColor) {
         withoutAnimation {
-            lines.strokeColor = accent
-            boxEdge.strokeColor = accent
-            // Increase Contrast doubles the accent edges, as it does the overlay's other lines.
-            lines.lineWidth = contrast ? 2 : 1
-            boxEdge.lineWidth = contrast ? 2 : 1
-            linesHalo.lineWidth = contrast ? 4 : 3
-            boxHalo.lineWidth = contrast ? 4 : 3
-            // A white halo keeps the accent line on any background, the accent's own color included.
-            let halo = CGColor(gray: 1, alpha: contrast ? 1 : 0.85)
-            linesHalo.strokeColor = halo
-            boxHalo.strokeColor = halo
-            // A light wash of the accent, so the box reads as one shape over busy content.
-            boxHalo.fillColor = accent.copy(alpha: 0.08)
-            for reading in [widthReading, heightReading, boxReading, toleranceReading] {
-                reading.applyAppearance(dark: dark, contrast: contrast)
-            }
+            drawing.applyAppearance(dark: dark, contrast: contrast, accent: accent)
+            toleranceReading.applyAppearance(dark: dark, contrast: contrast)
         }
+        pinned.applyAppearance(dark: dark, contrast: contrast, accent: accent)
     }
+
+    /// Draws `marks`, the measurements pinned on this display, under the ruler's own.
+    func showPinned(_ marks: [RulerMarks]) {
+        pinned.show(marks)
+    }
+
+    /// What the pinned layer shows, for tests.
+    var pinnedMarks: [RulerMarks] { pinned.marks }
 
     // MARK: Input
 
@@ -197,11 +191,34 @@ final class MeasureOverlay {
 
     /// The reading says "Copied" for a moment: the box's, or else the line across's.
     func flashCopied() {
-        copiedFeedback?.cancel()
-        copiedFeedback = Task { [weak self] in
+        flash(Flash(text: copiedText))
+    }
+
+    /// The reading of what was just pinned says so for a moment, while it shows: "Pinned 120 pt", as wide as the reading
+    /// pinned under it or wider, so that one never shows around it. Returns what it says, for VoiceOver to say too.
+    @discardableResult
+    func flashPinned(_ part: RulerPart) -> String? {
+        guard let measured, let reading = measured.reading(of: part) else { return nil }
+        let text = String(localized: "Pinned \(reading)", bundle: .module)
+        flash(Flash(text: text, onDown: part == .down, about: measured))
+        return text
+    }
+
+    /// `part` of what the ruler shows, to pin as it is drawn; nil with nothing measured or a box still being dragged out, and
+    /// for a line of a box.
+    func pinnable(_ part: RulerPart) -> RulerMarks? {
+        guard boxStart == nil else { return nil }
+        return measured?.only(part)
+    }
+
+    private func flash(_ flash: Flash) {
+        flashEnd?.cancel()
+        flashed = flash
+        flashEnd = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled, let self else { return }
-            self.copiedFeedback = nil
+            self.flashed = nil
+            self.flashEnd = nil
             self.redraw()
         }
         redraw()
@@ -369,9 +386,9 @@ final class MeasureOverlay {
     }
 
     private func redraw() {
+        measured = measure()
         withoutAnimation {
-            drawLines()
-            drawBox()
+            drawing.draw(shown(measured), boxOpacity: boxStart == nil ? 1 : 0.6)
             drawTolerance()
         }
         onRedraw?()
@@ -379,14 +396,15 @@ final class MeasureOverlay {
 
     private var copiedText: String { String(localized: "Copied", bundle: .module) }
 
-    /// The lines from the pointer, while no box is drawn or shown: a box keeps the screen to itself until a
-    /// click outside clears it, rather than lines running out from its corner.
-    private func drawLines() {
-        guard boxStart == nil, box == nil, let pointer, let grid, CGRect(origin: .zero, size: size).contains(pointer) else {
-            crossing = nil
-            for layer in [linesHalo, lines, widthReading.layer, heightReading.layer] { layer.isHidden = true }
-            return
+    /// What the ruler measures: the box with its size, or else the lines from the pointer with their lengths, while no
+    /// box is drawn or shown (a box keeps the screen to itself until a click outside clears it, rather than lines running
+    /// out from its corner).
+    private func measure() -> RulerMarks? {
+        crossing = nil
+        if let box, let boxPixels {
+            return .box(box, reading: unit.reading(width: boxPixels.width, height: boxPixels.height, pixelsPerPoint: scale))
         }
+        guard boxStart == nil, box == nil, let pointer, let grid, CGRect(origin: .zero, size: size).contains(pointer) else { return nil }
         let pixelX = min(max(Int((pointer.x * scale).rounded(.down)), 0), grid.width - 1)
         let pixelY = min(max(Int(((size.height - pointer.y) * scale).rounded(.down)), 0), grid.height - 1)
         let across = grid.span(throughX: pixelX, y: pixelY, horizontal: true, tolerance: tolerance)
@@ -398,72 +416,33 @@ final class MeasureOverlay {
         let column = deviceAligned((CGFloat(pixelX) + 0.5) / scale)
         let left = CGFloat(across.lowerBound) / scale, right = CGFloat(across.upperBound + 1) / scale
         let top = size.height - CGFloat(down.lowerBound) / scale, bottom = size.height - CGFloat(down.upperBound + 1) / scale
-        let path = CGMutablePath()
-        let cap = Self.capLength / 2
-        path.addLines(between: [CGPoint(x: left, y: row), CGPoint(x: right, y: row)])
-        path.addLines(between: [CGPoint(x: left, y: row - cap), CGPoint(x: left, y: row + cap)])
-        path.addLines(between: [CGPoint(x: right, y: row - cap), CGPoint(x: right, y: row + cap)])
-        path.addLines(between: [CGPoint(x: column, y: bottom), CGPoint(x: column, y: top)])
-        path.addLines(between: [CGPoint(x: column - cap, y: bottom), CGPoint(x: column + cap, y: bottom)])
-        path.addLines(between: [CGPoint(x: column - cap, y: top), CGPoint(x: column + cap, y: top)])
-        lines.path = path
-        linesHalo.path = path
-        for layer in [linesHalo, lines] { layer.isHidden = false }
-
-        // Each length by its line: above the middle of the line across, right of the middle of the line
-        // down; on the other side where the display's edge is too close.
-        widthReading.text = copiedFeedback != nil ? copiedText : unit.reading(across.count, pixelsPerPoint: scale)
-        heightReading.text = unit.reading(down.count, pixelsPerPoint: scale)
-        let widthSize = widthReading.layer.bounds.size, heightSize = heightReading.layer.bounds.size
-        var widthOrigin = CGPoint(x: (left + right) / 2 - widthSize.width / 2, y: row + 8)
-        if widthOrigin.y + widthSize.height > size.height - 6 { widthOrigin.y = row - 8 - widthSize.height }
-        var heightOrigin = CGPoint(x: column + 8, y: (top + bottom) / 2 - heightSize.height / 2)
-        if heightOrigin.x + heightSize.width > size.width - 6 { heightOrigin.x = column - 8 - heightSize.width }
-        widthOrigin = clamped(widthOrigin, size: widthSize)
-        heightOrigin = clamped(heightOrigin, size: heightSize)
-        // On something small both lines' middles are near the pointer: the length down steps below the line
-        // across rather than overlap the length across.
-        if CGRect(origin: widthOrigin, size: widthSize).insetBy(dx: -2, dy: -2).intersects(CGRect(origin: heightOrigin, size: heightSize)) {
-            heightOrigin = clamped(CGPoint(x: heightOrigin.x, y: row - 8 - heightSize.height), size: heightSize)
-        }
-        widthReading.layer.frame.origin = widthOrigin
-        heightReading.layer.frame.origin = heightOrigin
-        widthReading.layer.isHidden = false
-        heightReading.layer.isHidden = false
+        return .lines(
+            across: RulerLine(at: row, from: left, to: right, reading: unit.reading(across.count, pixelsPerPoint: scale)),
+            down: RulerLine(at: column, from: bottom, to: top, reading: unit.reading(down.count, pixelsPerPoint: scale))
+        )
     }
 
-    private func drawBox() {
-        guard let box, let boxPixels else {
-            for layer in [boxHalo, boxEdge, boxReading.layer] { layer.isHidden = true }
-            return
+    /// `marks` as the ruler shows them: a reading flashed in place of its own, and a box still finding its edges saying so.
+    private func shown(_ marks: RulerMarks?) -> RulerMarks? {
+        let flash = flashed.flatMap { $0.about == nil || $0.about == marks ? $0 : nil }
+        switch marks {
+        case .box(let box, let reading):
+            if let flash { return .box(box, reading: flash.text) }
+            if isFindingEdges { return .box(box, reading: String(localized: "\(reading) · Finding edges…", bundle: .module)) }
+            return marks
+        case .lines(var across, var down):
+            if let flash {
+                if flash.onDown { down?.reading = flash.text } else { across?.reading = flash.text }
+            }
+            return .lines(across: across, down: down)
+        case nil:
+            return nil
         }
-        let path = CGPath(rect: box, transform: nil)
-        boxHalo.path = path
-        boxEdge.path = path
-        // Lighter while it is drawn, solid once it has snapped.
-        for layer in [boxHalo, boxEdge] {
-            layer.isHidden = false
-            layer.opacity = boxStart == nil ? 1 : 0.6
-        }
-        let dimensions = unit.reading(width: boxPixels.width, height: boxPixels.height, pixelsPerPoint: scale)
-        boxReading.text = if copiedFeedback != nil {
-            copiedText
-        } else if isFindingEdges {
-            String(localized: "\(dimensions) · Finding edges…", bundle: .module)
-        } else {
-            dimensions
-        }
-        let readingSize = boxReading.layer.bounds.size
-        var origin = CGPoint(x: box.midX - readingSize.width / 2, y: box.minY - 10 - readingSize.height)
-        if origin.y < 6 { origin.y = box.maxY + 10 }
-        boxReading.layer.frame.origin = clamped(origin, size: readingSize)
-        boxReading.layer.isHidden = false
     }
 
     private func hideAll() {
-        for layer in [linesHalo, lines, boxHalo, boxEdge, widthReading.layer, heightReading.layer, boxReading.layer, toleranceReading.layer] {
-            layer.isHidden = true
-        }
+        drawing.hide()
+        toleranceReading.layer.isHidden = true
     }
 
     private func drawTolerance() {

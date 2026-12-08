@@ -73,14 +73,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
         self.actions = actions
         pinView = PinView(content: pin.content, appearance: appearance, textReader: textReader)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = appearance.shadow
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        animationBehavior = .none
         pinView.pinWindow = self
         pinView.frame = CGRect(origin: .zero, size: frame.size)
         pinView.autoresizingMask = [.width, .height]

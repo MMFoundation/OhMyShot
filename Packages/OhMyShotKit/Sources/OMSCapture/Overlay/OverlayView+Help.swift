@@ -7,6 +7,9 @@ extension OverlayView {
     /// while pointing at a window, the window controls.
     func updateHelp() {
         var help = selectionHelp
+        if purpose == .measure, delegate?.pinnedMeasurements(for: self) != nil {
+            help = Sentences.joined(help, String(localized: "P pins the measurement to the screen. Right-click to pin one of its lines, or to clear pinned measurements.", bundle: .module))
+        }
         if isAllInOne, mode == .area {
             let selectionKeys = toolbar.areaOnly
                 ? String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)

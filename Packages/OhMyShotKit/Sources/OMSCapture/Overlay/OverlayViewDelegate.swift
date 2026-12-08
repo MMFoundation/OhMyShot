@@ -56,6 +56,14 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayView(_ view: OverlayView, didCaptureMeasurement measurement: RulerMeasurement, of frame: CapturedFrame)
     func overlayView(_ view: OverlayView, didChangeUnit unit: MeasureUnit)
     func overlayView(_ view: OverlayView, didChangeTolerance tolerance: MeasureTolerance)
+    /// Where Measure pins its measurements, holding those pinned already; nil when it pins none.
+    func pinnedMeasurements(for view: OverlayView) -> PinnedMeasurements?
+    /// P, or Measure's menu: `marks`, as the ruler drew them on the view's display, are to be pinned to the screen.
+    func overlayView(_ view: OverlayView, didPin marks: RulerMarks)
+    /// Measure's menu: every pinned measurement is to be cleared, on every display.
+    func overlayViewDidClearPinnedMeasurements(_ view: OverlayView)
+    /// A right-click in Measure: `menu` opens at `point` in the view, with the pointer showing while it is open.
+    func overlayView(_ view: OverlayView, showMenu menu: NSMenu, at point: CGPoint)
     /// All-In-One's bar or keys chose what the next area is for: its text, a scrolling capture, or a recording.
     func overlayView(_ view: OverlayView, didChooseMode choice: AllInOneChoice)
     /// All-In-One's Measure (M): the overlay turns into Measure, on the screen as it is held.
@@ -95,6 +103,10 @@ extension OverlayViewDelegate {
     func overlayViewDidRequestColor(_ view: OverlayView) {}
     func overlayViewDidRequestLastArea(_ view: OverlayView) {}
     func overlayViewDidResetDrag(_ view: OverlayView) {}
+    func pinnedMeasurements(for view: OverlayView) -> PinnedMeasurements? { nil }
+    func overlayView(_ view: OverlayView, didPin marks: RulerMarks) {}
+    func overlayViewDidClearPinnedMeasurements(_ view: OverlayView) {}
+    func overlayView(_ view: OverlayView, showMenu menu: NSMenu, at point: CGPoint) { menu.popUp(at: point, in: view) }
     func overlayView(_ view: OverlayView, didChangeSelfTimerDelay seconds: Int) {}
     func overlayViewDidToggleKeys(_ view: OverlayView) { view.toggleKeys(view.keyHelp) }
     func overlayViewDidPutKeysAway(_ view: OverlayView) -> Bool { view.putKeysAway() }

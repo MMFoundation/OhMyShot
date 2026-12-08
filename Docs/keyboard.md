@@ -155,14 +155,21 @@ chips with Full Keyboard Access, and Escape closes it.
 | Command-C | Copies the measurement; the ruler stays. |
 | Return | Copies the measurement and closes. |
 | F | Keeps a screenshot of the frozen display with the current measurement as editable marks. With nothing measured, nothing is captured. |
+| P | Pins the measurement to the screen. |
 | Tab, U | Switch between points and pixels. |
 | T | Cycles the edge tolerance. |
 | `+` (or `=`), `-` | Raise or lower the edge tolerance. |
 | C | Copies the color under the crosshair. |
 | Arrows | Move the crosshair a pixel, ten with Shift. |
 | Command, Shift, Option, or Control *held* | As a drag ends, keeps the box as drawn instead of fitting it. |
+| Right-click | Opens a menu to pin the measurement, or only its width or height, and to clear pinned measurements. With nothing to pin or clear, cancels. During a drag, drops the box. |
 | ? | Shows these keys. |
 | Escape | Cancels. |
+
+Pinned measurements stay over the screen after Measure closes, on every Space and over full-screen apps, and
+clicks go through them. Pin as many as you like, on any display; Measure shows them while it is open. With
+Measure closed, press its shortcut again to clear them all, and once more to measure. They are never in a
+capture.
 
 See [measurement-snapping.md](measurement-snapping.md) for how boxes fit.
 

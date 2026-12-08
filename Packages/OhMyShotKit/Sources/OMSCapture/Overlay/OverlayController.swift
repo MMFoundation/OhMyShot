@@ -272,6 +272,9 @@ public final class OverlayController {
     /// The display's frozen frame and what the ruler measured on it, to keep as a capture (F). The overlay has
     /// closed by then.
     public var onCaptureMeasurement: ((CapturedFrame, RulerMeasurement) -> Void)?
+    /// Where Measure pins its measurements (P, or its menu), and draws those pinned already over its frozen screen; nil
+    /// pins none.
+    public var pinnedMeasurements: PinnedMeasurements?
     private let cursorVisibility = OverlayCursorVisibility()
 
     public private(set) var isActive = false
@@ -3282,6 +3285,33 @@ extension OverlayController: OverlayViewDelegate {
             entry.view.setMeasureTolerance(tolerance, announce: entry.view === view)
         }
         onMeasureToleranceChange?(tolerance)
+    }
+
+    func pinnedMeasurements(for view: OverlayView) -> PinnedMeasurements? {
+        pinnedMeasurements
+    }
+
+    func overlayView(_ view: OverlayView, didPin marks: RulerMarks) {
+        guard isActive, purpose == .measure, let pinnedMeasurements else { return }
+        pinnedMeasurements.pin(marks, on: view.display)
+        view.showPinnedMeasurements(pinnedMeasurements.marks(on: view.display.id))
+    }
+
+    func overlayViewDidClearPinnedMeasurements(_ view: OverlayView) {
+        guard isActive, purpose == .measure, let pinnedMeasurements else { return }
+        pinnedMeasurements.clear()
+        for entry in entries.values {
+            entry.view.showPinnedMeasurements([])
+        }
+    }
+
+    /// The ruler draws the pointer, so the system's comes back while the menu is open, and goes again once it has
+    /// closed. The menu opens only on screen: tests see it made, never shown.
+    func overlayView(_ view: OverlayView, showMenu menu: NSMenu, at point: CGPoint) {
+        guard isActive else { return }
+        cursorVisibility.update(overControls: true)
+        if presentsPanels { menu.popUp(at: point, in: view) }
+        updateCursorVisibility(at: NSEvent.mouseLocation)
     }
 
     func overlayViewDidRequestSizing(_ view: OverlayView) {

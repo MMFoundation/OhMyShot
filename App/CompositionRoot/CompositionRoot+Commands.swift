@@ -79,6 +79,9 @@ extension CompositionRoot {
             // Drawn over the screen, not taken from it: no Screen Recording needed.
             toggleScreenGuides()
             return
+        case .measure where clearsPinnedMeasurements:
+            pinnedMeasurements.clear()
+            return
         default:
             break
         }
@@ -275,6 +278,11 @@ extension CompositionRoot {
         recordUse(of: feature, from: source)
     }
 
+    /// Whether Measure's shortcut, or its menu item, clears the measurements pinned from it rather than measure.
+    var clearsPinnedMeasurements: Bool {
+        pinnedMeasurements.clearsOnShortcut(overlayIsUp: overlay.isActive || captures.preparingRequestID != nil)
+    }
+
     /// Cancels an active overlay when another shortcut fires; returns true if pressing the same shortcut toggled it off.
     private func handleActiveOverlaySwitch(for trigger: OverlayShortcutTracker.Trigger, opensOverlay: Bool) -> Bool {
         let trackerKey = ObjectIdentifier(self)
@@ -303,6 +311,7 @@ extension CompositionRoot {
         case "selfTimer": captures.isSelfTimerRunning
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive
+        case "measure": clearsPinnedMeasurements
         default: false
         }
         if !stops { usageTelemetry?.recordFeature(feature, from: source) }
@@ -397,8 +406,12 @@ extension CompositionRoot {
             captures.cancelSelfTimer()
             colorPicker.pickColor()
         case .measure:
-            captures.cancelSelfTimer()
-            measurer.measure()
+            if clearsPinnedMeasurements {
+                pinnedMeasurements.clear()
+            } else {
+                captures.cancelSelfTimer()
+                measurer.measure()
+            }
         case .drawOnScreen:
             toggleScreenDrawing()
         case .screenGuides:

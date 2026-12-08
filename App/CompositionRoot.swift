@@ -231,6 +231,9 @@ final class CompositionRoot {
     }()
     lazy var colorPicker = ColorPickerCoordinator(settings: settings, overlay: overlay)
     lazy var measurer = MeasureCoordinator(settings: settings, overlay: overlay, colorPicker: colorPicker, captures: captures)
+    /// The measurements pinned from Measure, over the live screen until Measure's shortcut, pressed again, or its menu
+    /// clears them. Never in a capture, even with pins in them: a later Measure's lines would stop at them.
+    let pinnedMeasurements = PinnedMeasurements()
     lazy var recordings = RecordingCoordinator(
         settings: settings, displays: displays, capturer: capturer, overlay: overlay, history: history, permissions: permissions, files: files
     )
@@ -680,6 +683,7 @@ final class CompositionRoot {
         captures.allInOneWillMeasureWithOptions = { [weak self] copiesToClipboard, options in
             self?.measurer.configureOverlay(copiesToClipboard: copiesToClipboard, options: options)
         }
+        overlay.pinnedMeasurements = pinnedMeasurements
         colorPicker.pin = { [weak self] color in
             guard let pinned = PinColor(color.cgColor) else { return NSSound.beep() }
             self?.pins.pin(color: pinned)
@@ -796,6 +800,7 @@ final class CompositionRoot {
             overlay.prepare()
             quickAccess.displaysChanged()
             pins.displaysChanged()
+            pinnedMeasurements.displaysChanged(to: layout.displays)
             if desktopIcons.isShown { desktopIcons.refresh() }
         }
     }

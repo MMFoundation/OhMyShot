@@ -200,7 +200,11 @@ final class OverlayView: NSView {
             let measure = self.measure ?? MeasureOverlay(display: display)
             measure.onRedraw = nil
             measure.clear()
-            if measure.layer.superlayer == nil { layer?.insertSublayer(measure.layer, below: crosshairOutline) }
+            if measure.layer.superlayer == nil {
+                layer?.insertSublayer(measure.layer, below: crosshairOutline)
+                layer?.insertSublayer(measure.pinnedLayer, below: measure.layer)
+            }
+            measure.showPinned(delegate?.pinnedMeasurements(for: self)?.marks(on: display.id) ?? [])
             measure.unit = measureUnit
             measure.tolerance = measureTolerance
             measure.snapsToContent = measureSnapsToContent
@@ -210,6 +214,7 @@ final class OverlayView: NSView {
             measure?.onRedraw = nil
             measure?.clear()
             measure?.layer.removeFromSuperlayer()
+            measure?.pinnedLayer.removeFromSuperlayer()
             measure = nil
         }
         // The size reading and hint pill steer clear of the bars.
@@ -1060,6 +1065,11 @@ final class OverlayView: NSView {
         if purpose == .measure, isDraggingMeasureBox {
             measure?.cancelBox()
             setAccessibilityValue(measure?.accessibilityValue)
+            return
+        }
+        // Measure's menu, with something to pin or clear; with neither, a right-click cancels, as it does elsewhere.
+        if let menu = measureMenu() {
+            delegate?.overlayView(self, showMenu: menu, at: convert(event.locationInWindow, from: nil))
             return
         }
         if isDraggingSelection {
