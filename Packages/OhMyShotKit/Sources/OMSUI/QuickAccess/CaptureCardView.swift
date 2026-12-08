@@ -316,13 +316,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         closeButton.action = #selector(closeClicked)
         moreButton.target = self
         moreButton.action = #selector(moreClicked(_:))
-        for (button, action) in [
-            (annotateButton, #selector(annotateClicked)), (pinButton, #selector(pinClicked)), (uploadButton, #selector(uploadClicked)),
-            (recognizeButton, #selector(recognizeTextClicked)), (trashButton, #selector(trashClicked)),
-            (airDropButton, #selector(airDropClicked)), (shareButton, #selector(shareClicked)),
-        ] {
+        for extra in CardControlLayout.Extra.allCases {
+            let button = sideButton(for: extra)
             button.target = self
-            button.action = action
+            button.action = action(of: extra)
         }
         // The buttons stand in columns down the card's sides: each names itself beside it, into the card, never over
         // the button below. The side buttons' columns are laid out with them.
@@ -388,6 +385,19 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .trash: trashButton
         case .airDrop: airDropButton
         case .share: shareButton
+        }
+    }
+
+    /// What a side button does when clicked.
+    private func action(of extra: CardControlLayout.Extra) -> Selector {
+        switch extra {
+        case .annotate: #selector(annotateClicked)
+        case .pin: #selector(pinClicked)
+        case .upload: #selector(uploadClicked)
+        case .recognizeText: #selector(recognizeTextClicked)
+        case .trash: #selector(trashClicked)
+        case .airDrop: #selector(airDropClicked)
+        case .share: #selector(shareClicked)
         }
     }
 
