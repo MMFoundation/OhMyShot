@@ -745,10 +745,9 @@ final class TextCaptureCoordinator {
             lens.close(animated: false)
             openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
         }
-        // Asked of the cloud model Settings chose, if any; when it can't, this Mac translates and the lens says so.
-        let cloud = allowsCloud ? cloudTranslation?() : nil
         do {
-            let (outcome, cloudFailed) = try await translation(of: units, to: target, with: cloud)
+            // With the cloud model Settings chose, if any; when it can't, this Mac translates and the lens says so.
+            let (outcome, translatedBy, failedWith) = try await translation(of: units, to: target, allowsCloud: allowsCloud)
             // Escape stopped it (the highlight has gone): nothing is laid over the area, nor the panel opened.
             try Task.checkCancellation()
             guard lensGeneration == generation else { return }
@@ -786,17 +785,13 @@ final class TextCaptureCoordinator {
             probe?.end()
             if isInitial { onTextRecognized?() }
             let (text, translated) = Translator.text(of: units, outcome)
-            let sources = ListFormatter.localizedString(byJoining: outcome.sources.map { Translator.name(of: $0) })
-            let summary = "\(sources) → \(Translator.name(of: outcome.target))"
             let options = resolvedTargetOptions(base: targetOptions)
             lens.saveDirectory = settings.exportDirectory
             lensOpen = true
             lens.show(
                 rendering.image, original: image, scale: scale, over: frame, text: text, translated: translated,
-                language: Translator.identifier(of: outcome.target),
-                summary: cloud.map { cloudFailed ? summary : "\(summary) · \($0.model.displayName)" } ?? summary,
-                shortened: !rendering.truncated.isEmpty, needsDownload: !outcome.needsDownload.isEmpty,
-                cloudFailure: cloudFailed ? cloud?.model.displayName : nil,
+                language: Translator.identifier(of: outcome.target), summary: Self.lensSummary(of: outcome, translatedBy: translatedBy),
+                shortened: !rendering.truncated.isEmpty, needsDownload: !outcome.needsDownload.isEmpty, cloudFailure: failedWith,
                 targetLanguage: settings.translationLanguage,
                 availableTargetLanguages: options,
                 preservePinned: !isInitial,
@@ -813,7 +808,7 @@ final class TextCaptureCoordinator {
                 self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
             }
             if isInitial { highlight.hide() }
-            Log.capture.notice("Translate Area translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(cloud == nil ? "none" : cloudFailed ? "failed" : "translated", privacy: .public)), \(rendering.truncated.count, privacy: .public) shortened")
+            Log.capture.notice("Translate Area translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(translatedBy != nil ? "translated" : failedWith != nil ? "failed" : "none", privacy: .public)), \(rendering.truncated.count, privacy: .public) shortened")
         } catch {
             guard !Task.isCancelled else { return }
             Log.capture.error("Translate Area failed: \(String(describing: error), privacy: .public)")
@@ -825,20 +820,28 @@ final class TextCaptureCoordinator {
         }
     }
 
-    /// Translates `units` with `cloud`'s model when there is one, else on this Mac; when the model can't, this Mac
-    /// translates in its place (`cloudFailed`).
+    /// Translates `units` with the cloud model Settings chose, when there is one and the area may go to the cloud, else
+    /// on this Mac; when the model can't, this Mac translates in its place. `translatedBy`: the model's name when it
+    /// translated; `failedWith`: its name when it couldn't.
     private func translation(
-        of units: [TranslationUnit], to target: Locale.Language?, with cloud: (model: CloudModel, translate: Translator.Cloud)?
-    ) async throws -> (outcome: Translator.Outcome, cloudFailed: Bool) {
-        if let cloud {
+        of units: [TranslationUnit], to target: Locale.Language?, allowsCloud: Bool
+    ) async throws -> (outcome: Translator.Outcome, translatedBy: String?, failedWith: String?) {
+        if allowsCloud, let cloud = cloudTranslation?() {
             do {
-                return (try await translator.translate(units, to: target, with: cloud.translate), false)
+                return (try await translator.translate(units, to: target, with: cloud.translate), cloud.model.displayName, nil)
             } catch let error where !(error is CancellationError) && !Task.isCancelled {
                 Log.capture.error("Translate Area couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
-                return (try await translator.translate(units, to: target), true)
+                return (try await translator.translate(units, to: target), nil, cloud.model.displayName)
             }
         }
-        return (try await translator.translate(units, to: target), false)
+        return (try await translator.translate(units, to: target), nil, nil)
+    }
+
+    /// The lens's summary: "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.
+    private static func lensSummary(of outcome: Translator.Outcome, translatedBy model: String?) -> String {
+        let sources = ListFormatter.localizedString(byJoining: outcome.sources.map { Translator.name(of: $0) })
+        let summary = "\(sources) → \(Translator.name(of: outcome.target))"
+        return model.map { "\(summary) · \($0)" } ?? summary
     }
 
     private func changeLensTargetLanguage(
