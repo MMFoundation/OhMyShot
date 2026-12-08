@@ -5,6 +5,10 @@ import SwiftUI
 /// Settings › Capture: choosing what to capture, and how a window is taken.
 struct CaptureSettingsView: View {
     @Bindable var settings: SettingsStore
+    /// The buttons of the toolbar under All-In-One's area, in their own order, for Customize Toolbar…; nil leaves the
+    /// button out.
+    var allInOneToolbar: (() -> [LayoutChoice])? = nil
+    @State private var customizesToolbar = false
 
     var body: some View {
         SettingsPane {
@@ -59,6 +63,20 @@ struct CaptureSettingsView: View {
                     }
                     Toggle(isOn: $settings.hidesDesktopIconsWhileCapturing) {
                         Text("Hide desktop icons while capturing", bundle: .module)
+                    }
+                }
+            }
+            if let allInOneToolbar {
+                SettingsRow(String(localized: "All-In-One", bundle: .module), help: [
+                    HelpTopic(String(localized: "Customize Toolbar…", bundle: .module), Text("Choose the buttons on the toolbar under an All-In-One area, and their order. Copy & Close, left out until you choose it, copies the capture and ends there, without a Quick Access card. A button left out keeps its key.", bundle: .module)),
+                ]) {
+                    Button {
+                        customizesToolbar = true
+                    } label: {
+                        Text("Customize Toolbar…", bundle: .module)
+                    }
+                    .sheet(isPresented: $customizesToolbar) {
+                        AllInOneToolbarSheet(settings: settings, choices: allInOneToolbar())
                     }
                 }
             }

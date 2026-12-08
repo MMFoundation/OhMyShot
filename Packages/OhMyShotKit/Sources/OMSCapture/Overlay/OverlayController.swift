@@ -40,9 +40,10 @@ public final class OverlayController {
         /// All-In-One's selected windows are framed by the setup bar before the final action. The area is their union
         /// for text and scrolling actions; screenshots use the original targets for native multi-window capture.
         case allInOneWindows(AllInOneChoice, [WindowTarget], CGRect, display: DisplayInfo, frozen: CapturedFrame?)
-        /// Confirmed source pixels, in back-to-front drawing order.
+        /// Confirmed source pixels, in back-to-front drawing order, and the screenshot chosen for them: a plain capture,
+        /// one with a follow-up, or Copy & Close.
         case allInOneWindowSnapshots(
-            [WindowSnapshot], action: CaptureAction?, area: CGRect?, display: DisplayInfo?,
+            [WindowSnapshot], choice: AllInOneChoice, area: CGRect?, display: DisplayInfo?,
             attribution: WindowTarget, modifiers: NSEvent.ModifierFlags
         )
         case cancelled
@@ -181,15 +182,19 @@ public final class OverlayController {
         public var windowSnapshots: WindowSnapshotOptions?
         /// Default Self-Timer countdown delay (seconds) offered by All-In-One's timer tool.
         public var selfTimerDelay: Int
+        /// Which chips the bar under the area shows, and in what order (Settings › Capture › All-In-One › Customize
+        /// Toolbar…).
+        public var toolbar: ItemLayout
 
         public init(
             offersUpload: Bool = false, showsCopy: Bool = true, windowSnapshots: WindowSnapshotOptions? = nil,
-            selfTimerDelay: Int = 5
+            selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout()
         ) {
             self.offersUpload = offersUpload
             self.showsCopy = showsCopy
             self.windowSnapshots = windowSnapshots
             self.selfTimerDelay = max(selfTimerDelay, 1)
+            self.toolbar = toolbar
         }
     }
 
@@ -2758,10 +2763,10 @@ extension OverlayController {
         _ snapshots: [WindowSnapshot], choice: AllInOneChoice, area: CGRect, display: DisplayInfo
     ) {
         switch choice {
-        case .screenshot(let action):
+        case .screenshot, .copyAndClose:
             guard let attribution = allInOneCaptureWindows.first else { return }
             end(.allInOneWindowSnapshots(
-                snapshots, action: action, area: area, display: display, attribution: attribution, modifiers: []
+                snapshots, choice: choice, area: area, display: display, attribution: attribution, modifiers: []
             ))
         case .text, .translate:
             let hasUnsafeFallback = snapshots.contains {
@@ -2799,7 +2804,7 @@ extension OverlayController {
                 try Task.checkCancellation()
                 guard let self, store === snapshotStore else { return }
                 end(.allInOneWindowSnapshots(
-                    [snapshot], action: nil, area: nil, display: nil, attribution: target, modifiers: modifiers
+                    [snapshot], choice: .screenshot(nil), area: nil, display: nil, attribution: target, modifiers: modifiers
                 ))
             } catch {
                 guard let self, store === snapshotStore, !Task.isCancelled else { return }
@@ -2875,7 +2880,7 @@ extension OverlayController {
     static func snap(_ snap: TextSnap?, whileChoosing choice: AllInOneChoice?) -> TextSnap? {
         switch choice {
         case .record?, .scroll?: nil
-        case .screenshot?, .markUp?, .selfTimer?, .text?, .translate?, .color?, nil: snap
+        case .screenshot?, .copyAndClose?, .markUp?, .selfTimer?, .text?, .translate?, .color?, nil: snap
         }
     }
 
@@ -3466,7 +3471,7 @@ extension OverlayController: OverlayViewDelegate {
         case .selfTimer?: String(localized: "Self-Timer. Choose an area or window to capture after the countdown.", bundle: .module)
         case .scroll?: String(localized: "Scrolling capture. Drag over the part that scrolls.", bundle: .module)
         case .record?: String(localized: "Record. Drag over an area to record it.", bundle: .module)
-        case .screenshot?, .color?, nil: String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
+        case .screenshot?, .copyAndClose?, .color?, nil: String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         }
     }
 
@@ -3710,7 +3715,7 @@ extension OverlayController: OverlayViewDelegate {
         guard let snapshot else { return }
         if isAllInOne {
             end(.allInOneWindowSnapshots(
-                [snapshot], action: nil, area: nil, display: nil, attribution: target, modifiers: modifiers
+                [snapshot], choice: .screenshot(nil), area: nil, display: nil, attribution: target, modifiers: modifiers
             ))
             return
         }

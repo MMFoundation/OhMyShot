@@ -3,10 +3,13 @@ import OMSCore
 import OMSDesign
 
 /// What All-In-One does with an area: capture it (with a follow-up such as copying or pinning, or as Settings say),
-/// mark it up in place, start a Self-Timer countdown, read or translate its text, pick a color, capture it scrolling,
-/// or record it.
+/// copy it and close, mark it up in place, start a Self-Timer countdown, read or translate its text, pick a color,
+/// capture it scrolling, or record it.
 public enum AllInOneChoice: Equatable, Sendable {
     case screenshot(CaptureAction?)
+    /// Copy & Close: a screenshot copied as Copy copies it, and nothing more: no Quick Access card, and nothing saved,
+    /// uploaded, pinned, or opened after it.
+    case copyAndClose
     case markUp
     case selfTimer(Int?)
     case text
@@ -17,8 +20,18 @@ public enum AllInOneChoice: Equatable, Sendable {
 
     var usesWindowSnapshots: Bool {
         switch self {
-        case .screenshot, .text, .translate: true
+        case .screenshot, .copyAndClose, .text, .translate: true
         case .markUp, .selfTimer, .color, .scroll, .record: false
+        }
+    }
+
+    /// What the screenshot taken for it does beside what Settings say: Copy & Close's is Copy. None for a plain capture,
+    /// or for a choice that takes no screenshot.
+    public var screenshotAction: CaptureAction? {
+        switch self {
+        case .screenshot(let action): action
+        case .copyAndClose: .copy
+        case .markUp, .selfTimer, .text, .translate, .color, .scroll, .record: nil
         }
     }
 }
@@ -101,10 +114,12 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// `ratio` is the shape already kept when the frame opens; the area is not reshaped to it here.
     /// `showsCopy`: whether the bar has a Copy chip, which only while Settings don't copy every capture says more than
-    /// Capture does; Command-C copies either way.
+    /// Capture does; Command-C copies either way. `toolbar`: which of All-In-One's chips the bar shows, and in what
+    /// order (Customize Toolbar…); a chip left out keeps its key.
     init(
         display: DisplayInfo, area: CGRect, offersUpload: Bool, showsCopy: Bool = true, kind: Kind = .allInOne,
-        ratio: AspectRatio? = nil, windowFrames: [CGRect] = [], annotates: Bool = false, defaultSelfTimerDelay: Int = 5
+        ratio: AspectRatio? = nil, windowFrames: [CGRect] = [], annotates: Bool = false, defaultSelfTimerDelay: Int = 5,
+        toolbar: ItemLayout = ItemLayout()
     ) {
         self.offersUpload = offersUpload
         self.kind = kind
@@ -114,7 +129,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         self.ratio = ratio
         super.init(display: display, bar: AllInOneActionBar(
             offersUpload: offersUpload, showsCopy: showsCopy, sizingOnly: kind == .sizing, annotates: annotates,
-            defaultSelfTimerDelay: defaultSelfTimerDelay
+            defaultSelfTimerDelay: defaultSelfTimerDelay, toolbar: toolbar
         ))
         bar.onChoose = { [weak self] choice in self?.choose(choice) }
         bar.onCancel = { [weak self] in self?.onCancel?() }
@@ -194,6 +209,9 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// The primary action chip's title ("Capture" or "Annotate"), for tests.
     var primaryActionTitle: String { bar.primaryActionTitle }
+
+    /// All-In-One's chips as the bar shows them, in runs between its dividers, for tests.
+    var barRuns: [[AllInOneToolbarItem]] { bar.shownRuns }
 
     /// The area's size in pixels.
     private var pixelSize: CGSize {
@@ -362,6 +380,11 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     }
 
     #if DEBUG
+    /// Clicks the bar's chip for `item`, as the pointer would; for tests.
+    func debugClick(_ item: AllInOneToolbarItem) {
+        bar.debugClick(item)
+    }
+
     /// Presses a key in the frame as the keyboard would (`return`, `escape`, a letter, `cmd-c`, `left`…), or
     /// with nil only reads; for scripted checks. Returns the area and its reading.
     func debugAct(_ action: String?) -> String {
@@ -414,7 +437,9 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 }
 
 /// The bar under All-In-One's area: Capture (Return), then capture-and-copy, -save, -annotate, -pin, and -upload
-/// (with a destination set up), then the area's text, a scrolling capture, and a recording; and Cancel.
+/// (with a destination set up), then the area's text, a scrolling capture, and a recording; and Cancel. Customize
+/// Toolbar… leaves chips out (Copy & Close is out until it is chosen) and puts them in another order, a divider wherever
+/// two neighbours are of different groups (`AllInOneToolbarItem.runs`); the size, the shape, and Cancel stay at the end.
 final class AllInOneActionBar: CapsuleBar {
     var onChoose: ((AllInOneChoice) -> Void)?
     var onCancel: (() -> Void)?
@@ -425,6 +450,8 @@ final class AllInOneActionBar: CapsuleBar {
     /// Typing ended (Return, Escape, or Tab past the height): the frame takes the keys again.
     var onDoneTyping: (() -> Void)?
     private var choices: [ObjectIdentifier: AllInOneChoice] = [:]
+    /// All-In-One's chips, by the item each is.
+    private var items: [AllInOneToolbarItem: BarButton] = [:]
     private let sizeFields = AreaSizeFields()
     private var timerChip: BarButton?
     private let defaultSelfTimerDelay: Int
@@ -470,6 +497,20 @@ final class AllInOneActionBar: CapsuleBar {
 
     /// How many ways to take the area the bar offers, for tests.
     var choiceCount: Int { choices.count + (timerChip != nil ? 1 : 0) }
+
+    /// All-In-One's chips as the bar shows them, in runs between its dividers, for tests.
+    var shownRuns: [[AllInOneToolbarItem]] {
+        var runs: [[AllInOneToolbarItem]] = [[]]
+        for view in arrangedViews {
+            if view === sizeFields { break }
+            if view is NSBox {
+                runs.append([])
+            } else if let item = items.first(where: { $0.value === view })?.key {
+                runs[runs.count - 1].append(item)
+            }
+        }
+        return runs.filter { !$0.isEmpty }
+    }
 
     /// What the size fields and the ratio chip show, for tests: "640 × 360 16:9".
     var shownSummary: String {
@@ -538,50 +579,32 @@ final class AllInOneActionBar: CapsuleBar {
     }
 
     /// `sizingOnly` is Capture Area's (or Annotate Area's) size control: Capture/Annotate, the size, the shape,
-    /// and Cancel, without the other ways to take the area.
-    init(offersUpload: Bool, showsCopy: Bool = true, sizingOnly: Bool = false, annotates: Bool = false, defaultSelfTimerDelay: Int = 5) {
+    /// and Cancel, without the other ways to take the area. `toolbar` arranges All-In-One's chips; the size control
+    /// keeps its own.
+    init(
+        offersUpload: Bool, showsCopy: Bool = true, sizingOnly: Bool = false, annotates: Bool = false, defaultSelfTimerDelay: Int = 5,
+        toolbar: ItemLayout = ItemLayout()
+    ) {
         self.defaultSelfTimerDelay = max(defaultSelfTimerDelay, 1)
         super.init()
-        let isAnnotateSizing = sizingOnly && annotates
-        let primaryTitle = isAnnotateSizing
-            ? String(localized: "Annotate", bundle: .module)
-            : String(localized: "Capture", bundle: .module)
-        let primarySymbol = isAnnotateSizing ? "pencil.and.scribble" : "camera.viewfinder"
-        // With every capture copied, Capture copies too, and says so; Copy would do the same.
-        let captureHelp = isAnnotateSizing
-            ? String(localized: "Annotate the area (Return)", bundle: .module)
-            : showsCopy || sizingOnly
-            ? String(localized: "Capture the area (Return)", bundle: .module)
-            : String(localized: "Capture and copy the area (Return or ⌘C)", bundle: .module)
-        primaryActionTitle = primaryTitle
-        let capture = add(.screenshot(nil), symbol: primarySymbol, title: primaryTitle, help: captureHelp)
-        setTitle(primaryTitle, of: capture, emphasized: true)
-        if !sizingOnly {
+        if sizingOnly {
+            let primaryTitle = annotates ? String(localized: "Annotate", bundle: .module) : String(localized: "Capture", bundle: .module)
+            let help = annotates
+                ? String(localized: "Annotate the area (Return)", bundle: .module)
+                : String(localized: "Capture the area (Return)", bundle: .module)
+            primaryActionTitle = primaryTitle
+            let primary = add(.screenshot(nil), symbol: annotates ? "pencil.and.scribble" : "camera.viewfinder", title: primaryTitle, help: help)
+            setTitle(primaryTitle, of: primary, emphasized: true)
             addDivider()
-            if showsCopy {
-                add(.screenshot(.copy), symbol: "doc.on.doc", label: String(localized: "Copy", bundle: .module), help: String(localized: "Capture and copy (⌘C)", bundle: .module))
+        } else {
+            // Capture is what Return does, whether or not its chip shows.
+            primaryActionTitle = AllInOneToolbarItem.capture.title
+            let runs = AllInOneToolbarItem.runs(in: toolbar, offersUpload: offersUpload, showsCopy: showsCopy)
+            for run in runs {
+                for item in run { add(item, showsCopy: showsCopy) }
+                addDivider()
             }
-            add(.screenshot(.save), symbol: "square.and.arrow.down", label: String(localized: "Save", bundle: .module), help: String(localized: "Capture and save to the export folder (⌘S)", bundle: .module))
-            add(.markUp, symbol: "pencil.and.scribble", label: String(localized: "Mark Up", bundle: .module), help: String(localized: "Mark up the area in place (E) · ⌘E opens in editor", bundle: .module))
-            add(.screenshot(.pin), symbol: "pin", label: String(localized: "Pin", bundle: .module), help: String(localized: "Capture and pin to the screen (P)", bundle: .module))
-            if offersUpload {
-                add(.screenshot(.upload), symbol: "icloud.and.arrow.up", label: String(localized: "Upload", bundle: .module), help: String(localized: "Capture and upload (U)", bundle: .module))
-            }
-            addDivider()
-            let timer = addChip(
-                symbol: "timer", title: nil,
-                help: String(localized: "Capture after a delay (D)", bundle: .module),
-                target: self, action: #selector(timerClicked)
-            )
-            timer.setAccessibilityLabel(String(localized: "Self-Timer", bundle: .module))
-            timerChip = timer
-            add(.text, symbol: "text.viewfinder", label: String(localized: "Capture Text", bundle: .module), help: String(localized: "Copy the text in the area (O)", bundle: .module))
-            add(.translate, symbol: "translate", label: String(localized: "Translate", bundle: .module), help: String(localized: "Translate the text in the area (T)", bundle: .module))
-            add(.color, symbol: "eyedropper", label: String(localized: "Pick Color", bundle: .module), help: String(localized: "Pick a color from the screen (C)", bundle: .module))
-            add(.scroll, symbol: "arrow.up.and.down.text.horizontal", label: String(localized: "Scrolling Capture", bundle: .module), help: String(localized: "Capture the area as it scrolls (S)", bundle: .module))
-            add(.record, symbol: "record.circle", label: String(localized: "Record", bundle: .module), help: String(localized: "Record the area (R)", bundle: .module))
         }
-        addDivider()
         addView(sizeFields)
         ratioChip = addChip(symbol: "aspectratio", title: nil, help: String(localized: "Keep a shape while resizing", bundle: .module), target: self, action: #selector(ratioClicked))
         // The fields' pair set apart from the ratio chip, as from the divider before it.
@@ -610,6 +633,29 @@ final class AllInOneActionBar: CapsuleBar {
         choices[ObjectIdentifier(chip)] = choice
         return chip
     }
+
+    /// All-In-One's chip for `item`: Capture titled and emphasized, the rest symbols named for VoiceOver; the
+    /// Self-Timer's opens its menu of delays.
+    private func add(_ item: AllInOneToolbarItem, showsCopy: Bool) {
+        let chip: BarButton
+        if let choice = item.choice {
+            let titled = item == .capture
+            chip = add(choice, symbol: item.systemImage, title: titled ? item.title : nil, label: item.title, help: item.help(showsCopy: showsCopy))
+            if titled { setTitle(item.title, of: chip, emphasized: true) }
+        } else {
+            chip = addChip(symbol: item.systemImage, title: nil, help: item.help(showsCopy: showsCopy), target: self, action: #selector(timerClicked))
+            chip.setAccessibilityLabel(item.title)
+            timerChip = chip
+        }
+        items[item] = chip
+    }
+
+    #if DEBUG
+    /// Clicks the chip for `item`, as the pointer would; for tests.
+    func debugClick(_ item: AllInOneToolbarItem) {
+        items[item]?.performClick(nil)
+    }
+    #endif
 
     @objc private func chipClicked(_ sender: BarButton) {
         guard let choice = choices[ObjectIdentifier(sender)] else { return }

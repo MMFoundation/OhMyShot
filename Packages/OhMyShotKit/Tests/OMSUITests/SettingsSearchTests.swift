@@ -161,6 +161,15 @@ struct SettingsSearchTests {
         #expect(SettingsTab.tools.row(matching: "columns") == "Guides & Layout")
     }
 
+    /// Customize Toolbar… is found by its name, and by what people type for the toolbar under All-In-One's area.
+    @Test func allInOnesToolbarIsFound() {
+        #expect(SettingsTab.found("Customize Toolbar").first?.tab == .capture)
+        #expect(SettingsTab.capture.row(matching: "Customize Toolbar") == "All-In-One")
+        #expect(SettingsTab.found("toolbar").first?.tab == .capture)
+        #expect(SettingsTab.capture.row(matching: "copy & close") == "All-In-One")
+        #expect(SettingsTab.capture.row(matching: "reorder") == "All-In-One")
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
