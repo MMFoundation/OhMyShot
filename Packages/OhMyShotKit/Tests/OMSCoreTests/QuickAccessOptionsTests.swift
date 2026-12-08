@@ -250,6 +250,41 @@ struct QuickAccessSettingsTests {
         #expect(settings.quickAccessCorner == .bottomLeft)
         #expect(SettingsStore.quickAccessCloseDelays.first == 0)
     }
+
+    @Test func aDeletedCardWaitsFiveSecondsUnderUndoUntilSettingsSaysOtherwise() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(SettingsStore.quickAccessUndoTimes == [0, 2, 5])
+        #expect(QuickAccessPreferences().undoTime == 5)
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.quickAccessUndoTime == 5 && settings.quickAccessPreferences.undoTime == 5)
+        for seconds in SettingsStore.quickAccessUndoTimes {
+            settings.quickAccessUndoTime = seconds
+            #expect(SettingsStore(defaults: defaults).quickAccessPreferences.undoTime == seconds)
+        }
+    }
+
+    @Test func anUndoTimeSettingsDoesNotOfferFallsBackToFiveSeconds() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for stored: Any in [-1, 1, 3, 10, "soon", "2"] {
+            defaults.set(stored, forKey: "quickAccessUndoTime")
+            #expect(SettingsStore(defaults: defaults).quickAccessUndoTime == 5)
+        }
+        defaults.set(0, forKey: "quickAccessUndoTime")
+        #expect(SettingsStore(defaults: defaults).quickAccessUndoTime == 0)
+    }
+
+    @MainActor
+    @Test func resetPutsUndoAfterDeletingBackToFiveSeconds() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.quickAccessUndoTime = 0
+        settings.resetToDefaults()
+        #expect(settings.quickAccessUndoTime == 5)
+        #expect(SettingsStore(defaults: defaults).quickAccessUndoTime == 5)
+    }
 }
 
 /// Cards made any width by dragging a card's inner edge, and put anywhere by dragging with Option held (#90).

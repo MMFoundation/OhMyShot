@@ -110,6 +110,8 @@ public struct QuickAccessPreferences: Equatable, Sendable {
     public var closesAfterAction: Bool
     /// Whether a card's Delete erases its capture at once rather than moving it to the Trash.
     public var deletesImmediately: Bool
+    /// Seconds a deleted card waits under Undo before it goes, and its capture with it; 0 for at once, without Undo.
+    public var undoTime: Int
 
     public init(
         corner: QuickAccessCorner = .bottomLeft,
@@ -120,7 +122,8 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         closeAfter: Int = 0,
         closeAction: QuickAccessCloseAction = .close,
         closesAfterAction: Bool = true,
-        deletesImmediately: Bool = false
+        deletesImmediately: Bool = false,
+        undoTime: Int = 5
     ) {
         self.corner = corner
         self.offset = offset
@@ -131,6 +134,7 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         self.closeAction = closeAction
         self.closesAfterAction = closesAfterAction
         self.deletesImmediately = deletesImmediately
+        self.undoTime = undoTime
     }
 
     /// How long a card stays, or nil for ever.

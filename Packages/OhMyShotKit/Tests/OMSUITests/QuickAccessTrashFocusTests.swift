@@ -142,4 +142,71 @@ extension QuickAccessWindowTests.QuickAccessTrashFocusTests {
             #expect(FileManager.default.fileExists(atPath: oldest.fileURL.path))
         }
     }
+
+    /// Lets what the main actor has queued run, such as a card's wait under Undo.
+    private func settle() async {
+        for _ in 0..<10 { await Task.yield() }
+    }
+
+    @Test func withUndoOffADeletedCardGoesAtOnce() async throws {
+        var trashed: [UUID] = []
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(undoTime: 0) }
+            actions.moveToTrash = { trashed.append($0.id) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            var waited: [Duration] = []
+            cards.waitUnderUndo = { waited.append($0) }
+            let kept = try make(), deleted = try make()
+            cards.add(kept)
+            cards.add(deleted)
+            cards.perform(.moveToTrash, on: deleted, keyed: false)
+            #expect(trashed == [deleted.id])
+            #expect(cards.item(deleted.id) == nil && cards.trashing.isEmpty && cards.item(kept.id) != nil)
+            #expect(!cards.undoTrash())
+            await settle()
+            #expect(waited.isEmpty && trashed == [deleted.id])
+        }
+    }
+
+    @Test func aDeletedCardWaitsUnderUndoForTheTimeSettingsGives() async throws {
+        var trashed: [UUID] = []
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(undoTime: 2) }
+            actions.moveToTrash = { trashed.append($0.id) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            var waited: [Duration] = []
+            cards.waitUnderUndo = { waited.append($0) }
+            let item = try make()
+            cards.add(item)
+            cards.perform(.moveToTrash, on: item, keyed: false)
+            #expect(cards.trashing.map(\.id) == [item.id] && cards.item(item.id) != nil && trashed.isEmpty)
+            await settle()
+            #expect(waited == [.seconds(2)])
+            #expect(trashed == [item.id] && cards.item(item.id) == nil && cards.trashing.isEmpty)
+        }
+    }
+
+    @Test func undoBringsBackACardStillWaitingUnderUndo() async throws {
+        var trashed: [UUID] = []
+        try await fixture(configure: { actions in
+            actions.moveToTrash = { trashed.append($0.id) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            var waited: [Duration] = []
+            cards.waitUnderUndo = { duration in
+                waited.append(duration)
+                try await Task.sleep(for: .seconds(3600))
+            }
+            let item = try make()
+            cards.add(item)
+            cards.perform(.moveToTrash, on: item, keyed: false)
+            await settle()
+            #expect(waited == [.seconds(5)] && cards.trashing.map(\.id) == [item.id])
+            #expect(cards.undoTrash(item.id))
+            await settle()
+            #expect(cards.item(item.id) != nil && cards.trashing.isEmpty && trashed.isEmpty)
+        }
+    }
 }

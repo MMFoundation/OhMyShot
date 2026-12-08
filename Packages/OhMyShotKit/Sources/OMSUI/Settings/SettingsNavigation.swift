@@ -154,6 +154,7 @@ extension SettingsTab {
                     String(localized: "Save and close", bundle: .module),
                     String(localized: "Close card after action", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_CLOSE_CARDS", defaultValue: "auto close, dismiss, timeout, hide automatically", bundle: .module)),
+                SettingsSearchRow(String(localized: "Undo after deleting", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_UNDO_AFTER_DELETING", defaultValue: "undo, delete, trash, restore, grace period", bundle: .module)),
             ]
         case .recording:
             [

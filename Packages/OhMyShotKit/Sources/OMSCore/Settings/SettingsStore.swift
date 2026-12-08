@@ -660,13 +660,23 @@ public final class SettingsStore {
         didSet { defaults.set(deletesCapturesImmediately, forKey: Key.deletesCapturesImmediately) }
     }
 
+    /// Seconds a Quick Access card moved to the Trash waits under Undo before it goes, and its capture with it; 0 sends
+    /// it on at once, without Undo. 5 by default.
+    public var quickAccessUndoTime: Int {
+        didSet { defaults.set(quickAccessUndoTime, forKey: Key.quickAccessUndoTime) }
+    }
+
+    /// The times Settings offers for undoing a card's Delete, in seconds; 0 is Off.
+    public static let quickAccessUndoTimes = [0, 2, 5]
+
     /// The Quick Access settings together, as the cards read them.
     public var quickAccessPreferences: QuickAccessPreferences {
         QuickAccessPreferences(
             corner: quickAccessCorner, offset: quickAccessOffset, size: quickAccessSize, onPointerDisplay: quickAccessOnPointerDisplay,
             autoHidesAtEdge: quickAccessAutoHidesAtEdge,
             closeAfter: quickAccessCloseAfter, closeAction: quickAccessCloseAction,
-            closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately
+            closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately,
+            undoTime: quickAccessUndoTime
         )
     }
 
@@ -773,6 +783,7 @@ public final class SettingsStore {
             .quickAccessCloseAction: Default.quickAccessCloseAction.rawValue,
             .quickAccessClosesAfterAction: true,
             .deletesCapturesImmediately: false,
+            .quickAccessUndoTime: Default.quickAccessUndoTime,
         ]
         defaults.register(defaults: Dictionary(uniqueKeysWithValues: registered.map { ($0.key.rawValue, $0.value) }))
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon)
@@ -864,6 +875,8 @@ public final class SettingsStore {
         quickAccessCloseAction = defaults.string(forKey: Key.quickAccessCloseAction).flatMap(QuickAccessCloseAction.init(rawValue:)) ?? Default.quickAccessCloseAction
         quickAccessClosesAfterAction = defaults.bool(forKey: Key.quickAccessClosesAfterAction)
         deletesCapturesImmediately = defaults.bool(forKey: Key.deletesCapturesImmediately)
+        let undoTime = defaults.object(forKey: Key.quickAccessUndoTime) as? Int
+        quickAccessUndoTime = undoTime.flatMap { Self.quickAccessUndoTimes.contains($0) ? $0 : nil } ?? Default.quickAccessUndoTime
         copyAfterCapture = defaults.bool(forKey: Key.copyAfterCapture)
         uploadAfterCapture = defaults.bool(forKey: Key.uploadAfterCapture)
         copyLinkAfterUpload = defaults.bool(forKey: Key.copyLinkAfterUpload)
@@ -1025,6 +1038,7 @@ public final class SettingsStore {
         quickAccessCloseAction = fresh.quickAccessCloseAction
         quickAccessClosesAfterAction = fresh.quickAccessClosesAfterAction
         deletesCapturesImmediately = fresh.deletesCapturesImmediately
+        quickAccessUndoTime = fresh.quickAccessUndoTime
     }
 
     /// A recording's choice: its own once it has one, else the choice for screenshots as it stands now, kept from then
@@ -1073,6 +1087,7 @@ public final class SettingsStore {
         static let quickAccessSize = QuickAccessSize.medium
         static let quickAccessCloseAfter = 0
         static let quickAccessCloseAction = QuickAccessCloseAction.close
+        static let quickAccessUndoTime = 5
         static let watermarkTone = Watermark.Tone.dark
         static let watermarkOpacity = 0.15
         static let watermarkSize = 0.035
@@ -1153,6 +1168,7 @@ public final class SettingsStore {
         case quickAccessCloseAction
         case quickAccessClosesAfterAction
         case deletesCapturesImmediately
+        case quickAccessUndoTime
         case uploadAfterCapture
         case copyLinkAfterUpload
         case saveAfterCapture

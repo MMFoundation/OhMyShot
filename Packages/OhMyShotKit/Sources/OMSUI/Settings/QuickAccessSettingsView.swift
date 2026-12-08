@@ -117,6 +117,21 @@ struct QuickAccessSettingsView: View {
                     }
                 }
             }
+            SettingsRow(String(localized: "Undo after deleting", bundle: .module)) {
+                Picker(selection: $settings.quickAccessUndoTime) {
+                    ForEach(SettingsStore.quickAccessUndoTimes, id: \.self) { seconds in
+                        if seconds == 0 {
+                            Text("Off", bundle: .module).tag(seconds)
+                        } else {
+                            Text("\(seconds) seconds", bundle: .module).tag(seconds)
+                        }
+                    }
+                } label: {
+                    Text("Undo after deleting", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
         }
     }
 }
