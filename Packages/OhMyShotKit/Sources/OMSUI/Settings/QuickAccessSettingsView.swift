@@ -5,6 +5,7 @@ import SwiftUI
 /// and a size are chosen here; cards moved or resized by hand show Custom.
 struct QuickAccessSettingsView: View {
     @Bindable var settings: SettingsStore
+    @State private var customizesButtons = false
 
     /// A corner, or nil (Custom) for cards moved in from one; choosing a corner puts them back in it.
     private var position: Binding<QuickAccessCorner?> {
@@ -59,6 +60,18 @@ struct QuickAccessSettingsView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+            }
+            SettingsRow(String(localized: "Buttons", bundle: .module), help: [
+                HelpTopic(String(localized: "Customize Buttons…", bundle: .module), Text("Choose the buttons on a Quick Access card and their order: Copy and Save in its middle, and down its sides the editor, Pin to Screen, Upload, Recognize Text, and Move to Trash, with AirDrop and Share… left out until you choose them. A button left out keeps its key, and the card’s More menu still has it.", bundle: .module)),
+            ]) {
+                Button {
+                    customizesButtons = true
+                } label: {
+                    Text("Customize Buttons…", bundle: .module)
+                }
+                .sheet(isPresented: $customizesButtons) {
+                    QuickAccessButtonsSheet(settings: settings)
+                }
             }
             SettingsRow(String(localized: "Display", bundle: .module)) {
                 Toggle(isOn: $settings.quickAccessOnPointerDisplay) {

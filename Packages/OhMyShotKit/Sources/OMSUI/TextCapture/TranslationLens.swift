@@ -39,13 +39,15 @@ public final class TranslationLens {
     /// `translated` ranges in `language`; `summary` names its languages ("English → Chinese, Simplified").
     /// `shortened`: some of it was cut short to fit, which VoiceOver hears with where to read it all.
     /// `needsDownload`: one or more detected languages need a macOS translation pack download.
+    /// `cloudFailure`: the name of the cloud model that couldn't translate the text, which this Mac translated in its
+    /// place (Settings › Text › Cloud translation); the badge and VoiceOver say so, and the window Return opens, why.
     /// `targetLanguage` and `availableTargetLanguages`: when `availableTargetLanguages` is non-empty,
     /// exposes a compact target-language switcher chip and context submenu so the user can change the
     /// target language directly inside the floating lens without closing it.
     public func show(
         _ image: CGImage, original: CGImage, scale: CGFloat, over frame: CGRect,
         text: String, translated: [NSRange], language: String, summary: String,
-        shortened: Bool = false, needsDownload: Bool = false,
+        shortened: Bool = false, needsDownload: Bool = false, cloudFailure: String? = nil,
         targetLanguage: Locale.Language? = nil,
         availableTargetLanguages: [(id: String, name: String)] = [],
         preservePinned: Bool = false,
@@ -72,7 +74,7 @@ public final class TranslationLens {
         for range in translated where NSMaxRange(range) <= spoken.length {
             spoken.addAttribute(.accessibilityLanguage, value: language, range: range)
         }
-        let badge = Self.badgeText(shortened: shortened, needsDownload: needsDownload)
+        let badge = Self.badgeText(shortened: shortened, needsDownload: needsDownload, cloudFailure: cloudFailure)
         let view = LensView(
             image: image, original: original, scale: scale, layout: layout,
             text: spoken, summary: summary, badge: badge, canPinImage: onPinImage != nil,
@@ -103,13 +105,7 @@ public final class TranslationLens {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
-        if needsDownload {
-            VoiceOver.announce(String(localized: "Translated, \(summary). Some languages need a download; Return opens the text in a window. Escape closes it.", bundle: .module))
-        } else {
-            VoiceOver.announce(shortened
-                ? String(localized: "Translated, \(summary). Some lines are shortened; Return opens them all. Escape closes it.", bundle: .module)
-                : String(localized: "Translated, \(summary). Escape closes it.", bundle: .module))
-        }
+        VoiceOver.announce(Self.announcement(summary: summary, shortened: shortened, needsDownload: needsDownload, cloudFailure: cloudFailure))
     }
 
     private func configureActions(for view: LensView, image: CGImage, scale: CGFloat, text: String) {
@@ -145,7 +141,23 @@ public final class TranslationLens {
         view.onClose = { [weak self] in self?.close(animated: true) }
     }
 
-    static func badgeText(shortened: Bool, needsDownload: Bool) -> String? {
+    /// What VoiceOver says as the lens opens: the languages, and where to read what the lens can't show.
+    static func announcement(summary: String, shortened: Bool, needsDownload: Bool, cloudFailure: String?) -> String {
+        if let cloudFailure {
+            return String(localized: "Translated on this Mac, \(summary): couldn’t translate with \(cloudFailure). Return opens the text in a window. Escape closes it.", bundle: .module)
+        }
+        if needsDownload {
+            return String(localized: "Translated, \(summary). Some languages need a download; Return opens the text in a window. Escape closes it.", bundle: .module)
+        }
+        return shortened
+            ? String(localized: "Translated, \(summary). Some lines are shortened; Return opens them all. Escape closes it.", bundle: .module)
+            : String(localized: "Translated, \(summary). Escape closes it.", bundle: .module)
+    }
+
+    static func badgeText(shortened: Bool, needsDownload: Bool, cloudFailure: String? = nil) -> String? {
+        if let cloudFailure {
+            return String(localized: "Couldn’t translate with \(cloudFailure) · Return opens a window", bundle: .module)
+        }
         if needsDownload {
             return String(localized: "Languages to download · Return opens a window", bundle: .module)
         }

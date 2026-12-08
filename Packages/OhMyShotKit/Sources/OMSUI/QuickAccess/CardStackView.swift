@@ -79,6 +79,13 @@ final class CardStackView: NSView, NSPopoverDelegate {
             for card in cards.values { card.deletesImmediately = deletesImmediately }
         }
     }
+    /// Which buttons the cards show, and in what order (Settings › Quick Access › Customize Buttons…).
+    var buttons = ItemLayout() {
+        didSet {
+            guard buttons != oldValue else { return }
+            for card in cards.values { card.buttons = buttons }
+        }
+    }
     var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
 
     /// Quick Look for the card that has the keyboard.
@@ -514,6 +521,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         let card = CaptureCardView(item: item, size: size)
         card.swipeLatch = swipeLatch
         card.deletesImmediately = deletesImmediately
+        card.buttons = buttons
         card.onCommand = { [weak self, weak card] command in card.map { self?.onCommand?(command, $0.item) } }
         card.hasTranslate = { [weak self] in self?.hasTranslate?() ?? false }
         card.onTranslate = { [weak self, weak card] in card.map { self?.onTranslate?($0.item) } }

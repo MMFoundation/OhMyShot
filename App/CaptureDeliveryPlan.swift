@@ -26,14 +26,42 @@ struct CaptureDeliveryPlan {
         settings: SettingsStore,
         defaultProfile: ScreenshotFiles.OutputProfile
     ) -> CaptureDeliveryPlan {
-        if let options = request.followUp.options {
+        let options = request.followUp.options
+        if request.followUp.copiesAndCloses {
+            return resolveCopyAndClose(request, profile: options.map(outputProfile(for:)) ?? defaultProfile, hasCustomProfile: options != nil)
+        }
+        if let options {
             return resolveCustom(request, options: options)
         }
         return resolveStandard(request, settings: settings, defaultProfile: defaultProfile)
     }
 
+    private static func outputProfile(for options: ResolvedCaptureOptions) -> ScreenshotFiles.OutputProfile {
+        ScreenshotFiles.OutputProfile(output: options.output, clipboardFormat: options.clipboardFormat)
+    }
+
+    /// All-In-One's Copy & Close: copied as Copy copies it, in the same format, size, and clipboard form, and nothing
+    /// more. Without a card none of what Settings do after a capture with its card happens (saving, uploading), as for
+    /// Pin and Annotate, and none of what a shortcut adds either (saving, uploading, pinning, the editor). History keeps
+    /// it as it keeps every capture, for as long as Settings say.
+    private static func resolveCopyAndClose(
+        _ request: Request, profile: ScreenshotFiles.OutputProfile, hasCustomProfile: Bool
+    ) -> CaptureDeliveryPlan {
+        CaptureDeliveryPlan(
+            copies: resolvesCopy(.always, allowed: request.copiesToClipboard, defaultCopy: true),
+            saves: false,
+            uploads: false,
+            opensEditor: false,
+            pins: false,
+            carded: false,
+            showsQuickAccessOverride: nil,
+            profile: profile,
+            hasCustomProfile: hasCustomProfile
+        )
+    }
+
     private static func resolveCustom(_ request: Request, options: ResolvedCaptureOptions) -> CaptureDeliveryPlan {
-        let profile = ScreenshotFiles.OutputProfile(output: options.output, clipboardFormat: options.clipboardFormat)
+        let profile = outputProfile(for: options)
         let action = request.followUp.action
         return CaptureDeliveryPlan(
             copies: resolvesCopy(action == .copy ? .always : request.copy, allowed: request.copiesToClipboard, defaultCopy: options.copies),

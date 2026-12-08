@@ -166,13 +166,14 @@ final class OverlayView: NSView {
     /// still showing then, and a crosshair under it would double it.
     /// `allInOne` adds All-In-One's modes to the bar and its letter keys: A, W, and F for an area, a window, or the
     /// screen; O, S, and R for text, a scrolling capture, or a recording; M to measure. Only a screenshot is All-In-One,
-    /// which `OverlayController.begin` sees to once for every display.
+    /// which `OverlayController.begin` sees to once for every display. `modes` arranges those modes on the bar
+    /// (Customize Toolbar…); a mode left out keeps its letter.
     func reset(
         pointer globalPointer: CGPoint, mode: Mode, windows: [WindowTarget], showsToolbar: Bool, showsPointer: Bool = true,
         purpose: OverlayController.Purpose = .screenshot, colorFormat: ColorFormat = .hex,
         captureLoupeStyle: CaptureLoupeStyle = .magnified, captureLoupeSize: CaptureLoupeSize = .small, measureUnit: MeasureUnit = .points,
         measureTolerance: MeasureTolerance = .medium, measureSnapsToContent: Bool = true,
-        allInOne: Bool = false, snapsToText: Bool = false, selfTimerDelay: Int? = nil
+        allInOne: Bool = false, modes: ItemLayout = ItemLayout(), snapsToText: Bool = false, selfTimerDelay: Int? = nil
     ) {
         clearTransientContent()
         self.mode = mode
@@ -213,7 +214,7 @@ final class OverlayView: NSView {
             measure = nil
         }
         // The size reading and hint pill steer clear of the bars.
-        configureToolbars(shown: showsToolbar, selfTimerDelay: selfTimerDelay)
+        configureToolbars(shown: showsToolbar, selfTimerDelay: selfTimerDelay, modes: modes)
         window?.invalidateCursorRects(for: self)
         updateHelp()
         putKeysAway()
@@ -236,12 +237,12 @@ final class OverlayView: NSView {
         }
     }
 
-    private func configureToolbars(shown: Bool, selfTimerDelay: Int?) {
+    private func configureToolbars(shown: Bool, selfTimerDelay: Int?, modes: ItemLayout) {
         toolbar.isHidden = !shown
         toolbar.alphaValue = 1
         toolbar.markAreaOnly(false)
         toolbar.taking = purpose.barTaking
-        toolbar.showModes(isAllInOne)
+        toolbar.showModes(isAllInOne, layout: modes)
         let takesW = purpose == .screenshot || purpose == .record
         toolbar.markPurpose(nil)
         toolbar.usesWindowPreview(takesW, allInOne: isAllInOne)

@@ -76,6 +76,10 @@ extension SettingsTab {
                     String(localized: "Capture Area remembers Area or Window", bundle: .module),
                     String(localized: "Hide desktop icons while capturing", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "cursor, mouse, aspect ratio, ratio, scan code, desktop icons", bundle: .module)),
+                SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
+                    String(localized: "Customize Toolbar…", bundle: .module),
+                    String(localized: "All-In-One Toolbar", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close", bundle: .module)),
                 SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
                     String(localized: "Size", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
@@ -86,6 +90,7 @@ extension SettingsTab {
                     String(localized: "Screenshot background", bundle: .module),
                     String(localized: "Transparent background", bundle: .module),
                     String(localized: "Desktop wallpaper", bundle: .module),
+                    String(localized: "All-In-One captures a window in one click", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_WINDOWS", defaultValue: "window screenshot, drop shadow, padding, no background", bundle: .module)),
             ]
         case .screenshots:
@@ -144,6 +149,12 @@ extension SettingsTab {
                     String(localized: "Medium", bundle: .module),
                     String(localized: "Large", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_SIZE", defaultValue: "card size, bigger, smaller", bundle: .module)),
+                SettingsSearchRow(String(localized: "Buttons", bundle: .module), terms: [
+                    String(localized: "Customize Buttons…", bundle: .module),
+                    String(localized: "Card Buttons", bundle: .module),
+                    String(localized: "AirDrop", bundle: .module),
+                    String(localized: "Share…", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_BUTTONS", defaultValue: "card buttons, reorder, rearrange, hide buttons, share, sharing, airdrop", bundle: .module)),
                 SettingsSearchRow(String(localized: "Display", bundle: .module), terms: [
                     String(localized: "Show on the display with the pointer", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_DISPLAY", defaultValue: "monitor, screen, multiple displays, external display", bundle: .module)),
@@ -217,6 +228,7 @@ extension SettingsTab {
                     String(localized: "Accessibility", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_TEXT_FROM_APPS", defaultValue: "exact text, characters, app text, AppText", bundle: .module)),
                 SettingsSearchRow(String(localized: "Translate into", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_TRANSLATE_INTO", defaultValue: "translation, translate, target language", bundle: .module)),
+                SettingsSearchRow(String(localized: "Cloud translation", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_TRANSLATION", defaultValue: "machine translation, model translation, translate with a model, cloud translate", bundle: .module)),
                 SettingsSearchRow(String(localized: "Model packs", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_MODEL_PACKS", defaultValue: "download, model, formula, LaTeX, math, table, VLM, PaddleOCR", bundle: .module)),
                 SettingsSearchRow(String(localized: "Download mirror", bundle: .module), terms: [
                     String(localized: "Default (Hugging Face)", bundle: .module),

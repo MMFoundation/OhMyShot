@@ -29,6 +29,15 @@ nonisolated struct WindowPicture: Sendable {
         return native.replacingColors(with: backdrop, at: placed, mask: mask, canvas: canvas)
     }
 
+    /// `image` cut to what it shows: the clear canvas around its pixels with any coverage at all is left out, so a
+    /// window with its shadow, anchored at the top-left of a larger picture, comes out centered in its shadow as macOS
+    /// draws it. Unchanged when it is clear all over or shows to every edge.
+    @concurrent static func trimmed(_ image: CGImage) async -> CGImage {
+        guard let shown = AlphaPlane(image)?.threshold(at: 1)?.bounds,
+              shown.size != CGSize(width: image.width, height: image.height) else { return image }
+        return image.cropping(to: shown) ?? image
+    }
+
     private func replacingColors(with backdrop: CGImage, at placed: CGRect, mask: CGImage, canvas: CGRect) -> Self {
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,

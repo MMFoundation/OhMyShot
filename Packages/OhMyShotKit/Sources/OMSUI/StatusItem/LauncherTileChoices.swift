@@ -1,17 +1,7 @@
 import Foundation
 
 /// A tile of the menu bar launcher as Customize Tiles… lists it: its shortcut's name, and its title and symbol.
-public struct LauncherTileChoice: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let title: String
-    public let systemImage: String?
-
-    public init(id: String, title: String, systemImage: String?) {
-        self.id = id
-        self.title = title
-        self.systemImage = systemImage
-    }
-}
+public typealias LauncherTileChoice = LayoutChoice
 
 /// The launcher's tiles in their own order, in its two groups.
 public struct LauncherTileChoices: Sendable {

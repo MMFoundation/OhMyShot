@@ -50,6 +50,9 @@ class CapsuleBar: NSView {
         stack.fittingSize
     }
 
+    /// The bar's row as it stands, chips, dividers, and other controls, for tests.
+    var arrangedViews: [NSView] { stack.arrangedSubviews }
+
     override func layout() {
         super.layout()
         let radius = bounds.height / 2

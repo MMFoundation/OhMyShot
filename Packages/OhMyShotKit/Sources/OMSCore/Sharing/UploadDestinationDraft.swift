@@ -63,6 +63,10 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
     public var deletionURLTemplate = ""
     public var thumbnailURLTemplate = ""
     public var errorMessageTemplate = ""
+    public var deletionMethod = CustomHTTPSettings.DeletionRequest.Method.delete
+    /// The deletion request's address; empty sends none, and the credential path is then left out.
+    public var deletionRequestURL = ""
+    public var deletionCredentialPath = ""
     public var parameters: [Row] = []
     public var headers: [Row] = []
     public var arguments: [Row] = []
@@ -129,6 +133,11 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
             deletionURLTemplate = settings.deletionURLTemplate
             thumbnailURLTemplate = settings.thumbnailURLTemplate
             errorMessageTemplate = settings.errorMessageTemplate
+            if let deletion = settings.deletionRequest {
+                deletionMethod = deletion.method
+                deletionRequestURL = deletion.urlTemplate
+                deletionCredentialPath = deletion.credentialPath
+            }
             parameters = settings.parameterNames.map { Row(name: $0, isStored: storedSecrets.contains(SecretField.parameter($0))) }
             headers = settings.headerNames.map { Row(name: $0, isStored: storedSecrets.contains(SecretField.header($0))) }
             arguments = settings.argumentNames.map { Row(name: $0, isStored: storedSecrets.contains(SecretField.argument($0))) }
@@ -152,6 +161,11 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
         case .webDAV: String(localized: "WebDAV", bundle: .module)
         case .customHTTP: String(localized: "Custom server", bundle: .module)
         }
+    }
+
+    /// Whether a custom destination sends a deletion request, which then deletes its test upload too.
+    public var sendsDeletionRequest: Bool {
+        kind == .customHTTP && !deletionRequestURL.trimmed.isEmpty
     }
 
     /// A secret of the plain kinds is saved already and need not be typed again.
@@ -252,7 +266,13 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
                 return error.localizedDescription
             }
         }
-        return nil
+        return deletionRequest?.issue
+    }
+
+    /// The deletion request as the form has it, or nil while its address is empty.
+    private var deletionRequest: CustomHTTPSettings.DeletionRequest? {
+        guard sendsDeletionRequest else { return nil }
+        return CustomHTTPSettings.DeletionRequest(method: deletionMethod, urlTemplate: deletionRequestURL.trimmed, credentialPath: deletionCredentialPath.trimmed)
     }
 
     /// An address with a scheme of http or https and a host.
@@ -319,7 +339,8 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
                 urlTemplate: urlTemplate.trimmed,
                 deletionURLTemplate: deletionURLTemplate.trimmed,
                 thumbnailURLTemplate: thumbnailURLTemplate.trimmed,
-                errorMessageTemplate: errorMessageTemplate.trimmed
+                errorMessageTemplate: errorMessageTemplate.trimmed,
+                deletionRequest: deletionRequest
             )
             var secrets = Dictionary(uniqueKeysWithValues: inline.map { (SecretField.parameter($0.key), $0.value) })
             for row in parameters where !row.value.isEmpty { secrets[SecretField.parameter(row.name.trimmed)] = row.value }

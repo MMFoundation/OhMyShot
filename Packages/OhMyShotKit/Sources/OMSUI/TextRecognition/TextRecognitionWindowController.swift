@@ -86,18 +86,24 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
 
     /// The cloud model the person set up, and how a picture is read with it (L4, Docs/ocr.md › Cloud models). The
     /// toolbar's Read with sends the picture shown; with "every picture" on in Settings, each picture is read with it
-    /// as it opens. With no model set up, the panel never mentions it.
+    /// as it opens. With no model set up, the panel never mentions it. The model Settings › Text › Cloud translation
+    /// chose translates what was read, with `translate`.
     public struct Cloud {
         public let store: CloudModelStore
         /// Reads a picture with a model, telling how many characters have come so far.
         public let read: @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading
+        /// Translates texts by index with a model, into a language as translation targets are kept ("zh-Hans")
+        /// (`CloudReader.translate`); nil where text is translated on this Mac only.
+        public let translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])?
 
         public init(
             store: CloudModelStore,
-            read: @escaping @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading
+            read: @escaping @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading,
+            translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])? = nil
         ) {
             self.store = store
             self.read = read
+            self.translate = translate
         }
     }
 

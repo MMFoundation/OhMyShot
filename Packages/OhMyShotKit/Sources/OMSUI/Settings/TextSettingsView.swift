@@ -60,7 +60,7 @@ struct TextSettingsView: View {
                 HelpTopic(String(localized: "Recognition languages", bundle: .module), Text("Automatic uses your macOS preferred languages. Choose a language preset or enter comma-separated BCP-47 tags (such as ko-KR, ru-RU, ar-SA, fr-FR) to read scripts Vision does not run by default.", bundle: .module)),
                 AppTextSetting.help,
                 HelpTopic(String(localized: "Translate into", bundle: .module), Text("Automatic picks the first of your preferred languages that the text isn’t already in. Translation runs on this Mac; a language is downloaded the first time it’s needed.", bundle: .module)),
-            ]) {
+            ] + (cloudModels == nil ? [] : [CloudTranslationSetting.help])) {
                 Picker(selection: $settings.textRecognitionKeepsLineBreaks) {
                     Text("Keep line breaks", bundle: .module).tag(true)
                     Text("Join lines", bundle: .module).tag(false)
@@ -90,6 +90,11 @@ struct TextSettingsView: View {
                 .labelsHidden()
                 .fixedSize()
                 .task { translationTargets = await Translator.targets() }
+            }
+            if let cloudModels {
+                SettingsRow(String(localized: "Cloud translation", bundle: .module)) {
+                    CloudTranslationSetting(settings: settings, store: cloudModels)
+                }
             }
             // The last group is headed by whichever of its rows the build shows first.
             if let modelPacks, !modelPacks.isEmpty {
@@ -122,6 +127,45 @@ struct TextSettingsView: View {
             } else if let cloudModels {
                 SettingsDivider()
                 CloudReadingRow(store: cloudModels, help: CloudReadingRow.help(store: cloudModels))
+            }
+        }
+    }
+}
+
+/// Settings › Text › Cloud translation: one of the models set up under Cloud reading to translate with, in place of this
+/// Mac (Docs/ocr.md › Translation with a cloud model). Off until one is chosen; with none set up, it says where to set
+/// one up.
+private struct CloudTranslationSetting: View {
+    @Bindable var settings: SettingsStore
+    let store: CloudModelStore
+
+    /// Its part of its group's help, which the Image line breaks row holds.
+    static var help: HelpTopic {
+        HelpTopic(String(localized: "Cloud translation", bundle: .module), Text("Translates with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the model can’t translate, this Mac translates and says why.", bundle: .module))
+    }
+
+    var body: some View {
+        let models = store.configuredModels
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(selection: Binding(get: { store.model(chosen: settings.translationModel)?.id }, set: { id in
+                settings.translationModel = models.first { $0.id == id }.flatMap { CloudModel.Choice($0) }
+            })) {
+                Text("Off", bundle: .module).tag(UUID?.none)
+                if !models.isEmpty { Divider() }
+                ForEach(models) { model in
+                    Text(verbatim: "\(model.displayName) · \(model.model)").tag(UUID?.some(model.id))
+                }
+            } label: {
+                Text("Cloud translation", bundle: .module)
+            }
+            .labelsHidden()
+            .fixedSize()
+            .disabled(models.isEmpty)
+            if models.isEmpty {
+                Text("Set up a model under Cloud reading to translate with it.", bundle: .module)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

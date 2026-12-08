@@ -105,6 +105,9 @@ Once an area is framed:
 | ? | Shows these keys. |
 | Escape | Ends an adjustment, then cancels. |
 
+A mode or a chip left out of All-In-One's bars (Settings › Capture › All-In-One › Customize Toolbar…) keeps its key.
+Copy & Close, which copies the capture and ends without a Quick Access card, has no key.
+
 ## Capture Text
 
 As the capture overlay: drag over text, or Space to choose a window. Option held as the drag ends opens the
@@ -272,6 +275,8 @@ Shortcuts). The app in front stays in front.
 | Escape | Closes More Captures when it is open; otherwise hands the keys back to the app in front, and the card stays |
 | Command-W | Close the card and hand the keys back |
 | Option-Command-W | Close All |
+
+A button left off the card in Settings › Quick Access › Customize Buttons… keeps its key. AirDrop and Share… have none.
 
 ## Pins
 

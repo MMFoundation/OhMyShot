@@ -27,6 +27,11 @@ public enum UploadError: Error, LocalizedError, Equatable, Sendable {
     case linkMissing
     /// The server's clock and the Mac's differ by too much for a signature to be accepted.
     case clockSkew
+    /// A custom server's answer to the upload had no deletion credential where the destination looked, so its
+    /// deletion request can't be made.
+    case deletionCredentialMissing
+    /// The destination now points somewhere other than the storage the file went to, so nothing is deleted there.
+    case storageChanged
 
     public var errorDescription: String? {
         switch self {
@@ -62,6 +67,10 @@ public enum UploadError: Error, LocalizedError, Equatable, Sendable {
             String(localized: "The file was uploaded, but the server’s answer has no link to it.", bundle: .module)
         case .clockSkew:
             String(localized: "The server says this Mac’s clock is too far off. Check Date & Time in System Settings.", bundle: .module)
+        case .deletionCredentialMissing:
+            String(localized: "The server’s answer to this upload had no deletion credential, so OhMyShot can’t delete it.", bundle: .module)
+        case .storageChanged:
+            String(localized: "This destination now points to different storage. No file was deleted.", bundle: .module)
         }
     }
 

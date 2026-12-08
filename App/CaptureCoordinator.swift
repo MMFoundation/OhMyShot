@@ -292,7 +292,9 @@ final class CaptureCoordinator {
             allInOne: .init(
                 offersUpload: canUpload?() ?? false, showsCopy: !effective.copies,
                 windowSnapshots: .init(shadow: effective.windowShadow, showsCursor: effective.showsPointer),
-                selfTimerDelay: effective.selfTimerDelay
+                selfTimerDelay: effective.selfTimerDelay,
+                toolbar: settings.allInOneToolbar, modes: settings.allInOneModes,
+                capturesClickedWindow: settings.allInOneCapturesClickedWindow
             ),
             overrides: sessionOverrides(for: captureOptions)
         )
@@ -325,15 +327,14 @@ final class CaptureCoordinator {
 
 
     func handleAllInOneWindowSnapshots(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext) {
-        guard case .allInOneWindowSnapshots(let snapshots, let action, let area, let display, let attribution, let modifiers) = outcome else {
+        guard case .allInOneWindowSnapshots(let snapshots, let choice, let area, let display, let attribution, let modifiers) = outcome else {
             return
         }
         if let area {
             noteLastArea(area)
             if let display { remember(area, on: display) }
         }
-        var followUp = context.followUp
-        followUp.action = action
+        let followUp = context.followUp.doing(choice)
         let layout = displays.layout
         runCaptureTask(for: followUp) { [self] in
             await deliverWindowSnapshots(

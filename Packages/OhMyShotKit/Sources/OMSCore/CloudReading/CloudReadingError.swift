@@ -1,7 +1,7 @@
 import Foundation
 
-/// Why a cloud model gave no reading. Every case has a sentence fit to show a person; a cancelled reading is not one
-/// of these, it throws `CancellationError` like any cancelled task.
+/// Why a cloud model gave no reading, or no translation. Every case has a sentence fit to show a person; a cancelled
+/// request is not one of these, it throws `CancellationError` like any cancelled task.
 public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
     /// The model isn't filled in, or what is in it can't work; the sentence says what to fix.
     case notSetUp(String)
@@ -19,6 +19,10 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
     case service(status: Int, message: String?)
     /// The model declined to read the picture.
     case refused(String?)
+    /// The model declined to translate the text (`CloudReader.translate`).
+    case translationRefused(String?)
+    /// The model answered with no translation of the text in what it said.
+    case noTranslation
     case unreachable(host: String)
     case certificateRejected(host: String)
     /// macOS refused a plain `http://` address that isn't on this Mac or the local network.
@@ -50,6 +54,10 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
             }
         case .refused(let detail):
             Self.withDetail(String(localized: "The model declined to read this picture.", bundle: .module), detail)
+        case .translationRefused(let detail):
+            Self.withDetail(String(localized: "The model declined to translate this text.", bundle: .module), detail)
+        case .noTranslation:
+            String(localized: "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text.", bundle: .module)
         case .unreachable(let host):
             String(localized: "Couldn’t reach \(host). Check the address and your network connection.", bundle: .module)
         case .certificateRejected(let host):
@@ -71,7 +79,7 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
 
     /// What the log says: the case and the status, never the service's own words, which can quote part of the key
     /// ("Incorrect API key provided: sk-…abcd").
-    var logDescription: String {
+    public var logDescription: String {
         switch self {
         case .notSetUp: "notSetUp"
         case .keyMissing: "keyMissing"
@@ -81,6 +89,8 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
         case .overloaded: "overloaded"
         case .service(let status, _): "service(\(status))"
         case .refused: "refused"
+        case .translationRefused: "translationRefused"
+        case .noTranslation: "noTranslation"
         case .unreachable: "unreachable"
         case .certificateRejected: "certificateRejected"
         case .insecureConnectionBlocked: "insecureConnectionBlocked"
@@ -92,7 +102,7 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
     /// Whether reading again may help: a busy service or a lost connection may answer next time; a wrong key won't.
     public var isWorthRetrying: Bool {
         switch self {
-        case .rateLimited, .overloaded, .unreachable, .service, .unexpectedAnswer: true
+        case .rateLimited, .overloaded, .unreachable, .service, .unexpectedAnswer, .noTranslation: true
         default: false
         }
     }

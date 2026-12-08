@@ -16,7 +16,8 @@ public final class SettingsStore {
         didSet { defaults.set(showMenuBarIcon, forKey: Key.showMenuBarIcon) }
     }
 
-    /// Which tiles the menu bar launcher shows, and in what order: every tile in its own order until chosen.
+    /// Which tiles the menu bar launcher shows, and in what order: every tile in its own order until chosen. None is
+    /// hidden until chosen, so only the order and the tiles left out are kept.
     public var launcherTiles: LauncherTileLayout {
         didSet {
             defaults.set(launcherTiles.order, forKey: Key.launcherTileOrder)
@@ -245,6 +246,14 @@ public final class SettingsStore {
     /// preferred language the text is not already in.
     public var translationTarget: String {
         didSet { defaults.set(translationTarget, forKey: Key.translationTarget) }
+    }
+
+    /// The cloud model text is translated with in place of this Mac (Settings › Text › Cloud translation, Docs/ocr.md ›
+    /// Translation with a cloud model), one `CloudModelStore` keeps, as chosen; nil, as a new install has it, for this
+    /// Mac's translation. A choice whose model can't be found as it was chosen translates on this Mac
+    /// (`CloudModelStore.model(chosen:)`).
+    public var translationModel: CloudModel.Choice? {
+        didSet { defaults.set(translationModel.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.translationModel) }
     }
 
     /// Explicit BCP-47 languages for Vision text recognition; empty uses the automatic preferred set.
@@ -544,12 +553,38 @@ public final class SettingsStore {
         didSet { defaults.set(windowBackground.rawValue, forKey: Key.windowBackground) }
     }
 
+    /// A click on a window in All-In-One's Auto captures it at once, as Capture on the bar would, rather than framing it
+    /// to choose what to do with it. Off by default: a click frames the window.
+    public var allInOneCapturesClickedWindow: Bool {
+        didSet { defaults.set(allInOneCapturesClickedWindow, forKey: Key.allInOneCapturesClickedWindow) }
+    }
+
     /// All-In-One opens with the area it last captured, framed to adjust or take again. Off by default: All-In-One opens
     /// with nothing chosen.
     public var allInOneRemembersArea: Bool {
         didSet {
             defaults.set(allInOneRemembersArea, forKey: Key.allInOneRemembersArea)
             if !allInOneRemembersArea { allInOneArea = nil }
+        }
+    }
+
+    /// Which buttons the toolbar under All-In-One's area shows, and in what order (Settings › Capture › All-In-One ›
+    /// Customize Toolbar…): every button in its own order, Copy & Close left out, until chosen.
+    public var allInOneToolbar: ItemLayout {
+        didSet {
+            defaults.set(allInOneToolbar.order, forKey: Key.allInOneToolbarOrder)
+            defaults.set(allInOneToolbar.hidden.sorted(), forKey: Key.allInOneToolbarHidden)
+            defaults.set(allInOneToolbar.shown.sorted(), forKey: Key.allInOneToolbarShown)
+        }
+    }
+
+    /// Which of All-In-One's modes the bar at the foot of the screen shows before an area is chosen, and in what order,
+    /// after Auto, Area, Window, and Screen (Customize Toolbar… too): every mode in its own order until chosen. None is
+    /// hidden until chosen, so only the order and the modes left out are kept.
+    public var allInOneModes: ItemLayout {
+        didSet {
+            defaults.set(allInOneModes.order, forKey: Key.allInOneModesOrder)
+            defaults.set(allInOneModes.hidden.sorted(), forKey: Key.allInOneModesHidden)
         }
     }
 
@@ -669,6 +704,16 @@ public final class SettingsStore {
     /// The times Settings offers for undoing a card's Delete, in seconds; 0 is Off.
     public static let quickAccessUndoTimes = [0, 2, 5]
 
+    /// Which buttons a Quick Access card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and
+    /// Save, and down its sides every button in its own order, AirDrop and Share… left out, until chosen.
+    public var quickAccessButtons: ItemLayout {
+        didSet {
+            defaults.set(quickAccessButtons.order, forKey: Key.quickAccessButtonsOrder)
+            defaults.set(quickAccessButtons.hidden.sorted(), forKey: Key.quickAccessButtonsHidden)
+            defaults.set(quickAccessButtons.shown.sorted(), forKey: Key.quickAccessButtonsShown)
+        }
+    }
+
     /// The Quick Access settings together, as the cards read them.
     public var quickAccessPreferences: QuickAccessPreferences {
         QuickAccessPreferences(
@@ -676,7 +721,7 @@ public final class SettingsStore {
             autoHidesAtEdge: quickAccessAutoHidesAtEdge,
             closeAfter: quickAccessCloseAfter, closeAction: quickAccessCloseAction,
             closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately,
-            undoTime: quickAccessUndoTime
+            undoTime: quickAccessUndoTime, buttons: quickAccessButtons
         )
     }
 
@@ -734,12 +779,18 @@ public final class SettingsStore {
             .snapSelectionToText: false,
             .showsCodesInSelection: true,
             .allInOneRemembersArea: false,
+            .allInOneToolbarOrder: [String](),
+            .allInOneToolbarHidden: [String](),
+            .allInOneToolbarShown: [String](),
+            .allInOneModesOrder: [String](),
+            .allInOneModesHidden: [String](),
             .remembersCaptureMethod: false,
             .screenshotsHideMenuBar: false,
             .screenshotsHideDock: false,
             .recordingsHideMenuBar: false,
             .recordingsHideDock: false,
             .windowShadow: true,
+            .allInOneCapturesClickedWindow: false,
             .selfTimerDelay: Default.selfTimerDelay,
             .pinCornerRadius: 12.0,
             .pinShadow: true,
@@ -784,6 +835,9 @@ public final class SettingsStore {
             .quickAccessClosesAfterAction: true,
             .deletesCapturesImmediately: false,
             .quickAccessUndoTime: Default.quickAccessUndoTime,
+            .quickAccessButtonsOrder: [String](),
+            .quickAccessButtonsHidden: [String](),
+            .quickAccessButtonsShown: [String](),
         ]
         defaults.register(defaults: Dictionary(uniqueKeysWithValues: registered.map { ($0.key.rawValue, $0.value) }))
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon)
@@ -850,6 +904,15 @@ public final class SettingsStore {
         hidesDesktopIcons = defaults.bool(forKey: Key.hidesDesktopIcons)
         let remembersArea = defaults.bool(forKey: Key.allInOneRemembersArea)
         allInOneRemembersArea = remembersArea
+        allInOneToolbar = ItemLayout(
+            order: defaults.stringArray(forKey: Key.allInOneToolbarOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.allInOneToolbarHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.allInOneToolbarShown) ?? [])
+        )
+        allInOneModes = ItemLayout(
+            order: defaults.stringArray(forKey: Key.allInOneModesOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.allInOneModesHidden) ?? [])
+        )
         remembersCaptureMethod = defaults.bool(forKey: Key.remembersCaptureMethod)
         screenshotsHideMenuBar = defaults.bool(forKey: Key.screenshotsHideMenuBar)
         screenshotsHideDock = defaults.bool(forKey: Key.screenshotsHideDock)
@@ -858,6 +921,7 @@ public final class SettingsStore {
         lastCaptureMethod = defaults.string(forKey: Key.lastCaptureMethod).flatMap(CaptureMethod.init(rawValue:)) ?? .area
         windowShadow = defaults.bool(forKey: Key.windowShadow)
         windowBackground = defaults.string(forKey: Key.windowBackground).flatMap(WindowBackground.init(rawValue:)) ?? .asScreenshots
+        allInOneCapturesClickedWindow = defaults.bool(forKey: Key.allInOneCapturesClickedWindow)
         // Only while it is remembered: an area kept before (when remembering was on by default, too) would otherwise come
         // back with L long after it was taken.
         allInOneArea = remembersArea
@@ -877,6 +941,11 @@ public final class SettingsStore {
         deletesCapturesImmediately = defaults.bool(forKey: Key.deletesCapturesImmediately)
         let undoTime = defaults.object(forKey: Key.quickAccessUndoTime) as? Int
         quickAccessUndoTime = undoTime.flatMap { Self.quickAccessUndoTimes.contains($0) ? $0 : nil } ?? Default.quickAccessUndoTime
+        quickAccessButtons = ItemLayout(
+            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
+        )
         copyAfterCapture = defaults.bool(forKey: Key.copyAfterCapture)
         uploadAfterCapture = defaults.bool(forKey: Key.uploadAfterCapture)
         copyLinkAfterUpload = defaults.bool(forKey: Key.copyLinkAfterUpload)
@@ -914,6 +983,7 @@ public final class SettingsStore {
         textRecognitionWrapsText = defaults.bool(forKey: Key.textRecognitionWrapsText)
         readsAppText = defaults.bool(forKey: Key.readsAppText)
         translationTarget = defaults.string(forKey: Key.translationTarget) ?? Default.translationTarget
+        translationModel = defaults.data(forKey: Key.translationModel).flatMap { try? JSONDecoder().decode(CloudModel.Choice.self, from: $0) }
         ocrLanguages = defaults.stringArray(forKey: Key.ocrLanguages) ?? []
         disabledModelPacks = defaults.stringArray(forKey: Key.disabledModelPacks) ?? []
         usesSecondReadingInCaptureText = defaults.bool(forKey: Key.usesSecondReadingInCaptureText)
@@ -975,6 +1045,7 @@ public final class SettingsStore {
         textRecognitionWrapsText = fresh.textRecognitionWrapsText
         readsAppText = fresh.readsAppText
         translationTarget = fresh.translationTarget
+        translationModel = fresh.translationModel
         ocrLanguages = fresh.ocrLanguages
         disabledModelPacks = fresh.disabledModelPacks
         usesSecondReadingInCaptureText = fresh.usesSecondReadingInCaptureText
@@ -1022,7 +1093,10 @@ public final class SettingsStore {
         replaySound = fresh.replaySound
         windowShadow = fresh.windowShadow
         windowBackground = fresh.windowBackground
+        allInOneCapturesClickedWindow = fresh.allInOneCapturesClickedWindow
         allInOneRemembersArea = fresh.allInOneRemembersArea
+        allInOneToolbar = fresh.allInOneToolbar
+        allInOneModes = fresh.allInOneModes
         remembersCaptureMethod = fresh.remembersCaptureMethod
         screenshotsHideMenuBar = fresh.screenshotsHideMenuBar
         screenshotsHideDock = fresh.screenshotsHideDock
@@ -1039,6 +1113,7 @@ public final class SettingsStore {
         quickAccessClosesAfterAction = fresh.quickAccessClosesAfterAction
         deletesCapturesImmediately = fresh.deletesCapturesImmediately
         quickAccessUndoTime = fresh.quickAccessUndoTime
+        quickAccessButtons = fresh.quickAccessButtons
     }
 
     /// A recording's choice: its own once it has one, else the choice for screenshots as it stands now, kept from then
@@ -1149,6 +1224,11 @@ public final class SettingsStore {
         case copyAfterCapture
         case hidesDesktopIcons
         case allInOneRemembersArea
+        case allInOneToolbarOrder
+        case allInOneToolbarHidden
+        case allInOneToolbarShown
+        case allInOneModesOrder
+        case allInOneModesHidden
         case remembersCaptureMethod
         case screenshotsHideMenuBar
         case screenshotsHideDock
@@ -1157,6 +1237,7 @@ public final class SettingsStore {
         case lastCaptureMethod
         case windowShadow
         case windowBackground
+        case allInOneCapturesClickedWindow
         case allInOneArea
         case quickAccessCorner
         case quickAccessSize
@@ -1169,6 +1250,9 @@ public final class SettingsStore {
         case quickAccessClosesAfterAction
         case deletesCapturesImmediately
         case quickAccessUndoTime
+        case quickAccessButtonsOrder
+        case quickAccessButtonsHidden
+        case quickAccessButtonsShown
         case uploadAfterCapture
         case copyLinkAfterUpload
         case saveAfterCapture
@@ -1199,6 +1283,7 @@ public final class SettingsStore {
         case textRecognitionWrapsText
         case readsAppText
         case translationTarget
+        case translationModel
         case ocrLanguages
         case disabledModelPacks
         case usesSecondReadingInCaptureText
