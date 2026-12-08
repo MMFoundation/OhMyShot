@@ -687,13 +687,24 @@ public final class SettingsStore {
         didSet { defaults.set(deletesCapturesImmediately, forKey: Key.deletesCapturesImmediately) }
     }
 
+    /// Which buttons a Quick Access card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and
+    /// Save, and down its sides every button in its own order, AirDrop and Share… left out, until chosen.
+    public var quickAccessButtons: ItemLayout {
+        didSet {
+            defaults.set(quickAccessButtons.order, forKey: Key.quickAccessButtonsOrder)
+            defaults.set(quickAccessButtons.hidden.sorted(), forKey: Key.quickAccessButtonsHidden)
+            defaults.set(quickAccessButtons.shown.sorted(), forKey: Key.quickAccessButtonsShown)
+        }
+    }
+
     /// The Quick Access settings together, as the cards read them.
     public var quickAccessPreferences: QuickAccessPreferences {
         QuickAccessPreferences(
             corner: quickAccessCorner, offset: quickAccessOffset, size: quickAccessSize, onPointerDisplay: quickAccessOnPointerDisplay,
             autoHidesAtEdge: quickAccessAutoHidesAtEdge,
             closeAfter: quickAccessCloseAfter, closeAction: quickAccessCloseAction,
-            closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately
+            closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately,
+            buttons: quickAccessButtons
         )
     }
 
@@ -806,6 +817,9 @@ public final class SettingsStore {
             .quickAccessCloseAction: Default.quickAccessCloseAction.rawValue,
             .quickAccessClosesAfterAction: true,
             .deletesCapturesImmediately: false,
+            .quickAccessButtonsOrder: [String](),
+            .quickAccessButtonsHidden: [String](),
+            .quickAccessButtonsShown: [String](),
         ]
         defaults.register(defaults: Dictionary(uniqueKeysWithValues: registered.map { ($0.key.rawValue, $0.value) }))
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon)
@@ -907,6 +921,11 @@ public final class SettingsStore {
         quickAccessCloseAction = defaults.string(forKey: Key.quickAccessCloseAction).flatMap(QuickAccessCloseAction.init(rawValue:)) ?? Default.quickAccessCloseAction
         quickAccessClosesAfterAction = defaults.bool(forKey: Key.quickAccessClosesAfterAction)
         deletesCapturesImmediately = defaults.bool(forKey: Key.deletesCapturesImmediately)
+        quickAccessButtons = ItemLayout(
+            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
+        )
         copyAfterCapture = defaults.bool(forKey: Key.copyAfterCapture)
         uploadAfterCapture = defaults.bool(forKey: Key.uploadAfterCapture)
         copyLinkAfterUpload = defaults.bool(forKey: Key.copyLinkAfterUpload)
@@ -1071,6 +1090,7 @@ public final class SettingsStore {
         quickAccessCloseAction = fresh.quickAccessCloseAction
         quickAccessClosesAfterAction = fresh.quickAccessClosesAfterAction
         deletesCapturesImmediately = fresh.deletesCapturesImmediately
+        quickAccessButtons = fresh.quickAccessButtons
     }
 
     /// A recording's choice: its own once it has one, else the choice for screenshots as it stands now, kept from then
@@ -1205,6 +1225,9 @@ public final class SettingsStore {
         case quickAccessCloseAction
         case quickAccessClosesAfterAction
         case deletesCapturesImmediately
+        case quickAccessButtonsOrder
+        case quickAccessButtonsHidden
+        case quickAccessButtonsShown
         case uploadAfterCapture
         case copyLinkAfterUpload
         case saveAfterCapture

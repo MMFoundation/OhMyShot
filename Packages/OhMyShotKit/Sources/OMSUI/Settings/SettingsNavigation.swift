@@ -149,6 +149,12 @@ extension SettingsTab {
                     String(localized: "Medium", bundle: .module),
                     String(localized: "Large", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_SIZE", defaultValue: "card size, bigger, smaller", bundle: .module)),
+                SettingsSearchRow(String(localized: "Buttons", bundle: .module), terms: [
+                    String(localized: "Customize Buttons…", bundle: .module),
+                    String(localized: "Card Buttons", bundle: .module),
+                    String(localized: "AirDrop", bundle: .module),
+                    String(localized: "Share…", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_BUTTONS", defaultValue: "card buttons, reorder, rearrange, hide buttons, share, sharing, airdrop", bundle: .module)),
                 SettingsSearchRow(String(localized: "Display", bundle: .module), terms: [
                     String(localized: "Show on the display with the pointer", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_DISPLAY", defaultValue: "monitor, screen, multiple displays, external display", bundle: .module)),

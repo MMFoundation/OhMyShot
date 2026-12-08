@@ -3685,6 +3685,40 @@
         }
       }
     },
+    "AirDrop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隔空投送"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirDrop"
+          }
+        }
+      }
+    },
     "All" : {
       "localizations" : {
         "es" : {
@@ -4611,6 +4645,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "標註剪貼簿中的影像"
+          }
+        }
+      }
+    },
+    "Annotate or Edit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anotar o editar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annoter ou modifier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈または編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注或编辑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註或編輯"
           }
         }
       }
@@ -6352,6 +6420,40 @@
         }
       }
     },
+    "Buttons" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Botones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boutons"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボタン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按钮"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按鈕"
+          }
+        }
+      }
+    },
     "Call" : {
       "localizations" : {
         "es" : {
@@ -7651,6 +7753,40 @@
         }
       }
     },
+    "Card Buttons" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Botones de la tarjeta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boutons de la carte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カードのボタン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按钮"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按鈕"
+          }
+        }
+      }
+    },
     "Cards stand on the display the capture was taken on. With this on they stand on the display where the pointer is when the capture is taken." : {
       "localizations" : {
         "es" : {
@@ -8237,6 +8373,40 @@
         }
       }
     },
+    "Choose the buttons a Quick Access card shows, and drag them into the order you want. Down the sides, the first half stand under Close and the rest under More; a button a short card has no room for stays in its More menu, which has every action. Upload shows once a destination is set up, and Pin to Screen and Recognize Text only on screenshots." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones que muestra una tarjeta de Acceso rápido y arrástralos para ordenarlos como quieras. A los lados, la primera mitad se coloca bajo Cerrar y el resto bajo Más; un botón que no cabe en una tarjeta baja queda en su menú Más, que tiene todas las acciones. Subir aparece cuando hay un destino configurado, y Fijar en pantalla y Reconocer texto solo en capturas de pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons qu’affiche une carte d’Accès rapide et faites-les glisser dans l’ordre voulu. Sur les côtés, la première moitié se place sous Fermer et le reste sous Plus. Un bouton qui ne tient pas sur une carte peu haute reste dans son menu Plus, qui propose toutes les actions. Téléverser apparaît une fois une destination configurée, et Épingler à l’écran et Reconnaître le texte seulement sur les captures d’écran."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスのカードに表示するボタンを選び、ドラッグして好きな順序に並べ替えます。両側では、前半が「閉じる」の下に、残りが「その他」の下に並びます。高さが足りないカードに収まらないボタンは、すべての操作がある「その他」メニューに残ります。「アップロード」はアップロード先を設定すると表示され、「画面にピン留め」と「テキストを認識」はスクリーンショットにだけ表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择快速访问卡片显示的按钮，并拖移它们排成你想要的顺序。两侧的按钮中，前一半位于“关闭”下方，其余位于“更多”下方；较矮的卡片放不下的按钮会留在其“更多”菜单中，那里有所有操作。“上传”在设置好上传目标后显示，“贴到屏幕上”和“识别文字”只在截图（而非录制）上显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇快速取用卡片顯示的按鈕，並拖移它們排成你想要的順序。兩側的按鈕中，前一半位於「關閉」下方，其餘位於「更多」下方；較矮的卡片放不下的按鈕會留在其「更多」選單中，那裡有所有動作。「上傳」在設定好目的地後顯示，「釘選到螢幕」和「辨識文字」只在截圖（而非錄製）上顯示。"
+          }
+        }
+      }
+    },
     "Choose the buttons each All-In-One bar shows, and drag them into the order you want. Auto, Area, Window, and Screen always show before an area is chosen. A button left out keeps its key. Copy shows only while screenshots aren’t copied after capture, and Upload once a destination is set up." : {
       "localizations" : {
         "es" : {
@@ -8301,6 +8471,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇「多合一」兩條列中的按鈕及其順序：選擇區域之前螢幕底部的模式，以及區域下方的按鈕。「拷貝並關閉」在你勾選前不會顯示；它拷貝擷取內容後就此結束，不顯示快速取用卡片。隱藏的按鈕仍保留其按鍵。"
+          }
+        }
+      }
+    },
+    "Choose the buttons on a Quick Access card and their order: Copy and Save in its middle, and down its sides the editor, Pin to Screen, Upload, Recognize Text, and Move to Trash, with AirDrop and Share… left out until you choose them. A button left out keeps its key, and the card’s More menu still has it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los botones de una tarjeta de Acceso rápido y su orden: Copiar y Guardar en el centro, y a los lados el editor, Fijar en pantalla, Subir, Reconocer texto y Trasladar a la papelera, con AirDrop y Compartir… fuera hasta que los elijas. Un botón que quites conserva su tecla, y el menú Más de la tarjeta lo sigue teniendo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les boutons d’une carte d’Accès rapide et leur ordre : Copier et Enregistrer au centre, et sur les côtés l’éditeur, Épingler à l’écran, Téléverser, Reconnaître le texte et Placer dans la corbeille, AirDrop et Partager… restant absents jusqu’à ce que vous les choisissiez. Un bouton retiré garde sa touche, et le menu Plus de la carte le propose toujours."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスのカードのボタンとその順序を選びます。中央には「コピー」と「保存」、両側にはエディタ、「画面にピン留め」、「アップロード」、「テキストを認識」、「ゴミ箱に入れる」が並び、「AirDrop」と「共有…」は選ぶまで表示されません。表示しないボタンもキーはそのまま使え、カードの「その他」メニューからも使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择快速访问卡片上的按钮及其顺序：中间是“拷贝”和“存储”，两侧是编辑器、“贴到屏幕上”、“上传”、“识别文字”和“移到废纸篓”；“隔空投送”和“共享…”在你选择前不显示。隐藏的按钮仍保留其按键，卡片的“更多”菜单中也仍有它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇快速取用卡片上的按鈕及其順序：中間是「拷貝」和「儲存」，兩側是編輯器、「釘選到螢幕」、「上傳」、「辨識文字」和「丟到垃圾桶」；「AirDrop」和「分享…」在你選擇前不顯示。隱藏的按鈕仍保留其按鍵，卡片的「更多」選單中也仍有它。"
           }
         }
       }
@@ -13125,6 +13329,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自訂快速鍵將會清除，並回復為預設快速鍵。"
+          }
+        }
+      }
+    },
+    "Customize Buttons…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar botones…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnaliser les boutons…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボタンをカスタマイズ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定按钮…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂按鈕…"
           }
         }
       }
@@ -24392,6 +24630,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "麥克風、相機等其他權限，只會在使用相關功能時要求。"
+          }
+        }
+      }
+    },
+    "Middle" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Centro"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Centre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中央"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中間"
           }
         }
       }
@@ -36771,6 +37043,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_QUICK_ACCESS_BUTTONS" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "card buttons, reorder, rearrange, hide buttons, share, sharing, airdrop"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "botones de la tarjeta, reordenar, ordenar, ocultar botones, compartir, airdrop"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "boutons de la carte, réorganiser, ordre, masquer des boutons, partager, partage, airdrop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カードのボタン, 並べ替え, 並び替え, ボタンを隠す, 共有, AirDrop, エアドロップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按钮, 排序, 重新排列, 隐藏按钮, 共享, 分享, 隔空投送, AirDrop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片按鈕, 排序, 重新排列, 隱藏按鈕, 分享, 共享, AirDrop, 隔空投送"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_QUICK_ACCESS_DISPLAY" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -41577,6 +41890,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "左右排列"
+          }
+        }
+      }
+    },
+    "Sides" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Côtés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両側"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩側"
           }
         }
       }

@@ -96,6 +96,16 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     private var deletion: CaptureDeletionWording { CaptureDeletionWording(immediately: deletesImmediately) }
 
+    /// Which buttons the card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and Save in
+    /// its middle, the rest down its sides.
+    var buttons = ItemLayout() {
+        didSet {
+            guard buttons != oldValue else { return }
+            arrangeCapsules()
+            updateExtras()
+        }
+    }
+
     /// Whether the card has the keyboard: ringed, and its keys answered.
     var isSelected = false {
         didSet {
@@ -192,12 +202,16 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private let uploadButton = CardButton(style: .round, title: String(localized: "Upload", bundle: .module), symbolName: "icloud.and.arrow.up")
     private let recognizeButton = CardButton(style: .round, title: String(localized: "Recognize Text", bundle: .module), symbolName: "text.viewfinder")
     private let trashButton = CardButton(style: .round, title: String(localized: "Move to Trash", bundle: .module), symbolName: "trash")
+    private let airDropButton = CardButton(style: .round, title: String(localized: "AirDrop", bundle: .module), symbolName: "dot.radiowaves.up.forward")
+    private let shareButton = CardButton(style: .round, title: String(localized: "Share…", bundle: .module), symbolName: "square.and.arrow.up")
     /// "Copied" over a card copied while the pointer is elsewhere, "Moved to Trash" over one waiting to go, or why a
     /// copy of it could not be saved.
     private let noticeBadge = CardNoticeBadge()
     /// Brings back a card moved to the Trash, while it waits to go.
     private let undoButton = CardButton(style: .pill, title: String(localized: "Undo", bundle: .module), symbolName: "arrow.uturn.backward")
     private var noticeReset: Task<Void, Never>?
+    /// The side buttons this capture has, in the order they take places, those away for now among them.
+    private var arrangement: [CardControlLayout.Extra] = []
     /// The side buttons this capture has now, each with what it is.
     private var wantedExtras: [(CardButton, CardControlLayout.Extra)] = []
     /// Side buttons that are away for now but keep their places, so the columns spread the same.
@@ -305,14 +319,15 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         for (button, action) in [
             (annotateButton, #selector(annotateClicked)), (pinButton, #selector(pinClicked)), (uploadButton, #selector(uploadClicked)),
             (recognizeButton, #selector(recognizeTextClicked)), (trashButton, #selector(trashClicked)),
+            (airDropButton, #selector(airDropClicked)), (shareButton, #selector(shareClicked)),
         ] {
             button.target = self
             button.action = action
         }
         // The buttons stand in columns down the card's sides: each names itself beside it, into the card, never over
-        // the button below.
-        for button in [closeButton, annotateButton, pinButton, uploadButton] { button.hoverTagEdge = .maxX }
-        for button in [moreButton, recognizeButton, trashButton] { button.hoverTagEdge = .minX }
+        // the button below. The side buttons' columns are laid out with them.
+        closeButton.hoverTagEdge = .maxX
+        moreButton.hoverTagEdge = .minX
         for view in allHoverControls {
             view.isHidden = true
             view.alphaValue = 0
@@ -361,7 +376,19 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// Every control that shows while the pointer is over the card.
     private var allHoverControls: [NSView] {
-        [actions, closeButton, moreButton, annotateButton, pinButton, uploadButton, recognizeButton, trashButton]
+        [actions, closeButton, moreButton] + CardControlLayout.Extra.allCases.map(sideButton(for:))
+    }
+
+    private func sideButton(for extra: CardControlLayout.Extra) -> CardButton {
+        switch extra {
+        case .annotate: annotateButton
+        case .pin: pinButton
+        case .upload: uploadButton
+        case .recognizeText: recognizeButton
+        case .trash: trashButton
+        case .airDrop: airDropButton
+        case .share: shareButton
+        }
     }
 
     /// The controls that show now: the capsules and corner buttons, and the side buttons that have room.
@@ -369,34 +396,44 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         [actions, closeButton, moreButton] + extraPlacements().map(\.button)
     }
 
-    /// Which side buttons this capture has, in the order they take places: the editor, Pin, Upload when there
-    /// is a destination and no upload is going or waiting on Retry (the badge has those), Recognize Text, and
-    /// Move to Trash. A recording has the editor (or Play), Upload, and Trash.
+    /// Which side buttons this capture has, in the order they take places: of the editor, Pin, Upload when there is a
+    /// destination, Recognize Text, Move to Trash, AirDrop, and Share…, those Settings choose (`buttons`), in their order.
+    /// A recording has no Pin or Recognize Text. Upload is away while an upload goes on or waits on Retry (the badge has
+    /// those).
     private func updateExtras() {
         annotateButton.title = item.openTitle
         annotateButton.symbolName = item.openSymbolName
-        let uploads: Bool
-        switch upload {
-        case .uploading?, .failed?: uploads = false
-        default: uploads = !uploadMenu().isHidden
-        }
-        var wanted: [(CardButton, CardControlLayout.Extra)] = [(annotateButton, .annotate)]
-        if item.kind == .screenshot { wanted.append((pinButton, .pin)) }
-        if uploads { wanted.append((uploadButton, .upload)) }
-        if item.kind == .screenshot { wanted.append((recognizeButton, .recognizeText)) }
-        wanted.append((trashButton, .trash))
-        wantedExtras = wanted
+        let available = CardControlLayout.available(onRecording: item.kind == .recording, uploads: !uploadMenu().isHidden)
+        arrangement = CardControlLayout.arrangement(of: available, in: buttons)
         // Upload keeps its place while an upload goes on or waits on Retry, so the column doesn't close up under the pointer.
-        heldExtras = !uploads && !uploadMenu().isHidden ? [.upload] : []
+        heldExtras = switch upload {
+        case .uploading?, .failed?: arrangement.filter { $0 == .upload }
+        default: []
+        }
+        wantedExtras = arrangement.filter { !heldExtras.contains($0) }.map { (sideButton(for: $0), $0) }
         needsLayout = true
     }
 
-    /// The side buttons that have a place at the card's height, with their places, which are fixed
-    /// (`CardControlLayout.place(of:onRecording:)`), so a button that comes or goes moves no other.
+    /// The side buttons that have a place at the card's height, with their places, which are fixed by the buttons the
+    /// capture has (`CardControlLayout.place(of:onRecording:arrangement:)`), so a button that comes or goes moves no other.
     private func extraPlacements() -> [(button: CardButton, slot: CardControlLayout.Slot)] {
         let recording = item.kind == .recording
-        let slots = CardControlLayout.slots(for: wantedExtras.map(\.1), onRecording: recording, height: bounds.height, leadingReserve: recording ? 24 : 0)
+        let slots = CardControlLayout.slots(
+            for: wantedExtras.map(\.1), onRecording: recording, height: bounds.height, leadingReserve: recording ? 24 : 0,
+            arrangement: arrangement
+        )
         return zip(wantedExtras, slots).compactMap { wanted, slot in slot.map { (wanted.0, $0) } }
+    }
+
+    /// Puts Copy and Save in the middle of the card as Settings choose (`buttons`): in their order, one left out away.
+    private func arrangeCapsules() {
+        let shown = CardControlLayout.capsules(in: buttons).map { $0 == .copy ? copyButton : saveButton }
+        let order = shown + [copyButton, saveButton].filter { button in !shown.contains { $0 === button } }
+        for button in [copyButton, saveButton] { button.isHidden = !shown.contains { $0 === button } }
+        guard actions.arrangedSubviews != order else { return }
+        for view in actions.arrangedSubviews { actions.removeArrangedSubview(view) }
+        for button in order { actions.addArrangedSubview(button) }
+        needsLayout = true
     }
 
     override func layout() {
@@ -435,13 +472,17 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         let recording = item.kind == .recording
         let extras = wantedExtras.map(\.1) + heldExtras
         let spacing = { (side: CardControlLayout.Side) in
-            CardControlLayout.spacing(on: side, for: extras, onRecording: recording, height: self.bounds.height, reserve: side == .leading && recording ? 24 : 0)
+            CardControlLayout.spacing(
+                on: side, for: extras, onRecording: recording, height: self.bounds.height,
+                reserve: side == .leading && recording ? 24 : 0, arrangement: self.arrangement
+            )
         }
         let spacings = [CardControlLayout.Side.leading: spacing(.leading), .trailing: spacing(.trailing)]
-        for button in [annotateButton, pinButton, uploadButton, recognizeButton, trashButton] where !placed.contains(where: { $0.button === button }) {
+        for button in CardControlLayout.Extra.allCases.map(sideButton(for:)) where !placed.contains(where: { $0.button === button }) {
             button.isHidden = true
         }
         for (button, slot) in placed {
+            button.hoverTagEdge = slot.side == .leading ? .maxX : .minX
             button.frame = CGRect(
                 x: CardControlLayout.left(of: slot, width: bounds.width), y: CardControlLayout.top(of: slot, spacing: spacings[slot.side] ?? CardControlLayout.gap),
                 width: CardControlLayout.buttonSize, height: CardControlLayout.buttonSize
@@ -643,14 +684,17 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     func showCopied() {
         copyButton.title = String(localized: "Copied", bundle: .module)
         copyButton.symbolName = "checkmark"
-        // Copied from the keyboard, or the Copy Latest Capture shortcut, the capsule that says so is not showing.
-        if !isHovering, !isTrashing {
+        // Copied from the keyboard, or the Copy Latest Capture shortcut, the capsule that says so is not showing; nor on
+        // a card without Copy, where the capsules make way for the notice under the pointer.
+        if !isHovering || copyButton.isHidden, !isTrashing {
             noticeBadge.show(String(localized: "Copied", bundle: .module), symbol: "checkmark.circle.fill", colors: [.white, .systemGreen])
+            if isHovering { actions.isHidden = true }
             noticeReset?.cancel()
             noticeReset = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1.2))
                 guard !Task.isCancelled, let self, !isTrashing else { return }
                 showRestingNotice()
+                bringBackCapsules()
             }
         }
         VoiceOver.announce(String(localized: "Copied", bundle: .module), from: self)
@@ -1250,11 +1294,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         reconcilePointerHover()
     }
 
-    /// Share, always, and Send by Email while a message can be started; then the upload entries, which exist
-    /// only for a person who set up a destination.
+    /// Share and AirDrop, always, and Send by Email while a message can be started; then the upload entries, which
+    /// exist only for a person who set up a destination.
     private func addSharingItems(to menu: NSMenu, add: (String, String, Selector, CardCommand?) -> NSMenuItem) {
         // Not the system's own Share item, which draws an icon the rest of this menu does not have.
         _ = add(String(localized: "Share…", bundle: .module), "square.and.arrow.up", #selector(shareClicked), nil)
+        _ = add(String(localized: "AirDrop", bundle: .module), "dot.radiowaves.up.forward", #selector(airDropClicked), nil)
         if EmailSharing.canSend(item.fileURL) {
             _ = add(String(localized: "Send by Email", bundle: .module), "envelope", #selector(emailClicked), nil)
         }
@@ -1368,6 +1413,18 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         sharingService = service
         service.delegate = self
         service.subject = EmailSharing.subject(for: file)
+        onHold?(.sharing, true)
+        service.perform(withItems: [file])
+    }
+
+    /// As Share, the file in the format Settings choose, straight to AirDrop; close only after it is sent.
+    @objc private func airDropClicked() {
+        guard let file = handedOverFile() else { return }
+        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [file]) else {
+            return NSSound.beep()
+        }
+        sharingService = service
+        service.delegate = self
         onHold?(.sharing, true)
         service.perform(withItems: [file])
     }

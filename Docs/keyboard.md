@@ -276,6 +276,8 @@ Shortcuts). The app in front stays in front.
 | Command-W | Close the card and hand the keys back |
 | Option-Command-W | Close All |
 
+A button left off the card in Settings › Quick Access › Customize Buttons… keeps its key. AirDrop and Share… have none.
+
 ## Pins
 
 A pin takes the keys when clicked; a new pin never does.

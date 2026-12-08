@@ -110,6 +110,9 @@ public struct QuickAccessPreferences: Equatable, Sendable {
     public var closesAfterAction: Bool
     /// Whether a card's Delete erases its capture at once rather than moving it to the Trash.
     public var deletesImmediately: Bool
+    /// Which buttons a card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and Save in its
+    /// middle, the rest down its sides (`CardControlLayout`).
+    public var buttons: ItemLayout
 
     public init(
         corner: QuickAccessCorner = .bottomLeft,
@@ -120,7 +123,8 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         closeAfter: Int = 0,
         closeAction: QuickAccessCloseAction = .close,
         closesAfterAction: Bool = true,
-        deletesImmediately: Bool = false
+        deletesImmediately: Bool = false,
+        buttons: ItemLayout = ItemLayout()
     ) {
         self.corner = corner
         self.offset = offset
@@ -131,6 +135,7 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         self.closeAction = closeAction
         self.closesAfterAction = closesAfterAction
         self.deletesImmediately = deletesImmediately
+        self.buttons = buttons
     }
 
     /// How long a card stays, or nil for ever.
