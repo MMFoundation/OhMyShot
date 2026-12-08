@@ -330,8 +330,10 @@ final class UploadCoordinator {
         case refused(String)
     }
 
+    /// The newest of a capture's uploads that has a way to be deleted, or a storage key from before storage locations were
+    /// recorded. One whose answer had no deletion credential is passed over, so an older upload can still be deleted.
     private func deletionRecord(for captureID: UUID) -> UploadRecord? {
-        records.records.first { $0.captureID == captureID && ($0.remoteKey != nil || $0.deletionURL != nil || $0.deletionCredential != nil) }
+        records.records.first { $0.captureID == captureID && ($0.remoteKey != nil || $0.removal != nil) }
     }
 
     private func deletionTarget(for record: UploadRecord) -> DeletionTarget {
@@ -341,20 +343,10 @@ final class UploadCoordinator {
         if record.remoteKey != nil, record.storageIdentity == nil {
             return .refused(String(localized: "This older upload didn’t record its storage location. Delete the file directly from the original storage."))
         }
-        if record.deletionCredential != nil {
-            let target = customRequestTarget(for: record)
-            if case .refused = target, let address = record.deletionURL { return openAddressTarget(address) }
-            return target
-        }
+        if record.deletionCredential != nil { return customRequestTarget(for: record) }
         switch record.removal {
         case .request?:
-            guard let destination = destinations.destination(id: record.destinationID) else {
-                return .refused(String(localized: "That destination was removed, so the file can’t be deleted from here."))
-            }
-            guard let identity = record.storageIdentity, identity == destination.storageIdentity else {
-                return .refused(String(localized: "This destination now points to different storage. No file was deleted."))
-            }
-            return .request(destination)
+            return signedRequestTarget(for: record)
         case .openAddress(let address)?:
             return openAddressTarget(address)
         case nil:
@@ -362,18 +354,32 @@ final class UploadCoordinator {
         }
     }
 
-    /// A custom server's own deletion request, which its destination has to still send, to the server that gave the
-    /// upload its credential. Where it can't be sent, the caller opens the deletion link instead, if there is one.
-    private func customRequestTarget(for record: UploadRecord) -> DeletionTarget {
+    /// A signed request (S3, WebDAV), sent with the destination the file went to while it still points at that storage.
+    private func signedRequestTarget(for record: UploadRecord) -> DeletionTarget {
         guard let destination = destinations.destination(id: record.destinationID) else {
             return .refused(String(localized: "That destination was removed, so the file can’t be deleted from here."))
         }
-        do {
-            _ = try destination.deletionAddress(for: record)
-            return .request(destination)
-        } catch {
-            return .refused(error.localizedDescription)
+        guard let identity = record.storageIdentity, identity == destination.storageIdentity else {
+            return .refused(String(localized: "This destination now points to different storage. No file was deleted."))
         }
+        return .request(destination)
+    }
+
+    /// A custom server's own deletion request, which its destination has to still send, to the server that gave the
+    /// upload its credential. Where it can't be sent, the deletion link is opened instead, if there is one.
+    private func customRequestTarget(for record: UploadRecord) -> DeletionTarget {
+        let reason: String
+        if let destination = destinations.destination(id: record.destinationID) {
+            do {
+                _ = try destination.deletionAddress(for: record)
+                return .request(destination)
+            } catch {
+                reason = error.localizedDescription
+            }
+        } else {
+            reason = String(localized: "That destination was removed, so the file can’t be deleted from here.")
+        }
+        return record.deletionURL.map(openAddressTarget) ?? .refused(reason)
     }
 
     private func openAddressTarget(_ address: URL) -> DeletionTarget {

@@ -423,6 +423,22 @@ struct CustomHTTPDeletionStorageTests {
         #expect(record(nil).removal == nil)
     }
 
+    @Test func anUploadWithoutItsCredentialDoesNotHideAnOlderOneThatCanBeDeleted() {
+        let store = UploadRecordStore(fileURL: nil)
+        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
+        let capture = UUID()
+        func record(_ key: String?, secondsAgo: TimeInterval) -> UploadRecord {
+            UploadRecord(captureID: capture, date: .now.addingTimeInterval(-secondsAgo), fileName: "a.png", destination: destination, result: UploadResult(
+                link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: key, origin: request.origin)
+            ))
+        }
+        let older = record("h4sh", secondsAgo: 60), newer = record(nil, secondsAgo: 0)
+        store.add(older)
+        store.add(newer)
+        #expect(store.latest(for: capture)?.id == newer.id)
+        #expect(store.removable(for: capture)?.id == older.id)
+    }
+
     @Test func theEditorSetsUpTheRequestAndChecksIt() throws {
         var draft = UploadDestinationDraft(kind: .customHTTP)
         draft.requestURL = "https://up.test/upload"

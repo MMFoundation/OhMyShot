@@ -72,6 +72,15 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
         if let deletionURL { return .openAddress(deletionURL) }
         return nil
     }
+
+    /// Whether `other` is an upload of this one's file: one sent again under the same name to the same storage replaced
+    /// it there, and one a custom server gave the same deletion credential is the same file.
+    func isSameFile(as other: UploadRecord) -> Bool {
+        guard other.destinationID == destinationID else { return false }
+        let sameStoredFile = remoteKey != nil && storageIdentity != nil && other.storageIdentity == storageIdentity && other.remoteKey == remoteKey
+        let sameCredential = deletionCredential?.key != nil && other.deletionCredential == deletionCredential
+        return sameStoredFile || sameCredential
+    }
 }
 
 /// What a custom server's answer gave for deleting the file it stored, kept with the upload so the destination's
@@ -152,17 +161,11 @@ public final class UploadRecordStore {
         save()
     }
 
-    /// Forgets `record` once its file was deleted from the storage, with every other upload of that same file: one sent
-    /// again under the same name to the same storage replaced it there, and one a custom server gave the same deletion
-    /// credential is the same file, so its link went too. The records forgotten.
+    /// Forgets `record` once its file was deleted from the storage, with every other upload of that same file, whose
+    /// link went too. The records forgotten.
     @discardableResult
     public func forgetDeleted(_ record: UploadRecord) -> [UploadRecord] {
-        let gone = records.filter {
-            $0.id == record.id || (record.remoteKey != nil && record.storageIdentity != nil && $0.destinationID == record.destinationID
-                && $0.storageIdentity == record.storageIdentity && $0.remoteKey == record.remoteKey)
-                || (record.deletionCredential?.key != nil && $0.destinationID == record.destinationID
-                    && $0.deletionCredential == record.deletionCredential)
-        }
+        let gone = records.filter { $0.id == record.id || record.isSameFile(as: $0) }
         guard !gone.isEmpty else { return [] }
         records.removeAll { item in gone.contains { $0.id == item.id } }
         save()

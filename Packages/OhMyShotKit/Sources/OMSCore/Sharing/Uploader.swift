@@ -115,35 +115,52 @@ public final class Uploader: Sendable {
     /// - Throws: `UploadError`, or `CancellationError` when the calling task is cancelled.
     @concurrent
     public func delete(_ record: UploadRecord, from destination: UploadDestination) async throws {
-        let customAddress: URL?
-        if case .customHTTP = destination.configuration {
-            customAddress = try destination.deletionAddress(for: record)
-        } else {
-            guard record.remoteKey != nil else {
-                throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
-            }
-            guard let identity = record.storageIdentity, record.destinationID == destination.id, identity == destination.storageIdentity else {
-                throw UploadError.invalidConfiguration(String(localized: "The original storage location can’t be verified. No file was deleted.", bundle: .module))
-            }
-            customAddress = nil
-        }
+        let deletion = try Deletion(of: record, from: destination)
         let lease = resources.acquire(.upload)
         defer { lease.end() }
         let session = URLSession(configuration: makeConfiguration())
         defer { session.finishTasksAndInvalidate() }
         let transport = Transport(session: session, progress: nil, followsRedirects: false)
         Log.upload.notice("Delete from \(destination.kindName, privacy: .public) started")
-        switch (destination.configuration, record.remoteKey, customAddress) {
-        case (.s3(let settings), let key?, _):
+        switch deletion {
+        case .s3(let settings, let key):
             try await deleteFromS3(key: key, destination: destination, settings: settings, transport: transport)
-        case (.webDAV(let settings), let key?, _):
+        case .webDAV(let settings, let key):
             try await deleteFromWebDAV(key: key, destination: destination, settings: settings, transport: transport)
-        case (.customHTTP(let settings), _, let address?):
+        case .customHTTP(let settings, let address):
             try await deleteWithCustomHTTP(record, at: address, destination: destination, settings: settings, transport: transport)
-        default:
-            throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
         }
         Log.upload.notice("Delete from \(destination.kindName, privacy: .public) finished")
+    }
+
+    /// What deleting an upload sends, checked before anything is: the file's key in the storage it went to (S3,
+    /// WebDAV), or the address of a custom server's deletion request.
+    private enum Deletion {
+        case s3(S3Settings, key: String)
+        case webDAV(WebDAVSettings, key: String)
+        case customHTTP(CustomHTTPSettings, address: URL)
+
+        init(of record: UploadRecord, from destination: UploadDestination) throws {
+            switch destination.configuration {
+            case .s3(let settings):
+                self = .s3(settings, key: try Self.storedKey(of: record, in: destination))
+            case .webDAV(let settings):
+                self = .webDAV(settings, key: try Self.storedKey(of: record, in: destination))
+            case .customHTTP(let settings):
+                self = .customHTTP(settings, address: try destination.deletionAddress(for: record))
+            }
+        }
+
+        /// The key a signed DELETE removes, once the record is known to be from the storage the destination points at.
+        private static func storedKey(of record: UploadRecord, in destination: UploadDestination) throws -> String {
+            guard let key = record.remoteKey else {
+                throw UploadError.invalidConfiguration(String(localized: "this kind of destination can’t delete files itself", bundle: .module))
+            }
+            guard let identity = record.storageIdentity, record.destinationID == destination.id, identity == destination.storageIdentity else {
+                throw UploadError.invalidConfiguration(String(localized: "The original storage location can’t be verified. No file was deleted.", bundle: .module))
+            }
+            return key
+        }
     }
 
     // MARK: Helpers shared by the backends
