@@ -1,0 +1,228 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import OMSCore
+import Testing
+@testable import OMSUI
+
+/// When a swipe closes a Quick Access card, and how a swipe stays on the card it began on.
+struct CardSwipeTests {
+    /// Stands in for the scroll-event watchers a swipe keeps while it's going on.
+    private final class Watchers {
+        private(set) var handler: ((SwipeStep) -> Bool)?
+        private(set) var started = 0
+        private(set) var stopped = 0
+
+        func watch(_ handler: @escaping (SwipeStep) -> Bool) -> () -> Void {
+            started += 1
+            self.handler = handler
+            return { [self] in
+                stopped += 1
+                self.handler = nil
+            }
+        }
+
+        /// Hands `step` to the watchers, as an event the pointer took elsewhere; says whether the swipe kept it.
+        func see(_ step: SwipeStep) -> Bool? {
+            handler?(step)
+        }
+    }
+
+    private func card(edgeOnLeft: Bool = true) -> CaptureCardView {
+        let context = CGContext(
+            data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let item = QuickAccessItem(
+            id: UUID(), kind: .screenshot, fileURL: URL(filePath: "/tmp/swipe.png"),
+            thumbnail: context.makeImage()!, pixelWidth: 40, pixelHeight: 30, displayID: 1
+        )
+        let card = CaptureCardView(item: item, size: .medium)
+        card.frame = CGRect(x: 0, y: 0, width: 220, height: 140)
+        card.slidesFromLeft = edgeOnLeft
+        return card
+    }
+
+    /// Swipes `card` right by `distance` in `count` even moves `interval` apart, and lifts the fingers `pause` later.
+    private func swipe(
+        _ card: CaptureCardView, by distance: CGFloat, moves count: Int, every interval: TimeInterval, pause: TimeInterval = 0.004
+    ) {
+        let start: TimeInterval = 1000
+        card.applySwipePhase(.began, deltaX: 0, at: start)
+        for index in 1...count {
+            card.applySwipePhase(.changed, deltaX: distance / CGFloat(count), at: start + interval * Double(index))
+        }
+        card.applySwipePhase(.ended, deltaX: 0, at: start + interval * Double(count) + pause)
+    }
+
+    private func closes(_ card: CaptureCardView, _ act: () -> Void) -> Bool {
+        var closed = false
+        card.onCommand = { if $0 == .close { closed = true } }
+        act()
+        return closed
+    }
+
+    @Test func aSlowSwipePastAThirdOfTheCardClosesIt() {
+        let card = card()
+        #expect(closes(card) { swipe(card, by: -70, moves: 50, every: 0.008) })
+    }
+
+    @Test func aShortSlowSwipeSpringsBack() {
+        let card = card()
+        #expect(!closes(card) { swipe(card, by: -50, moves: 40, every: 0.008) })
+        #expect(card.swipeTranslation == 0)
+    }
+
+    @Test func aShortQuickFlickClosesIt() {
+        let card = card()
+        #expect(closes(card) { swipe(card, by: -40, moves: 4, every: 0.008) })
+    }
+
+    @Test func aTwitchClosesNothingHoweverQuick() {
+        let card = card()
+        #expect(!closes(card) { swipe(card, by: -12, moves: 2, every: 0.004) })
+    }
+
+    @Test func aSwipeThatGoesNowhereClosesNothingWhateverTheCardsWidth() {
+        let card = card()
+        card.frame = .zero
+        #expect(!closes(card) {
+            card.applySwipePhase(.began, deltaX: 0, at: 1)
+            card.applySwipePhase(.ended, deltaX: 0, at: 1.01)
+        })
+    }
+
+    @Test func aQuickSwipeThatStopsBeforeLiftingGoesByDistance() {
+        let card = card()
+        #expect(!closes(card) { swipe(card, by: -50, moves: 5, every: 0.008, pause: 0.2) })
+    }
+
+    @Test func aSwipeAwayFromTheEdgeNeverClosesTheCard() {
+        let left = card(edgeOnLeft: true)
+        #expect(!closes(left) { swipe(left, by: 150, moves: 5, every: 0.008) })
+        #expect(!closes(left) { swipe(left, by: 150, moves: 100, every: 0.008) })
+        let right = card(edgeOnLeft: false)
+        #expect(!closes(right) { swipe(right, by: -150, moves: 5, every: 0.008) })
+        #expect(closes(right) { swipe(right, by: 40, moves: 4, every: 0.008) })
+        #expect(closes(right) { swipe(right, by: 70, moves: 50, every: 0.008) })
+    }
+
+    @Test func aGestureTheCardDidNotSeeBeginMovesAndClosesNothing() {
+        let card = card()
+        var moved: CGFloat = 0
+        let closed = closes(card) {
+            card.applySwipePhase(.changed, deltaX: -120, at: 1)
+            moved = card.swipeTranslation
+            card.applySwipePhase(.ended, deltaX: 0, at: 1.01)
+        }
+        #expect(!closed && moved == 0)
+    }
+
+    @Test func theRestOfASwipeGoesToTheCardItBeganOn() {
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        let first = card(), second = card()
+        var closed: [CaptureCardView] = []
+        for card in [first, second] {
+            card.swipeLatch = latch
+            card.onCommand = { if $0 == .close { closed.append(card) } }
+        }
+        latch.card(first, received: SwipeStep(phase: .began, time: 10))
+        #expect(latch.owner === first && latch.isWatching && watchers.started == 1)
+        latch.card(second, received: SwipeStep(phase: .changed, travel: -40, time: 10.2))
+        latch.card(second, received: SwipeStep(phase: .changed, travel: -40, time: 10.4))
+        #expect(first.swipeTranslation == -80 && second.swipeTranslation == 0)
+        latch.card(second, received: SwipeStep(phase: .ended, time: 10.5))
+        #expect(closed == [first])
+        #expect(latch.owner == nil && !latch.isWatching && watchers.stopped == 1)
+    }
+
+    @Test func aGestureWithoutABeginningClosesNoCard() {
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        let card = card()
+        card.swipeLatch = latch
+        #expect(!closes(card) {
+            latch.card(card, received: SwipeStep(phase: .changed, travel: -120, time: 1))
+            latch.card(card, received: SwipeStep(phase: .ended, time: 1.01))
+        })
+        #expect(card.swipeTranslation == 0 && watchers.started == 0)
+    }
+
+    @Test func anEndOnlyTheWatchersSawSettlesTheCard() {
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        let card = card()
+        card.swipeLatch = latch
+        var closed = 0
+        card.onCommand = { if $0 == .close { closed += 1 } }
+        latch.card(card, received: SwipeStep(phase: .began, time: 1))
+        #expect(watchers.see(SwipeStep(phase: .changed, travel: -30, time: 1.3)) == true)
+        #expect(card.swipeTranslation == -30)
+        #expect(watchers.see(SwipeStep(phase: .ended, time: 1.4)) == true)
+        #expect(closed == 0 && card.swipeTranslation == 0 && !latch.isWatching)
+
+        latch.card(card, received: SwipeStep(phase: .began, time: 2))
+        #expect(watchers.see(SwipeStep(phase: .changed, travel: -90, time: 2.3)) == true)
+        #expect(watchers.see(SwipeStep(phase: .ended, time: 2.4)) == true)
+        #expect(closed == 1 && !latch.isWatching && watchers.stopped == 2)
+    }
+
+    @Test func theWatchersLetEverythingButTheSwipeThrough() {
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        let card = card()
+        latch.card(card, received: SwipeStep(phase: .began, time: 1))
+        #expect(watchers.see(SwipeStep(phase: [], travel: -20, time: 1.1)) == false)
+        #expect(watchers.see(SwipeStep(phase: .mayBegin, time: 1.2)) == false)
+        #expect(card.swipeTranslation == 0 && latch.isWatching)
+        #expect(watchers.see(SwipeStep(phase: .cancelled, time: 1.3)) == true)
+        #expect(!latch.isWatching)
+    }
+
+    @Test func fingersLandingAgainSpringBackASwipeWhoseEndWentUnseen() {
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        let card = card()
+        var closed = 0
+        card.onCommand = { if $0 == .close { closed += 1 } }
+        latch.card(card, received: SwipeStep(phase: .began, time: 1))
+        _ = watchers.see(SwipeStep(phase: .changed, travel: -90, time: 1.1))
+        #expect(card.swipeTranslation == -90)
+        #expect(watchers.see(SwipeStep(phase: .began, time: 3)) == false)
+        #expect(closed == 0 && card.swipeTranslation == 0 && latch.owner == nil && !latch.isWatching)
+    }
+
+    @Test func aCardLeavingOrTheStackGoingStopsTheWatching() {
+        let watchers = Watchers()
+        var latch: CardSwipeLatch? = CardSwipeLatch(watch: watchers.watch)
+        let card = card()
+        latch?.card(card, received: SwipeStep(phase: .began, time: 1))
+        latch?.card(card, received: SwipeStep(phase: .changed, travel: -30, time: 1.1))
+        latch?.release(card)
+        #expect(latch?.isWatching == false && watchers.stopped == 1 && card.swipeTranslation == -30)
+
+        latch?.card(card, received: SwipeStep(phase: .began, time: 2))
+        latch?.card(card, received: SwipeStep(phase: .changed, travel: -30, time: 2.1))
+        latch?.cancel()
+        #expect(latch?.isWatching == false && watchers.stopped == 2 && card.swipeTranslation == 0)
+
+        latch?.card(card, received: SwipeStep(phase: .began, time: 3))
+        latch = nil
+        #expect(watchers.stopped == 3)
+    }
+
+    @Test func aStacksCardsShareItsLatchAndOneLeavingLetsGo() {
+        let stack = CardStackView()
+        var made: [CaptureCardView] = []
+        stack.onCardCreated = { card, _ in made.append(card) }
+        let items = [card(), card()].map(\.item)
+        stack.show(items, entering: nil)
+        #expect(made.count == 2 && made.allSatisfy { $0.swipeLatch === stack.swipeLatch })
+        let leaving = made.first { $0.item.id == items[0].id }!
+        stack.swipeLatch.card(leaving, received: SwipeStep(phase: .began, time: 1))
+        #expect(stack.swipeLatch.isWatching)
+        stack.show([items[1]], entering: nil)
+        #expect(!stack.swipeLatch.isWatching && stack.swipeLatch.owner == nil)
+    }
+}

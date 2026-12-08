@@ -84,7 +84,7 @@ struct CaptureCardPictureTests {
         #expect(closed == 0 && card.swipeTranslation == 0)
 
         card.applySwipePhase(.began, deltaX: 0)
-        card.applySwipePhase(.changed, deltaX: -65)
+        card.applySwipePhase(.changed, deltaX: -70)
         card.applySwipePhase(.ended, deltaX: 0)
         #expect(closed == 1)
     }
@@ -155,8 +155,8 @@ struct CaptureCardPictureTests {
         #expect(closed == 0)
 
         card.applySwipePhase(.began, deltaX: 0)
-        card.applySwipePhase(.changed, deltaX: 65)
-        #expect(card.swipeTranslation == 65)
+        card.applySwipePhase(.changed, deltaX: 70)
+        #expect(card.swipeTranslation == 70)
         card.applySwipePhase(.ended, deltaX: 0)
         #expect(closed == 1)
     }

@@ -863,6 +863,7 @@ public final class QuickAccessController {
         stack?.quickLook.close()
         stack?.quickLook.detach()
         stack?.closeOverflowPicker()
+        stack?.swipeLatch.cancel()
         panel?.orderOut(nil)
         panel = nil
         stack = nil

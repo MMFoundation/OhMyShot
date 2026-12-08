@@ -211,7 +211,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private var displayOptions: (any NSObjectProtocol)?
     private var finishedReset: Task<Void, Never>?
     private var mouseDownPoint: CGPoint?
-    private var swipeDistance: CGFloat = 0
+    /// The swipe going on, from when this card saw the fingers land.
+    private var swipe: CardSwipe?
+    /// Shared with the other cards in the stack, so a swipe stays on the card it began on.
+    weak var swipeLatch: CardSwipeLatch?
     var slidesFromLeft = true
     private(set) var swipeTranslation: CGFloat = 0
     private(set) var countdownState: (remaining: TimeInterval, interval: TimeInterval)?
@@ -926,7 +929,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     }
 
     override func scrollWheel(with event: NSEvent) {
-        applySwipePhase(event.phase, deltaX: Self.fingerTravel(event.scrollingDeltaX, invertedFromDevice: event.isDirectionInvertedFromDevice))
+        let step = SwipeStep(event)
+        if let swipeLatch {
+            swipeLatch.card(self, received: step)
+        } else {
+            applySwipePhase(step.phase, deltaX: step.travel, at: step.time)
+        }
     }
 
     /// How far the fingers moved right: a scroll's sign follows them only with Natural Scrolling on (AppKit reverses it
@@ -935,29 +943,31 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         invertedFromDevice ? deltaX : -deltaX
     }
 
-    func applySwipePhase(_ phase: NSEvent.Phase, deltaX: CGFloat) {
-        guard !isTrashing else { return }
+    /// Follows one step of a swipe: `deltaX` is how far the fingers moved right, at `time` on the clock
+    /// `NSEvent.timestamp` keeps. Moves and an end from a gesture this card didn't see begin do nothing.
+    func applySwipePhase(_ phase: NSEvent.Phase, deltaX: CGFloat, at time: TimeInterval = 0) {
         switch phase {
         case .began:
-            swipeDistance = 0
-            setSwipeOffset(0, animated: false)
+            swipe = isTrashing ? nil : CardSwipe(began: time)
+            if swipeTranslation != 0 { setSwipeOffset(0, animated: false) }
         case .changed:
-            swipeDistance += deltaX
+            guard !isTrashing, swipe != nil else { return }
+            swipe?.move(by: deltaX, at: time)
+            let distance = swipe?.distance ?? 0
             // Strictly allow dismissing toward the nearest screen edge; ignore inward swipes toward screen center.
-            let towardEdge = slidesFromLeft ? swipeDistance <= 0 : swipeDistance >= 0
-            let offset = towardEdge ? swipeDistance : 0
-            setSwipeOffset(offset, animated: false)
+            let towardEdge = slidesFromLeft ? distance <= 0 : distance >= 0
+            setSwipeOffset(towardEdge ? distance : 0, animated: false)
         case .ended:
-            // Only a swipe toward the card's own edge closes it; one the other way springs back.
-            let shouldClose = slidesFromLeft ? swipeDistance < -50 : swipeDistance > 50
-            swipeDistance = 0
-            if shouldClose {
+            guard let swipe else { return }
+            self.swipe = nil
+            if !isTrashing, swipe.closes(width: bounds.width, edgeOnLeft: slidesFromLeft, liftedAt: time) {
                 onCommand?(.close)
             } else {
                 setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             }
         case .cancelled:
-            swipeDistance = 0
+            guard swipe != nil else { return }
+            swipe = nil
             setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         default:
             break
