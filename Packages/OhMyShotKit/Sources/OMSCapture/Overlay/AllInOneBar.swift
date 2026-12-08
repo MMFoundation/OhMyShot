@@ -206,13 +206,13 @@ final class AllInOneBar: NSView {
             guard let fullscreen = buttons[.fullscreen], var place = stack.arrangedSubviews.firstIndex(of: modesDivider) else { return }
             // The room before the divider at Cancel goes after the last mode showing, or after Screen with none.
             var last: NSView = fullscreen
-            for choice in modes.arranged(Choice.modeChoices, includingHidden: true, id: { $0.mode?.rawValue ?? "" }) {
-                guard let button = buttons[choice] else { continue }
+            for mode in modes.arranged(AllInOneModeItem.allCases, includingHidden: true, id: \.rawValue) {
+                guard let button = buttons[mode.choice] else { continue }
                 place += 1
                 stack.removeArrangedSubview(button)
                 stack.insertArrangedSubview(button, at: place)
                 stack.setCustomSpacing(NSStackView.useDefaultSpacing, after: button)
-                button.isHidden = !shows || !modes.shows(choice.mode?.rawValue ?? "")
+                button.isHidden = !shows || !modes.shows(mode.rawValue)
                 if !button.isHidden { last = button }
             }
             modesDivider.isHidden = last === fullscreen
