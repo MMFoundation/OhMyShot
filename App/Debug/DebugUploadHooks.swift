@@ -160,13 +160,11 @@ extension DebugHooks {
             Log.app.notice("debug.upload-records \(records.count, privacy: .public)")
             for record in records.prefix(20) {
                 let expiry = record.expiresAt.map { "expires \($0.formatted(.iso8601))" } ?? "no expiry"
-                let credential = Self.credentialState(of: record)
-                Log.app.notice("debug.upload-record \(record.fileName, privacy: .public) to \(record.destinationName, privacy: .public) (\(record.destinationKind, privacy: .public)) capture \(record.captureID?.uuidString.prefix(8) ?? "none", privacy: .public) \(expiry, privacy: .public) removal \(String(describing: record.removal), privacy: .public) credential \(credential, privacy: .public) \(record.link.absoluteString, privacy: .public)")
+                Log.app.notice("debug.upload-record \(record.fileName, privacy: .public) to \(record.destinationName, privacy: .public) (\(record.destinationKind, privacy: .public)) capture \(record.captureID?.uuidString.prefix(8) ?? "none", privacy: .public) \(expiry, privacy: .public) removal \(String(describing: record.removal), privacy: .public) credential \(String(describing: record.deletionCredential), privacy: .public) \(record.link.absoluteString, privacy: .public)")
             }
         case "upload-seed":
             // Adds a record for the newest capture without uploading: name=, dest=<destination name>, expired=1,
-            // key=<remote key>, link=, deletion=, credential=<deletion credential, for a custom destination's
-            // deletion request>. For states that are hard to reach by uploading.
+            // key=<remote key>, link=, deletion=. For states that are hard to reach by uploading.
             let destination = value("dest").flatMap { name in uploads.destinations.destinations.first { $0.name == name } } ?? uploads.destinations.defaultDestination
             guard let destination else { return true }
             let name = value("name") ?? "seeded.png"
@@ -174,8 +172,7 @@ extension DebugHooks {
                 link: URL(string: value("link") ?? "https://files.example.com/\(name)")!,
                 deletionURL: value("deletion").flatMap(URL.init(string:)), fileName: name,
                 expiresAt: value("expired") == "1" ? .now.addingTimeInterval(-3600) : value("expires").flatMap(Double.init).map { .now.addingTimeInterval($0) },
-                remoteKey: value("key"),
-                deletionCredential: value("credential").map { Self.seededCredential($0, on: destination) }
+                remoteKey: value("key")
             )
             uploads.records.add(UploadRecord(captureID: latestCaptureID(), date: .now.addingTimeInterval(-Double(value("ago").flatMap(Int.init) ?? 300)), fileName: name, destination: destination, result: result))
             Log.app.notice("debug.upload-seed \(name, privacy: .public)")
@@ -203,18 +200,6 @@ extension DebugHooks {
             return false
         }
         return true
-    }
-
-    /// Whether a record kept a custom server's deletion credential, without saying what it is.
-    private static func credentialState(of record: UploadRecord) -> String {
-        guard let credential = record.deletionCredential else { return "none" }
-        return credential.key == nil ? "missing" : "kept"
-    }
-
-    /// A deletion credential for a record seeded on `destination`, from the server its deletion request goes to.
-    private static func seededCredential(_ key: String, on destination: UploadDestination) -> DeletionCredential {
-        let origin: URL? = if case .customHTTP(let settings) = destination.configuration { settings.deletionRequest?.origin } else { nil }
-        return DeletionCredential(key: key, origin: origin)
     }
 
     private func logPasteboard(_ pasteboard: NSPasteboard) {

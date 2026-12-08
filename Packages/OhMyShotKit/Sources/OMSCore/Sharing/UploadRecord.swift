@@ -102,6 +102,11 @@ public struct DeletionCredential: Codable, Equatable, Sendable {
     }
 }
 
+extension DeletionCredential: CustomStringConvertible {
+    /// Whether there is a key, never what it is, so a record written to a log doesn't give it away.
+    public var description: String { key == nil ? "missing" : "kept" }
+}
+
 /// The finished uploads, newest first, saved as JSON beside the history.
 ///
 /// The file is small (a few hundred records at most), read once when the store is made and written whole

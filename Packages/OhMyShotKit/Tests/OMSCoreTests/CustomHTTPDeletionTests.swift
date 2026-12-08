@@ -423,6 +423,19 @@ struct CustomHTTPDeletionStorageTests {
         #expect(record(nil).removal == nil)
     }
 
+    @Test func aRecordWrittenOutNeverShowsItsCredential() {
+        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
+        func record(_ key: String?) -> UploadRecord {
+            UploadRecord(captureID: nil, date: .now, fileName: "a.png", destination: destination, result: UploadResult(
+                link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: key, origin: request.origin)
+            ))
+        }
+        let kept = record("s3cr3t-h4sh")
+        #expect(!String(describing: kept).contains("s3cr3t-h4sh"))
+        #expect("\(kept.deletionCredential!)" == "kept")
+        #expect("\(record(nil).deletionCredential!)" == "missing")
+    }
+
     @Test func anUploadWithoutItsCredentialDoesNotHideAnOlderOneThatCanBeDeleted() {
         let store = UploadRecordStore(fileURL: nil)
         let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))

@@ -340,26 +340,23 @@ final class UploadCoordinator {
         guard records.record(id: record.id) == record else {
             return .refused(String(localized: "This upload is no longer in the list."))
         }
-        if record.remoteKey != nil, record.storageIdentity == nil {
-            return .refused(String(localized: "This older upload didn’t record its storage location. Delete the file directly from the original storage."))
-        }
+        if record.remoteKey != nil { return signedRequestTarget(for: record) }
         if record.deletionCredential != nil { return customRequestTarget(for: record) }
-        switch record.removal {
-        case .request?:
-            return signedRequestTarget(for: record)
-        case .openAddress(let address)?:
-            return openAddressTarget(address)
-        case nil:
+        guard let address = record.deletionURL else {
             return .refused(String(localized: "This upload has no deletion link. Delete the file directly from the original storage."))
         }
+        return openAddressTarget(address)
     }
 
     /// A signed request (S3, WebDAV), sent with the destination the file went to while it still points at that storage.
     private func signedRequestTarget(for record: UploadRecord) -> DeletionTarget {
+        guard let identity = record.storageIdentity else {
+            return .refused(String(localized: "This older upload didn’t record its storage location. Delete the file directly from the original storage."))
+        }
         guard let destination = destinations.destination(id: record.destinationID) else {
             return .refused(String(localized: "That destination was removed, so the file can’t be deleted from here."))
         }
-        guard let identity = record.storageIdentity, identity == destination.storageIdentity else {
+        guard identity == destination.storageIdentity else {
             return .refused(String(localized: "This destination now points to different storage. No file was deleted."))
         }
         return .request(destination)
