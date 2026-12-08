@@ -59,6 +59,7 @@ final class CompositionRoot {
         coordinator.readers = { [weak self] in self?.readerPacks.installed }
         coordinator.cloud = { [weak self] in self?.panelCloud() }
         coordinator.captureTextCloud = { [weak self] in self?.captureTextCloud() }
+        coordinator.cloudTranslation = { [weak self] in self?.cloudTranslation() }
         coordinator.onPinImage = { [weak self] image, scale in
             self?.pins.pin(image, scale: scale, origin: .clipboard)
         }
@@ -75,16 +76,36 @@ final class CompositionRoot {
     private var shownCloudModels: CloudModelStore { cloudModels }
     #endif
 
-    /// How the OCR panel reads with a cloud model: a reader over the models' keys, made for each panel window.
+    /// How the OCR panel reads, and translates what it read, with a cloud model: a reader over the models' keys, made for
+    /// each panel window.
     private func panelCloud() -> TextRecognitionWindowController.Cloud {
         let store = shownCloudModels
         let reader = CloudReader(secrets: store.secrets)
-        return .init(store: store) { image, model, progress in
+        return .init(store: store, read: { image, model, progress in
             #if DEBUG
             if let stub = DebugCloudDemo.stub(for: model) { return try await stub(progress) }
             #endif
             return try await reader.read(image, with: model, progress: progress)
-        }
+        }, translate: { texts, target, model in
+            #if DEBUG
+            if let stub = DebugCloudDemo.translationStub(for: model) { return try await stub(texts, target) }
+            #endif
+            return try await reader.translate(texts, into: target, with: model)
+        })
+    }
+
+    /// The cloud model Translate Area translates with, while Settings › Text › Cloud translation chose one that is set
+    /// up, and how.
+    private func cloudTranslation() -> (model: CloudModel, translate: Translator.Cloud)? {
+        let store = shownCloudModels
+        guard let model = store.model(chosen: settings.translationModel) else { return nil }
+        let reader = CloudReader(secrets: store.secrets)
+        return (model, { texts, target in
+            #if DEBUG
+            if let stub = DebugCloudDemo.translationStub(for: model) { return try await stub(texts, target) }
+            #endif
+            return try await reader.translate(texts, into: target, with: model)
+        })
     }
 
     /// The cloud model Capture Text reads with, while Settings says so, and how.

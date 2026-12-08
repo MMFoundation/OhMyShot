@@ -163,12 +163,23 @@ struct CloudAnswer {
         }
     }
 
-    /// The reading, once the stream has ended.
-    func reading(pieces: Int, scale: Double) throws -> CloudReading {
+    /// Whether the model got to the end of its answer, rather than stopping at its length limit or for another reason.
+    var isComplete: Bool {
+        stop.map { $0 == .finished } ?? sawEnd
+    }
+
+    /// Throws unless the stream that has ended answered: a refusal is said as one, and a stream that ended without a
+    /// word the protocol gives is no answer.
+    func checkAnswered() throws {
         if case .refused(let detail) = stop { throw CloudReadingError.refused(detail) }
         guard stop != nil || sawEnd || !text.isEmpty else { throw CloudReadingError.unexpectedAnswer }
+    }
+
+    /// The reading, once the stream has ended.
+    func reading(pieces: Int, scale: Double) throws -> CloudReading {
+        try checkAnswered()
         return CloudReading(
-            text: Self.unwrapped(text), model: model, isComplete: stop.map { $0 == .finished } ?? sawEnd,
+            text: Self.unwrapped(text), model: model, isComplete: isComplete,
             inputTokens: inputTokens, outputTokens: outputTokens, pieces: pieces, scale: scale
         )
     }

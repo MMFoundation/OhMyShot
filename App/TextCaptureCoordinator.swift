@@ -67,6 +67,9 @@ final class TextCaptureCoordinator {
     /// The cloud model Capture Text reads with while Settings says so, and how (joining lines or not); nil otherwise.
     /// Asked at each capture.
     var captureTextCloud: (() -> (model: CloudModel, read: @Sendable (CGImage, _ joinsLines: Bool) async throws -> CloudReading)?)?
+    /// The cloud model Translate Area translates with while Settings › Text › Cloud translation chose one that is set
+    /// up, and how; nil for this Mac. Asked at each translation.
+    var cloudTranslation: (() -> (model: CloudModel, translate: Translator.Cloud)?)?
     /// How long Capture Text waits for the cloud model before it copies this Mac's reading instead.
     nonisolated static let cloudWait: Duration = .seconds(60)
     /// The cloud model's reading Capture Text waits for, cancelled when another Capture Text starts.
@@ -742,8 +745,22 @@ final class TextCaptureCoordinator {
             lens.close(animated: false)
             openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
         }
+        // Asked of the cloud model Settings chose, if any; when it can't, this Mac translates and the lens says so.
+        let cloud = allowsCloud ? cloudTranslation?() : nil
+        var cloudFailed = false
         do {
-            let outcome = try await translator.translate(units, to: target)
+            let outcome: Translator.Outcome
+            if let cloud {
+                do {
+                    outcome = try await translator.translate(units, to: target, with: cloud.translate)
+                } catch let error where !(error is CancellationError) && !Task.isCancelled {
+                    Log.capture.error("Translate Area couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
+                    cloudFailed = true
+                    outcome = try await translator.translate(units, to: target)
+                }
+            } else {
+                outcome = try await translator.translate(units, to: target)
+            }
             // Escape stopped it (the highlight has gone): nothing is laid over the area, nor the panel opened.
             try Task.checkCancellation()
             guard lensGeneration == generation else { return }
@@ -782,13 +799,16 @@ final class TextCaptureCoordinator {
             if isInitial { onTextRecognized?() }
             let (text, translated) = Translator.text(of: units, outcome)
             let sources = ListFormatter.localizedString(byJoining: outcome.sources.map { Translator.name(of: $0) })
+            let summary = "\(sources) → \(Translator.name(of: outcome.target))"
             let options = resolvedTargetOptions(base: targetOptions)
             lens.saveDirectory = settings.exportDirectory
             lensOpen = true
             lens.show(
                 rendering.image, original: image, scale: scale, over: frame, text: text, translated: translated,
-                language: Translator.identifier(of: outcome.target), summary: "\(sources) → \(Translator.name(of: outcome.target))",
+                language: Translator.identifier(of: outcome.target),
+                summary: cloud.map { cloudFailed ? summary : "\(summary) · \($0.model.displayName)" } ?? summary,
                 shortened: !rendering.truncated.isEmpty, needsDownload: !outcome.needsDownload.isEmpty,
+                cloudFailure: cloudFailed ? cloud?.model.displayName : nil,
                 targetLanguage: settings.translationLanguage,
                 availableTargetLanguages: options,
                 preservePinned: !isInitial,
@@ -805,7 +825,7 @@ final class TextCaptureCoordinator {
                 self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
             }
             if isInitial { highlight.hide() }
-            Log.capture.notice("Translate Area translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public), \(rendering.truncated.count, privacy: .public) shortened")
+            Log.capture.notice("Translate Area translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(cloud == nil ? "none" : cloudFailed ? "failed" : "translated", privacy: .public)), \(rendering.truncated.count, privacy: .public) shortened")
         } catch {
             guard !Task.isCancelled else { return }
             Log.capture.error("Translate Area failed: \(String(describing: error), privacy: .public)")

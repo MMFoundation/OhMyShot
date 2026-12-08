@@ -83,6 +83,33 @@ nonisolated enum DebugCloudDemo {
         }
     }
 
+    /// The translations of a model at demo.invalid, each text after its target in brackets ("[zh-Hans] Plan"), every
+    /// other one left out while it stops at its length limit; nil for any other model.
+    static func translationStub(for model: CloudModel) -> (@Sendable ([Int: String], String) async throws -> [Int: String])? {
+        guard model.host == host else { return nil }
+        let behavior = behavior.withLock { $0 }
+        return { texts, target in
+            switch behavior {
+            case .hang:
+                try await Task.sleep(for: .seconds(3600))
+                throw CancellationError()
+            case .fail:
+                try await Task.sleep(for: .milliseconds(400))
+                throw CloudReadingError.keyRejected("invalid x-api-key")
+            case .busy:
+                try await Task.sleep(for: .milliseconds(400))
+                throw CloudReadingError.overloaded(nil)
+            case .empty:
+                try await Task.sleep(for: .milliseconds(400))
+                throw CloudReadingError.noTranslation
+            case .succeed, .incomplete:
+                try await Task.sleep(for: .milliseconds(600))
+                let answered = behavior == .incomplete ? texts.filter { $0.key.isMultiple(of: 2) } : texts
+                return answered.mapValues { "[\(target)] \($0)" }
+            }
+        }
+    }
+
     /// What a model might read on the drawn demo page.
     static let demoText = """
     OhMyShot Release Notes

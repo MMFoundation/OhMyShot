@@ -5202,6 +5202,74 @@
         }
       }
     },
+    "The model declined to translate this text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modelo se ha negado a traducir este texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le modèle a refusé de traduire ce texte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルはこのテキストの翻訳を断りました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒绝翻译这段文字。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒絕翻譯這段文字。"
+          }
+        }
+      }
+    },
+    "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La respuesta del modelo no incluía ninguna traducción. Vuelve a intentarlo o elige otro modelo en Ajustes › Texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La réponse du modèle ne contenait aucune traduction. Réessayez, ou choisissez un autre modèle dans Réglages › Texte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルの回答に翻訳が含まれていませんでした。もう一度試すか、「設定」›「テキスト」で別のモデルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型的回答里没有译文。请再试一次，或在“设置 › 文字”中选择其他模型。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型的回答裡沒有譯文。請再試一次，或在「設定」›「文字」中選擇其他模型。"
+          }
+        }
+      }
+    },
     "The original storage location can’t be verified. No file was deleted." : {
       "localizations" : {
         "es" : {

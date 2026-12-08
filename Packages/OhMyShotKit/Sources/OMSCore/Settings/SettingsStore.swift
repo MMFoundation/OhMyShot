@@ -247,6 +247,14 @@ public final class SettingsStore {
         didSet { defaults.set(translationTarget, forKey: Key.translationTarget) }
     }
 
+    /// The cloud model text is translated with in place of this Mac (Settings › Text › Cloud translation, Docs/ocr.md ›
+    /// Translation with a cloud model), one `CloudModelStore` keeps, as chosen; nil, as a new install has it, for this
+    /// Mac's translation. A choice whose model can't be found as it was chosen translates on this Mac
+    /// (`CloudModelStore.model(chosen:)`).
+    public var translationModel: CloudModel.Choice? {
+        didSet { defaults.set(translationModel.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.translationModel) }
+    }
+
     /// Explicit BCP-47 languages for Vision text recognition; empty uses the automatic preferred set.
     public var ocrLanguages: [String] {
         didSet { defaults.set(ocrLanguages, forKey: Key.ocrLanguages) }
@@ -901,6 +909,7 @@ public final class SettingsStore {
         textRecognitionWrapsText = defaults.bool(forKey: Key.textRecognitionWrapsText)
         readsAppText = defaults.bool(forKey: Key.readsAppText)
         translationTarget = defaults.string(forKey: Key.translationTarget) ?? Default.translationTarget
+        translationModel = defaults.data(forKey: Key.translationModel).flatMap { try? JSONDecoder().decode(CloudModel.Choice.self, from: $0) }
         ocrLanguages = defaults.stringArray(forKey: Key.ocrLanguages) ?? []
         disabledModelPacks = defaults.stringArray(forKey: Key.disabledModelPacks) ?? []
         usesSecondReadingInCaptureText = defaults.bool(forKey: Key.usesSecondReadingInCaptureText)
@@ -962,6 +971,7 @@ public final class SettingsStore {
         textRecognitionWrapsText = fresh.textRecognitionWrapsText
         readsAppText = fresh.readsAppText
         translationTarget = fresh.translationTarget
+        translationModel = fresh.translationModel
         ocrLanguages = fresh.ocrLanguages
         disabledModelPacks = fresh.disabledModelPacks
         usesSecondReadingInCaptureText = fresh.usesSecondReadingInCaptureText
@@ -1183,6 +1193,7 @@ public final class SettingsStore {
         case textRecognitionWrapsText
         case readsAppText
         case translationTarget
+        case translationModel
         case ocrLanguages
         case disabledModelPacks
         case usesSecondReadingInCaptureText

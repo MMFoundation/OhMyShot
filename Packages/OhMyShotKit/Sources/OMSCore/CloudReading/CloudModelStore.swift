@@ -5,7 +5,8 @@ import Observation
 /// by itself (Docs/ocr.md › Cloud models).
 ///
 /// One active model at a time: choosing a service in Settings › Text switches to it while preserving each service's
-/// saved configuration and Keychain key, and choosing Off disables cloud reading without discarding saved keys.
+/// saved configuration and Keychain key, and choosing Off disables cloud reading without discarding saved keys. Any
+/// saved model set up with its key can translate text too (`configuredModels`, Settings › Text › Cloud translation).
 @MainActor
 @Observable
 public final class CloudModelStore {
@@ -30,7 +31,10 @@ public final class CloudModelStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored public let secrets: any SecretStore
     /// Saved configurations per service preset so switching services or turning Off preserves Keychain keys.
-    @ObservationIgnored private var savedModels: [String: CloudModel] = [:]
+    private var savedModels: [String: CloudModel] = [:]
+    /// The saved models whose key was in the Keychain when it was last looked up or stored here, so the ones text can be
+    /// translated with are told without asking the Keychain again (`configuredModels`).
+    private var keyed: Set<UUID> = []
 
     /// Legacy unscoped field. Requests use only the account for the model's origin.
     public nonisolated static let keyField = "apiKey"
@@ -44,6 +48,7 @@ public final class CloudModelStore {
         static let savedModels = "cloudModelsByPreset"
         static let readsInPanel = "cloudReadsInPanel"
         static let readsCaptureText = "cloudReadsCaptureText"
+        static let keyed = "cloudModelsWithKey"
         /// The first cut's list of models, the one used last, and the hosts agreed to (34f042b).
         static let firstCutModels = "cloudModels"
         static let firstCutPreferred = "cloudModelPreferred"
@@ -54,6 +59,7 @@ public final class CloudModelStore {
         self.defaults = defaults
         self.secrets = secrets
         savedModels = defaults.data(forKey: Key.savedModels).flatMap { try? JSONDecoder().decode([String: CloudModel].self, from: $0) } ?? [:]
+        keyed = Set((defaults.stringArray(forKey: Key.keyed) ?? []).compactMap(UUID.init(uuidString:)))
         let active = defaults.data(forKey: Key.model).flatMap { try? JSONDecoder().decode(CloudModel.self, from: $0) }
         model = active
         readsInPanel = active?.origin.map { defaults.string(forKey: Key.readsInPanel) == $0 } ?? false
@@ -63,6 +69,7 @@ public final class CloudModelStore {
             savedModels[Self.presetKey(of: model)] = model
         }
         hasKey = model.flatMap(savedKey) != nil
+        if let model { note(hasKey: hasKey, for: model) }
     }
 
     private func savedKey(for model: CloudModel) -> String? {
@@ -107,6 +114,22 @@ public final class CloudModelStore {
         readsCaptureText ? usableModel : nil
     }
 
+    /// The models set up here that text can be translated with (Settings › Text › Cloud translation), one for each
+    /// service in the order the service menu lists them: the one cloud reading uses, and the one kept for each service
+    /// switched away from, each with an address, a model's name, and a key where it needs one. The Keychain isn't asked:
+    /// a key is known to be there from when it was last looked up or stored here, and one deleted from the Keychain
+    /// since says so when the model is asked (`CloudReadingError.keyMissing`).
+    public var configuredModels: [CloudModel] {
+        CloudModel.Preset.allCases.compactMap { savedModels[$0.rawValue] }.filter { $0.issue(hasKey: keyed.contains($0.id)) == nil }
+    }
+
+    /// The model `choice` names, while it is one of `configuredModels` at the origin it was chosen at; nil otherwise,
+    /// as for a model whose address has changed since, whose key was removed, or that was never chosen.
+    public func model(chosen choice: CloudModel.Choice?) -> CloudModel? {
+        guard let choice else { return nil }
+        return configuredModels.first { $0.id == choice.id && $0.origin == choice.origin }
+    }
+
     /// Switches to the saved or fresh model for `preset`, preserving the previous service's configuration and Keychain
     /// key. Passing nil turns cloud reading off without deleting saved keys.
     public func choose(_ preset: CloudModel.Preset?) {
@@ -124,6 +147,7 @@ public final class CloudModelStore {
             }
             model = next
             hasKey = savedKey(for: next) != nil
+            note(hasKey: hasKey, for: next)
         } else {
             model = nil
             hasKey = false
@@ -140,6 +164,7 @@ public final class CloudModelStore {
             readsInPanel = false
             readsCaptureText = false
             hasKey = savedKey(for: edited) != nil
+            note(hasKey: hasKey, for: edited)
         }
         self.model = edited
         savedModels[Self.presetKey(of: edited)] = edited
@@ -154,6 +179,7 @@ public final class CloudModelStore {
         try secrets.setSecret(key, field: field, of: model.id)
         secrets.removeSecret(Self.keyField, of: model.id)
         hasKey = true
+        note(hasKey: true, for: model)
     }
 
     /// Explicitly removes the active model's API key from the Keychain.
@@ -162,6 +188,13 @@ public final class CloudModelStore {
         secrets.removeSecret(field, of: model.id)
         secrets.removeSecret(Self.keyField, of: model.id)
         hasKey = false
+        note(hasKey: false, for: model)
+    }
+
+    /// Keeps whether `model`'s key is in the Keychain, as just looked up, stored, or removed.
+    private func note(hasKey: Bool, for model: CloudModel) {
+        let changed = hasKey ? keyed.insert(model.id).inserted : keyed.remove(model.id) != nil
+        if changed { defaults.set(keyed.map(\.uuidString).sorted(), forKey: Key.keyed) }
     }
 
     /// The saved key, with `key` for this model as though saved: what Settings' Test reads with before it is stored.

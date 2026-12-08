@@ -27,6 +27,11 @@ public actor Translator {
         public var unsupported: [Locale.Language] = []
     }
 
+    /// Translates texts, each known by its index, into the language an identifier names as `identifier(of:)` gives it
+    /// ("zh-Hans"), with a cloud model the app sets up (`CloudReader.translate`): the translations by index, an index
+    /// left out for a text the model didn't translate.
+    public typealias Cloud = @Sendable (_ texts: [Int: String], _ target: String) async throws -> [Int: String]
+
     private var sessions: [String: TranslationSession] = [:]
 
     /// The text of `units` one to a line, translated where `outcome` translated it, as read elsewhere,
@@ -103,8 +108,7 @@ public actor Translator {
                     TranslationSession.Request(sourceText: batches[batch].map { units[$0].text }.joined(separator: " | "), clientIdentifier: "b\(batch)")
                 }
                 func finished(_ translation: String, of index: Int) -> String {
-                    let tidied = Self.tidied(translation, into: target)
-                    return units[index].hasMath ? Self.restoringMath(tidied, from: units[index].text) : tidied
+                    Self.finished(translation, of: units[index], into: target)
                 }
                 var unsplit: [Int] = []
                 for response in try await session.translations(from: requests) {
@@ -142,6 +146,48 @@ public actor Translator {
         // Scraps were all there was: say what they need rather than nothing at all.
         if outcome.translations.isEmpty, outcome.needsDownload.isEmpty { outcome.needsDownload = scraps }
         return outcome
+    }
+
+    /// Translates as `translate(_:to:preferred:)` does, with `cloud` in place of the system's models: the target is
+    /// chosen the same way, and every unit that is not skipped and not already in it goes, in whatever language it is,
+    /// whether the system translates that language or not, so nothing needs a download. A unit the model leaves out
+    /// stays as read.
+    /// - Throws: What `cloud` throws. The system's models don't stand in here: whoever asked says why and translates
+    ///   with them (`translate(_:to:preferred:)`), as a cloud reading that fails leaves this Mac's.
+    public func translate(
+        _ units: [TranslationUnit], to target: Locale.Language?, preferred: [Locale.Language] = Translator.preferredLanguages(),
+        with cloud: Cloud
+    ) async throws -> Outcome {
+        let candidates = units.indices.filter { units[$0].skip == nil }
+        let readings = Self.languages(of: candidates.map { units[$0].text }, preferred: preferred)
+        let detected = readings.enumerated().map { (index: candidates[$0], language: $1.language) }
+        let target = target ?? Self.automaticTarget(for: detected.map { (units[$0.index].text, $0.language) }, preferred: preferred)
+        var outcome = Outcome(target: target)
+        var texts: [Int: String] = [:]
+        var sources: [Int: Locale.Language] = [:]
+        for (index, language) in detected {
+            guard let source = language else { continue }
+            if Self.isSame(source, target) || Self.isBilingual(units[index].text, in: target) {
+                outcome.inTarget.append(index)
+            } else {
+                texts[index] = units[index].text
+                sources[index] = source
+            }
+        }
+        guard !texts.isEmpty else { return outcome }
+        let translated = try await cloud(texts, Self.identifier(of: target))
+        for index in texts.keys.sorted() {
+            guard let translation = translated[index], let source = sources[index] else { continue }
+            outcome.translations[index] = Self.finished(translation, of: units[index], into: target)
+            if !outcome.sources.contains(where: { Self.isSame($0, source) }) { outcome.sources.append(source) }
+        }
+        return outcome
+    }
+
+    /// A unit's translation as it is shown: tidied for the target, and with the unit's formulas as it wrote them.
+    static func finished(_ translation: String, of unit: TranslationUnit, into target: Locale.Language) -> String {
+        let tidied = tidied(translation, into: target)
+        return unit.hasMath ? restoringMath(tidied, from: unit.text) : tidied
     }
 
     /// Lets go of the sessions, and with them the system's loaded models, when no translation is near.

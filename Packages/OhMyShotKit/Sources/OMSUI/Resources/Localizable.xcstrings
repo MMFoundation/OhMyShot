@@ -9141,6 +9141,40 @@
         }
       }
     },
+    "Cloud translation" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducción en la nube"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduction dans le cloud"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウド翻訳"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "云端翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雲端翻譯"
+          }
+        }
+      }
+    },
     "Code isn’t translated" : {
       "localizations" : {
         "es" : {
@@ -12439,6 +12473,114 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法翻譯"
+          }
+        }
+      }
+    },
+    "Couldn’t translate with %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で翻訳できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %@ 翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %@ 翻譯"
+          }
+        }
+      }
+    },
+    "Couldn’t translate with %@ · Return opens a window" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %@ · Retorno abre una ventana"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %@ · Retour ouvre une fenêtre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で翻訳できませんでした · returnキーでウインドウを開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %@ 翻译 · 按 Return 键在窗口中打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %@ 翻譯 · 按 Return 鍵在視窗中打開"
+          }
+        }
+      }
+    },
+    "Couldn’t translate with %@. Translated into %@ on this Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn’t translate with %1$@. Translated into %2$@ on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido traducir con %1$@. Traducido al %2$@ en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de traduire avec %1$@. Traduit en %2$@ sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@で翻訳できませんでした。このMacで%2$@に翻訳しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法用 %1$@ 翻译。已在这台 Mac 上翻译成%2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法用 %1$@ 翻譯。已在這台 Mac 上翻譯成%2$@。"
           }
         }
       }
@@ -35303,6 +35445,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_CLOUD_TRANSLATION" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "machine translation, model translation, translate with a model, cloud translate"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "traducción automática, traducción con modelo, traducir con un modelo, traducción en línea"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "traduction automatique, traduction par modèle, traduire avec un modèle, traduction en ligne"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機械翻訳, モデル翻訳, モデルで翻訳, オンライン翻訳"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机器翻译, 模型翻译, 用模型翻译, 在线翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機器翻譯, 模型翻譯, 用模型翻譯, 線上翻譯"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_COPY_COLORS" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -39590,6 +39773,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在設定中為「%@」設定快速鍵"
+          }
+        }
+      }
+    },
+    "Set up a model under Cloud reading to translate with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un modelo en Lectura en la nube para traducir con él."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurez un modèle dans Lecture dans le cloud pour traduire avec."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「クラウド読み取り」でモデルを設定すると、そのモデルで翻訳できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“云端读取”中设置一个模型，即可用它翻译。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「雲端讀取」中設定一個模型，即可用它翻譯。"
           }
         }
       }
@@ -45322,6 +45539,46 @@
         }
       }
     },
+    "Translated from %@ to %@ by %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Translated from %1$@ to %2$@ by %3$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducido del %1$@ al %2$@ por %3$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit par %3$@ (%1$@ → %2$@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%3$@が%1$@から%2$@に翻訳しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由 %3$@ 从%1$@翻译成%2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由 %3$@ 從%1$@翻譯成%2$@"
+          }
+        }
+      }
+    },
     "Translated image copied" : {
       "localizations" : {
         "es" : {
@@ -45424,6 +45681,46 @@
         }
       }
     },
+    "Translated on this Mac, %@: couldn’t translate with %@. Return opens the text in a window. Escape closes it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Translated on this Mac, %1$@: couldn’t translate with %2$@. Return opens the text in a window. Escape closes it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducido en este Mac, %1$@: no se ha podido traducir con %2$@. Retorno abre el texto en una ventana. Escape lo cierra."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit sur ce Mac, %1$@ : impossible de traduire avec %2$@. Retour ouvre le texte dans une fenêtre. Échap le ferme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacで翻訳しました、%1$@。%2$@で翻訳できませんでした。returnキーでテキストをウインドウで開きます。escキーで閉じます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在这台 Mac 上翻译，%1$@：无法用 %2$@ 翻译。按 Return 键在窗口中打开文字。按 Esc 键关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在這台 Mac 上翻譯，%1$@：無法用 %2$@ 翻譯。按 Return 鍵可在視窗中打開文字。按 Esc 鍵可關閉。"
+          }
+        }
+      }
+    },
     "Translated, %@. Escape closes it." : {
       "localizations" : {
         "es" : {
@@ -45522,6 +45819,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已翻譯，%@。部分行已縮短；按 Return 鍵可全部展開。按 Esc 鍵可關閉。"
+          }
+        }
+      }
+    },
+    "Translates with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the model can’t translate, this Mac translates and says why." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Cuando el modelo no puede traducir, este Mac traduce y explica por qué."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Quand le modèle ne peut pas traduire, ce Mac traduit et indique pourquoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacの代わりに、「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。モデルが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。模型无法翻译时，由这台 Mac 翻译，并说明原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。模型無法翻譯時，由這台 Mac 翻譯，並說明原因。"
           }
         }
       }

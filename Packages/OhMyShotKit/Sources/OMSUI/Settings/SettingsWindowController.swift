@@ -321,6 +321,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         }
         if dependencies.cloudModels == nil {
             hidden.insert(String(localized: "Cloud reading", bundle: .module))
+            hidden.insert(String(localized: "Cloud translation", bundle: .module))
         }
         if dependencies.acknowledgments == nil {
             hidden.insert(String(localized: "Acknowledgments", bundle: .module))

@@ -28,12 +28,13 @@ public struct CloudReading: Equatable, Sendable {
     }
 }
 
-/// Sends a picture to a cloud model and reads the text it answers with, as it streams in.
+/// Sends a picture to a cloud model and reads the text it answers with, as it streams in; and sends text read from a
+/// picture to be translated (`translate`, CloudTranslation.swift).
 ///
-/// Only ever asked by the person, for one picture at a time (Docs/ocr.md › Cloud models). Each reading holds an
-/// `ActiveResources` lease and its own ephemeral `URLSession`, invalidated when the reading ends, so nothing is left
-/// between readings. Cancelling the task that awaits `read` stops the request. Neither the key nor the text is ever
-/// logged.
+/// Only ever asked by the person, for one picture at a time (Docs/ocr.md › Cloud models). Each request holds an
+/// `ActiveResources` lease and its own ephemeral `URLSession`, invalidated when the request ends, so nothing is left
+/// between requests. Cancelling the task that awaits `read` or `translate` stops the request. Neither the key nor the
+/// text is ever logged.
 public final class CloudReader: Sendable {
     let secrets: any SecretStore
     let resources: ActiveResources
@@ -71,8 +72,9 @@ public final class CloudReader: Sendable {
         return configuration
     }
 
-    /// The most a reading asks the model to write: room for a dense page and its tables (non-streaming code is told to
-    /// keep under about 16,000 so it never meets an HTTP timeout; this streams, but needs no more).
+    /// The most a request asks the model to write: room for a dense page and its tables (non-streaming code is told to
+    /// keep under about 16,000 so it never meets an HTTP timeout; this streams, but needs no more), and for a batch of
+    /// translations.
     static let maxTokens = 16_000
 
     /// Reads the text in `image` with `model`.
@@ -95,29 +97,16 @@ public final class CloudReader: Sendable {
         let request = try Self.request(for: model, endpoint: endpoint, key: key, pieces: pieces, joinsLines: joinsLines)
         try Task.checkCancellation()
 
-        let lease = resources.acquire(.cloudReading)
-        defer { lease.end() }
-        let session = URLSession(configuration: makeConfiguration())
-        defer { session.invalidateAndCancel() }
-
         let started = ContinuousClock.now
         let bytes = pieces.reduce(0) { $0 + $1.data.count }
         Log.cloud.notice("Cloud reading at \(host, privacy: .private) with \(model.model, privacy: .public) started: \(pieces.count, privacy: .public) pieces, \(bytes, privacy: .public) bytes, scale \(prepared.scale, privacy: .public)")
         do {
-            let (stream, response) = try await session.bytes(for: request, delegate: CloudRedirect(origin: model.origin))
-            try await Self.checkResponse(response, stream: stream)
-            let reading = try await Self.streamedReading(from: stream, model: model, prepared: prepared, progress: progress)
+            let answer = try await streamedAnswer(to: request, from: model, progress: progress)
+            let reading = try answer.reading(pieces: pieces.count, scale: prepared.scale)
             Log.cloud.notice("Cloud reading at \(host, privacy: .private) answered by \(reading.model, privacy: .public): \(reading.text.count, privacy: .public) characters, complete \(reading.isComplete, privacy: .public), tokens \(reading.inputTokens ?? -1, privacy: .public) in and \(reading.outputTokens ?? -1, privacy: .public) out, in \(String(describing: ContinuousClock.now - started), privacy: .public)")
             return reading
         } catch {
-            let mapped = CloudReadingError.from(error, host: host)
-            if mapped is CancellationError {
-                Log.cloud.notice("Cloud reading at \(host, privacy: .private) cancelled")
-            } else {
-                let reason = (mapped as? CloudReadingError)?.logDescription ?? String(describing: type(of: mapped))
-                Log.cloud.error("Cloud reading at \(host, privacy: .private) failed: \(reason, privacy: .public)")
-            }
-            throw mapped
+            throw Self.failure(error, of: "reading", at: host)
         }
     }
 
@@ -126,7 +115,9 @@ public final class CloudReader: Sendable {
         catch { throw CloudReadingError.pictureUnusable }
     }
 
-    private func connection(for model: CloudModel) throws -> (endpoint: URL, host: String, key: String?) {
+    /// Where a request to `model` goes and the key it carries.
+    /// - Throws: `CloudReadingError.keyMissing` or `.notSetUp` when the model can't be asked as it is.
+    func connection(for model: CloudModel) throws -> (endpoint: URL, host: String, key: String?) {
         let key = CloudModelStore.keyField(for: model).flatMap { secrets.secret($0, of: model.id) }
         if let issue = model.issue(hasKey: key != nil) {
             throw model.needsKey && key == nil && model.issue(hasKey: true) == nil ? CloudReadingError.keyMissing : CloudReadingError.notSetUp(issue)
@@ -146,10 +137,16 @@ public final class CloudReader: Sendable {
         throw CloudReadingError.from(status: http.statusCode, body: body)
     }
 
-    private static func streamedReading(
-        from stream: URLSession.AsyncBytes, model: CloudModel, prepared: CloudPicture.Prepared,
-        progress: (@Sendable (Int) -> Void)?
-    ) async throws -> CloudReading {
+    /// Sends `request` and takes in the answer as it streams, line by line: what reading a picture and translating text
+    /// share. Holds a lease and a session of its own until the answer is in, fails, or the task is cancelled.
+    /// - Parameter progress: Told how many characters have come so far, at most ten times a second, on a background queue.
+    func streamedAnswer(to request: URLRequest, from model: CloudModel, progress: (@Sendable (Int) -> Void)?) async throws -> CloudAnswer {
+        let lease = resources.acquire(.cloudReading)
+        defer { lease.end() }
+        let session = URLSession(configuration: makeConfiguration())
+        defer { session.invalidateAndCancel() }
+        let (stream, response) = try await session.bytes(for: request, delegate: CloudRedirect(origin: model.origin))
+        try await Self.checkResponse(response, stream: stream)
         var answer = CloudAnswer(kind: model.kind, requestedModel: model.model)
         var reported = ContinuousClock.now
         for try await line in stream.lines {
@@ -159,7 +156,20 @@ public final class CloudReader: Sendable {
                 progress(answer.text.count)
             }
         }
-        return try answer.reading(pieces: prepared.pieces.count, scale: prepared.scale)
+        return answer
+    }
+
+    /// What a failed request throws: the error as the person is told it, logged by its kind alone, never by the
+    /// service's words, which can quote part of the key. A cancelled task stays a cancellation.
+    static func failure(_ error: any Error, of what: String, at host: String) -> any Error {
+        let mapped = CloudReadingError.from(error, host: host)
+        if mapped is CancellationError {
+            Log.cloud.notice("Cloud \(what, privacy: .public) at \(host, privacy: .private) cancelled")
+        } else {
+            let reason = (mapped as? CloudReadingError)?.logDescription ?? String(describing: type(of: mapped))
+            Log.cloud.error("Cloud \(what, privacy: .public) at \(host, privacy: .private) failed: \(reason, privacy: .public)")
+        }
+        return mapped
     }
 
     // MARK: The request
@@ -188,34 +198,63 @@ public final class CloudReader: Sendable {
     private static let fallbackModels: Set<String> = ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]
     static let fallbackBeta = "server-side-fallback-2026-07-01"
 
+    /// What a request carries to the model, in order.
+    enum Part {
+        case text(String)
+        case picture(CloudPicture.Piece)
+    }
+
+    /// A reading's request: each piece of the picture (each after "Part n of m:" when there are several), then the
+    /// instruction.
     static func request(for model: CloudModel, endpoint: URL, key: String?, pieces: [CloudPicture.Piece], joinsLines: Bool = false) throws -> URLRequest {
+        var parts: [Part] = []
+        for (index, piece) in pieces.enumerated() {
+            if pieces.count > 1 { parts.append(.text("Part \(index + 1) of \(pieces.count):")) }
+            parts.append(.picture(piece))
+        }
+        parts.append(.text(instruction(pieces: pieces.count, joinsLines: joinsLines)))
+        return try request(for: model, endpoint: endpoint, key: key, parts: parts)
+    }
+
+    /// A request carrying `parts` in the model's protocol: the key where the protocol takes it, the model's name, the
+    /// effort and the fallback where they apply, and the answer asked to stream. Text alone goes to Chat Completions as a
+    /// plain string, which services whose models read no pictures take too.
+    static func request(for model: CloudModel, endpoint: URL, key: String?, parts: [Part]) throws -> URLRequest {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let instruction = instruction(pieces: pieces.count, joinsLines: joinsLines)
         let identifier = model.model.trimmingCharacters(in: .whitespaces)
         var body: [String: Any]
         switch model.kind {
         case .openAICompatible:
             if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-            var content: [[String: Any]] = []
-            for (index, piece) in pieces.enumerated() {
-                if pieces.count > 1 { content.append(["type": "text", "text": "Part \(index + 1) of \(pieces.count):"]) }
-                content.append(["type": "image_url", "image_url": ["url": "data:\(piece.mediaType);base64,\(piece.data.base64EncodedString())"]])
+            let content: Any
+            if parts.count == 1, case .text(let text) = parts[0] {
+                content = text
+            } else {
+                content = parts.map { part -> [String: Any] in
+                    switch part {
+                    case .text(let text):
+                        return ["type": "text", "text": text]
+                    case .picture(let piece):
+                        return ["type": "image_url", "image_url": ["url": "data:\(piece.mediaType);base64,\(piece.data.base64EncodedString())"]]
+                    }
+                }
             }
-            content.append(["type": "text", "text": instruction])
             // No length limit and no temperature: services name the first differently and some models refuse the second.
             body = ["model": identifier, "stream": true, "messages": [["role": "user", "content": content]]]
         case .anthropic:
             if let key, !key.isEmpty { request.setValue(key, forHTTPHeaderField: "x-api-key") }
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            var content: [[String: Any]] = []
-            for (index, piece) in pieces.enumerated() {
-                if pieces.count > 1 { content.append(["type": "text", "text": "Part \(index + 1) of \(pieces.count):"]) }
-                content.append(["type": "image", "source": ["type": "base64", "media_type": piece.mediaType, "data": piece.data.base64EncodedString()]])
+            let content = parts.map { part -> [String: Any] in
+                switch part {
+                case .text(let text):
+                    return ["type": "text", "text": text]
+                case .picture(let piece):
+                    return ["type": "image", "source": ["type": "base64", "media_type": piece.mediaType, "data": piece.data.base64EncodedString()]]
+                }
             }
-            content.append(["type": "text", "text": instruction])
             // No thinking setting, temperature, or prefill: current models refuse each.
             body = ["model": identifier, "max_tokens": maxTokens, "stream": true, "messages": [["role": "user", "content": content]]]
             if effortModels.contains(where: identifier.hasPrefix) {

@@ -53,6 +53,47 @@ struct CloudToggle: View {
     }
 }
 
+/// Under the translation when the cloud model Settings chose couldn't translate (Settings › Text › Cloud translation), as
+/// Cloud Status says a reading failed: this Mac's translation is shown above, and this says why, with Try Again where
+/// asking again may help.
+struct CloudTranslationNotice: View {
+    let model: TextRecognitionModel
+    let cloud: CloudModel
+    let message: String
+    let canRetry: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Couldn’t translate with \(cloud.displayName)", bundle: .module)
+                        .font(.callout)
+                        .lineLimit(1)
+                    Text(verbatim: message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                        .help(message)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 8)
+                if canRetry {
+                    Button { model.translate() } label: { Text("Try Again", bundle: .module) }
+                        .controlSize(.small)
+                }
+            }
+            .frame(minHeight: 22)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+}
+
 /// Under the text while Read with is on, in the edited notice's style: the reading's progress, who read the text and
 /// what it cost, that the model found nothing (this Mac's text stays), or why it couldn't read, with Try Again.
 struct CloudStatus: View {

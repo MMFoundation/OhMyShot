@@ -148,6 +148,8 @@ struct SettingsSearchTests {
         #expect(SettingsTab.text.row(matching: "LaTeX") == "Model packs")
         #expect(SettingsTab.text.row(matching: "Claude") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Ollama") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Cloud translation") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "machine translation") == "Cloud translation")
         #expect(SettingsTab.text.row(matching: "AppText") == "Text from apps")
         #expect(SettingsTab.text.row(matching: "Formula format") == "Formula format")
         #expect(SettingsTab.text.row(matching: "Plain LaTeX") == "Formula format")
@@ -186,10 +188,12 @@ struct SettingsSearchTests {
         #expect(hidden.contains("Download mirror"))
         #expect(hidden.contains("Formula format"))
         #expect(hidden.contains("Cloud reading"))
+        #expect(hidden.contains("Cloud translation"))
         #expect(hidden.contains("Acknowledgments"))
         #expect(SettingsTab.text.row(matching: "Download mirror", hiding: hidden) == nil)
         #expect(SettingsTab.text.row(matching: "Formula format", hiding: hidden) == nil)
         #expect(SettingsTab.text.row(matching: "Cloud reading", hiding: hidden) == nil)
+        #expect(SettingsTab.text.row(matching: "Cloud translation", hiding: hidden) == nil)
         #expect(SettingsTab.general.row(matching: "Updates", hiding: hidden) == nil)
     }
 }

@@ -292,6 +292,14 @@ struct TextResultHUDTests {
         #expect(TranslationLens.badgeText(shortened: true, needsDownload: true) == TranslationLens.badgeText(shortened: false, needsDownload: true))
     }
 
+    /// The cloud model Settings chose that couldn't translate is said before anything else the lens has to say.
+    @Test func translationLensBadgeSaysFirstThatTheCloudModelCouldntTranslate() {
+        let failed = TranslationLens.badgeText(shortened: true, needsDownload: true, cloudFailure: "Claude")
+        #expect(failed == TranslationLens.badgeText(shortened: false, needsDownload: false, cloudFailure: "Claude"))
+        #expect(failed?.contains("Claude") == true)
+        #expect(failed != TranslationLens.badgeText(shortened: false, needsDownload: true))
+    }
+
     @Test func translationLensLanguageSwitcherMatchingAndLayoutExpansion() {
         let languages: [(id: String, name: String)] = [
             (id: "en-US", name: "English"),
