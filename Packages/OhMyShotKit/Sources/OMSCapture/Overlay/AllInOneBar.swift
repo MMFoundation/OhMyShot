@@ -203,20 +203,7 @@ final class AllInOneBar: NSView {
     func showModes(_ shows: Bool, layout modes: ItemLayout = ItemLayout()) {
         stack.rearrange(in: stack.frame) {
             buttons[.auto]?.isHidden = !shows
-            guard let fullscreen = buttons[.fullscreen], var place = stack.arrangedSubviews.firstIndex(of: modesDivider) else { return }
-            // The room before the divider at Cancel goes after the last mode showing, or after Screen with none.
-            var last: NSView = fullscreen
-            for mode in modes.arranged(AllInOneModeItem.allCases, includingHidden: true, id: \.rawValue) {
-                guard let button = buttons[mode.choice] else { continue }
-                place += 1
-                stack.removeArrangedSubview(button)
-                stack.insertArrangedSubview(button, at: place)
-                stack.setCustomSpacing(NSStackView.useDefaultSpacing, after: button)
-                button.isHidden = !shows || !modes.shows(mode.rawValue)
-                if !button.isHidden { last = button }
-            }
-            modesDivider.isHidden = last === fullscreen
-            stack.setCustomSpacing(8, after: last)
+            arrange(modes, showing: shows)
         }
         let (area, screen) = switch taking {
         case .capture:
@@ -229,6 +216,25 @@ final class AllInOneBar: NSView {
         setHelp(shows ? String(localized: "Select only an area (A)", bundle: .module) : area, for: .area)
         setHelp(shows ? String(localized: "Capture this whole screen (F)", bundle: .module) : screen, for: .fullscreen)
         needsLayout = true
+    }
+
+    /// Puts the modes after Screen in `modes`' order, each showing while `shows` unless left out. The room before the
+    /// divider at Cancel goes after the last mode showing, or after Screen with none, and then the divider before the
+    /// modes goes too.
+    private func arrange(_ modes: ItemLayout, showing shows: Bool) {
+        guard let fullscreen = buttons[.fullscreen], var place = stack.arrangedSubviews.firstIndex(of: modesDivider) else { return }
+        var last: NSView = fullscreen
+        for mode in modes.arranged(AllInOneModeItem.allCases, includingHidden: true, id: \.rawValue) {
+            guard let button = buttons[mode.choice] else { continue }
+            place += 1
+            stack.removeArrangedSubview(button)
+            stack.insertArrangedSubview(button, at: place)
+            stack.setCustomSpacing(NSStackView.useDefaultSpacing, after: button)
+            button.isHidden = !shows || !modes.shows(mode.rawValue)
+            if !button.isHidden { last = button }
+        }
+        modesDivider.isHidden = last === fullscreen
+        stack.setCustomSpacing(8, after: last)
     }
 
     /// Window opens the picker for independent captures and points directly for visible-region tools.
