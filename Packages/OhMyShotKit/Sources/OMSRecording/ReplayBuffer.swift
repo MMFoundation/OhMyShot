@@ -14,6 +14,7 @@ import ScreenCaptureKit
 public final class ReplayBuffer {
     /// What to buffer and how.
     public struct Request {
+        /// Configure the source before handing it to the buffer; it is read-only while starting or capturing.
         public var filter: SCContentFilter
         /// The frames' size in pixels (even dimensions).
         public var width: Int
@@ -85,6 +86,7 @@ public final class ReplayBuffer {
     public let request: Request
     public private(set) var isRunning = false
     private var isStarting = false
+    private var isStopping = false
     private var stopRequestedWhileStarting = false
     /// The buffer stopped on its own, and why: the stream ended (the display went away, Screen Recording was
     /// turned off) or the buffer failed. Either way it is gone.
@@ -93,7 +95,7 @@ public final class ReplayBuffer {
     private var stream: SCStream?
     private var ring: ReplayRingBuffer?
     private let output = ReplayOutput()
-    private let queue = DispatchSerialQueue(label: "OhMyShot.replay", qos: .utility)
+    private let worker = ReplayCaptureWorker()
     private var leases: [ActiveResources.Lease] = []
     private var activity: (any NSObjectProtocol)?
     /// Kept from App Nap so frames keep arriving; never blocks idle sleep or display sleep because Instant Replay
@@ -171,7 +173,7 @@ public final class ReplayBuffer {
         return (fitted(width), fitted(height))
     }
 
-    static func configuration(for request: Request) -> SCStreamConfiguration {
+    static func configuration(for request: Request) -> sending SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = request.width
         configuration.height = request.height
@@ -193,53 +195,55 @@ public final class ReplayBuffer {
         return configuration
     }
 
-    /// Starts buffering. Throws when the hardware encoder or stream cannot start; nothing is left running then.
-    public func start() async throws {
-        guard !isRunning, !isStarting else { return }
+    /// Starts buffering if the display is still wanted after preparation. A failed or withdrawn start leaves no stream running.
+    public func start(whileWanted wanted: @MainActor () -> Bool = { true }) async throws {
+        guard !isRunning, !isStarting, !isStopping, wanted() else { return }
         isStarting = true
         stopRequestedWhileStarting = false
-
-        let format = encodingFormat
-        let ringBuffer: ReplayRingBuffer
-        do {
-            ringBuffer = try ReplayRingBuffer(format: format, maxDuration: request.duration)
-            ringBuffer.isMicrophoneMuted = request.isMicrophoneMuted
-        } catch {
+        defer {
             isStarting = false
             stopRequestedWhileStarting = false
-            throw error
         }
 
-        let stream = SCStream(filter: request.filter, configuration: Self.configuration(for: request), delegate: output)
+        let format = encodingFormat
+        nonisolated(unsafe) let filter = request.filter
+        let (ringBuffer, stream) = try await worker.prepare(
+            format: format, duration: request.duration, filter: filter,
+            configuration: Self.configuration(for: request), output: output
+        )
+        if stopRequestedWhileStarting || Task.isCancelled || !wanted() {
+            await worker.close(ringBuffer)
+            try Task.checkCancellation()
+            return
+        }
+
+        ringBuffer.isMicrophoneMuted = request.isMicrophoneMuted
         output.attach(ring: ringBuffer)
         output.onStop = { [weak self] error in
             Task { @MainActor in await self?.stopped(.streamStopped, error) }
         }
 
         do {
-            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: queue)
+            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: worker.queue)
             if request.capturesSystemAudio {
-                try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: queue)
+                try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: worker.queue)
             }
             if request.microphone != nil {
-                try stream.addStreamOutput(output, type: .microphone, sampleHandlerQueue: queue)
+                try stream.addStreamOutput(output, type: .microphone, sampleHandlerQueue: worker.queue)
             }
             try await stream.startCapture()
+            try Task.checkCancellation()
         } catch {
-            isStarting = false
-            stopRequestedWhileStarting = false
             output.detach()
-            ringBuffer.close()
             try? await stream.stopCapture()
+            await worker.close(ringBuffer)
             throw error
         }
 
-        isStarting = false
-        if stopRequestedWhileStarting {
-            stopRequestedWhileStarting = false
+        if stopRequestedWhileStarting || !wanted() {
             output.detach()
-            ringBuffer.close()
             try? await stream.stopCapture()
+            await worker.close(ringBuffer)
             Log.recording.notice("Instant Replay cancelled during startup")
             return
         }
@@ -280,29 +284,27 @@ public final class ReplayBuffer {
             return
         }
         guard isRunning else { return }
-        isRunning = false
-        output.detach()
-        if let stream { try? await stream.stopCapture() }
-        stream = nil
-        ring?.close()
-        ring = nil
-        release()
+        await tearDown(stopStream: true)
         Log.recording.notice("Instant Replay stopped")
     }
 
     private func stopped(_ ending: Ending, _ error: any Error) async {
         guard isRunning else { return }
         Log.recording.error("Instant Replay stopped on its own (\(String(describing: ending), privacy: .public)): \(String(describing: error), privacy: .public)")
+        await tearDown(stopStream: ending == .bufferFailed)
+        onStopped?(ending)
+    }
+
+    private func tearDown(stopStream: Bool) async {
         isRunning = false
+        isStopping = true
+        defer { isStopping = false }
         output.detach()
-        if ending == .bufferFailed, let stream {
-            try? await stream.stopCapture()
-        }
+        if stopStream, let stream { try? await stream.stopCapture() }
         stream = nil
-        ring?.close()
+        if let ring { await worker.close(ring) }
         ring = nil
         release()
-        onStopped?(ending)
     }
 
     private func release() {
@@ -312,12 +314,31 @@ public final class ReplayBuffer {
     }
 }
 
+private actor ReplayCaptureWorker {
+    nonisolated let queue = DispatchSerialQueue(label: "OhMyShot.replay", qos: .utility)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    func prepare(
+        format: RecordingFormat, duration: TimeInterval, filter: sending SCContentFilter,
+        configuration: sending SCStreamConfiguration, output: ReplayOutput
+    ) throws -> sending (ReplayRingBuffer, SCStream) {
+        try Task.checkCancellation()
+        let ring = try ReplayRingBuffer(format: format, maxDuration: duration)
+        return (ring, SCStream(filter: filter, configuration: configuration, delegate: output))
+    }
+
+    func close(_ ring: ReplayRingBuffer) {
+        ring.close()
+    }
+}
+
 /// Receives screen, system audio, and microphone sample buffers directly on the stream's serial utility queue
 /// and feeds `ReplayRingBuffer` with zero main-actor hops.
 nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     var onStop: (@Sendable (any Error) -> Void)?
     private let lock = NSLock()
     private var ring: ReplayRingBuffer?
+    private static let statusKey = CMSampleBuffer.PerSampleAttachmentsDictionary.Key(rawValue: SCStreamFrameInfo.status.rawValue as CFString)
 
     func attach(ring: ReplayRingBuffer) {
         lock.withLock { self.ring = ring }
@@ -329,16 +350,15 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard sampleBuffer.isValid else { return }
-        let target = lock.withLock { ring }
-        guard let target else { return }
         switch type {
         case .screen:
-            guard Self.isComplete(sampleBuffer), let pixelBuffer = sampleBuffer.imageBuffer else { return }
-            target.appendVideoFrame(pixelBuffer, presentationTime: sampleBuffer.presentationTimeStamp)
+            guard let pixelBuffer = sampleBuffer.imageBuffer,
+                  sampleBuffer.sampleAttachments.first?[Self.statusKey] as? Int == SCFrameStatus.complete.rawValue else { return }
+            lock.withLock { ring }?.appendVideoFrame(pixelBuffer, presentationTime: sampleBuffer.presentationTimeStamp)
         case .audio:
-            target.appendAudio(sampleBuffer, to: .systemAudio)
+            lock.withLock { ring }?.appendAudio(sampleBuffer, to: .systemAudio)
         case .microphone:
-            target.appendAudio(sampleBuffer, to: .microphone)
+            lock.withLock { ring }?.appendAudio(sampleBuffer, to: .microphone)
         @unknown default:
             break
         }
@@ -346,13 +366,5 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
         onStop?(error)
-    }
-
-    private static func isComplete(_ sample: CMSampleBuffer) -> Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int,
-              let status = SCFrameStatus(rawValue: raw)
-        else { return false }
-        return status == .complete && sample.imageBuffer != nil
     }
 }

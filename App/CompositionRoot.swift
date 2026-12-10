@@ -485,7 +485,8 @@ final class CompositionRoot {
             capturer: capturer,
             permissions: permissions,
             recordings: recordings,
-            history: history
+            history: history,
+            customShortcuts: customShortcuts
         )
         coordinator.onStateChange = { [weak self] active, durationLabel in
             self?.statusItem?.setReplayActive(active, durationLabel: durationLabel)

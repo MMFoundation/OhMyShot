@@ -15,6 +15,10 @@ public enum ReplayDuration: Int, CaseIterable, Identifiable, Codable, Sendable {
     /// Rolling window duration in seconds.
     public var seconds: TimeInterval { TimeInterval(rawValue) }
 
+    public func limited(to buffer: Self) -> Self {
+        rawValue <= buffer.rawValue ? self : buffer
+    }
+
     /// Compact technical label for badges, HUD pills, and quick-slice chips ("15s", "30s", "1m", "2m", "3m", "5m").
     public var shortLabel: String {
         switch self {
@@ -91,11 +95,13 @@ public enum ReplayTargetMode: String, CaseIterable, Identifiable, Codable, Senda
     public var id: String { rawValue }
 
     /// Localized title for Settings and menus.
-    public var localizedTitle: String {
+    public var localizedTitle: String { String(localized: titleResource) }
+
+    public var titleResource: LocalizedStringResource {
         switch self {
-        case .activeDisplay: String(localized: "Active Display", bundle: .module)
-        case .primaryDisplay: String(localized: "Primary Display", bundle: .module)
-        case .selectedDisplays: String(localized: "Selected Displays", bundle: .module)
+        case .activeDisplay: LocalizedStringResource("Active Display", bundle: .atURL(Bundle.module.bundleURL))
+        case .primaryDisplay: LocalizedStringResource("Primary Display", bundle: .atURL(Bundle.module.bundleURL))
+        case .selectedDisplays: LocalizedStringResource("Selected Displays", bundle: .atURL(Bundle.module.bundleURL))
         }
     }
 }

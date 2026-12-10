@@ -71,6 +71,7 @@ public enum RecordingFinisher {
         to destination: URL,
         audio: AudioTracks = .all,
         volume: Double = 1,
+        keepingLast seconds: TimeInterval? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Movie {
         try Task.checkCancellation()
@@ -83,6 +84,9 @@ public enum RecordingFinisher {
         case .only(let indices): indices.filter(allAudio.indices.contains).map { allAudio[$0] }
         }
         let duration = try await asset.load(.duration)
+        let start: CMTime = if let seconds, seconds > 0, seconds < duration.seconds {
+            max(.zero, duration - CMTime(seconds: seconds, preferredTimescale: 600))
+        } else { .zero }
         let size = try await videoTrack.load(.naturalSize)
         try Task.checkCancellation()
 
@@ -122,14 +126,14 @@ public enum RecordingFinisher {
         try Task.checkCancellation()
         guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
         guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: start)
         let videoPump = Pump(
             output: videoOutput, input: videoInput, label: "video",
             onSample: sampleProgress(totalSeconds: duration.seconds, report: progress)
         )
         let audioPump = audioOutput.flatMap { output in audioInput.map { Pump(output: output, input: $0, label: "audio") } }
         return try await write(
-            video: videoPump, audio: audioPump, from: reader, with: writer, endingAt: duration, to: destination,
+            video: videoPump, audio: audioPump, from: reader, with: writer, startingAt: start, endingAt: duration, to: destination,
             pixelWidth: Int(size.width.rounded()), pixelHeight: Int(size.height.rounded()), progress: progress
         )
     }
@@ -186,7 +190,7 @@ public enum RecordingFinisher {
 
     /// Runs the pumps, ends the movie `end` into it, and says what was written at `destination`, the writer's file.
     static func write(
-        video: any MediaPump, audio: (any MediaPump)?, from reader: AVAssetReader, with writer: AVAssetWriter, endingAt end: CMTime, to destination: URL,
+        video: any MediaPump, audio: (any MediaPump)?, from reader: AVAssetReader, with writer: AVAssetWriter, startingAt start: CMTime = .zero, endingAt end: CMTime, to destination: URL,
         pixelWidth: Int, pixelHeight: Int, progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Movie {
         // Both at once: the writer interleaves the tracks and waits for whichever is behind.
@@ -220,7 +224,7 @@ public enum RecordingFinisher {
         let turn = writer.inputs.first { $0.mediaType == .video }?.transform ?? .identity
         let shown = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight).applying(turn)
         return Movie(
-            url: destination, duration: end.seconds, pixelWidth: Int(abs(shown.width).rounded()), pixelHeight: Int(abs(shown.height).rounded()),
+            url: destination, duration: (end - start).seconds, pixelWidth: Int(abs(shown.width).rounded()), pixelHeight: Int(abs(shown.height).rounded()),
             byteCount: bytes, hasAudio: audio != nil
         )
     }

@@ -37,9 +37,10 @@ public enum PasteboardWriter {
     /// Puts a file on the clipboard, as Finder's Copy does: a recording, which pastes into chats, mail,
     /// and upload forms as the file.
     @MainActor
-    public static func write(fileURL: URL, to pasteboard: NSPasteboard = .general) {
+    @discardableResult
+    public static func write(fileURL: URL, to pasteboard: NSPasteboard = .general) -> Bool {
         pasteboard.clearContents()
-        pasteboard.writeObjects([fileURL as NSURL])
+        return pasteboard.writeObjects([fileURL as NSURL])
     }
 
     /// Puts several files on the clipboard, as Finder's Copy does with a selection.

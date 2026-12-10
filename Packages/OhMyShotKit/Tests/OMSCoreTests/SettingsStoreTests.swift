@@ -26,7 +26,7 @@ struct SettingsStoreTests {
         #expect(!settings.replayEnabled)
         #expect(settings.replayDuration == .seconds30)
         #expect(settings.replayResolution == .p1080)
-        #expect(settings.replayFrameRate == 60)
+        #expect(settings.replayFrameRate == 30)
         #expect(settings.replayPrefersHEVC)
         #expect(!settings.replayMicrophoneMuted)
         #expect(settings.replayHUDPosition == .topRight)
@@ -39,7 +39,7 @@ struct SettingsStoreTests {
         settings.replayEnabled = true
         settings.replayDuration = .minutes2
         settings.replayResolution = .p1440
-        settings.replayFrameRate = 30
+        settings.replayFrameRate = 60
         settings.replayPrefersHEVC = false
         settings.replayMicrophoneMuted = true
         settings.replayHUDPosition = .bottomLeft
@@ -53,7 +53,7 @@ struct SettingsStoreTests {
         #expect(reopened.replayEnabled)
         #expect(reopened.replayDuration == .minutes2)
         #expect(reopened.replayResolution == .p1440)
-        #expect(reopened.replayFrameRate == 30)
+        #expect(reopened.replayFrameRate == 60)
         #expect(!reopened.replayPrefersHEVC)
         #expect(reopened.replayMicrophoneMuted)
         #expect(reopened.replayHUDPosition == .bottomLeft)
@@ -65,6 +65,7 @@ struct SettingsStoreTests {
 
         reopened.resetToDefaults()
         #expect(!reopened.replayEnabled)
+        #expect(reopened.replayFrameRate == 30)
         #expect(reopened.replayDuration == .seconds30)
         #expect(reopened.replayHUDPosition == .topRight)
         #expect(reopened.replayTargetMode == .activeDisplay)

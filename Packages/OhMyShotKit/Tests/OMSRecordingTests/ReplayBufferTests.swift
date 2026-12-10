@@ -158,6 +158,63 @@ struct ReplayBufferTests {
 
     // MARK: - Synthetic Test Media Builders
 
+    @MainActor @Test func quickSaveKeepsTheLastThirtySecondsAndLeavesTheFullBufferAvailable() async throws {
+        let suite = "ReplayExport-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.replayDuration = .minutes5
+        let format = RecordingFormat.choose(width: 160, height: 90, framesPerSecond: 2)
+        let ring = try ReplayRingBuffer(format: format, maxDuration: settings.replayDuration.seconds)
+        defer { ring.close() }
+        let dir = FileManager.default.temporaryDirectory.appending(path: "ReplayExport-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let raw = dir.appending(path: "ring.mov")
+        let file = dir.appending(path: "clip.mp4")
+        let base = CMTime(value: 100, timescale: 1)
+        var firstQuickPixel: Data?
+        for second in 0 ..< 83 {
+            for half in 0 ..< 2 {
+                let pts = base + CMTime(value: Int64(second * 2 + half), timescale: 2)
+                ring.appendVideoFrame(try makeTestPixelBuffer(width: 160, height: 90, luma: UInt8(96 + (second % 12) * 7)), presentationTime: pts, forceKeyFrame: second.isMultiple(of: 2) && half == 0)
+            }
+            if let audio = makeFloat32NonInterleavedAudio(pts: base + CMTime(value: Int64(second), timescale: 1), frames: 48_000, channels: 1, amplitude: 0.1) {
+                ring.appendAudio(audio, to: .systemAudio)
+            }
+            guard second == 6 || second == 82 else { continue }
+            let now = base + CMTime(value: Int64(second + 1), timescale: 1)
+            let quick = settings.effectiveReplayQuickSaveDuration.seconds
+            let expected = min(quick, Double(second + 1))
+            _ = try await ring.export(to: raw, duration: quick, now: now)
+            let movie = try await RecordingFinisher.finish(raw, to: file, keepingLast: quick)
+            let asset = AVURLAsset(url: file)
+            #expect(abs((try await asset.load(.duration)).seconds - expected) < 0.02)
+            #expect(abs(movie.duration - expected) < 0.02)
+            #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let first = try await generator.image(at: .zero).image
+            #expect(first.width == 160)
+            if second == 82 { firstQuickPixel = try #require(first.dataProvider?.data as Data?).prefix(4) }
+            #expect(try await generator.image(at: CMTime(seconds: expected - 0.5, preferredTimescale: 600)).image.height == 90)
+        }
+        let now = base + CMTime(value: 83, timescale: 1)
+        let full = try await ring.export(to: raw, duration: nil, now: now)
+        #expect(abs(full.duration - 83) < 0.02)
+        #expect(ring.maxDuration == 300)
+        func pixel(at second: Int64) async throws -> Data {
+            let reference = AVAssetImageGenerator(asset: AVURLAsset(url: raw))
+            reference.requestedTimeToleranceBefore = .zero
+            reference.requestedTimeToleranceAfter = .zero
+            let image = try await reference.image(at: CMTime(value: second, timescale: 1)).image
+            return try #require(image.dataProvider?.data as Data?).prefix(4)
+        }
+        #expect(try await pixel(at: 53) == firstQuickPixel)
+        #expect(try await pixel(at: 52) != firstQuickPixel)
+    }
+
     private func makeTestPixelBuffer(width: Int, height: Int, luma: UInt8) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         let attrs: [CFString: Any] = [

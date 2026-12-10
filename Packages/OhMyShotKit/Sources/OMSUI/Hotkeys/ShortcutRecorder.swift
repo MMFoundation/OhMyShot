@@ -33,17 +33,21 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     private var windowDidResignKeyObserver: NSObjectProtocol?
     private var windowDidBecomeKeyObserver: NSObjectProtocol?
     private var cancelButton: NSButtonCell?
+    var capsuleRecordingChanged: ((Bool) -> Void)?
+    private(set) var usesCapsule = false
 
     /// Injectable for deterministic tests so real input activity during test runs does not interfere.
     var activityProvider: () -> ModifierDoubleTapDetector.ActivitySnapshot = { .current() }
 
     var conflictPolicy = KeyboardShortcuts.ConflictPolicy(menuItem: .warn, systemShortcut: .warn)
+    var acceptsShortcut: ((AssignedShortcut) -> Bool)?
 
     var locale: Locale = .current {
         didSet {
             guard locale != oldValue else { return }
             updatePlaceholder()
             updateAccessibilityValue()
+            invalidateIntrinsicContentSize()
         }
     }
 
@@ -67,15 +71,28 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
 
     override var intrinsicContentSize: CGSize {
         var size = super.intrinsicContentSize
-        size.width = minimumWidth
+        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]
+        if usesCapsule {
+            let label = stringValue.isEmpty ? (placeholderAttributedString?.string ?? placeholderString ?? "") : stringValue
+            let face = font ?? NSFont.systemFont(ofSize: 11)
+            return CGSize(width: max(42, ceil((label as NSString).size(withAttributes: attributes).width) + 20), height: ceil(face.ascender - face.descender))
+        }
+        let placeholderWidth = [localized("Record Shortcut"), localized("Press Shortcut")]
+            .map { ($0 as NSString).size(withAttributes: attributes).width }.max() ?? 0
+        size.width = max(minimumWidth, ceil(placeholderWidth) + 24)
         return size
+    }
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        if let host = superview as? ShortcutCapsuleHost { host.invalidateIntrinsicContentSize() }
     }
 
     /// Mirrors `RecorderCocoa`'s macOS 27 centering fix: center text across the full field width rather than
     /// only the region left of the cancel button.
     override func layout() {
         super.layout()
-        guard #available(macOS 27, *) else { return }
+        guard !usesCapsule, #available(macOS 27, *) else { return }
         for subview in subviews {
             let className = NSStringFromClass(type(of: subview))
             guard className.contains("ClipView") || className.contains("SimpleLabel") else { continue }
@@ -144,6 +161,17 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
         onChange = handler
     }
 
+    func useCapsule() {
+        usesCapsule = true
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        font = .systemFont(ofSize: 11, weight: .medium)
+        textColor = .secondaryLabelColor
+        updateDisplay()
+    }
+
     private func configureView() {
         delegate = self
         alignment = .center
@@ -176,6 +204,14 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     private func updateDisplay() {
         isUpdatingDisplay = true
         defer { isUpdatingDisplay = false }
+        if usesCapsule {
+            stringValue = isRecording ? "" : (currentShortcut?.displayString ?? "")
+            updatePlaceholder()
+            showsCancelButton = false
+            invalidateIntrinsicContentSize()
+            updateAccessibilityValue()
+            return
+        }
         if let pendingModifier {
             stringValue = ""
             placeholderString = "\(pendingModifier.singleSymbol)…"
@@ -189,6 +225,17 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     }
 
     private func updatePlaceholder() {
+        if usesCapsule {
+            let label = pendingModifier.map { "\($0.singleSymbol)…" }
+                ?? (isRecording ? localized("Press keys…") : "+ " + localized("Set Shortcut"))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            placeholderAttributedString = NSAttributedString(string: label, attributes: [
+                .foregroundColor: NSColor.controlAccentColor, .font: font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .paragraphStyle: paragraph,
+            ])
+            return
+        }
         guard pendingModifier == nil else { return }
         let key: String.LocalizationValue = isRecording ? "Press Shortcut" : "Record Shortcut"
         placeholderString = localized(key)
@@ -198,9 +245,11 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
         if let pendingModifier {
             return "\(pendingModifier.singleSymbol)…"
         }
+        if usesCapsule, isRecording { return localized("Press keys…") }
         if case .doubleTap(let tap) = currentShortcut {
             return tap.accessibilityDescription(locale: locale)
         }
+        if usesCapsule { return currentShortcut?.displayString ?? localized("Not set") }
         return super.accessibilityValue()
     }
 
@@ -307,6 +356,7 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
         ModifierDoubleTapMonitor.isPausedForRecording = true
 
         isRecording = true
+        capsuleRecordingChanged?(true)
         pendingModifier = nil
         pendingResetTask?.cancel()
         pendingResetTask = nil
@@ -330,7 +380,9 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
         pendingResetTask = nil
         pendingModifier = nil
         detector.reset()
+        let wasRecording = isRecording
         isRecording = false
+        if wasRecording { capsuleRecordingChanged?(false) }
         updateDisplay()
         restoreCaret()
 
@@ -350,9 +402,10 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     /// Handles one event while recording; exposed internally so unit tests can drive the recorder directly.
     func processRecordingEvent(_ event: NSEvent) -> NSEvent? {
         if event.type == .leftMouseUp || event.type == .rightMouseUp {
-            let clickPoint = convert(event.locationInWindow, from: nil)
+            let target: NSView = (superview as? ShortcutCapsuleHost) ?? self
+            let clickPoint = target.convert(event.locationInWindow, from: nil)
             let clickMargin = 3.0
-            if !isMousePoint(clickPoint, in: bounds.insetBy(dx: -clickMargin, dy: -clickMargin)) {
+            if !target.isMousePoint(clickPoint, in: target.bounds.insetBy(dx: -clickMargin, dy: -clickMargin)) {
                 endRecording()
                 blur()
             }
@@ -462,7 +515,7 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     }
 
     private func commitRecordedShortcut(_ assigned: AssignedShortcut) {
-        saveShortcut(assigned)
+        if acceptsShortcut?(assigned) != false { saveShortcut(assigned) }
         endRecording()
         blur()
     }
@@ -478,6 +531,24 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     private func saveShortcut(_ assigned: AssignedShortcut?) {
         storeShortcut(assigned)
         onChange?(assigned)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard usesCapsule else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.addItem(withTitle: localized("Record Shortcut"), action: #selector(recordFromMenu), keyEquivalent: "").target = self
+        if currentShortcut != nil {
+            menu.addItem(withTitle: localized("Clear Shortcut"), action: #selector(clearFromMenu), keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc private func recordFromMenu() { focus() }
+
+    @objc private func clearFromMenu() {
+        saveShortcut(nil)
+        endRecording()
+        blur()
     }
 
     // MARK: - NSSearchFieldDelegate
@@ -639,6 +710,31 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     }
 }
 
+private final class ShortcutCapsuleHost: NSView {
+    let field: ShortcutRecorderField
+
+    init(field: ShortcutRecorderField) {
+        self.field = field
+        super.init(frame: .zero)
+        addSubview(field)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: field.intrinsicContentSize.width, height: 22) }
+
+    override func layout() {
+        super.layout()
+        let height = min(field.intrinsicContentSize.height, bounds.height)
+        field.frame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+    override func menu(for event: NSEvent) -> NSMenu? { field.menu(for: event) }
+}
+
 /// SwiftUI shortcut recorder supporting both standard `KeyboardShortcuts` combos and double-tap modifiers.
 struct ShortcutRecorder: NSViewRepresentable {
     private enum Source {
@@ -647,6 +743,8 @@ struct ShortcutRecorder: NSViewRepresentable {
     }
 
     private let source: Source
+    private var acceptsShortcut: ((AssignedShortcut) -> Bool)?
+    private var capsuleRecordingChanged: ((Bool) -> Void)?
     private let onChange: ((AssignedShortcut?) -> Void)?
 
     init(
@@ -665,9 +763,22 @@ struct ShortcutRecorder: NSViewRepresentable {
         self.onChange = onChange
     }
 
+    func validating(_ accepts: @escaping (AssignedShortcut) -> Bool) -> Self {
+        var copy = self
+        copy.acceptsShortcut = accepts
+        return copy
+    }
+
+    func capsule(recordingChanged: @escaping (Bool) -> Void) -> Self {
+        var copy = self
+        copy.capsuleRecordingChanged = recordingChanged
+        return copy
+    }
+
     final class Coordinator {
         var binding: Binding<AssignedShortcut?>?
         var onChange: ((AssignedShortcut?) -> Void)?
+        weak var field: ShortcutRecorderField?
 
         init(binding: Binding<AssignedShortcut?>?, onChange: ((AssignedShortcut?) -> Void)?) {
             self.binding = binding
@@ -685,7 +796,7 @@ struct ShortcutRecorder: NSViewRepresentable {
         return Coordinator(binding: binding, onChange: onChange)
     }
 
-    func makeNSView(context: Context) -> ShortcutRecorderField {
+    func makeNSView(context: Context) -> NSView {
         let coordinator = context.coordinator
         let field: ShortcutRecorderField = switch source {
         case .name(let name):
@@ -693,14 +804,24 @@ struct ShortcutRecorder: NSViewRepresentable {
         case .binding(let binding):
             ShortcutRecorderField(shortcut: binding.wrappedValue) { coordinator.handleChange($0) }
         }
+        coordinator.field = field
         field.locale = context.environment.locale
+        field.acceptsShortcut = acceptsShortcut
+        if let capsuleRecordingChanged {
+            field.capsuleRecordingChanged = capsuleRecordingChanged
+            field.useCapsule()
+            return ShortcutCapsuleHost(field: field)
+        }
         return field
     }
 
-    func updateNSView(_ nsView: ShortcutRecorderField, context: Context) {
+    func updateNSView(_ view: NSView, context: Context) {
         let coordinator = context.coordinator
+        guard let nsView = coordinator.field else { return }
         coordinator.onChange = onChange
         nsView.locale = context.environment.locale
+        nsView.acceptsShortcut = acceptsShortcut
+        nsView.capsuleRecordingChanged = capsuleRecordingChanged
 
         switch source {
         case .name(let name):

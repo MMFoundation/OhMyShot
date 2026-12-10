@@ -72,7 +72,8 @@ final class ReplayCoordinator {
         capturer: ScreenCapturer,
         permissions: PermissionCenter,
         recordings: RecordingCoordinator,
-        history: HistoryStore
+        history: HistoryStore,
+        customShortcuts: CustomCaptureShortcutStore
     ) {
         self.settings = settings
         self.displays = displays
@@ -80,6 +81,7 @@ final class ReplayCoordinator {
         self.permissions = permissions
         self.recordings = recordings
         self.history = history
+        overlayPanel.model.customShortcuts = { customShortcuts.shortcuts }
         wireUI()
         startObservations()
     }
@@ -102,19 +104,9 @@ final class ReplayCoordinator {
         settings.replayEnabled
     }
 
-    /// Whether `display`'s recent activity is currently being kept, or about to be.
-    func isKeeping(_ display: CGDirectDisplayID) -> Bool {
-        buffers[display] != nil || ((starting.contains(display) || restarting.contains(display)) && !cancelled.contains(display))
-    }
-
     /// Whether Save can run right now.
     var canSave: Bool {
-        !buffers.isEmpty && !saving
-    }
-
-    /// Current duration short label ("15s", "30s", "1m", "2m", "3m", "5m").
-    var durationLabel: String {
-        settings.replayDuration.shortLabel
+        !saving && buffers.values.contains { $0.stats.hasVideo }
     }
 
     // MARK: - Lifecycle & Launch Resume
@@ -152,6 +144,7 @@ final class ReplayCoordinator {
             permissions.refresh([.screenRecording])
             guard permissions.status(of: .screenRecording) == .granted else {
                 settings.replayEnabled = false
+                overlayPanel.hide()
                 onNeedsScreenRecording?()
                 return
             }
@@ -162,10 +155,11 @@ final class ReplayCoordinator {
             }
             reconcileDesiredBuffers(announce: true)
             if showToast {
-                let title = String(localized: "Instant Replay On")
+                let title = isPausedLowPower ? String(localized: "Instant Replay Paused")
+                    : buffers.isEmpty ? String(localized: "Starting Instant Replay…") : String(localized: "Instant Replay On")
                 let subtitle = isPausedLowPower
                     ? String(localized: "Paused while Low Power Mode is active")
-                    : String(localized: "Buffering last \(settings.replayDuration.localizedTitle)")
+                    : String(localized: "Buffer limit: \(settings.replayDuration.localizedTitle)")
                 saveToast.show(
                     ReplaySaveToast.Content(title: title, subtitle: subtitle, showsActions: false),
                     position: settings.replayHUDPosition,
@@ -196,27 +190,35 @@ final class ReplayCoordinator {
         }
     }
 
-    /// Toggles a specific display in `.selectedDisplays` mode (menu bar Displays submenu / Overlay chips).
-    func toggle(_ display: DisplayInfo) {
+    /// Changes the capture source without arming or disarming replay.
+    private func chooseDisplay(_ display: DisplayInfo) {
         guard quitDone.isEmpty else { return }
-        permissions.refresh([.screenRecording])
-        guard permissions.status(of: .screenRecording) == .granted else {
-            onNeedsScreenRecording?()
-            return
-        }
-
-        if settings.replayTargetMode != .selectedDisplays {
-            settings.replayTargetMode = .selectedDisplays
-        }
-        var selected = settings.replayDisplayIDs
-        if let index = selected.firstIndex(of: display.id) {
-            selected.remove(at: index)
+        var selected = settings.replayTargetMode == .selectedDisplays ? selectedDisplayIDs : []
+        if selected.contains(display.id) {
+            guard selected.count > 1 else { return }
+            selected.remove(display.id)
         } else {
-            selected.append(display.id)
+            selected.insert(display.id)
         }
-        settings.replayDisplayIDs = selected
-        settings.replayEnabled = !selected.isEmpty
-        reconcileDesiredBuffers(announce: true)
+        changeSource(to: .selectedDisplays, selected: selected)
+    }
+
+    private func changeSource(to mode: ReplayTargetMode, selected: Set<CGDirectDisplayID>) {
+        let targets = Set(targetDisplays(mode, selected: selected).map(\.id))
+        let losesVideo = buffers.contains { !targets.contains($0.key) && $0.value.stats.hasVideo }
+        overlayPanel.model.changeDisplays(losesBufferedVideo: losesVideo) { [weak self] in
+            guard let self else { return }
+            if mode == .selectedDisplays { settings.replayDisplayIDs = selected.sorted() }
+            settings.replayTargetMode = mode
+            reconcileDesiredBuffers(announce: false)
+        }
+    }
+
+    private var selectedDisplayIDs: Set<CGDirectDisplayID> {
+        let connected = displays.layout.displays
+        let selected = Set(settings.replayDisplayIDs).intersection(connected.map(\.id))
+        if selected.isEmpty, let fallback = displays.layout.primary ?? connected.first { return [fallback.id] }
+        return selected
     }
 
     /// Toggles live microphone mute without interrupting any active Instant Replay stream.
@@ -233,8 +235,7 @@ final class ReplayCoordinator {
 
     /// Toggles the NVIDIA Alt+Z style Instant Replay quick command overlay.
     func toggleOverlay() {
-        syncOverlayModel()
-        overlayPanel.toggle(on: activeScreenVisibleFrame())
+        overlayPanel.toggle()
     }
 
     /// Hides the Instant Replay overlay if currently visible.
@@ -244,29 +245,36 @@ final class ReplayCoordinator {
 
     // MARK: - Saving Clips
 
+    func quickSave() {
+        save(duration: settings.effectiveReplayQuickSaveDuration.seconds)
+    }
+
     /// Saves the recent rolling buffer (or a custom shorter `duration` slice from the Overlay) as MP4 clip(s).
     func save(duration requestedDuration: TimeInterval? = nil) {
         guard !saving else {
             NSSound.beep()
-            notice.show(String(localized: "Already saving Instant Replay."), near: NSEvent.mouseLocation)
+            showWarning(String(localized: "Already saving Instant Replay."))
             return
         }
         guard !buffers.isEmpty else {
             NSSound.beep()
-            let message = isPausedLowPower
-                ? String(localized: "Instant Replay is paused in Low Power Mode.")
-                : String(localized: "Instant Replay is off. Turn it on in Instant Replay to save clips.")
-            notice.show(message, near: NSEvent.mouseLocation)
+            let message = if isPausedLowPower {
+                String(localized: "Instant Replay is paused in Low Power Mode.")
+            } else if !starting.isEmpty || !restarting.isEmpty {
+                String(localized: "Replay is starting. Try saving again in a moment.")
+            } else if isArmed {
+                String(localized: "Replay isn’t buffering. Open the replay panel to try again.")
+            } else {
+                String(localized: "Turn on Instant Replay before saving a clip.")
+            }
+            showWarning(message)
             return
-        }
-
-        if settings.replayPlaysSaveSound, settings.playSounds {
-            ReplaySaveToast.playSaveChime()
         }
 
         let savedAt = Date.now
         let sound = settings.replaySound
         let effectiveDuration = requestedDuration ?? settings.replayDuration.seconds
+        overlayPanel.model.feedback = nil
         saving = true
         updateStatusHUD()
         syncOverlayModel()
@@ -281,7 +289,6 @@ final class ReplayCoordinator {
                 displayID: id,
                 display: displays.layout.displays.first { $0.id == id },
                 clip: clip,
-                requestedDuration: effectiveDuration,
                 extraction: extraction
             )
             #if DEBUG
@@ -297,13 +304,13 @@ final class ReplayCoordinator {
         Task {
             var outcomes: [Saved] = []
             for snapshot in snapshots {
-                outcomes.append(await keep(snapshot, at: savedAt, sound: sound))
+                outcomes.append(await keep(snapshot, at: savedAt, sound: sound, duration: effectiveDuration))
             }
             extractions.removeAll()
             saving = false
             updateStatusHUD()
             syncOverlayModel()
-            report(outcomes, requestedDuration: effectiveDuration)
+            report(outcomes)
             finishQuitIfReady()
         }
     }
@@ -316,9 +323,12 @@ final class ReplayCoordinator {
         isPausedLowPower = lowPowerPaused
         guard !lowPowerPaused else { return [] }
 
+        return targetDisplays(settings.replayTargetMode, selected: selectedDisplayIDs)
+    }
+
+    private func targetDisplays(_ mode: ReplayTargetMode, selected: Set<CGDirectDisplayID>) -> [DisplayInfo] {
         let all = displays.layout.displays
-        guard !all.isEmpty else { return [] }
-        switch settings.replayTargetMode {
+        switch mode {
         case .activeDisplay:
             if let focused = focusedDisplay(in: all) {
                 return [focused]
@@ -327,10 +337,7 @@ final class ReplayCoordinator {
         case .primaryDisplay:
             return (displays.layout.primary ?? all.first).map { [$0] } ?? []
         case .selectedDisplays:
-            let selectedIDs = Set(settings.replayDisplayIDs)
-            let matched = all.filter { selectedIDs.contains($0.id) }
-            if !matched.isEmpty { return matched }
-            return (displays.layout.primary ?? all.first).map { [$0] } ?? []
+            return all.filter { selected.contains($0.id) }
         }
     }
 
@@ -419,7 +426,7 @@ final class ReplayCoordinator {
                 guard let self, let buffer, buffers[display.id] === buffer else { return }
                 stopped(display, ending)
             }
-            try await buffer.start()
+            try await buffer.start { !self.cancelled.contains(display.id) }
             if startWasCancelled(display, announce: announce) {
                 stopAfterSnapshot(buffer)
                 return
@@ -429,7 +436,7 @@ final class ReplayCoordinator {
             if startWasCancelled(display, announce: announce) { return }
             Log.recording.error("Instant Replay couldn't start on a display: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
             NSSound.beep()
-            notice.show(String(localized: "Couldn’t start Instant Replay on \(display.name)."), near: NSEvent.mouseLocation)
+            showWarning(String(localized: "Couldn’t start Instant Replay on \(display.name)."))
         }
     }
 
@@ -491,7 +498,7 @@ final class ReplayCoordinator {
         notifyStateChange()
         if ending == .bufferFailed {
             NSSound.beep()
-            notice.show(String(localized: "Instant Replay stopped on \(display.name)."), near: NSEvent.mouseLocation)
+            showWarning(String(localized: "Instant Replay stopped on \(display.name)."))
         } else {
             VoiceOver.announce(String(localized: "Instant Replay stopped on \(display.name)."))
         }
@@ -543,6 +550,7 @@ final class ReplayCoordinator {
                         self.reconcileDesiredBuffers(announce: false)
                     } else {
                         self.settings.replayEnabled = false
+                        self.overlayPanel.hide()
                         self.onNeedsScreenRecording?()
                     }
                 } else {
@@ -567,6 +575,13 @@ final class ReplayCoordinator {
                     buffer.maxDuration = duration.seconds
                 }
                 self.notifyStateChange()
+            }
+        })
+
+        observations.append(Task { [weak self] in
+            for await length in observeValues({ settings.replayQuickSaveDuration }) {
+                guard !Task.isCancelled, let self else { return }
+                if self.overlayPanel.isVisible { self.overlayPanel.model.quickSaveDuration = length }
             }
         })
 
@@ -730,47 +745,35 @@ final class ReplayCoordinator {
         )
     }
 
-    private func syncOverlayModel() {
+    private func syncOverlayModel(opening: Bool = false) {
+        guard opening || overlayPanel.isVisible else { return }
         let model = overlayPanel.model
         model.isEnabled = settings.replayEnabled
-        model.isRunning = isOn
-        model.isStarting = !starting.isEmpty && buffers.isEmpty
+        model.isRunning = !buffers.isEmpty
+        model.isStarting = (!starting.isEmpty || !restarting.isEmpty) && buffers.isEmpty
         model.isSaving = saving
         model.isPausedLowPower = isPausedLowPower
         model.duration = settings.replayDuration
-        model.resolution = settings.replayResolution
-        model.frameRate = settings.replayFrameRate
-        model.prefersHEVC = settings.replayPrefersHEVC
+        model.quickSaveDuration = settings.replayQuickSaveDuration
         model.sound = settings.replaySound
         model.targetMode = settings.replayTargetMode
-        model.hudPosition = settings.replayHUDPosition
         model.microphoneMuted = settings.replayMicrophoneMuted
         model.microphoneAvailable = permissions.status(of: .microphone) != .denied
-
-        var maxBuffered: TimeInterval = 0
-        var totalBytes = 0
-        var micLevel = 0.0
-        for buffer in buffers.values {
-            let s = buffer.stats
-            maxBuffered = max(maxBuffered, s.bufferedSeconds)
-            totalBytes += s.estimatedBytes
-            if let level = buffer.takeMicrophoneLevel() {
-                micLevel = max(micLevel, level)
-            }
-        }
-        model.bufferedSeconds = maxBuffered
-        model.estimatedBytes = totalBytes
-        model.microphoneLevel = micLevel
-
-        let selected = Set(settings.replayDisplayIDs)
+        model.captureDisplayCount = buffers.count
+        let selected = settings.replayTargetMode == .selectedDisplays ? selectedDisplayIDs : []
         model.displays = displays.layout.displays.map { info in
-            ReplayDisplayChoice(id: info.id, name: info.name, isSelected: selected.contains(info.id) || isKeeping(info.id))
+            ReplayDisplayChoice(id: info.id, name: info.name, isSelected: selected.contains(info.id))
         }
-        model.saveShortcutLabel = HotkeyCenter.displayKeys(for: CaptureShortcut.saveReplay.name)
-        model.toggleShortcutLabel = HotkeyCenter.displayKeys(for: CaptureShortcut.toggleReplay.name)
-        model.overlayShortcutLabel = HotkeyCenter.displayKeys(for: CaptureShortcut.toggleReplayOverlay.name)
         model.recentClips = recentClips
         model.thumbnails = recentThumbnails
+        refreshOverlayTelemetry()
+        overlayPanel.updateTelemetryRefresh()
+    }
+
+    private func refreshOverlayTelemetry() {
+        let available = buffers.values.lazy.map(\.stats).filter(\.hasVideo).map(\.bufferedSeconds).max()
+        overlayPanel.model.hasVideo = available != nil
+        overlayPanel.model.bufferedSeconds = available?.rounded(.down) ?? 0
     }
 
     private func wireUI() {
@@ -779,33 +782,25 @@ final class ReplayCoordinator {
         saveToast.onReveal = { [weak self] id in self?.revealSavedClip(id: id) }
 
         let model = overlayPanel.model
-        model.onToggleEnabled = { [weak self] in self?.toggleEnabled() }
+        model.onSetEnabled = { [weak self] enabled in self?.setEnabled(enabled) }
         model.onSave = { [weak self] slice in self?.save(duration: slice) }
+        model.onSetQuickSaveDuration = { [weak self] length in self?.settings.replayQuickSaveDuration = length }
         model.onToggleMicrophoneMute = { [weak self] in self?.toggleMicrophoneMute() }
-        model.onSelectDuration = { [weak self] duration in self?.settings.replayDuration = duration }
-        model.onSelectResolution = { [weak self] resolution in self?.settings.replayResolution = resolution }
-        model.onSelectFrameRate = { [weak self] fps in self?.settings.replayFrameRate = fps }
-        model.onSelectHEVC = { [weak self] hevc in self?.settings.replayPrefersHEVC = hevc }
-        model.onSelectSound = { [weak self] sound in self?.settings.replaySound = sound }
         model.onSelectTargetMode = { [weak self] mode in
-            guard let self else { return }
-            self.settings.replayTargetMode = mode
-            if mode == .selectedDisplays, self.settings.replayDisplayIDs.isEmpty,
-               let primary = self.displays.layout.primary {
-                self.settings.replayDisplayIDs = [primary.id]
-            }
+            guard let self, self.settings.replayTargetMode != mode else { return }
+            self.changeSource(to: mode, selected: self.selectedDisplayIDs)
         }
         model.onToggleDisplay = { [weak self] displayID in
             guard let self, let info = self.displays.layout.displays.first(where: { $0.id == displayID }) else { return }
-            self.toggle(info)
+            self.chooseDisplay(info)
         }
-        model.onSelectHUDPosition = { [weak self] position in self?.settings.replayHUDPosition = position }
         model.onOpenClip = { [weak self] id in self?.openSavedClip(id: id) }
         model.onCopyClip = { [weak self] id in self?.copySavedClip(id: id) ?? false }
         model.onRevealClip = { [weak self] id in self?.revealSavedClip(id: id) }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
         model.onOpenHistory = { [weak self] in self?.onOpenHistory?() }
-        model.onRefreshTelemetry = { [weak self] in self?.syncOverlayModel() }
+        model.onWillShow = { [weak self] in self?.syncOverlayModel(opening: true) }
+        model.onRefreshTelemetry = { [weak self] in self?.refreshOverlayTelemetry() }
     }
 
     private func openSavedClip(id: UUID) {
@@ -815,9 +810,8 @@ final class ReplayCoordinator {
     }
 
     private func copySavedClip(id: UUID) -> Bool {
-        guard let url = urlForRecentClip(id: id) else { return false }
-        PasteboardWriter.write(fileURL: url)
-        return true
+        guard let url = urlForRecentClip(id: id), FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false)) else { return false }
+        return PasteboardWriter.write(fileURL: url)
     }
 
     private func revealSavedClip(id: UUID) {
@@ -857,14 +851,13 @@ final class ReplayCoordinator {
         let displayID: CGDirectDisplayID
         let display: DisplayInfo?
         let clip: URL
-        let requestedDuration: TimeInterval
         let extraction: Task<ReplayRingBuffer.ExportOutcome, any Error>
         #if DEBUG
         var debugDestination: URL?
         #endif
     }
 
-    private func keep(_ snapshot: Snapshot, at savedAt: Date, sound: ReplaySound) async -> Saved {
+    private func keep(_ snapshot: Snapshot, at savedAt: Date, sound: ReplaySound, duration: TimeInterval) async -> Saved {
         let clip = snapshot.clip
         let movie = clip.deletingPathExtension().appendingPathExtension("mp4")
         defer { try? FileManager.default.removeItem(at: clip) }
@@ -874,7 +867,7 @@ final class ReplayCoordinator {
             let exported = try await snapshot.extraction.value
             // Export already included only the tracks matching `sound`, so `.all` remuxes/mixes them cleanly.
             let audioPlan: RecordingFinisher.AudioTracks = exported.audioTracks.isEmpty ? .none : .all
-            finished = try await RecordingFinisher.finish(clip, to: movie, audio: audioPlan)
+            finished = try await RecordingFinisher.finish(clip, to: movie, audio: audioPlan, keepingLast: duration)
             #if DEBUG
             if let kept = snapshot.debugDestination {
                 try? FileManager.default.removeItem(at: kept)
@@ -937,79 +930,82 @@ final class ReplayCoordinator {
         }
     }
 
-    private func report(_ outcomes: [Saved], requestedDuration: TimeInterval) {
-        let durationTag = ReplayDuration.formatCompact(seconds: requestedDuration)
-        var savedItems: [(entry: HistoryItem?, thumbnail: NSImage?, duration: TimeInterval, width: Int, height: Int, appName: String?)] = []
-        var folders: [URL] = []
-        var nothingChangedNames: [String?] = []
-        var hadFailure = false
+    private func showWarning(_ message: String) {
+        if overlayPanel.isVisible {
+            overlayPanel.model.feedback = .warning(message)
+            VoiceOver.announce(message)
+        } else {
+            notice.show(message, near: NSEvent.mouseLocation)
+        }
+    }
 
+    private func report(_ outcomes: [Saved]) {
+        var clips: [(entry: HistoryItem?, thumbnail: NSImage?, duration: TimeInterval, height: Int, appName: String?)] = []
+        var folders: [URL] = []
+        var failed = false
         for outcome in outcomes {
             switch outcome {
-            case .saved(let entry, let thumb, let duration, let width, let height, let appName):
-                savedItems.append((entry, thumb, duration, width, height, appName))
-            case .savedToFolder(let folder):
-                folders.append(folder)
-            case .nothingChanged(let name):
-                nothingChangedNames.append(name)
-            case .failed:
-                hadFailure = true
+            case .saved(let entry, let thumbnail, let duration, _, let height, let appName):
+                clips.append((entry, thumbnail, duration, height, appName))
+            case .savedToFolder(let url): folders.append(url)
+            case .failed: failed = true
+            case .nothingChanged: break
             }
         }
 
-        if savedItems.count < outcomes.count { NSSound.beep() }
+        let kept = clips.count + folders.count
+        if kept > 0, kept == outcomes.count, settings.replayPlaysSaveSound, settings.playSounds {
+            ReplaySaveToast.playSaveChime()
+        }
+        let warning: String?
+        if kept > 0, kept < outcomes.count {
+            warning = String(localized: "Saved \(kept) of \(outcomes.count) replay clips.")
+        } else if let folder = folders.first {
+            let name = FileManager.default.displayName(atPath: folder.path(percentEncoded: false))
+            warning = folders.count == 1
+                ? String(localized: "The replay was saved to \(name) but couldn’t be added to History.")
+                : String(localized: "The replays of \(folders.count) displays were saved to \(name) but couldn’t be added to History.")
+        } else if failed {
+            warning = String(localized: "Instant Replay couldn’t be saved.")
+        } else if clips.isEmpty {
+            warning = String(localized: "Nothing was buffered yet for Instant Replay.")
+        } else {
+            warning = nil
+        }
+        if let warning {
+            if kept < outcomes.count { NSSound.beep() }
+            if !overlayPanel.isVisible, failed, kept == 0, settings.replayShowsSaveToast {
+                saveToast.show(
+                    ReplaySaveToast.Content(title: warning, subtitle: String(localized: "Try saving again in a moment."), isError: true, showsActions: false),
+                    position: settings.replayHUDPosition, hudVisible: statusHUD.isVisible,
+                    screenFrame: activeScreenVisibleFrame(), hold: .milliseconds(3000)
+                )
+            } else {
+                showWarning(warning)
+            }
+            return
+        }
 
-        if !savedItems.isEmpty, settings.replayShowsSaveToast, let primary = savedItems.first {
-            let title = savedItems.count == 1
-                ? String(localized: "Instant Replay Saved")
-                : String(localized: "Saved \(savedItems.count) Replay Clips")
-            let clippedDuration = ReplayDuration.formatCompact(seconds: primary.duration)
-            let qualityPart = "\(primary.height)p"
-            let parts = [clippedDuration, qualityPart, primary.appName].compactMap { $0 }.filter { !$0.isEmpty }
-            let subtitle = parts.joined(separator: " · ")
+        guard let primary = clips.first else { return }
+        let time = ReplayOverlayModel.clockText(primary.duration)
+        let message = clips.count == 1 ? String(localized: "Replay saved (\(time)).") : String(localized: "Saved \(clips.count) Replay Clips")
+        if overlayPanel.isVisible {
+            overlayPanel.model.feedback = .success(message)
+            VoiceOver.announce(message)
+        } else if settings.replayShowsSaveToast {
+            let title = clips.count == 1 ? String(localized: "Instant Replay Saved") : message
+            let parts = [time, "\(primary.height)p", primary.appName].compactMap { $0 }.filter { !$0.isEmpty }
             saveToast.show(
                 ReplaySaveToast.Content(
-                    id: primary.entry?.id ?? UUID(),
-                    title: title,
-                    subtitle: subtitle,
-                    durationText: ReplayOverlayModel.clockText(primary.duration),
-                    thumbnail: primary.thumbnail,
-                    isError: false,
-                    showsActions: primary.entry != nil
+                    id: primary.entry?.id ?? UUID(), title: title, subtitle: parts.joined(separator: " · "),
+                    durationText: time, thumbnail: primary.thumbnail, showsActions: primary.entry != nil
                 ),
                 position: settings.replayHUDPosition,
                 hudVisible: statusHUD.isVisible,
                 screenFrame: activeScreenVisibleFrame()
             )
-        } else if !savedItems.isEmpty {
-            VoiceOver.announce(
-                savedItems.count == 1
-                    ? String(localized: "Saved the last \(durationTag).")
-                    : String(localized: "Saved the last \(durationTag) of \(savedItems.count) displays.")
-            )
-        }
-
-        if !folders.isEmpty {
-            let folderName = FileManager.default.displayName(atPath: folders[0].path(percentEncoded: false))
-            let message = folders.count == 1
-                ? String(localized: "The replay was saved to \(folderName) but couldn’t be added to History.")
-                : String(localized: "The replays of \(folders.count) displays were saved to \(folderName) but couldn’t be added to History.")
-            notice.show(message, near: NSEvent.mouseLocation)
-        } else if hadFailure {
-            let message = String(localized: "Instant Replay couldn’t be saved.")
-            if settings.replayShowsSaveToast {
-                saveToast.show(
-                    ReplaySaveToast.Content(title: message, subtitle: String(localized: "Try saving again in a moment."), isError: true, showsActions: false),
-                    position: settings.replayHUDPosition,
-                    hudVisible: statusHUD.isVisible,
-                    screenFrame: activeScreenVisibleFrame(),
-                    hold: .milliseconds(3000)
-                )
-            } else {
-                notice.show(message, near: NSEvent.mouseLocation)
-            }
-        } else if !nothingChangedNames.isEmpty, savedItems.isEmpty {
-            notice.show(String(localized: "Nothing was buffered yet for Instant Replay."), near: NSEvent.mouseLocation)
+        } else {
+            VoiceOver.announce(message)
         }
     }
 
@@ -1067,7 +1063,7 @@ final class ReplayCoordinator {
             filter: filter,
             width: size.width,
             height: size.height,
-            framesPerSecond: 60,
+            framesPerSecond: settings.replayFramesPerSecond,
             duration: settings.replayDuration.seconds,
             prefersHEVC: settings.replayPrefersHEVC,
             showsCursor: false,

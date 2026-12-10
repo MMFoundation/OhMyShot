@@ -1,4 +1,5 @@
 import Accelerate
+import CoreAudio
 import CoreMedia
 
 /// How loud a buffer of sound is, for the microphone's meter while recording.
@@ -13,31 +14,29 @@ public enum AudioLevel {
         else { return nil }
         let isFloat = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
         guard (isFloat && format.mBitsPerChannel == 32) || (!isFloat && format.mBitsPerChannel == 16) else { return nil }
+        return try? sample.withAudioBufferList { list, _ in rms(of: list, isFloat: isFloat) }
+    }
+
+    static func rms(of list: UnsafeMutableAudioBufferListPointer, isFloat: Bool) -> Float? {
         var sum: Float = 0
         var count = 0
-        do {
-            try sample.withAudioBufferList { list, _ in
-                for buffer in list {
-                    guard let data = buffer.mData else { continue }
-                    if isFloat {
-                        let values = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
-                        var squares: Float = 0
-                        vDSP_svesq(data.assumingMemoryBound(to: Float.self), 1, &squares, vDSP_Length(values))
-                        sum += squares
-                        count += values
-                    } else {
-                        let values = Int(buffer.mDataByteSize) / MemoryLayout<Int16>.size
-                        var floats = [Float](repeating: 0, count: values)
-                        vDSP_vflt16(data.assumingMemoryBound(to: Int16.self), 1, &floats, 1, vDSP_Length(values))
-                        var squares: Float = 0
-                        vDSP_svesq(floats, 1, &squares, vDSP_Length(values))
-                        sum += squares / (32_768 * 32_768)
-                        count += values
-                    }
-                }
+        for buffer in list {
+            guard let data = buffer.mData else { continue }
+            if isFloat {
+                let values = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
+                var squares: Float = 0
+                vDSP_svesq(data.assumingMemoryBound(to: Float.self), 1, &squares, vDSP_Length(values))
+                sum += squares
+                count += values
+            } else {
+                let values = Int(buffer.mDataByteSize) / MemoryLayout<Int16>.size
+                var floats = [Float](repeating: 0, count: values)
+                vDSP_vflt16(data.assumingMemoryBound(to: Int16.self), 1, &floats, 1, vDSP_Length(values))
+                var squares: Float = 0
+                vDSP_svesq(floats, 1, &squares, vDSP_Length(values))
+                sum += squares / (32_768 * 32_768)
+                count += values
             }
-        } catch {
-            return nil
         }
         guard count > 0 else { return nil }
         return (sum / Float(count)).squareRoot()

@@ -295,27 +295,36 @@ struct RecordingSettingsView: View {
             SettingsDivider()
 
             SettingsRow(String(localized: "Instant Replay", bundle: .module), help: [
-                HelpTopic(String(localized: "Instant Replay", bundle: .module), Text("Continuously buffers recent screen activity in memory using hardware video encoding so you can save what just happened at any moment without writing to disk while idle. Stays armed across launches while turned on.", bundle: .module)),
-                HelpTopic(String(localized: "Replay length", bundle: .module), Text("How far back Instant Replay keeps video and audio in memory (15 seconds to 5 minutes). Longer durations use proportionally more memory during active motion.", bundle: .module)),
-                HelpTopic(String(localized: "Replay quality", bundle: .module), Text("Caps the resolution and frame rate of Instant Replay buffers independently from manual recordings. HEVC uses roughly half the memory of H.264 and supports displays wider than 4096 pixels.", bundle: .module)),
-                HelpTopic(String(localized: "Replay audio", bundle: .module), Text("Which audio tracks Instant Replay keeps in saved clips. You can also mute or unmute the microphone live from the Instant Replay overlay without interrupting the buffer.", bundle: .module)),
-                HelpTopic(String(localized: "Replay display", bundle: .module), Text("Active Display automatically follows your focused screen. Primary Display always buffers your main display. Selected Displays lets you check specific monitors in the menu bar or overlay.", bundle: .module)),
-                HelpTopic(String(localized: "Replay HUD", bundle: .module), Text("Shows a compact click-through status badge in a corner of the screen while Instant Replay is armed (excluded from captures and recordings), or Off for a completely clean desktop.", bundle: .module)),
+                HelpTopic(String(localized: "Buffer length", bundle: .module), Text("This is how far back you can save. Choose a shorter clip in the replay panel without changing this limit.", bundle: .module)),
+                HelpTopic(String(localized: "Replay quality", bundle: .module), Text("Changing resolution, frame rate, codec, or audio sources restarts buffering. Clips already saved are kept.", bundle: .module)),
+                HelpTopic(String(localized: "Replay display", bundle: .module), Text("Choose specific displays in the replay panel. Each display saves a separate clip.", bundle: .module)),
             ]) {
                 Toggle(isOn: $settings.replayEnabled) {
                     Text("Keep Instant Replay on", bundle: .module)
                 }
             }
-            SettingsRow(String(localized: "Replay length", bundle: .module)) {
+            SettingsRow(String(localized: "Buffer length", bundle: .module)) {
                 Picker(selection: $settings.replayDuration) {
                     ForEach(ReplayDuration.allCases) { duration in
                         Text(verbatim: duration.localizedTitle).tag(duration)
                     }
                 } label: {
-                    Text("Replay length", bundle: .module)
+                    Text("Buffer length", bundle: .module)
                 }
                 .labelsHidden()
                 .fixedSize()
+            }
+            SettingsRow(String(localized: "Quick save length", bundle: .module), help: [
+                HelpTopic(String(localized: "Quick save shortcut", bundle: .module), Text("Used by the shortcut and the Quick Save Replay menu command. If less is buffered, only the available time is saved. Set the shortcut in the replay panel.", bundle: .module)),
+            ]) {
+                Picker(selection: Binding(get: { settings.effectiveReplayQuickSaveDuration }, set: { settings.replayQuickSaveDuration = $0 })) {
+                    ForEach(settings.replayDuration.quickSliceOptions) { duration in
+                        Text(verbatim: duration.localizedTitle).tag(duration)
+                    }
+                } label: {
+                    Text("Quick save length", bundle: .module)
+                }
+                .labelsHidden().fixedSize()
             }
             SettingsRow(String(localized: "Replay quality", bundle: .module)) {
                 VStack(alignment: .leading, spacing: 8) {

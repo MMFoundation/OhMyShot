@@ -652,6 +652,14 @@ public final class SettingsStore {
         didSet { defaults.set(replayDuration.rawValue, forKey: Key.replayDuration) }
     }
 
+    public var replayQuickSaveDuration: ReplayDuration {
+        didSet { defaults.set(replayQuickSaveDuration.rawValue, forKey: Key.replayQuickSaveDuration) }
+    }
+
+    public var effectiveReplayQuickSaveDuration: ReplayDuration {
+        replayQuickSaveDuration.limited(to: replayDuration)
+    }
+
     /// Output resolution cap for Instant Replay buffers. Defaults to 1080p for low memory and CPU overhead.
     public var replayResolution: RecordingResolution {
         didSet { defaults.set(replayResolution.rawValue, forKey: Key.replayResolution) }
@@ -709,6 +717,7 @@ public final class SettingsStore {
 
     /// Frame rates offered for Instant Replay.
     public static let replayFrameRates = [30, 60]
+    public static let defaultReplayFrameRate = 30
 
     /// Hide Desktop Icons: a picture of the wallpaper covers them, and does again after a relaunch.
     public var hidesDesktopIcons: Bool {
@@ -1013,8 +1022,9 @@ public final class SettingsStore {
             .replaySound: Default.replaySound.rawValue,
             .replayEnabled: false,
             .replayDuration: Default.replayDuration.rawValue,
+            .replayQuickSaveDuration: Default.replayQuickSaveDuration.rawValue,
             .replayResolution: Default.replayResolution.rawValue,
-            .replayFrameRate: Default.replayFrameRate,
+            .replayFrameRate: Self.defaultReplayFrameRate,
             .replayPrefersHEVC: true,
             .replayMicrophoneMuted: false,
             .replayHUDPosition: Default.replayHUDPosition.rawValue,
@@ -1116,9 +1126,10 @@ public final class SettingsStore {
         replaySound = defaults.string(forKey: Key.replaySound).flatMap(ReplaySound.init(rawValue:)) ?? Default.replaySound
         replayEnabled = defaults.bool(forKey: Key.replayEnabled)
         replayDuration = ReplayDuration(rawValue: defaults.integer(forKey: Key.replayDuration)) ?? Default.replayDuration
+        replayQuickSaveDuration = ReplayDuration(rawValue: defaults.integer(forKey: Key.replayQuickSaveDuration)) ?? Default.replayQuickSaveDuration
         replayResolution = defaults.string(forKey: Key.replayResolution).flatMap(RecordingResolution.init(rawValue:)) ?? Default.replayResolution
         let savedReplayFPS = defaults.integer(forKey: Key.replayFrameRate)
-        replayFrameRate = Self.replayFrameRates.contains(savedReplayFPS) ? savedReplayFPS : Default.replayFrameRate
+        replayFrameRate = Self.replayFrameRates.contains(savedReplayFPS) ? savedReplayFPS : Self.defaultReplayFrameRate
         replayPrefersHEVC = defaults.bool(forKey: Key.replayPrefersHEVC)
         replayMicrophoneMuted = defaults.bool(forKey: Key.replayMicrophoneMuted)
         replayHUDPosition = defaults.string(forKey: Key.replayHUDPosition).flatMap(ReplayHUDPosition.init(rawValue:)) ?? Default.replayHUDPosition
@@ -1336,6 +1347,7 @@ public final class SettingsStore {
         replaySound = fresh.replaySound
         replayEnabled = fresh.replayEnabled
         replayDuration = fresh.replayDuration
+        replayQuickSaveDuration = fresh.replayQuickSaveDuration
         replayResolution = fresh.replayResolution
         replayFrameRate = fresh.replayFrameRate
         replayPrefersHEVC = fresh.replayPrefersHEVC
@@ -1419,8 +1431,8 @@ public final class SettingsStore {
         static let recordingFollowZoomScale = 2.0
         static let replaySound = ReplaySound.all
         static let replayDuration = ReplayDuration.seconds30
+        static let replayQuickSaveDuration = ReplayDuration.seconds30
         static let replayResolution = RecordingResolution.p1080
-        static let replayFrameRate = 60
         static let replayHUDPosition = ReplayHUDPosition.topRight
         static let replayTargetMode = ReplayTargetMode.activeDisplay
         static let quickAccessCorner = QuickAccessCorner.bottomLeft
@@ -1500,6 +1512,7 @@ public final class SettingsStore {
         case replaySound
         case replayEnabled
         case replayDuration
+        case replayQuickSaveDuration
         case replayResolution
         case replayFrameRate
         case replayPrefersHEVC

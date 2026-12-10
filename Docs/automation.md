@@ -75,7 +75,7 @@ should happen after a capture:
 | `pin-from-clipboard` | | OhMyShot's own. Pins what the clipboard holds: a picture, then a color (or text that is exactly a color's value), then any other text. Beeps when there is nothing to pin. |
 | `toggle-pins` | | OhMyShot's own. Hides every pin, or shows them again where they were. Does nothing while no pin is open. |
 | `screen-guides` (or `guides`) | | OhMyShot's own. Shows or hides live alignment guides and layout grids over the screen. |
-| `save-replay` | | Saves the last 15 seconds from the active Replay buffers (macOS 27 or later). Does not turn Replay on. |
+| `save-replay` | | Saves the available Instant Replay buffer, up to the configured buffer length (macOS 15 or later). Does not turn Replay on. The separate Quick Save length applies to the menu command and global shortcut, not this URL. |
 | `toggle-desktop-icons`, `hide-desktop-icons`, `show-desktop-icons` | | Covers the desktop icons with a picture of the wallpaper, or removes the cover. See [Desktop icons](#desktop-icons). |
 | `add-quick-access-overlay` | `filepath` (required) | Adds a copy of a picture, an MP4 or MOV, or a GIF to Capture History and shows its Quick Access card, whatever Settings says about cards. The file itself is left where it is. |
 | `open-history` | | Opens Capture History. |

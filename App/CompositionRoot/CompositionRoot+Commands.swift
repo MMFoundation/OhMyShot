@@ -82,6 +82,9 @@ extension CompositionRoot {
         case .toggleReplayOverlay:
             replay?.toggleOverlay()
             return
+        case .saveReplay:
+            replay?.quickSave()
+            return
         case .measure where clearsPinnedMeasurements(from: source):
             pinnedMeasurements.clear()
             return
@@ -163,8 +166,6 @@ extension CompositionRoot {
             recordings.recordScreen()
         case .toggleReplay:
             replay?.toggleEnabled()
-        case .saveReplay:
-            replay?.save()
         case .scrollingCapture:
             scrolling.begin()
         default:

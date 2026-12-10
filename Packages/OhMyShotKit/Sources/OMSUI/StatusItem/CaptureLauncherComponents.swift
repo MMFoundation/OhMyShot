@@ -251,34 +251,34 @@ struct ShortcutButtonStyle: ButtonStyle {
     var recording = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Highlight(configuration: configuration, recording: recording)
+        configuration.label.modifier(ShortcutCapsuleSurface(recording: recording, pressed: configuration.isPressed))
     }
+}
 
-    private struct Highlight: View {
-        let configuration: Configuration
-        let recording: Bool
-        @Environment(\.colorScheme) private var scheme
-        @Environment(\.colorSchemeContrast) private var contrast
-        @State private var hovered = false
+struct ShortcutCapsuleSurface: ViewModifier {
+    let recording: Bool
+    var pressed = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovered = false
 
-        var body: some View {
-            let fills = LauncherFills(dark: scheme == .dark, increased: contrast == .increased)
-            configuration.label
-                .background(
-                    recording
-                        ? Color.accentColor.opacity(scheme == .dark ? 0.22 : 0.14)
-                        : fills.color(filled: true, lit: hovered, pressed: configuration.isPressed),
-                    in: Capsule()
-                )
-                .overlay {
-                    if recording {
-                        Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5)
-                    } else if contrast == .increased {
-                        Capsule().strokeBorder(fills.contrastEdge, lineWidth: fills.contrastEdgeWidth)
-                    }
+    func body(content: Content) -> some View {
+        let fills = LauncherFills(dark: scheme == .dark, increased: contrast == .increased)
+        content
+            .background(
+                recording
+                    ? Color.accentColor.opacity(scheme == .dark ? 0.22 : 0.14)
+                    : fills.color(filled: true, lit: hovered, pressed: pressed),
+                in: Capsule()
+            )
+            .overlay {
+                if recording {
+                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                } else if contrast == .increased {
+                    Capsule().strokeBorder(fills.contrastEdge, lineWidth: fills.contrastEdgeWidth)
                 }
-                .onHover { hovered = $0 }
-        }
+            }
+            .onHover { hovered = $0 }
     }
 }
 

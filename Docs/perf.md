@@ -3006,3 +3006,66 @@ The fixture marked every tenth capture as a favorite and held every hundredth. I
 the same callback the app uses; both versions counted 4,950 captures, including 450 favorites, at 5,000.
 The preview column is elapsed time until the counts are ready, not time the window is blocked. The actual
 deletion pass and its rechecks for favorites and captures still in use are unchanged.
+
+## Instant Replay — rolling memory and clip export (2026-12-11)
+
+Apple M3 Max, macOS 27.3 (26C5035r), Xcode 27.2, Release. The same benchmark ran against `eed8546e`
+and the updated recording sources, in the same SwiftPM harness with OMSPixels, OMSCore and OMSRecording.
+One warm-up was discarded per version. Each figure is the median of three fresh test processes.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Buffer 450 s of already-packed stereo system and mono mic audio | 41.8 ms | 39.9 ms |
+| Process peak RSS after buffering | 249 MiB | 180 MiB |
+| Export the last 5 s to MOV | 76.4 ms | 66.9 ms |
+| Export the last 300 s to MOV | 2.64 s | 2.32 s |
+| Process peak RSS through the 300 s export | 832 MiB | 197 MiB |
+| Ingest 6,000 Float32 audio callbacks, including live mic metering | 8.86 ms | 6.77 ms |
+
+The export fixture submits 120 hardware H.264 frames (320 × 180 at 60 fps), then leaves the screen still.
+Both audio tracks continue at 48 kHz in 10 ms chunks. The configured window is 300 s; the test checks
+both MOV durations and both AAC tracks. The last row uses a separate fixture: 30 s of prebuilt PCM
+sample buffers, five ingestions per process; setup is outside the timer. These are not measurements
+of ScreenCaptureKit, power use, or the subsequent MP4 finishing pass.
+
+Expired samples release their payloads as whole video GOPs or individual audio chunks leave the ring.
+Saving uses a keyframe index and binary searches on the audio timelines instead of copying the full
+history for a quick slice. The writer retimes video on demand and batches contiguous PCM without
+joining gaps, changing channel layouts, or bringing audio from before the clip into its first sample.
+
+Reproduce each fixture separately:
+
+```sh
+OMS_REPLAY_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter stillDisplayWithContinuousAudio
+OMS_REPLAY_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter livePCMIngestion
+```
+
+### Turning replay on and leaving it on (2026-12-11)
+
+This is a capture test, not an export test. On the same M3 Max, ScreenCaptureKit captured only the
+test process's own scrolling window behind the desktop, at 1670 × 1080, HEVC, with a 300 s ring.
+No microphone, system audio, personal screen content, or media export was involved. Each column
+is the median of three fresh Release processes. A strict 2 ms main-queue timer ran only during
+`ReplayBuffer.start()`. Steady-state counts are from four seconds of motion after one second of warm-up.
+
+| Measurement | Before, 60 fps | After, explicit 60 fps | After, default 30 fps |
+| --- | ---: | ---: | ---: |
+| Longest main-queue timer gap while arming | 195.4 ms | 2.1 ms | 2.1 ms |
+| Time until capture started | 229 ms | 231 ms | 234 ms |
+| Encoded frames/s during motion | 57.9 | 57.7 | 29.5 |
+| Capture process CPU (% of one core) | 2.34% | 1.99% | 1.08% |
+| Video encoder service CPU | 2.00% | 1.75% | 1.00% |
+| `replayd` CPU | 1.75% | 1.75% | 1.00% |
+
+Timing the original synchronous calls separately isolated 91 ms creating the hardware encoder,
+109 ms in `SCStream.init`, and less than 0.1 ms configuring it and attaching outputs. Moving both
+initializers to the serial capture queue lets the main queue run during this work; it does **not**
+make the hardware start in 2 ms. The new default requests 30 fps at the capture source as well as
+the encoder. Explicit 60 fps settings and regular recordings are unaffected.
+
+Daemon CPU figures are system-wide process totals. WindowServer used 46–54% of a core even during
+the paired off intervals. These measurements do not establish a whole-desktop refresh rate.
+
+```sh
+OMS_REPLAY_CAPTURE_BENCHMARK=1 OMS_REPLAY_CAPTURE_FPS=30 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter armAndBufferOwnWindow
+```

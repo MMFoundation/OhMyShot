@@ -471,7 +471,7 @@
     {
       "name": "save-replay",
       "title": "Save Replay",
-      "description": "Save the last 15 seconds buffered by Replay.",
+      "description": "Save the available Instant Replay buffer without turning replay on.",
       "mode": "no-view",
       "keywords": [
         "replay",

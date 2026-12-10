@@ -223,14 +223,11 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Instant Replay", bundle: .module), terms: [
                     String(localized: "Keep Instant Replay on", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_INSTANT_REPLAY", defaultValue: "replay, shadowplay, geforce, highlight, clip, last 15 seconds, last 30 seconds, rolling buffer", bundle: .module)),
-                SettingsSearchRow(String(localized: "Replay length", bundle: .module), terms: [
-                    String(localized: "15 seconds", bundle: .module),
-                    String(localized: "30 seconds", bundle: .module),
-                    String(localized: "1 minute", bundle: .module),
-                    String(localized: "2 minutes", bundle: .module),
-                    String(localized: "3 minutes", bundle: .module),
-                    String(localized: "5 minutes", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_LENGTH", defaultValue: "replay duration, buffer length, clip length, minutes, seconds", bundle: .module)),
+                SettingsSearchRow(String(localized: "Buffer length", bundle: .module), terms: ReplayDuration.allCases.map(\.localizedTitle),
+                                  keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_LENGTH", defaultValue: "replay duration, buffer length, clip length, minutes, seconds", bundle: .module)),
+                SettingsSearchRow(String(localized: "Quick save length", bundle: .module), terms: [
+                    String(localized: "Quick save shortcut", bundle: .module),
+                ]),
                 SettingsSearchRow(String(localized: "Replay quality", bundle: .module), terms: [
                     String(localized: "Use HEVC (smaller memory buffer)", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_QUALITY", defaultValue: "replay resolution, replay fps, replay codec, memory", bundle: .module)),
@@ -240,11 +237,8 @@ extension SettingsTab {
                     String(localized: "Microphone Only", bundle: .module),
                     String(localized: "No Sound", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_AUDIO", defaultValue: "replay sound, replay microphone, replay mic", bundle: .module)),
-                SettingsSearchRow(String(localized: "Replay display", bundle: .module), terms: [
-                    String(localized: "Active Display", bundle: .module),
-                    String(localized: "Primary Display", bundle: .module),
-                    String(localized: "Selected Displays", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_DISPLAY", defaultValue: "replay monitor, replay screen, active screen", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay display", bundle: .module), terms: ReplayTargetMode.allCases.map(\.localizedTitle),
+                                  keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_DISPLAY", defaultValue: "replay monitor, replay screen, active screen", bundle: .module)),
                 SettingsSearchRow(String(localized: "Replay HUD", bundle: .module), terms: [
                     String(localized: "Show toast notification after saving", bundle: .module),
                     String(localized: "Play confirmation sound after saving", bundle: .module),
