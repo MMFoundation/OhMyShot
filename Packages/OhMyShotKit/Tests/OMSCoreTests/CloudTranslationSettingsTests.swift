@@ -6,6 +6,39 @@ import Testing
 /// still finds.
 @MainActor
 struct CloudTranslationSettingsTests {
+    @Test func deepLIsSetUpApartFromCloudReadingAtItsKeysAddress() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let secrets = InMemorySecretStore()
+        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        store.choose(.anthropic)
+        let reading = try #require(store.model)
+
+        // A Free key goes to the Free API, and cloud reading stays as it was.
+        try store.setDeepLKey("free:fx")
+        let free = try #require(store.deepLModel)
+        #expect(free.endpoint?.absoluteString == "https://api-free.deepl.com/v2/translate")
+        #expect(store.model == reading)
+        #expect(store.model(chosen: CloudModel.Choice(free)) == free)
+
+        // A Pro key moves DeepL to the Pro API: the Free key goes, and so does a choice made of the Free API.
+        try store.setDeepLKey("pro")
+        let pro = try #require(store.deepLModel)
+        #expect(pro.id == free.id)
+        #expect(pro.endpoint?.absoluteString == "https://api.deepl.com/v2/translate")
+        #expect(store.model(chosen: CloudModel.Choice(free)) == nil)
+        #expect(secrets.secret(try #require(CloudModelStore.keyField(for: free)), of: free.id) == nil)
+
+        let reloaded = CloudModelStore(defaults: defaults, secrets: secrets)
+        #expect(reloaded.model(chosen: CloudModel.Choice(pro)) == pro)
+        #expect(reloaded.hasDeepLKey)
+        reloaded.clearDeepLKey()
+        #expect(!reloaded.hasDeepLKey)
+        #expect(reloaded.model(chosen: CloudModel.Choice(pro)) == nil)
+        #expect(secrets.secret(try #require(CloudModelStore.keyField(for: pro)), of: pro.id) == nil)
+    }
+
     @Test func theChoiceIsOffByDefaultKeptAndPutBackByAReset() throws {
         let suite = "OMSCoreTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

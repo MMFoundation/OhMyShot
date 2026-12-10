@@ -76,6 +76,71 @@ struct CloudTranslationTests {
 }
 
 struct CloudReaderTranslationTests {
+    @Test func deepLTakesTheTextsAsAListAndAnswersInTheirOrder() async throws {
+        let host = "deepl-translation.test"
+        let model = Self.deepL(at: host)
+        let secrets = InMemorySecretStore()
+        try Self.keyed(model, "test:fx", in: secrets)
+        let resources = ActiveResources()
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"translations":[{"text":"打开"},{"text":"关闭"}]}"#))
+        let result = try await Self.reader(secrets, resources).translate([2: "Close", 0: "Open"], into: "zh-Hans", with: model)
+        #expect(result == [0: "打开", 2: "关闭"])
+        let sent = try #require(CloudStubProtocol.requests(host: host).first)
+        #expect(sent.request.url?.path == "/v2/translate")
+        #expect(sent.request.value(forHTTPHeaderField: "Authorization") == "DeepL-Auth-Key test:fx")
+        let body = try json(sent.body)
+        #expect(body["text"] as? [String] == ["Open", "Close"])
+        #expect(body["target_lang"] as? String == "zh-Hans")
+        #expect(body["preserve_formatting"] as? Bool == true)
+        #expect(resources.isIdle)
+
+        // English and Portuguese are asked for by variant.
+        #expect(CloudReader.deepLTarget("en") == "EN-US")
+        #expect(CloudReader.deepLTarget("pt") == "PT-BR")
+        #expect(CloudReader.deepLTarget("ja") == "ja")
+    }
+
+    @Test func deepLsErrorsAndShortAnswersFailTheTranslation() async throws {
+        let host = "deepl-errors.test"
+        let model = Self.deepL(at: host)
+        let secrets = InMemorySecretStore()
+        try Self.keyed(model, "test", in: secrets)
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"translations":[{"text":"一"}]}"#))
+        await #expect(throws: CloudReadingError.unexpectedAnswer) {
+            try await Self.reader(secrets, ActiveResources()).translate([0: "one", 1: "two"], into: "ja", with: model)
+        }
+        // An answer that translates nothing fails too, so this Mac translates instead.
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"translations":[{"text":" "}]}"#))
+        await #expect(throws: CloudReadingError.noTranslation) {
+            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "ja", with: model)
+        }
+        // A used-up quota is DeepL's 456.
+        CloudStubProtocol.install(host: host, .init(status: 456, body: #"{"message":"Quota exceeded"}"#))
+        await #expect(throws: CloudReadingError.rateLimited("Quota exceeded")) {
+            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "de", with: model)
+        }
+    }
+
+    @Test func deepLChecksAKeyWithItsUsage() async throws {
+        let host = "deepl-usage.test"
+        let model = Self.deepL(at: host)
+        let secrets = InMemorySecretStore()
+        try Self.keyed(model, "test:fx", in: secrets)
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"character_count":1200,"character_limit":500000}"#))
+        let usage = try await Self.reader(secrets, ActiveResources()).deepLUsage(with: model)
+        #expect(usage.characterCount == 1200 && usage.characterLimit == 500_000 && usage.isLimited)
+        let sent = try #require(CloudStubProtocol.requests(host: host).first)
+        #expect(sent.request.url?.path == "/v2/usage")
+        #expect(sent.request.httpMethod == "GET")
+        #expect(sent.request.value(forHTTPHeaderField: "Authorization") == "DeepL-Auth-Key test:fx")
+    }
+
+    private static func deepL(at host: String) -> CloudModel {
+        var model = CloudModel.Preset.deepL.makeModel()
+        model.address = "https://\(host)"
+        return model
+    }
+
     private func json(_ data: Data) throws -> [String: Any] {
         try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

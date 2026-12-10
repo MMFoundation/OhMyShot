@@ -41,8 +41,8 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
         return trimmed.isEmpty ? (host ?? String(localized: "Cloud model", bundle: .module)) : trimmed
     }
 
-    /// The address requests go to: Chat Completions under the address given, or Anthropic's Messages. Nil when the
-    /// address isn't an http or https URL with a host.
+    /// The address requests go to: Chat Completions under the address given, Anthropic's Messages, or DeepL's
+    /// translations. Nil when the address isn't an http or https URL with a host.
     public var endpoint: URL? {
         guard var components = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
@@ -51,6 +51,9 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
         switch kind {
+        case _ where preset == .deepL:
+            // Its address is the host alone, whatever `kind` says.
+            path += "/v2/translate"
         case .openAICompatible:
             // The address carries its version ("/v1", "/compatible-mode/v1", "/api/paas/v4"): nothing is added to it.
             if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
@@ -138,13 +141,16 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
 
 public extension CloudModel {
     /// The services the Add menu starts from, each filled in as its documentation gives it (checked 2026-10-18).
-    /// Anything else that speaks Chat Completions starts from `other`.
+    /// Anything else that speaks Chat Completions starts from `other`. DeepL, which reads no pictures, isn't in that
+    /// menu: it is set up under Cloud translation (`CloudModelStore.deepLModel`), and asked in its own protocol
+    /// (DeepLTranslation.swift), whatever its `kind` says.
     enum Preset: String, CaseIterable, Codable, Identifiable, Sendable {
         case anthropic
         case openAI
         case qwen
         case ollama
         case other
+        case deepL
 
         public var id: String { rawValue }
 
@@ -160,6 +166,7 @@ public extension CloudModel {
             case .qwen: "Qwen"
             case .ollama: "Ollama"
             case .other: String(localized: "Other OpenAI-Compatible Service", bundle: .module)
+            case .deepL: "DeepL"
             }
         }
 
@@ -171,16 +178,26 @@ public extension CloudModel {
             case .qwen: "https://dashscope.aliyuncs.com/compatible-mode/v1"
             case .ollama: "http://localhost:11434/v1"
             case .other: ""
+            // Its Pro API's, until a key says which (`deepLAddress(forKey:)`).
+            case .deepL: "https://api.deepl.com"
             }
         }
 
-        /// A model to start with where the service's documentation names one that reads pictures.
+        /// A model to start with where the service's documentation names one that reads pictures. DeepL has no models
+        /// to choose from: its name stands for one, so it isn't taken as not filled in.
         public var model: String {
             switch self {
             case .anthropic: "claude-opus-5-5"
             case .qwen: "qwen3-vl-plus"
+            case .deepL: "DeepL"
             case .openAI, .ollama, .other: ""
             }
+        }
+
+        /// DeepL's address for `key`: its Free API's for a Free key, which ends in ":fx", its Pro API's otherwise, as
+        /// DeepL's own client libraries choose.
+        public static func deepLAddress(forKey key: String) -> String {
+            key.hasSuffix(":fx") ? "https://api-free.deepl.com" : "https://api.deepl.com"
         }
 
         public func makeModel() -> CloudModel {

@@ -268,7 +268,7 @@ public final class CloudReader: Sendable {
     }
 }
 
-private final class CloudRedirect: NSObject, URLSessionTaskDelegate {
+final class CloudRedirect: NSObject, URLSessionTaskDelegate {
     let origin: String?
 
     init(origin: String?) { self.origin = origin }

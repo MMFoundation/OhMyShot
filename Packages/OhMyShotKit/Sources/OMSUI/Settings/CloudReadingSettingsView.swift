@@ -37,7 +37,7 @@ struct CloudReadingRow: View {
                 Picker(selection: Binding(get: { store.model?.preset ?? (store.model == nil ? nil : .other) }, set: choose)) {
                     Text("Off", bundle: .module).tag(CloudModel.Preset?.none)
                     Divider()
-                    ForEach(CloudModel.Preset.allCases) { preset in
+                    ForEach(CloudModel.Preset.allCases.filter { $0 != .deepL }) { preset in
                         Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
                     }
                 } label: {

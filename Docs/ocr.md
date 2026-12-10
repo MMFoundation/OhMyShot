@@ -321,15 +321,18 @@ On the ten real screenshots (2000–4112 px wide; Chinese pages translated into 
 
 ### Translation with a cloud model (#101, 2026-12-08)
 
-Settings › Text › Cloud translation chooses one of the models set up under Cloud reading (below) to translate with in
-place of the system's models. It is Off until a model is chosen; with none set up, the menu is disabled and says where
-to set one up. The menu lists the model kept for each service, in the service menu's order, that has an address, a
-model's name, and a key where it needs one; which saved models have a key is kept beside them (`cloudModelsWithKey`,
-noted as a key is looked up, stored, or removed), so the menu is drawn without asking the Keychain. The choice is the
-model's id and the origin it had when it was chosen (`SettingsStore.translationModel`, `CloudModel.Choice`), and
-`CloudModelStore.model(chosen:)` finds it only while that model is still set up at that origin: a model whose address
-changes stops translating, as it stops reading by itself, and a choice that finds no model translates on this Mac.
-Resetting the settings turns it Off.
+Settings › Text › Cloud translation chooses DeepL, or one of the models set up under Cloud reading (below), to translate
+with in place of the system's models. It is Off until one is chosen. DeepL, which only translates, is set up there
+rather than under Cloud reading: its key is typed under the menu and kept in the Keychain once Test has checked it with
+DeepL's `/v2/usage`, which counts no characters; a Free key (ending in `:fx`) goes to the Free API's address, any other
+to the Pro API's. After DeepL, the menu lists the model kept for each service, in the service menu's order, that has an
+address, a model's name, and a key where it needs one (with none, a line under the menu says where to set one up, unless
+DeepL is chosen); which saved models have a key is kept beside them
+(`cloudModelsWithKey`, noted as a key is looked up, stored, or removed), so the menu is drawn without asking the
+Keychain. The choice is the model's id and the origin it had when it was chosen (`SettingsStore.translationModel`,
+`CloudModel.Choice`), and `CloudModelStore.model(chosen:)` finds it only while that model is still set up at that
+origin: a model whose address changes stops translating, as it stops reading by itself, and a choice that finds no model
+translates on this Mac. Resetting the settings turns it Off.
 
 `Translator.translate(_:to:preferred:with:)` chooses the target as the system's path does, leaves out the units surely
 in it already (read as it with confidence or by their Chinese, Japanese, or Korean characters, or bilingual labels with
@@ -348,6 +351,14 @@ taken. An index not asked
 for, a second one, and an empty translation or one that isn't text are passed over, and a text the model leaves out
 stays as read. An answer with no translation in it is `CloudReadingError.noTranslation`, a refusal
 `.translationRefused`; one request failing fails them all. Neither the texts nor their translations are logged.
+
+DeepL takes the same batches without a prompt (`DeepLTranslation.swift`): the texts go as `text` to `/v2/translate`
+with `target_lang` (the target as it is stored, but EN-US for English and PT-BR for Portuguese, which DeepL translates
+into only by variant) and `preserve_formatting`, its source detected, and the translations come back in the texts'
+order; an answer with another count is `.unexpectedAnswer`, and one whose translations are all empty `.noTranslation`.
+A request goes once, as to any other service: a used-up quota (456) is `CloudReadingError.rateLimited`, as too many
+requests (429) are, and an error logs DeepL's `X-Trace-ID` beside it, which names the request in DeepL's logs for a
+support ticket.
 
 When the model can't translate (any error but a cancellation), this Mac translates instead and says so, as a cloud
 reading that fails leaves this Mac's: Translate Area's lens shows "Couldn’t translate with Claude · Return opens a

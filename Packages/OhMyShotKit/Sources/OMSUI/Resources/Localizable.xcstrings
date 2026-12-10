@@ -14736,6 +14736,74 @@
         }
       }
     },
+    "DeepL accepted the key: %@ characters used this billing period." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL aceptó la clave: %@ caracteres usados en este período de facturación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL a accepté la clé : %@ caractères utilisés pendant cette période de facturation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepLがキーを受け付けました。この請求期間の使用文字数：%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL 已接受密钥：本计费周期已用 %@ 个字符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL 已接受密鑰：本計費週期已用 %@ 個字元。"
+          }
+        }
+      }
+    },
+    "DeepL accepted the key: %@ of %@ characters used this billing period." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL aceptó la clave: %1$@ de %2$@ caracteres usados en este período de facturación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL a accepté la clé : %1$@ caractères sur %2$@ utilisés pendant cette période de facturation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepLがキーを受け付けました。この請求期間の使用文字数：%1$@ / %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL 已接受密钥：本计费周期已用 %1$@ 个字符，共 %2$@ 个。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepL 已接受密鑰：本計費週期已用 %1$@ 個字元，共 %2$@ 個。"
+          }
+        }
+      }
+    },
     "Default" : {
       "localizations" : {
         "es" : {
@@ -42719,7 +42787,42 @@
         }
       }
     },
+    "Set up a model under Cloud reading to add it to this menu." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un modelo en Lectura en la nube para añadirlo a este menú."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurez un modèle dans Lecture dans le cloud pour l’ajouter à ce menu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「クラウド読み取り」でモデルを設定すると、このメニューに追加されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“云端读取”中设置一个模型，它就会出现在此菜单中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「雲端讀取」中設定一個模型，它就會出現在此選單中。"
+          }
+        }
+      }
+    },
     "Set up a model under Cloud reading to translate with it." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -49213,7 +49316,42 @@
         }
       }
     },
+    "Translates with DeepL, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the service can’t translate, this Mac translates and says why." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce con DeepL, o con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Cuando el servicio no puede traducir, este Mac traduce y explica por qué."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit avec DeepL, ou avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Quand le service ne peut pas traduire, ce Mac traduit et indique pourquoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacの代わりに、DeepL、または「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。サービスが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 DeepL 或你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。服务无法翻译时，由这台 Mac 翻译，并说明原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 DeepL 或你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。服務無法翻譯時，由這台 Mac 翻譯，並說明原因。"
+          }
+        }
+      }
+    },
     "Translates with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the model can’t translate, this Mac translates and says why." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {

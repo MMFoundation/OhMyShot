@@ -247,7 +247,7 @@ extension SettingsTab {
                     String(localized: "Beside original text", bundle: .module),
                     String(localized: "Show live translations in recordings", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_LIVE_TRANSLATE", defaultValue: "live translation, real-time, manga, Japanese, Chinese, overlay, stream, recording, speech bubble", bundle: .module)),
-                SettingsSearchRow(String(localized: "Cloud translation", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_TRANSLATION", defaultValue: "machine translation, model translation, translate with a model, cloud translate", bundle: .module)),
+                SettingsSearchRow(String(localized: "Cloud translation", bundle: .module), terms: ["DeepL"], keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_TRANSLATION", defaultValue: "machine translation, model translation, translate with a model, cloud translate", bundle: .module)),
                 SettingsSearchRow(String(localized: "Model packs", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_MODEL_PACKS", defaultValue: "download, model, formula, LaTeX, math, table, VLM, PaddleOCR", bundle: .module)),
                 SettingsSearchRow(String(localized: "Download mirror", bundle: .module), terms: [
                     String(localized: "Default (Hugging Face)", bundle: .module),

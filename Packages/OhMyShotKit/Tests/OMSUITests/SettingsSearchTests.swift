@@ -149,6 +149,7 @@ struct SettingsSearchTests {
         #expect(SettingsTab.text.row(matching: "Claude") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Ollama") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Cloud translation") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "DeepL") == "Cloud translation")
         #expect(SettingsTab.text.row(matching: "machine translation") == "Cloud translation")
         #expect(SettingsTab.text.row(matching: "AppText") == "Text from apps")
         #expect(SettingsTab.text.row(matching: "Formula format") == "Formula format")

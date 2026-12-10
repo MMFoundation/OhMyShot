@@ -120,12 +120,59 @@ public final class CloudModelStore {
     }
 
     /// The models set up here that text can be translated with (Settings › Text › Cloud translation), one for each
-    /// service in the order the service menu lists them: the one cloud reading uses, and the one kept for each service
-    /// switched away from, each with an address, a model's name, and a key where it needs one. The Keychain isn't asked:
-    /// a key is known to be there from when it was last looked up or stored here, and one deleted from the Keychain
-    /// since says so when the model is asked (`CloudReadingError.keyMissing`).
+    /// service in the order the service menu lists them, then DeepL: the one cloud reading uses, and the one kept for
+    /// each service switched away from, each with an address, a model's name, and a key where it needs one. The
+    /// Keychain isn't asked: a key is known to be there from when it was last looked up or stored here, and one deleted
+    /// from the Keychain since says so when the model is asked (`CloudReadingError.keyMissing`).
     public var configuredModels: [CloudModel] {
         CloudModel.Preset.allCases.compactMap { savedModels[$0.rawValue] }.filter { $0.issue(hasKey: keyed.contains($0.id)) == nil }
+    }
+
+    /// DeepL, set up apart from the service that reads pictures, since it only translates (Settings › Text › Cloud
+    /// translation); nil until it is first chosen there.
+    public var deepLModel: CloudModel? { savedModels[CloudModel.Preset.deepL.rawValue] }
+
+    /// Whether DeepL's key is in the Keychain, as last looked up or stored here.
+    public var hasDeepLKey: Bool { deepLModel.map { keyed.contains($0.id) } ?? false }
+
+    /// DeepL, kept from now on, so that it can be chosen before its key is saved.
+    public func prepareDeepL() -> CloudModel {
+        if let model = deepLModel { return model }
+        let model = CloudModel.Preset.deepL.makeModel()
+        savedModels[CloudModel.Preset.deepL.rawValue] = model
+        persist()
+        return model
+    }
+
+    /// DeepL as it would be with `key`, at that kind of key's address (`Preset.deepLAddress(forKey:)`): what Settings'
+    /// Test checks the key at before `setDeepLKey` keeps both.
+    public func deepLModel(forKey key: String) -> CloudModel {
+        var model = prepareDeepL()
+        model.address = CloudModel.Preset.deepLAddress(forKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
+        return model
+    }
+
+    /// Stores DeepL's key and keeps DeepL at that key's address, removing the key stored for its other address. Empty
+    /// keeps the one there.
+    /// - Throws: `SecretStoreError` if the Keychain refuses.
+    public func setDeepLKey(_ key: String) throws {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        let previous = deepLModel.flatMap(Self.keyField(for:))
+        let model = deepLModel(forKey: key)
+        guard let field = Self.keyField(for: model) else { return }
+        try secrets.setSecret(key, field: field, of: model.id)
+        if let previous, previous != field { secrets.removeSecret(previous, of: model.id) }
+        savedModels[CloudModel.Preset.deepL.rawValue] = model
+        note(hasKey: true, for: model)
+        persist()
+    }
+
+    /// Removes DeepL's key from the Keychain.
+    public func clearDeepLKey() {
+        guard let model = deepLModel, let field = Self.keyField(for: model) else { return }
+        secrets.removeSecret(field, of: model.id)
+        note(hasKey: false, for: model)
     }
 
     /// The model `choice` names, while it is one of `configuredModels` at the origin it was chosen at; nil otherwise,

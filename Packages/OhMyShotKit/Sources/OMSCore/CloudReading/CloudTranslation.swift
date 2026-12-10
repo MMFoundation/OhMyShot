@@ -244,6 +244,10 @@ public extension CloudReader {
     private func translate(
         _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, key: String?
     ) async throws -> [Int: String] {
+        if model.preset == .deepL {
+            guard let key else { throw CloudReadingError.keyMissing }
+            return try await deepLTranslate(batch, into: target, with: model, endpoint: endpoint, key: key)
+        }
         let request = try Self.request(for: model, endpoint: endpoint, key: key, parts: [.text(CloudTranslation.prompt(for: batch, into: target))])
         let answer = try await streamedAnswer(to: request, from: model, progress: nil)
         do {
