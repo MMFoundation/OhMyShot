@@ -174,6 +174,8 @@ public final class StatusItemController {
     public var onDrop: ((NSPasteboard) -> Bool)?
 
     private var statusItem: NSStatusItem?
+    /// Exposed for unit tests inspecting the status bar button's appearance and accessibility state.
+    var statusBarButton: NSStatusBarButton? { statusItem?.button }
     private let launcher = NSPopover()
     private let launcherDelegate = LauncherDelegate()
     private let menuTarget = StatusItemMenuTarget()
@@ -365,17 +367,19 @@ public final class StatusItemController {
         let description = replayActive
             ? String(localized: "\(appName), keeping last 15 seconds", bundle: .module)
             : appName
-        item.button?.image = Self.statusIcon(replayActive: replayActive, accessibilityDescription: description)
         item.length = updateVersion == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        item.button?.title = updateVersion == nil ? "" : " ↑"
-        item.button?.imagePosition = updateVersion == nil ? .imageOnly : .imageLeading
-        if let updateVersion {
-            item.button?.toolTip = String(localized: "Update to Version \(updateVersion)…", bundle: .module)
-        } else if replayActive {
-            item.button?.toolTip = String(localized: "\(appName) — Keeping Last 15 Seconds", bundle: .module)
-        } else {
-            item.button?.toolTip = appName
-        }
+        guard let button = item.button else { return }
+        button.image = Self.statusIcon(replayActive: replayActive, accessibilityDescription: description)
+        button.title = updateVersion == nil ? "" : " ↑"
+        button.imagePosition = updateVersion == nil ? .imageOnly : .imageLeading
+        // Never set `toolTip` on the menu bar button: OhMyShot is an accessory app that is usually inactive,
+        // so AppKit's NSToolTipManager frequently misses mouseExited on NSStatusBarWindow when the pointer
+        // leaves quickly or opens the launcher/menu, leaving a native tooltip stuck on screen.
+        button.toolTip = nil
+        button.setAccessibilityLabel(description)
+        button.setAccessibilityHelp(updateVersion.map {
+            String(localized: "Update to Version \($0)…", bundle: .module)
+        })
     }
 
     private static func statusIcon(replayActive: Bool, accessibilityDescription: String) -> NSImage? {
@@ -453,9 +457,10 @@ public final class StatusItemController {
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             ])
         }
-        button.toolTip = paused
+        if button.toolTip != nil { button.toolTip = nil }
+        button.setAccessibilityHelp(paused
             ? String(localized: "Recording paused — click for options", bundle: .module)
-            : String(localized: "Click to stop recording, or right-click for options", bundle: .module)
+            : String(localized: "Click to stop recording, or right-click for options", bundle: .module))
         button.setAccessibilityLabel(paused
             ? String(localized: "Recording controls, paused at \(elapsed)", bundle: .module)
             : String(localized: "Stop Recording, \(elapsed)", bundle: .module))
@@ -596,7 +601,8 @@ public final class StatusItemController {
             ])
         }
         let label = progress.accessibilityLabel(percent: percent)
-        button.toolTip = label
+        if button.toolTip != nil { button.toolTip = nil }
+        button.setAccessibilityHelp(nil)
         button.setAccessibilityLabel(label)
     }
 
@@ -621,7 +627,9 @@ public final class StatusItemController {
             button.target = nil
             button.action = nil
             button.title = ""
+            button.toolTip = nil
             button.setAccessibilityLabel(nil)
+            button.setAccessibilityHelp(nil)
             button.image = NSImage.statusItemIcon(accessibilityDescription: appName)
             button.imagePosition = .imageOnly
         }

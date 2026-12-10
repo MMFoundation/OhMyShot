@@ -573,4 +573,75 @@ struct CaptureLauncherTests {
         defer { controller.launcherShortcutSession.stop() }
         #expect(!controller.handleLauncherKey(code: 125, modifiers: []))
     }
+
+    /// The menu bar status item never sets AppKit's native `toolTip` (which sticks on screen in an inactive
+    /// accessory app when `NSToolTipManager` misses `mouseExited`), while keeping VoiceOver accessibility intact.
+    @Test func statusBarButtonAvoidsNativeToolTipAcrossStatesWhilePreservingAccessibility() throws {
+        _ = NSApplication.shared
+        let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
+        defer {
+            controller.endRecording()
+            controller.setVisible(false)
+        }
+
+        controller.setVisible(true)
+        let button = try #require(controller.statusBarButton)
+        let appName = AppIdentity.displayName
+
+        // Idle default.
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == appName)
+        #expect(button.accessibilityHelp() == nil)
+
+        // Update available.
+        controller.setUpdateVersion("1.2.3")
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == appName)
+        #expect(button.accessibilityHelp() == String(localized: "Update to Version 1.2.3…", bundle: .module))
+
+        // Replay active alongside update, then without update.
+        controller.setReplayActive(true)
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "\(appName), keeping last 15 seconds", bundle: .module))
+        #expect(button.accessibilityHelp() == String(localized: "Update to Version 1.2.3…", bundle: .module))
+
+        controller.setUpdateVersion(nil)
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "\(appName), keeping last 15 seconds", bundle: .module))
+        #expect(button.accessibilityHelp() == nil)
+
+        controller.setReplayActive(false)
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == appName)
+        #expect(button.accessibilityHelp() == nil)
+
+        // Active recording and paused recording.
+        controller.showRecording(elapsed: "0:12", paused: false, stop: {})
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "Stop Recording, 0:12", bundle: .module))
+        #expect(button.accessibilityHelp() == String(localized: "Click to stop recording, or right-click for options", bundle: .module))
+
+        controller.showRecording(elapsed: "0:12", paused: true, stop: {})
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "Recording controls, paused at 0:12", bundle: .module))
+        #expect(button.accessibilityHelp() == String(localized: "Recording paused — click for options", bundle: .module))
+
+        // Post-recording progress clears recording accessibility help and never sets a native tooltip.
+        controller.showProgress(.makingGIF(0.42))
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "Making the GIF, 42 percent", bundle: .module))
+        #expect(button.accessibilityHelp() == nil)
+
+        controller.showProgress(.exportingStudio(0.75))
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == String(localized: "Exporting the Studio movie, 75 percent", bundle: .module))
+        #expect(button.accessibilityHelp() == nil)
+
+        // Ending recording restores idle accessibility and keeps toolTip nil.
+        controller.setUpdateVersion("2.0.0")
+        controller.endRecording()
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == appName)
+        #expect(button.accessibilityHelp() == String(localized: "Update to Version 2.0.0…", bundle: .module))
+    }
 }
