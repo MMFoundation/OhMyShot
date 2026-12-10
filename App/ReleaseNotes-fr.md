@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Zoom net jusqu’à 10×, timeline Studio étendue et montage IA via MCP local
+
+- **Zoom au clic jusqu’à 10× et suivi de la souris.** Activez le zoom au clic (jusqu’à `10×`) avec netteté renforcée du texte et suivi fluide du pointeur depuis Réglages › Enregistrement › Caméra du curseur ou la barre d’enregistrement, puis affinez vos réglages dans Studio avec les préréglages `1.5×`–`10×`.
+- **Timeline Studio enrichie et barre de découpe intégrée.** Scindez, réorganisez et dupliquez des clips avec volume/muet individuel et transitions ; insérez des vidéos, images, pistes audio, arrêts sur image et titres ; supprimez automatiquement les silences sur l’appareil ; et découpez vos enregistrements via une barre intégrée native donnant accès en un clic à **Timeline complète…** dans Studio au lieu de la feuille QuickTime.
+- **Montage vidéo assisté par IA en MCP local.** Activez le serveur local optionnel `ohmyshot-mcp` dans Réglages › Automatisation afin que Claude Code, Codex et Cursor analysent les clics et silences, génèrent des images d’aperçu, éditent vos projets Studio ouverts en une seule action Annuler (`⌘Z`) ou traitent des paquets `.omsstudio` sans interface via un socket Unix local réservé à l’utilisateur.
+
+### Relecture instantanée façon ShadowPlay dès macOS 15
+
+- **Tampon mémoire sans usure du SSD.** Enregistrez en continu les 15 dernières secondes à 5 dernières minutes en mémoire avec encodage matériel HEVC/H.264 (écrans `>4096px`, coupure micro en direct et export fiable d’écrans fixes) dès macOS 15.
+- **HUD natif, panneau rapide et notification d’enregistrement.** Surveillez l’état grâce à un HUD discret cliquable au travers, ouvrez le panneau de contrôle rapide pour sauvegarder un extrait ou parcourir vos relectures récentes, avec intégration complète dans Réglages › Enregistrement, la barre des menus, les raccourcis globaux, les commandes URL et Raccourcis.
+
+### Traduction d’écran en direct, DeepL et barre des menus personnalisable
+
+- **Traduction d’écran en direct et DeepL cloud.** Traduisez le texte à l’écran en temps réel via des calques transparents (Remplacer ou Côte à côte), le regroupement des bulles de manga verticales, une barre flottante et l’inclusion optionnelle dans les enregistrements ; et sélectionnez **DeepL** (Free ou Pro) dans Réglages › Texte › Traduction cloud.
+- **Barre des menus personnalisable et fenêtre complète pour Capturer le texte.** Choisissez entre les présentations Cartes, Liste compacte et Menu natif, personnalisez rubriques et éléments, enregistrez vos raccourcis directement dans le panneau et ouvrez Capturer le texte dans sa fenêtre complète par défaut avec un raccourci dédié.
+- **Résolution, taille cible et correctif d’infobulles.** Choisissez la résolution et une taille de fichier cible (avec arrêt automatique) sur la barre d’enregistrement, cliquez dans le cercle du compte à rebours pour démarrer immédiatement, et profitez d’une barre de menus débarrassée des infobulles figées à l’écran.
+
 ## [0.9.0] - 2026-12-09
 
 ### Barres personnalisables, Accès rapide et capture de fenêtre en un clic

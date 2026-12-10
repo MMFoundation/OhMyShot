@@ -9,6 +9,38 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### 10× sharp cursor zoom, expanded Studio timeline & local MCP AI editing
+
+- **Click-to-zoom up to 10× & follow-mouse cursor camera.** Enable optional click-to-zoom (up to `10×`) with sharp high-magnification text rendering and smooth follow-mouse tracking from Settings › Recording › Cursor camera or the recording bar, then refine keyframes and presets (`1.5×`–`10×`) in Studio.
+- **Expanded Studio timeline & in-app trim bar.** Split, reorder, duplicate, and transition between clips; insert extra videos, images, audio tracks, freeze frames, and styled titles; remove long silent pauses automatically; and trim recordings in-app with a native filmstrip bar and one-click **Full Timeline…** handoff into Studio instead of QuickTime's trimming sheet.
+- **Local AI video editing over MCP.** Enable the opt-in local `ohmyshot-mcp` server in Settings › Automation to let Claude Code, Codex, and Cursor inspect clicks and pauses, render preview frames, batch-edit open Studio timelines as a single Undo step, or edit `.omsstudio` packages headlessly—communicating strictly over a user-only local Unix socket.
+
+### ShadowPlay-style Instant Replay on macOS 15+
+
+- **Zero-SSD-wear Instant Replay buffer.** Continuously capture the last 15 seconds to 5 minutes in memory with hardware HEVC/H.264 encoding (including `>4096px` displays, live microphone mute, and valid still-screen exports) on macOS 15 and newer.
+- **Native HUD, quick control overlay & save toast.** Monitor replay status with a click-through corner HUD, open the Instant Replay overlay to save quick slices or browse recent replays, and manage Instant Replay from Settings › Recording, the menu bar, global shortcuts, URL commands, and Shortcuts.
+
+### Live Screen Translation, DeepL & customizable menu bar
+
+- **Live Screen Translation & DeepL Cloud translation.** Translate on-screen text live with transparent Replace or Beside overlays, vertical manga speech-bubble grouping, a floating toolbar, and optional inclusion in recordings; or select **DeepL** (Free or Pro) directly in Settings › Text › Cloud translation.
+- **Customizable menu bar & Capture Text window default.** Switch the menu bar popover between Cards, Compact List, and Native Menu layouts, customize items and categories, record shortcuts inline, and open Capture Text directly in its full window by default (plus a dedicated *Capture Text in Window* shortcut).
+- **Recording resolution, target file size & menu bar tooltip fix.** Pick output resolution and optional target file size limits (with auto-stop) right on the recording bar, click inside the countdown circle to start immediately, and enjoy a cleaner status bar with stuck native tooltips fixed.
+
+### Added
+
+- **Cursor camera (10× sharp click zoom & follow mouse), expanded Studio timeline, in-app trim bar, and local MCP AI editing ([#119], [6c38055]).** Added optional click-to-zoom up to `10×` with bicubic scaling and luminance edge sharpening, optional follow-mouse cursor tracking, Studio multi-clip editing (split, reorder, duplicate, delete, per-clip mute/volume and Crossfade/Fade/Wipe transitions, clip/image/audio insertion, freeze frames, text/title overlay lane, and on-device silence removal), a native filmstrip `RecordingTrimBar` with *Full Timeline…* Studio handoff, and an opt-in local stdio MCP server (`ohmyshot-mcp`) with Unix-socket live Studio bridge and headless `.omsstudio` editing for Claude Code, Codex, and Cursor. Requested by LISMSDXMT.
+- **ShadowPlay-style Instant Replay on macOS 15+ ([46301db]).** Replaced macOS 27's fixed-15s `SCClipBufferingOutput` with a hardware-encoded in-memory `ReplayRingBuffer` (`15s`–`5m`, HEVC/H.264, `>4096px` displays, zero idle SSD writes, live mic mute), click-through corner `ReplayStatusHUD`, non-activating `ReplaySaveToast`, `ReplayOverlayPanel` quick control center with quick-slice saves and recent replays gallery, Settings › Recording › Instant Replay, menu bar banner/submenu, global shortcuts, URL commands, and App Intents.
+- **Live Screen Translation and recording bar upgrades ([#114], [ed52b60]).** Added real-time Live Screen Translation with vertical manga speech-bubble grouping, transparent Replace / Beside overlays, floating toolbar, and optional inclusion in screen recordings; plus window and display recording resolution selection, click-inside countdown circle to start immediately, and target file size tracking with optional auto-stop and completion summary. Requested by LISMSDXMT.
+- **Customizable menu bar layouts and inline shortcut recording ([#113], [#115], [ed52b60]).** Added full item/category customization, Cards / Compact List / Native Menu layouts, and inline shortcut recording directly in the menu bar popover. Requested by Chikomago and LISMSDXMT.
+- **DeepL Cloud translation ([#117], [5696d80]).** Added DeepL (Free and Pro) as a first-class option in Settings › Text › Cloud translation with API key validation and automatic fallback to Apple Translation. Contributed by [@JeffreyCA].
+- **Capture Text full window default and dedicated window shortcut ([#116], [ed52b60]).** Added an option for Capture Text to open directly in its full recognized-text window by default, plus a dedicated *Capture Text in Window* shortcut. Requested by [@JeffreyCA].
+
+### Fixed
+
+- **Stuck status bar tooltip on macOS ([#118], [f2c2412]).** Removed AppKit's native `toolTip` on `NSStatusBarButton` across idle, recording, and progress states so tooltips never remain stuck on screen when leaving the menu bar item, while preserving VoiceOver `accessibilityLabel` and `accessibilityHelp`. Reported by Keleus.
+
 ## [0.9.0] - 2026-12-09
 
 ### Customizable toolbars, Quick Access cards & faster window capture
@@ -857,7 +889,20 @@ Each entry links its implementation commits or merged pull request and credits v
 [4d130db]: https://github.com/MMFoundation/OhMyShot/commit/4d130db515bf10a156c081339937ef27282c9269
 [fc31aa1]: https://github.com/MMFoundation/OhMyShot/commit/fc31aa16e813f1659f7d932fe5d2b2808556e123
 [a1c4726]: https://github.com/MMFoundation/OhMyShot/commit/a1c47266dba427f16d994f5221705fc59cc02ad3
+[#113]: https://github.com/MMFoundation/OhMyShot/issues/113
+[#114]: https://github.com/MMFoundation/OhMyShot/issues/114
+[#115]: https://github.com/MMFoundation/OhMyShot/issues/115
+[#116]: https://github.com/MMFoundation/OhMyShot/issues/116
+[#117]: https://github.com/MMFoundation/OhMyShot/pull/117
+[#118]: https://github.com/MMFoundation/OhMyShot/issues/118
+[#119]: https://github.com/MMFoundation/OhMyShot/issues/119
+[ed52b60]: https://github.com/MMFoundation/OhMyShot/commit/ed52b6079e6e902d547f0548479f12391cb6a892
+[5696d80]: https://github.com/MMFoundation/OhMyShot/commit/5696d80768f27e718f1f8ace7d201e10ec04ec21
+[f2c2412]: https://github.com/MMFoundation/OhMyShot/commit/f2c24127d78583f5e16babf75ba74cf2b26cd8a0
+[46301db]: https://github.com/MMFoundation/OhMyShot/commit/46301db1a597cf86e136989518efb661711a5b90
+[6c38055]: https://github.com/MMFoundation/OhMyShot/commit/6c3805590641bf3bf58b90ee3700c3e94cda2a78
 [@BenjaminD2023]: https://github.com/BenjaminD2023
+[@JeffreyCA]: https://github.com/JeffreyCA
 [@bobbyhuang-dev]: https://github.com/bobbyhuang-dev
 [@fzlzjerry]: https://github.com/fzlzjerry
 [@zhangraytk]: https://github.com/zhangraytk

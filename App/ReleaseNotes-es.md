@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Zoom nítido de 10×, línea de tiempo ampliada en Studio y edición IA por MCP local
+
+- **Zoom al hacer clic de hasta 10× y seguimiento del ratón.** Activa el zoom al clic (hasta `10×`) con texto nítido a gran aumento y el seguimiento suave del puntero desde Ajustes › Grabación › Cámara del cursor o la barra de grabación, y afínalo después en Studio con preajustes de `1.5×` a `10×`.
+- **Línea de tiempo de Studio ampliada y barra de recorte integrada.** Divide, reordena y duplica clips con volumen/silencio individual y transiciones; inserta vídeos, imágenes, audio, fotogramas congelados y títulos; elimina pausas silenciosas en el dispositivo; y recorta grabaciones con una barra nativa integrada que abre Studio en un clic con **Línea de tiempo completa…** en lugar del panel de QuickTime.
+- **Edición de vídeo con IA mediante MCP local.** Activa el servidor opcional `ohmyshot-mcp` en Ajustes › Automatización para que Claude Code, Codex y Cursor inspeccionen clics y silencios, rendericen fotogramas de vista previa, apliquen ediciones por lotes en un solo paso de Deshacer (`⌘Z`) o editen paquetes `.omsstudio` sin interfaz a través de un socket Unix local exclusivo del usuario.
+
+### Repetición instantánea estilo ShadowPlay en macOS 15+
+
+- **Búfer en memoria sin desgaste de SSD.** Mantén en memoria los últimos 15 segundos a 5 minutos con codificación por hardware HEVC/H.264 (compatible con pantallas `>4096px`, silencio de micrófono en vivo y exportación fiable en pantallas estáticas) en macOS 15 y posteriores.
+- **HUD nativo, panel rápido y aviso de guardado.** Incluye un indicador en esquina que no bloquea clics, un panel superpuesto para guardar tramos rápidos o ver repeticiones recientes y avisos de guardado, integrado en Ajustes › Grabación, barra de menús, atajos globales, comandos URL y Atajos.
+
+### Traducción en vivo en pantalla, DeepL y barra de menús personalizable
+
+- **Traducción en vivo en pantalla y DeepL en la nube.** Traduce texto en pantalla en tiempo real con superposiciones transparentes (Reemplazar o Al lado), agrupación de bocadillos verticales de manga, barra flotante e inclusión opcional en grabaciones; además, elige **DeepL** (Free o Pro) directamente en Ajustes › Texto › Traducción en la nube.
+- **Barra de menús personalizable y Capturar texto en ventana por omisión.** Cambia entre diseños de Tarjetas, Lista compacta y Menú nativo, personaliza categorías y elementos, graba atajos directamente en el panel y abre Capturar texto en su ventana completa por omisión junto a un atajo dedicado.
+- **Resolución de grabación, tamaño objetivo y corrección de sugerencias.** Selecciona resolución y límite de tamaño de archivo (con parada automática) en la barra de grabación, haz clic dentro del círculo de cuenta atrás para empezar al instante y despídete de las descripciones emergentes atascadas en la barra de menús.
+
 ## [0.9.0] - 2026-12-09
 
 ### Barras personalizables, Acceso rápido y captura de ventana en un clic
