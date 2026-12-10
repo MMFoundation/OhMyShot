@@ -9,6 +9,14 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-11
+
+### Instant Replay fixes
+
+- **Smoother startup and lighter exports.** Starting replay no longer waits for the encoder and capture stream on the main thread. Long clips use less memory when saving. Replay defaults to 30 fps unless you have chosen another frame rate; an explicit 60 fps setting is preserved.
+- **Quick Save without opening the panel.** Set a shortcut in the replay panel to save the last 30 seconds, or choose another length. The shortcut and menu command use this length independently of the buffer limit; you can still save all available footage from the panel.
+- **Clearer controls and confirmation.** The compact panel shows how much footage is available. Choosing a length does not save a file; a successful save confirms the actual clip duration. Switching away from a display warns before discarding its unsaved footage. ([d202a6a])
+
 ## [0.10.0] - 2026-12-10
 
 ### 10× sharp cursor zoom, expanded Studio timeline & local MCP AI editing
@@ -663,7 +671,9 @@ Each entry links its implementation commits or merged pull request and credits v
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.10.1
+[d202a6a]: https://github.com/MMFoundation/OhMyShot/commit/d202a6a5084441c34c260698f62142f0b9c1a1e7
 [0.4.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.4.0
 [0.1.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.1.0
 [7502f44]: https://github.com/MMFoundation/OhMyShot/commit/7502f44fe7ed357d46b451e2b9d772e1727fa5d7

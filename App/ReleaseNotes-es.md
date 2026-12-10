@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-11
+
+### Correcciones de Repetición instantánea
+
+- **Inicio más fluido y menor consumo de memoria.** El codificador y la captura de pantalla ya no bloquean el hilo principal al iniciarse. Guardar clips largos requiere menos memoria. Si no has elegido una frecuencia, se usan 30 fps; se respeta tu selección de 60 fps.
+- **Guardado rápido sin abrir el panel.** Asigna un atajo en el panel para guardar los últimos 30 segundos o elige otra duración. El atajo y el comando del menú usan esa duración sin cambiar el límite del búfer. Desde el panel puedes seguir guardando todo lo disponible.
+- **Controles y confirmaciones más claros.** El panel compacto muestra cuánto vídeo hay disponible. Elegir una duración no guarda ningún archivo; al terminar se muestra la duración real del clip. Recibirás un aviso antes de cambiar de pantalla si perderías contenido sin guardar.
+
 ## [0.10.0] - 2026-12-10
 
 ### Zoom nítido de 10×, línea de tiempo ampliada en Studio y edición IA por MCP local

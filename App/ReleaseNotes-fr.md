@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-11
+
+### Correctifs du replay instantané
+
+- **Démarrage plus fluide et export moins gourmand.** L’encodeur et la capture d’écran ne bloquent plus le fil principal au démarrage. Les longs clips demandent moins de mémoire à l’enregistrement. Par défaut, le replay utilise 30 images/s ; si vous avez choisi 60 images/s, ce réglage est conservé.
+- **Enregistrement rapide sans ouvrir le panneau.** Définissez un raccourci dans le panneau pour enregistrer les 30 dernières secondes ou choisissez une autre durée. Le raccourci et la commande du menu utilisent cette durée sans modifier la capacité du tampon. Le panneau permet toujours de garder tout le contenu disponible.
+- **Commandes et confirmation plus claires.** Le panneau compact indique la durée disponible. Choisir une durée ne crée pas de fichier ; une fois le clip enregistré, sa durée réelle s’affiche. Un avertissement précède tout changement d’écran qui ferait perdre des images non enregistrées.
+
 ## [0.10.0] - 2026-12-10
 
 ### Zoom net jusqu’à 10×, timeline Studio étendue et montage IA via MCP local
