@@ -371,7 +371,10 @@ would run them all, and the release could wait for them there.
 The app needs the macOS 27 SDK, so the job stops on an Xcode without it. GitHub's `macos-26` and `macos-latest` images
 only have Xcode 26.
 
-- **GitHub's `xcode-27` image** (the default). A preview on 2026-11-02: macOS 27.0.1 with Xcode 27.0, 27.1 (its
+- **Namespace's `namespace-profile-ohmyshot-build` runner** (the default for both CI and Release). Uses
+  `/Applications/Xcode_27.2.app` (or falls back to `xcode-select -p` on self-hosted runners when `RELEASE_XCODE` is a
+  version number); the repository variable `RELEASE_XCODE` picks another version or path.
+- **GitHub's `xcode-27` image** (fallback override via `RELEASE_RUNNER` or `runner` input). A preview on 2026-11-02: macOS 27.0.1 with Xcode 27.0, 27.1 (its
   default), and the 27.2 release candidate (27B48), as the runner-images repository lists them. The job uses
   `/Applications/Xcode_27.2.app`, and stops when the image has none; the repository variable `RELEASE_XCODE` picks
   another version, or the path of an Xcode. CI builds with the same one, which its caches have to come from for a
@@ -435,7 +438,7 @@ To add them with `gh` from the repository's folder (`gh secret set NAME` with no
    rm sparkle-private-key
    ```
 
-Repository variables, both optional: `RELEASE_RUNNER` (the runner's label; GitHub's `xcode-27` without it) and
+Repository variables, both optional: `RELEASE_RUNNER` (the runner's label; `namespace-profile-ohmyshot-build` without it) and
 `RELEASE_XCODE` (`27.2` without it).
 
 ## Trying the updater without a release

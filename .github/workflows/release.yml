@@ -20,7 +20,7 @@ on:
         type: boolean
         default: true
       runner:
-        description: Runner label (empty for the RELEASE_RUNNER variable, or else GitHub's xcode-27 image)
+        description: Runner label (empty for the RELEASE_RUNNER variable, or else namespace-profile-ohmyshot-build)
         type: string
         default: ""
 
@@ -107,8 +107,8 @@ jobs:
     name: Build, sign, and notarize
     needs: preflight
     if: needs.preflight.outputs.skip != 'true'
-    # GitHub's xcode-27 image (a preview), or a runner of the maintainer's own: the app needs the macOS 27 SDK.
-    runs-on: ${{ inputs.runner || vars.RELEASE_RUNNER || 'xcode-27' }}
+    # Namespace's macOS build runner (default), or a runner override: the app needs the macOS 27 SDK.
+    runs-on: ${{ inputs.runner || vars.RELEASE_RUNNER || 'namespace-profile-ohmyshot-build' }}
     # Notarization is minutes as a rule, but Apple's queue has taken hours (the team's first, 18): the most a hosted
     # runner allows. The submission goes on at Apple when the job stops; a re-run builds and submits again.
     timeout-minutes: 360
