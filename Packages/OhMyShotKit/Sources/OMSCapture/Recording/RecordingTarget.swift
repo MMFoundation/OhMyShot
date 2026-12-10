@@ -37,12 +37,22 @@ public struct RecordingChoices: Equatable, Sendable {
     public var targetSizeMB: Int
     /// Whether recording automatically stops when the live file approaches `targetSizeMB`.
     public var stopsAtTargetSize: Bool
+    /// Optional click-to-zoom during recording (up to 10× with sharp text rendering).
+    public var clickToZoom: Bool
+    /// Zoom factor when click-to-zoom is enabled (1.2× to 10×).
+    public var clickZoomScale: Double
+    /// Optional continuous follow-mouse camera during recording.
+    public var followMouse: Bool
+    /// Zoom factor when follow-mouse is enabled (1.2× to 10×).
+    public var followZoomScale: Double
 
     public init(
         output: RecordingOutput = .video, systemAudio: Bool = false, microphone: Bool = false, microphoneID: String = "",
         showsClicks: Bool = false, showsKeystrokes: Bool = false, camera: Bool = false, cameraID: String = "",
         cameraStyle: CameraStyle = CameraStyle(), resolution: RecordingResolution = .native,
-        targetSizeMB: Int = 0, stopsAtTargetSize: Bool = false
+        targetSizeMB: Int = 0, stopsAtTargetSize: Bool = false,
+        clickToZoom: Bool = false, clickZoomScale: Double = 2.5,
+        followMouse: Bool = false, followZoomScale: Double = 2.0
     ) {
         self.output = output
         self.systemAudio = systemAudio
@@ -56,6 +66,15 @@ public struct RecordingChoices: Equatable, Sendable {
         self.resolution = resolution
         self.targetSizeMB = RecordingSizeTarget.clampedMB(targetSizeMB)
         self.stopsAtTargetSize = stopsAtTargetSize
+        self.clickToZoom = clickToZoom
+        self.clickZoomScale = SettingsStore.clampedRecordingZoom(clickZoomScale)
+        self.followMouse = followMouse
+        self.followZoomScale = SettingsStore.clampedRecordingZoom(followZoomScale)
+    }
+
+    /// Whether cursor-camera effects (click-to-zoom or follow-mouse) apply to this recording.
+    public var usesCursorCamera: Bool {
+        output != .gif && (clickToZoom || followMouse)
     }
 
     /// Target file size in decimal bytes, or `0` when disabled.

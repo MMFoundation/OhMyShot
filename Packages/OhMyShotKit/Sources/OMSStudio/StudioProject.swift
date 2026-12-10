@@ -64,29 +64,51 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
             }
         }
 
+        /// How quickly the zoom eases in and out.
+        public enum Easing: String, Codable, CaseIterable, Sendable {
+            case smooth
+            case snappy
+            case cinematic
+
+            /// Maximum transition duration in seconds at each end of the zoom.
+            public var transitionDuration: Double {
+                switch self {
+                case .smooth: 0.5
+                case .snappy: 0.25
+                case .cinematic: 0.85
+                }
+            }
+        }
+
         public var id: UUID
         /// Seconds into the recording; the zoom eases in from `start` and out until `end`.
         public var start: Double
         public var end: Double
-        /// How much larger the picture is drawn: 2 shows a quarter of it.
+        /// How much larger the picture is drawn: 2 shows a quarter of it, up to 10×.
         public var scale: Double
         /// Placed from clicks and typing, rather than by hand.
         public var isAutomatic: Bool
         /// Where the camera holds while zoomed, whatever the pointer does; nil follows the pointer, as every zoom
         /// did before one could be aimed.
         public var target: Spot?
+        /// Transition feel for easing into and out of the zoom.
+        public var easing: Easing
 
-        public init(id: UUID = UUID(), start: Double, end: Double, scale: Double, isAutomatic: Bool, target: Spot? = nil) {
+        public init(
+            id: UUID = UUID(), start: Double, end: Double, scale: Double, isAutomatic: Bool,
+            target: Spot? = nil, easing: Easing = .smooth
+        ) {
             self.id = id
             self.start = start
             self.end = end
-            self.scale = scale
+            self.scale = StudioProject.clampedZoomScale(scale)
             self.isAutomatic = isAutomatic
             self.target = target
+            self.easing = easing
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, start, end, scale, isAutomatic, target
+            case id, start, end, scale, isAutomatic, target, easing
         }
 
         /// A zoom saved before it could be aimed follows the pointer, and so does one whose spot this version
@@ -96,9 +118,254 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
             id = try container.decode(UUID.self, forKey: .id)
             start = try container.decode(Double.self, forKey: .start)
             end = try container.decode(Double.self, forKey: .end)
-            scale = try container.decode(Double.self, forKey: .scale)
+            scale = StudioProject.clampedZoomScale(try container.decode(Double.self, forKey: .scale))
             isAutomatic = try container.decode(Bool.self, forKey: .isAutomatic)
             target = (try? container.decodeIfPresent(Spot.self, forKey: .target)) ?? nil
+            easing = (try? container.decodeIfPresent(Easing.self, forKey: .easing)) ?? .smooth
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+            try container.encode(start, forKey: .start)
+            try container.encode(end, forKey: .end)
+            try container.encode(scale, forKey: .scale)
+            try container.encode(isAutomatic, forKey: .isAutomatic)
+            try container.encodeIfPresent(target, forKey: .target)
+            if easing != .smooth {
+                try container.encode(easing, forKey: .easing)
+            }
+        }
+    }
+
+    /// Transition between two adjacent timeline clips.
+    public enum TransitionStyle: String, Codable, CaseIterable, Sendable {
+        case none
+        case crossfade
+        case fadeBlack
+    }
+
+    /// An explicit clip segment on the multi-clip timeline (split from the primary recording or imported from an external video).
+    public struct TimelineClip: Codable, Equatable, Identifiable, Sendable {
+        public var id: UUID
+        /// Filename inside the project folder for an imported external video, or `nil` for the primary recording.
+        public var mediaAsset: String?
+        /// Source range in seconds within the clip's own media file.
+        public var sourceStart: Double
+        public var sourceEnd: Double
+        /// Playback speed multiplier (`0.25...4.0`, default `1.0`).
+        public var speed: Double
+        /// Whether this clip's audio is muted.
+        public var isMuted: Bool
+        /// Per-clip audio volume multiplier (`0...1`, default `1.0`).
+        public var volume: Double
+        /// Transition entering this clip from the preceding clip.
+        public var transitionIn: TransitionStyle
+        /// Transition duration in seconds (`0.15...1.5`, default `0.4`).
+        public var transitionDuration: Double
+
+        public static let minimumDuration = 0.05
+        public static let defaultTransitionDuration = 0.4
+
+        public init(
+            id: UUID = UUID(), mediaAsset: String? = nil, sourceStart: Double, sourceEnd: Double,
+            speed: Double = 1.0, isMuted: Bool = false, volume: Double = 1.0,
+            transitionIn: TransitionStyle = .none, transitionDuration: Double = defaultTransitionDuration
+        ) {
+            self.id = id
+            self.mediaAsset = mediaAsset
+            self.sourceStart = max(0, sourceStart)
+            self.sourceEnd = max(self.sourceStart, sourceEnd)
+            self.speed = Self.clampedSpeed(speed)
+            self.isMuted = isMuted
+            self.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
+            self.transitionIn = transitionIn
+            self.transitionDuration = Self.clampedTransitionDuration(transitionDuration)
+        }
+
+        public var sourceDuration: Double { max(0, sourceEnd - sourceStart) }
+        public var playedDuration: Double { sourceDuration / max(speed, 0.25) }
+        public var isPrimarySource: Bool { mediaAsset == nil }
+
+        public static func clampedSpeed(_ value: Double) -> Double {
+            guard value.isFinite else { return 1.0 }
+            return min(max(value, 0.25), 4.0)
+        }
+
+        public static func clampedTransitionDuration(_ value: Double) -> Double {
+            guard value.isFinite else { return defaultTransitionDuration }
+            return min(max(value, 0.15), 1.5)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, mediaAsset, sourceStart, sourceEnd, speed, isMuted, volume, transitionIn, transitionDuration
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            mediaAsset = try container.decodeIfPresent(String.self, forKey: .mediaAsset)
+            sourceStart = max(0, try container.decode(Double.self, forKey: .sourceStart))
+            sourceEnd = max(sourceStart, try container.decode(Double.self, forKey: .sourceEnd))
+            speed = Self.clampedSpeed(try container.decodeIfPresent(Double.self, forKey: .speed) ?? 1.0)
+            isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+            let rawVolume = try container.decodeIfPresent(Double.self, forKey: .volume) ?? 1.0
+            volume = rawVolume.isFinite ? min(max(rawVolume, 0), 1) : 1.0
+            transitionIn = (try? container.decodeIfPresent(TransitionStyle.self, forKey: .transitionIn)) ?? .none
+            transitionDuration = Self.clampedTransitionDuration(
+                try container.decodeIfPresent(Double.self, forKey: .transitionDuration) ?? Self.defaultTransitionDuration
+            )
+        }
+
+        func normalized(primaryDuration: Double) -> Self? {
+            guard sourceStart.isFinite, sourceEnd.isFinite else { return nil }
+            if let asset = mediaAsset, !StudioFiles.isValidAssetName(asset) { return nil }
+            var copy = self
+            copy.sourceStart = max(0, sourceStart)
+            if mediaAsset == nil {
+                copy.sourceEnd = min(primaryDuration, sourceEnd)
+            }
+            guard copy.sourceEnd - copy.sourceStart >= Self.minimumDuration else { return nil }
+            copy.speed = Self.clampedSpeed(speed)
+            copy.volume = volume.isFinite ? min(max(volume, 0), 1) : 1.0
+            copy.transitionDuration = Self.clampedTransitionDuration(transitionDuration)
+            return copy
+        }
+    }
+
+    /// A title or caption overlay placed on its own dedicated track above the timeline.
+    public struct TextOverlay: Codable, Equatable, Identifiable, Sendable {
+        public enum Style: String, Codable, CaseIterable, Sendable {
+            case pill
+            case banner
+            case plain
+        }
+
+        public struct Color: Codable, Equatable, Sendable {
+            public var red: Double
+            public var green: Double
+            public var blue: Double
+            public var alpha: Double
+
+            public init(red: Double, green: Double, blue: Double, alpha: Double = 1.0) {
+                self.red = red
+                self.green = green
+                self.blue = blue
+                self.alpha = alpha
+            }
+
+            public static let white = Color(red: 1, green: 1, blue: 1, alpha: 1)
+            public static let darkBackdrop = Color(red: 0.08, green: 0.09, blue: 0.11, alpha: 0.86)
+            public static let accentBlue = Color(red: 0, green: 0.478, blue: 1, alpha: 0.92)
+        }
+
+        public var id: UUID
+        /// Timeline time range in seconds (recording seconds in single-clip mode; movie seconds in multi-clip mode).
+        public var start: Double
+        public var end: Double
+        public var text: String
+        /// Normalized center coordinates on the movie canvas (`0...1`, top-left origin).
+        public var x: Double
+        public var y: Double
+        /// Font size in recording points (`12...120`, default `32`).
+        public var fontSize: Double
+        public var style: Style
+        public var textColor: Color
+        public var backgroundColor: Color
+        /// Fade-in / fade-out duration in seconds (`0...1.5`, default `0.2`).
+        public var fadeDuration: Double
+
+        public static let shortest = 0.25
+
+        public init(
+            id: UUID = UUID(), start: Double, end: Double, text: String = "Title",
+            x: Double = 0.5, y: Double = 0.14, fontSize: Double = 32,
+            style: Style = .pill, textColor: Color = .white, backgroundColor: Color = .darkBackdrop,
+            fadeDuration: Double = 0.2
+        ) {
+            self.id = id
+            self.start = start
+            self.end = end
+            self.text = text
+            self.x = min(max(x.isFinite ? x : 0.5, 0.05), 0.95)
+            self.y = min(max(y.isFinite ? y : 0.14, 0.05), 0.95)
+            self.fontSize = min(max(fontSize.isFinite ? fontSize : 32, 12), 120)
+            self.style = style
+            self.textColor = textColor
+            self.backgroundColor = backgroundColor
+            self.fadeDuration = min(max(fadeDuration.isFinite ? fadeDuration : 0.2, 0), 1.5)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, start, end, text, x, y, fontSize, style, textColor, backgroundColor, fadeDuration
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            start = try container.decode(Double.self, forKey: .start)
+            end = try container.decode(Double.self, forKey: .end)
+            text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+            let rx = try container.decodeIfPresent(Double.self, forKey: .x) ?? 0.5
+            let ry = try container.decodeIfPresent(Double.self, forKey: .y) ?? 0.14
+            let rf = try container.decodeIfPresent(Double.self, forKey: .fontSize) ?? 32
+            let rfade = try container.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? 0.2
+            x = min(max(rx.isFinite ? rx : 0.5, 0.05), 0.95)
+            y = min(max(ry.isFinite ? ry : 0.14, 0.05), 0.95)
+            fontSize = min(max(rf.isFinite ? rf : 32, 12), 120)
+            style = (try? container.decodeIfPresent(Style.self, forKey: .style)) ?? .pill
+            textColor = (try? container.decodeIfPresent(Color.self, forKey: .textColor)) ?? .white
+            backgroundColor = (try? container.decodeIfPresent(Color.self, forKey: .backgroundColor)) ?? .darkBackdrop
+            fadeDuration = min(max(rfade.isFinite ? rfade : 0.2, 0), 1.5)
+        }
+
+        func normalized(duration: Double) -> Self? {
+            guard duration.isFinite, duration > 0, start.isFinite, end.isFinite else { return nil }
+            var overlay = self
+            overlay.start = max(0, min(start, duration))
+            overlay.end = min(duration, max(end, overlay.start))
+            guard overlay.end - overlay.start >= StudioProject.minimumKeptDuration else { return nil }
+            overlay.x = min(max(x.isFinite ? x : 0.5, 0.05), 0.95)
+            overlay.y = min(max(y.isFinite ? y : 0.14, 0.05), 0.95)
+            overlay.fontSize = min(max(fontSize.isFinite ? fontSize : 32, 12), 120)
+            overlay.fadeDuration = min(max(fadeDuration.isFinite ? fadeDuration : 0.2, 0), 1.5)
+            return overlay
+        }
+
+        public func isActive(at time: Double) -> Bool {
+            start <= time && time < end && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        public func opacity(at time: Double) -> Double {
+            guard isActive(at: time) else { return 0 }
+            let fade = min(fadeDuration, (end - start) / 2)
+            guard fade > 1e-4 else { return 1 }
+            return min(1, max(0, min((time - start) / fade, (end - time) / fade)))
+        }
+    }
+
+    /// A still freeze-frame inserted at `at` (recording seconds) held for `duration` seconds.
+    public struct FreezeFrame: Codable, Equatable, Identifiable, Sendable {
+        public var id: UUID
+        /// Timestamp in the recording whose frame is held.
+        public var at: Double
+        /// Hold length in seconds (`0.25...10.0`, default `2.0`).
+        public var duration: Double
+
+        public static let minimumDuration = 0.25
+        public static let maximumDuration = 10.0
+
+        public init(id: UUID = UUID(), at: Double, duration: Double = 2.0) {
+            self.id = id
+            self.at = max(0, at.isFinite ? at : 0)
+            self.duration = min(max(duration.isFinite ? duration : 2.0, Self.minimumDuration), Self.maximumDuration)
+        }
+
+        func normalized(recordingDuration: Double) -> Self? {
+            guard recordingDuration.isFinite, recordingDuration > 0, at.isFinite, duration.isFinite else { return nil }
+            let clampedAt = min(max(at, 0), recordingDuration)
+            let clampedDuration = min(max(duration, Self.minimumDuration), Self.maximumDuration)
+            return FreezeFrame(id: id, at: clampedAt, duration: clampedDuration)
         }
     }
 
@@ -531,6 +798,15 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
     /// The speeds a stretch can be played at, besides as recorded.
     public static let speedRates: [Double] = [0.5, 1.5, 2, 3, 4]
+    /// Supported zoom magnification range: 1.2× up to 10× with sharp text rendering.
+    public static let minZoomScale = 1.2
+    public static let maxZoomScale = 10.0
+    public static let zoomPresets: [Double] = [1.5, 2.0, 3.0, 5.0, 8.0, 10.0]
+
+    public static func clampedZoomScale(_ value: Double) -> Double {
+        guard value.isFinite else { return AutoZoom.standardScale }
+        return min(max(value, minZoomScale), maxZoomScale)
+    }
 
     public var background: Background
     /// The room around the recording, as a fraction of its shorter side.
@@ -544,9 +820,26 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     public var showsCursor: Bool
     public var redactions: [RedactionMask]
     public var zooms: [Zoom]
+    /// Target magnification for automatic click-to-zoom (`1.2...10.0`, default `2.0`).
+    public var clickZoomScale: Double
+    /// Whether single clicks (not only multi-click clusters) trigger click-to-zoom.
+    public var zoomsOnSingleClick: Bool
+    /// Whether the camera continuously and smoothly follows the pointer throughout the recording.
+    public var followMouse: Bool
+    /// Baseline magnification when `followMouse` is enabled (`1.2...10.0`, default `2.0`).
+    public var followZoomScale: Double
+    /// High-clarity bicubic + luminance text sharpening when zooming in up to 10×.
+    public var sharpTextZoom: Bool
     /// Stretches of the recording left out of the movie, in its seconds: in order and apart once the project is
     /// opened (`normalizedCuts`).
     public var cuts: [ClosedRange<Double>]
+    /// Explicit multi-clip timeline segments (split takes, reordered segments, or imported external clips). Empty
+    /// uses the continuous `cuts` + `speeds` representation on the primary recording.
+    public var clips: [TimelineClip]
+    /// Title / caption overlays on their own dedicated timeline track.
+    public var textOverlays: [TextOverlay]
+    /// Freeze-frame holds inserted on the timeline.
+    public var freezeFrames: [FreezeFrame]
     /// The keys pressed, shown at the foot of the movie, when they were written down.
     public var showsKeys: Bool
     /// Which of them: all, or shortcuts only (never more than were written down).
@@ -590,6 +883,11 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         Self.normalizedCrop(crop) ?? CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
+    /// Options driving automatic click-to-zoom placement for this project.
+    public var autoZoomOptions: AutoZoom.Options {
+        AutoZoom.Options(targetScale: clickZoomScale, zoomsOnSingleClick: zoomsOnSingleClick)
+    }
+
     /// The defaults are the annotation editor's background card's: the same padding, corners, and shadow.
     public init(
         background: Background = .gradient("sky"), padding: Double = 0.08, cornerRadius: Double = 12, shadow: Double = 0.5,
@@ -597,7 +895,10 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         keystrokeMode: KeystrokeMode = .all, automaticZooms: Bool = true, camera: Camera = Camera(), motionBlur: Bool = true,
         quality: Quality = .standard, cameraSegments: [CameraSegment] = [], outputMaxSide: Int? = nil, framesPerSecond: Int? = nil,
         audio: Audio = Audio(), speeds: [Speed] = [], crop: CGRect? = nil, showsCursor: Bool = true, redactions: [RedactionMask] = [],
-        colorAdjustments: MediaColorAdjustments = .identity
+        colorAdjustments: MediaColorAdjustments = .identity,
+        clickZoomScale: Double = AutoZoom.standardScale, zoomsOnSingleClick: Bool = false,
+        followMouse: Bool = false, followZoomScale: Double = 2.0, sharpTextZoom: Bool = true,
+        clips: [TimelineClip] = [], textOverlays: [TextOverlay] = [], freezeFrames: [FreezeFrame] = []
     ) {
         self.background = background
         self.padding = padding
@@ -608,7 +909,15 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         self.showsCursor = showsCursor
         self.redactions = redactions
         self.zooms = zooms
+        self.clickZoomScale = Self.clampedZoomScale(clickZoomScale)
+        self.zoomsOnSingleClick = zoomsOnSingleClick
+        self.followMouse = followMouse
+        self.followZoomScale = Self.clampedZoomScale(followZoomScale)
+        self.sharpTextZoom = sharpTextZoom
         self.cuts = cuts
+        self.clips = clips
+        self.textOverlays = textOverlays
+        self.freezeFrames = freezeFrames
         self.showsKeys = showsKeys
         self.keystrokeMode = keystrokeMode
         self.automaticZooms = automaticZooms
@@ -626,7 +935,8 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case background, padding, cornerRadius, shadow, aspect, cursor, zooms, cuts, showsKeys, keystrokeMode, automaticZooms, camera, cameraSegments, motionBlur, quality,
-            outputMaxSide, framesPerSecond, audio, speeds, crop, showsCursor, redactions, colorAdjustments
+            outputMaxSide, framesPerSecond, audio, speeds, crop, showsCursor, redactions, colorAdjustments,
+            clickZoomScale, zoomsOnSingleClick, followMouse, followZoomScale, sharpTextZoom, clips, textOverlays, freezeFrames
     }
 
     /// A project saved before a setting existed takes its default.
@@ -643,7 +953,15 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         showsCursor = try container.decodeIfPresent(Bool.self, forKey: .showsCursor) ?? true
         redactions = try container.decodeIfPresent([RedactionMask].self, forKey: .redactions) ?? []
         zooms = try container.decodeIfPresent([Zoom].self, forKey: .zooms) ?? []
+        clickZoomScale = Self.clampedZoomScale(try container.decodeIfPresent(Double.self, forKey: .clickZoomScale) ?? defaults.clickZoomScale)
+        zoomsOnSingleClick = try container.decodeIfPresent(Bool.self, forKey: .zoomsOnSingleClick) ?? defaults.zoomsOnSingleClick
+        followMouse = try container.decodeIfPresent(Bool.self, forKey: .followMouse) ?? defaults.followMouse
+        followZoomScale = Self.clampedZoomScale(try container.decodeIfPresent(Double.self, forKey: .followZoomScale) ?? defaults.followZoomScale)
+        sharpTextZoom = try container.decodeIfPresent(Bool.self, forKey: .sharpTextZoom) ?? defaults.sharpTextZoom
         cuts = try container.decodeIfPresent([ClosedRange<Double>].self, forKey: .cuts) ?? []
+        clips = (try? container.decodeIfPresent([TimelineClip].self, forKey: .clips)) ?? []
+        textOverlays = (try? container.decodeIfPresent([TextOverlay].self, forKey: .textOverlays)) ?? []
+        freezeFrames = (try? container.decodeIfPresent([FreezeFrame].self, forKey: .freezeFrames)) ?? []
         showsKeys = try container.decodeIfPresent(Bool.self, forKey: .showsKeys) ?? defaults.showsKeys
         keystrokeMode = try container.decodeIfPresent(KeystrokeMode.self, forKey: .keystrokeMode) ?? defaults.keystrokeMode
         automaticZooms = try container.decodeIfPresent(Bool.self, forKey: .automaticZooms) ?? defaults.automaticZooms
@@ -683,6 +1001,10 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         project.cuts = Self.normalizedCuts(cuts, duration: duration)
         project.redactions = redactions.compactMap { $0.normalized(duration: duration) }
         project.speeds = Self.normalizedSpeeds(speeds, duration: duration)
+        project.clips = clips.compactMap { $0.normalized(primaryDuration: duration) }
+        let overlayLimit = project.clips.isEmpty ? duration : max(duration, project.clips.reduce(0) { $0 + $1.playedDuration })
+        project.textOverlays = textOverlays.compactMap { $0.normalized(duration: overlayLimit) }
+        project.freezeFrames = freezeFrames.compactMap { $0.normalized(recordingDuration: duration) }.sorted { $0.at < $1.at }
         project.crop = Self.normalizedCrop(crop)
         if let camera = telemetry.camera { project.adoptRecordedFills(camera.fills, duration: duration) }
         return project

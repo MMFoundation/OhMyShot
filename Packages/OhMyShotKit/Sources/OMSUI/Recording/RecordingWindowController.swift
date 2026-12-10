@@ -90,6 +90,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
         public var copy: (URL) -> Void
         /// Exports a copy of the movie with `edit` directly to `destination` without mutating the source file.
         public var exportCopy: ((RecordingEdit, URL, @escaping @Sendable (Double) -> Void) async throws -> Void)?
+        /// Opens the recording or external video in OhMyShot's full Studio timeline editor.
+        public var openInTimelineEditor: ((URL, RecordingEdit) -> Void)?
 
         public init(
             keep: @escaping (RecordingEdit, @escaping @Sendable (Double) -> Void) async throws -> URL,
@@ -97,7 +99,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             makeGIF: @escaping (RecordingEdit, @escaping @Sendable (Double) -> Void) async throws -> Void,
             save: @escaping (URL) -> URL?,
             copy: @escaping (URL) -> Void,
-            exportCopy: ((RecordingEdit, URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil
+            exportCopy: ((RecordingEdit, URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil,
+            openInTimelineEditor: ((URL, RecordingEdit) -> Void)? = nil
         ) {
             self.keep = keep
             self.revert = revert
@@ -105,6 +108,7 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             self.save = save
             self.copy = copy
             self.exportCopy = exportCopy
+            self.openInTimelineEditor = openInTimelineEditor
         }
 
         public init(
@@ -113,7 +117,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             makeGIF: @escaping (RecordingEdit) async throws -> Void,
             save: @escaping (URL) -> URL?,
             copy: @escaping (URL) -> Void,
-            exportCopy: ((RecordingEdit, URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil
+            exportCopy: ((RecordingEdit, URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil,
+            openInTimelineEditor: ((URL, RecordingEdit) -> Void)? = nil
         ) {
             self.init(
                 keep: { edit, _ in try await keep(edit) },
@@ -121,7 +126,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
                 makeGIF: { edit, _ in try await makeGIF(edit) },
                 save: save,
                 copy: copy,
-                exportCopy: exportCopy
+                exportCopy: exportCopy,
+                openInTimelineEditor: openInTimelineEditor
             )
         }
     }
@@ -231,6 +237,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
         model.defaultGIFFrameRate = clampedFPS
         model.gifFrameRate = clampedFPS
         model.canRevert = hasOriginal
+        model.canOpenTimelineEditor = !isGIF && actions.openInTimelineEditor != nil
+        model.fileURL = fileURL
         model.playback.displaySizeText = model.dimensions(1)
 
         let content: NSView
@@ -330,9 +338,28 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
 
     public override func close() { prepareToClose() }
 
+    /// Closes the window without exporting any pending quick edits (used when handing edits off to the Studio timeline editor).
+    public func discardEditsAndClose() {
+        model.keepsAudio = true
+        model.scale = 1
+        model.volume = 1
+        model.quality = .medium
+        model.adjustments = .identity
+        model.isTrimmed = false
+        model.isTrimming = false
+        model.trimRangeModel = RecordingTrimRange(start: 0, end: 0, duration: 0)
+        liveAdjustments.current = .identity
+        hasAttachedColorComposition = false
+        if let item = playerView.player?.currentItem {
+            item.reversePlaybackEndTime = .invalid
+            item.forwardPlaybackEndTime = .invalid
+        }
+        window?.close()
+    }
+
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard preparingToClose == nil, !didClose else { return false }
-        if !hasUnkeptEdits, !isBusy, !model.isTrimming { return true }
+        if !hasUnkeptEdits, !isBusy { return true }
         prepareToClose()
         return false
     }
@@ -343,10 +370,7 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             defer { preparingToClose = nil }
             guard let window, !(isBusy && keeping == nil && makingGIFTask == nil && exportingCopyTask == nil) else { return completeClose(false) }
             if model.isTrimming {
-                // The trim bar holds the window open: it comes forward and says so, rather than Close and Quit doing nothing.
-                window.makeKeyAndOrderFront(nil)
-                closeNotice.show(String(localized: "Finish or cancel trimming first.", bundle: .module), near: NSEvent.mouseLocation)
-                return completeClose(false)
+                model.isTrimming = false
             }
             let gif = makingGIFTask
             gif?.cancel()
@@ -429,7 +453,7 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             activateCurrentInspectorTab()
             announce(String(localized: "Movie Inspector shown", bundle: .module))
         } else {
-            stopPlaybackObservation()
+            if !model.isTrimming { stopPlaybackObservation() }
             announce(String(localized: "Movie Inspector hidden", bundle: .module))
         }
     }
@@ -439,7 +463,7 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
             if model.inspectorInfo == nil { loadInspectorInfo() }
             if !model.isGIF { startPlaybackObservation() }
         } else {
-            stopPlaybackObservation()
+            if !model.isTrimming { stopPlaybackObservation() }
             loadFilterThumbnailsIfNeeded()
         }
     }
@@ -594,6 +618,9 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
     }
 
     private var trimRange: CMTimeRange? {
+        if model.trimRangeModel.duration > 0, let range = model.trimRangeModel.cmTimeRange {
+            return range
+        }
         guard let item = playerView.player?.currentItem, item.duration.isNumeric else { return nil }
         let duration = item.duration
         let start = item.reversePlaybackEndTime.isNumeric ? max(item.reversePlaybackEndTime, .zero) : .zero
@@ -605,15 +632,67 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
     }
 
     func beginTrimming() {
-        guard playerView.canBeginTrimming else { return NSSound.beep() }
-        model.isTrimming = true
-        playerView.beginTrimming { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.model.isTrimming = false
-                self.model.isTrimmed = self.trimRange != nil
-            }
+        guard !model.isGIF else { return }
+        if model.isTrimming {
+            finishTrimming()
+            return
         }
+        model.isTrimming = true
+        startPlaybackObservation()
+        let url = fileURL
+        Task { [weak self] in
+            guard let self else { return }
+            let duration: Double
+            if let itemDuration = playerView.player?.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0 {
+                duration = itemDuration
+            } else {
+                duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            }
+            guard !Task.isCancelled, self.fileURL == url, duration.isFinite, duration > 0 else { return }
+            if self.model.trimRangeModel.duration <= 0 || abs(self.model.trimRangeModel.duration - duration) > 0.05 {
+                let existing = self.trimRange
+                let start = existing.map { $0.start.seconds } ?? 0
+                let end = existing.map { $0.end.seconds } ?? duration
+                self.model.trimRangeModel = RecordingTrimRange(start: start, end: end, duration: duration)
+            }
+            self.model.playback.duration = duration
+        }
+    }
+
+    func finishTrimming() {
+        model.isTrimming = false
+        model.isTrimmed = trimRange != nil
+        if !(model.showsInspector && model.inspectorTab == .info) {
+            stopPlaybackObservation()
+        }
+    }
+
+    func updateTrimRange(_ range: RecordingTrimRange) {
+        model.trimRangeModel = range
+        model.isTrimmed = range.isTrimmed
+        guard let item = playerView.player?.currentItem else { return }
+        if let cmRange = range.cmTimeRange {
+            item.reversePlaybackEndTime = cmRange.start
+            item.forwardPlaybackEndTime = cmRange.end
+        } else {
+            item.reversePlaybackEndTime = .invalid
+            item.forwardPlaybackEndTime = .invalid
+        }
+    }
+
+    func seekTrimPreview(to seconds: Double) {
+        guard let player = playerView.player else { return }
+        player.pause()
+        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        model.playback.currentTime = max(0, seconds)
+    }
+
+    func openInTimelineEditor() {
+        guard !model.isGIF, !isBusy, let open = actions.openInTimelineEditor else { return }
+        if model.isTrimming { finishTrimming() }
+        playerView.player?.pause()
+        open(fileURL, edit)
     }
 
     func toggleAudio() {
@@ -700,6 +779,7 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
     /// Plays the recording now in `url`, with no edits made yet.
     private func reload(_ url: URL) {
         fileURL = url
+        model.fileURL = url
         model.keepsAudio = true
         model.scale = 1
         model.volume = 1
@@ -713,6 +793,8 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
         filterThumbnailsTask = nil
         model.filterThumbnails = [:]
         model.isTrimmed = false
+        model.isTrimming = false
+        model.trimRangeModel = RecordingTrimRange(start: 0, end: 0, duration: 0)
         playerView.player?.isMuted = false
         playerView.player?.replaceCurrentItem(with: AVPlayerItem(url: url))
         let asset = AVURLAsset(url: url)
@@ -1082,6 +1164,9 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
         model.volume = 1
         model.quality = .medium
         model.adjustments = .identity
+        model.isTrimmed = false
+        model.isTrimming = false
+        model.trimRangeModel = RecordingTrimRange(start: 0, end: 0, duration: 0)
         liveAdjustments.current = .identity
         hasAttachedColorComposition = false
         if let item = playerView.player?.currentItem {
@@ -1115,7 +1200,9 @@ final class RecordingWindowModel {
 
     weak var controller: RecordingWindowController?
     var mode: RecordingWindowController.Mode = .recordingEditor
+    var fileURL: URL = URL(filePath: "/")
     var isGIF = false
+    var canOpenTimelineEditor = false
     var hasAudio = false
     var keepsAudio = true
     var scale = 1.0
@@ -1134,6 +1221,7 @@ final class RecordingWindowModel {
     var gifScale = 1.0
     var isTrimmed = false
     var isTrimming = false
+    var trimRangeModel = RecordingTrimRange(start: 0, end: 0, duration: 0)
     /// What the window is doing that takes a moment, shown over the recording; nil when nothing is.
     var busy: String?
     /// Determinate progress (0…1) while saving or making a GIF; nil shows an indeterminate indicator.
@@ -1248,47 +1336,60 @@ struct RecordingWindowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            PlayerArea(view: content)
-                .disabled(model.busy != nil)
-                .overlay {
-                    if let busy = model.busy {
-                        VStack(spacing: 10) {
-                            if let progress = model.progress {
-                                let percent = Int((min(max(progress, 0), 1) * 100).rounded())
-                                ProgressView(value: progress)
-                                    .frame(width: 180)
-                                HStack(spacing: 6) {
-                                    Text(busy)
-                                    Text(verbatim: "\(percent)%")
-                                        .monospacedDigit()
-                                }
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                            } else {
-                                ProgressView()
-                                    .controlSize(.regular)
-                                Text(busy)
+            VStack(spacing: 0) {
+                PlayerArea(view: content)
+                    .disabled(model.busy != nil)
+                    .overlay {
+                        if let busy = model.busy {
+                            VStack(spacing: 10) {
+                                if let progress = model.progress {
+                                    let percent = Int((min(max(progress, 0), 1) * 100).rounded())
+                                    ProgressView(value: progress)
+                                        .frame(width: 180)
+                                    HStack(spacing: 6) {
+                                        Text(busy)
+                                        Text(verbatim: "\(percent)%")
+                                            .monospacedDigit()
+                                    }
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
-                            }
-                            if model.canCancelBusy {
-                                Button(role: .cancel) {
-                                    model.controller?.cancelBusy()
-                                } label: {
-                                    Text("Cancel", bundle: .module)
+                                } else {
+                                    ProgressView()
+                                        .controlSize(.regular)
+                                    Text(busy)
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .keyboardShortcut(.cancelAction)
-                                .controlSize(.small)
+                                if model.canCancelBusy {
+                                    Button(role: .cancel) {
+                                        model.controller?.cancelBusy()
+                                    } label: {
+                                        Text("Cancel", bundle: .module)
+                                    }
+                                    .keyboardShortcut(.cancelAction)
+                                    .controlSize(.small)
+                                }
                             }
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 16)
+                            // Opaque behind its text, over whatever frame the movie shows.
+                            .windowNoticeCard()
+                            .accessibilityElement(children: .contain)
                         }
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 16)
-                        // Opaque behind its text, over whatever frame the movie shows.
-                        .windowNoticeCard()
-                        .accessibilityElement(children: .contain)
                     }
+                    .background(.black)
+
+                if model.isTrimming, !model.isGIF {
+                    RecordingTrimBar(
+                        model: model,
+                        fileURL: model.fileURL,
+                        onSeek: { model.controller?.seekTrimPreview(to: $0) },
+                        onRangeChanged: { model.controller?.updateTrimRange($0) },
+                        onDone: { model.controller?.finishTrimming() },
+                        onOpenTimelineEditor: model.canOpenTimelineEditor ? { model.controller?.openInTimelineEditor() } : nil
+                    )
                 }
-                .background(.black)
+            }
 
             if model.showsInspector {
                 Divider()
@@ -1301,6 +1402,17 @@ struct RecordingWindowView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if model.mode == .player {
+            if !model.isGIF, model.canOpenTimelineEditor {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        model.controller?.openInTimelineEditor()
+                    } label: {
+                        Label { Text("Timeline Editor", bundle: .module) } icon: { Image(systemName: "wand.and.sparkles") }
+                    }
+                    .disabled(model.busy != nil)
+                    .help(Text("Open in OhMyShot’s timeline editor for cuts, zooms, titles, splits, and transitions", bundle: .module))
+                }
+            }
             if !model.isGIF {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -1360,10 +1472,24 @@ struct RecordingWindowView: View {
                     Button {
                         model.controller?.beginTrimming()
                     } label: {
-                        Label { Text("Trim", bundle: .module) } icon: { Image(systemName: "timeline.selection") }
+                        Label {
+                            Text("Trim", bundle: .module)
+                        } icon: {
+                            Image(systemName: "timeline.selection")
+                                .foregroundStyle(model.isTrimming || model.isTrimmed ? Color.accentColor : Color.primary)
+                        }
                     }
-                    .disabled(model.isTrimming || model.busy != nil)
-                    .help(Text("Trim the start and end", bundle: .module))
+                    .disabled(model.busy != nil)
+                    .help(Text("Trim the start and end in-app", bundle: .module))
+                    if model.canOpenTimelineEditor {
+                        Button {
+                            model.controller?.openInTimelineEditor()
+                        } label: {
+                            Label { Text("Timeline Editor", bundle: .module) } icon: { Image(systemName: "wand.and.sparkles") }
+                        }
+                        .disabled(model.busy != nil)
+                        .help(Text("Open in OhMyShot’s Studio timeline editor for zooms, splits, titles, transitions, and cuts", bundle: .module))
+                    }
                     if model.hasAudio {
                         Button {
                             model.controller?.toggleAudio()

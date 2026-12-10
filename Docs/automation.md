@@ -182,3 +182,58 @@ To try it, run `npm install && npm run dev` in `Integrations/Raycast`. Raycast t
 preference chooses between OhMyShot and OhMyShot Dev. Before publishing to the Raycast Store, set `author` in
 `package.json` to your Raycast username. `ray lint` rejects any name Raycast doesn't know. The extension's own
 files are MIT-licensed, as the Store requires.
+
+## AI video editing (MCP)
+
+OhMyShot bundles a local Model Context Protocol (MCP) stdio server at
+`OhMyShot.app/Contents/MacOS/ohmyshot-mcp` so AI coding tools — **Claude Code**, **Codex**, and **Cursor** — can
+inspect and edit OhMyShot Studio timelines on your Mac.
+
+The live bridge is **off by default** (zero background sockets or wakeups). Turn it on in
+**Settings › Automation › AI video editing (MCP)**, where you can also copy ready-to-use setup commands.
+
+### Setup
+
+**Claude Code:**
+
+```sh
+claude mcp add ohmyshot -- "/Applications/OhMyShot.app/Contents/MacOS/ohmyshot-mcp"
+```
+
+**Codex:**
+
+```sh
+codex mcp add ohmyshot -- "/Applications/OhMyShot.app/Contents/MacOS/ohmyshot-mcp"
+```
+
+**Cursor** (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "ohmyshot": {
+      "command": "/Applications/OhMyShot.app/Contents/MacOS/ohmyshot-mcp"
+    }
+  }
+}
+```
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `list_projects` | Lists open Studio windows and recent recordings in Capture History with IDs, durations, and dimensions. |
+| `open_in_studio` | Opens a Capture History recording (`project_id`) or any local video / `.omsstudio` package (`file_path`) in Studio. |
+| `get_project_state` | Returns structured JSON of zooms (up to 10×), follow-mouse settings, cuts, speeds, multi-clip segments & transitions, titles, freeze frames, audio, framing, and color adjustments. |
+| `get_telemetry` | Returns recorded clicks, keystroke counts, pointer metadata, and detected silent audio pauses (`detect_pauses`). |
+| `render_frame` | Renders a frame of the current timeline at `time` (seconds) and returns a PNG image so the agent can visually verify its edits. |
+| `apply_edits` | Applies an ordered batch of timeline edits (`add_zoom`, `update_zoom`, `remove_zoom`, `clear_zooms`, `add_cut`, `restore_cut`, `trim_start`, `trim_end`, `add_speed`, `remove_speed`, `split_clip`, `move_clip`, `duplicate_clip`, `delete_clip`, `update_clip`, `add_title`, `update_title`, `remove_title`, `add_freeze_frame`, `remove_freeze_frame`, `set_camera_options`, `set_frame`, `set_audio`, `set_color`) in a single undoable step. |
+| `remove_pauses` | Runs on-device silence detection and cuts long pauses in one undo step. |
+| `undo` / `redo` | Undoes or redoes the last edit step in the open Studio window. |
+| `export_video` | Renders and writes the finished MP4 to `output_path`. |
+
+### Privacy and headless editing
+
+- The live bridge listens only on a user-owned Unix domain socket (`~/Library/Application Support/<bundle-id>/mcp.sock`, mode `0600`) — never on TCP or the network.
+- Every batch sent via `apply_edits` lands as a single named Undo step (`⌘Z`) in the Studio window.
+- Pass `project_path` pointing to an exported `.omsstudio` package to inspect, edit, render preview frames, or export headlessly even when OhMyShot isn't running.

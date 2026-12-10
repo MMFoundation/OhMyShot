@@ -33,6 +33,34 @@ nonisolated public enum AutoZoom {
     /// A drag counts as its press, its release, and where the pointer was this often in between.
     public static let dragStep = 0.2
 
+    /// Configuration controlling automatic click-to-zoom placement.
+    public struct Options: Equatable, Sendable {
+        /// Target scale for click-to-zoom (`1.2...10.0`, default `2.0`).
+        public var targetScale: Double
+        /// When `true`, even a single click inside the recording creates a click-to-zoom block.
+        public var zoomsOnSingleClick: Bool
+
+        public init(targetScale: Double = AutoZoom.standardScale, zoomsOnSingleClick: Bool = false) {
+            self.targetScale = StudioProject.clampedZoomScale(targetScale)
+            self.zoomsOnSingleClick = zoomsOnSingleClick
+        }
+
+        public static let standard = Options()
+
+        /// Scale used for light click bursts (2–3 clicks with no typing) or single clicks when enabled.
+        var lightScale: Double {
+            if zoomsOnSingleClick { return targetScale }
+            if targetScale <= AutoZoom.standardScale + 1e-6 {
+                return min(AutoZoom.lightScale, targetScale)
+            }
+            return max(AutoZoom.lightScale, (targetScale * 0.8 * 10).rounded(.down) / 10)
+        }
+
+        var fewestEvents: Int {
+            zoomsOnSingleClick ? 1 : AutoZoom.fewestEvents
+        }
+    }
+
     typealias Event = (time: Double, x: Double, y: Double, isKey: Bool)
 
     private struct Bounds {
@@ -53,10 +81,17 @@ nonisolated public enum AutoZoom {
             return result
         }
 
-        func scale(in telemetry: StudioTelemetry, crop: CGRect? = nil) -> Double {
+        func scale(in telemetry: StudioTelemetry, crop: CGRect? = nil, targetScale: Double = AutoZoom.standardScale) -> Double {
             let viewWidth = telemetry.width * Double(crop?.width ?? 1)
             let viewHeight = telemetry.height * Double(crop?.height ?? 1)
-            return min(viewWidth / (maxX - minX + margin * 2), viewHeight / (maxY - minY + margin * 2))
+            // Keep exact 80 pt margin for standard ≤2× auto-zoom; tighten margin proportionally when the user
+            // explicitly requests higher click-to-zoom scales (up to 10×) so tight clicks can actually reach 10×.
+            let effectiveMargin: Double = if targetScale > AutoZoom.standardScale + 1e-6 {
+                min(margin, min(viewWidth, viewHeight) / (targetScale * 2.4))
+            } else {
+                margin
+            }
+            return min(viewWidth / (maxX - minX + effectiveMargin * 2), viewHeight / (maxY - minY + effectiveMargin * 2))
         }
     }
 
@@ -128,7 +163,8 @@ nonisolated public enum AutoZoom {
     }
 
     public static func zooms(
-        for telemetry: StudioTelemetry, duration: Double, around fixed: [StudioProject.Zoom] = [], crop: CGRect? = nil
+        for telemetry: StudioTelemetry, duration: Double, around fixed: [StudioProject.Zoom] = [], crop: CGRect? = nil,
+        options: Options = .standard
     ) -> [StudioProject.Zoom] {
         guard duration > 0 else { return [] }
         let activeCrop = crop.flatMap(StudioProject.normalizedCrop)
@@ -145,7 +181,7 @@ nonisolated public enum AutoZoom {
                     && !fixed.contains { $0.start <= event.time && event.time <= $0.end }
             }
             guard !spanEvents.isEmpty else { continue }
-            result += zooms(in: spanEvents, telemetry: telemetry, crop: activeCrop, spanStart: span.start, spanEnd: span.end)
+            result += zooms(in: spanEvents, telemetry: telemetry, crop: activeCrop, spanStart: span.start, spanEnd: span.end, options: options)
         }
         return result
     }
@@ -167,14 +203,15 @@ nonisolated public enum AutoZoom {
     }
 
     private static func zooms(
-        in events: [Event], telemetry: StudioTelemetry, crop: CGRect?, spanStart: Double, spanEnd: Double
+        in events: [Event], telemetry: StudioTelemetry, crop: CGRect?, spanStart: Double, spanEnd: Double, options: Options
     ) -> [StudioProject.Zoom] {
         var groups: [[Event]] = []
         var bounds: [Bounds] = []
         for event in events {
             let area = Bounds(event)
             if let last = groups.last?.last, let previous = bounds.last,
-               event.time - last.time < gap, previous.joined(area).scale(in: telemetry, crop: crop) >= gentlestScale {
+               event.time - last.time < gap,
+               previous.joined(area).scale(in: telemetry, crop: crop, targetScale: options.targetScale) >= gentlestScale {
                 groups[groups.count - 1].append(event)
                 bounds[bounds.count - 1] = previous.joined(area)
             } else {
@@ -188,13 +225,15 @@ nonisolated public enum AutoZoom {
             var lastEvent: Double
         }
         var candidates: [Candidate] = []
+        let minimumScale = min(gentlestScale, options.targetScale)
         for (index, group) in groups.enumerated() {
             // Keys without a nearby click have no known location on screen: only a group anchored by a click zooms.
-            guard group.count >= fewestEvents, group.contains(where: { !$0.isKey }) else { continue }
+            guard group.count >= options.fewestEvents, group.contains(where: { !$0.isKey }) else { continue }
             let area = bounds[index]
             let busy = group.count >= busyEvents || group.contains { $0.isKey }
-            let scale = min(busy ? standardScale : lightScale, area.scale(in: telemetry, crop: crop))
-            guard scale >= gentlestScale else { continue }
+            let desired = busy ? options.targetScale : options.lightScale
+            let scale = min(desired, area.scale(in: telemetry, crop: crop, targetScale: options.targetScale))
+            guard scale >= minimumScale else { continue }
             var start = max(spanStart, (group.first?.time ?? spanStart) - leadIn)
             var end = min(spanEnd, (group.last?.time ?? spanEnd) + hold)
             if end - start < shortest {
@@ -203,12 +242,13 @@ nonisolated public enum AutoZoom {
             }
             guard end > start else { continue }
             // Tenths, so a zoom's scale reads as a round number in the inspector.
-            let rounded = (scale * 10).rounded(.down) / 10
+            let rounded = StudioProject.clampedZoomScale((scale * 10).rounded(.down) / 10)
             if let last = candidates.last, start - last.zoom.end <= joinGap,
-               last.bounds.joined(area).scale(in: telemetry, crop: crop) >= gentlestScale {
+               last.bounds.joined(area).scale(in: telemetry, crop: crop, targetScale: options.targetScale) >= minimumScale {
                 let combined = last.bounds.joined(area)
+                let combinedRounded = (combined.scale(in: telemetry, crop: crop, targetScale: options.targetScale) * 10).rounded(.down) / 10
                 candidates[candidates.count - 1].zoom.end = max(last.zoom.end, end)
-                candidates[candidates.count - 1].zoom.scale = min(last.zoom.scale, rounded, (combined.scale(in: telemetry, crop: crop) * 10).rounded(.down) / 10)
+                candidates[candidates.count - 1].zoom.scale = StudioProject.clampedZoomScale(min(last.zoom.scale, rounded, combinedRounded))
                 candidates[candidates.count - 1].bounds = combined
                 candidates[candidates.count - 1].lastEvent = group.last!.time
             } else {

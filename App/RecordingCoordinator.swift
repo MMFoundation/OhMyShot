@@ -252,7 +252,9 @@ final class RecordingCoordinator {
             microphoneID: settings.recordingMicrophoneID, showsClicks: settings.recordingShowsClicks,
             showsKeystrokes: settings.recordingShowsKeystrokes, camera: settings.recordingCamera, cameraID: settings.recordingCameraID,
             cameraStyle: settings.recordingCameraStyle, resolution: settings.recordingResolution,
-            targetSizeMB: settings.recordingTargetSizeMB, stopsAtTargetSize: settings.recordingStopsAtTargetSize
+            targetSizeMB: settings.recordingTargetSizeMB, stopsAtTargetSize: settings.recordingStopsAtTargetSize,
+            clickToZoom: settings.recordingClickToZoom, clickZoomScale: settings.recordingClickZoomScale,
+            followMouse: settings.recordingFollowMouse, followZoomScale: settings.recordingFollowZoomScale
         )
         overlay.onRecordingSetupChange = { [weak self] target, display, choices in
             guard let self else { return }
@@ -269,6 +271,10 @@ final class RecordingCoordinator {
             settings.recordingResolution = choices.resolution
             settings.recordingTargetSizeMB = choices.targetSizeMB
             settings.recordingStopsAtTargetSize = choices.stopsAtTargetSize
+            settings.recordingClickToZoom = choices.clickToZoom
+            settings.recordingClickZoomScale = choices.clickZoomScale
+            settings.recordingFollowMouse = choices.followMouse
+            settings.recordingFollowZoomScale = choices.followZoomScale
         }
         overlay.onRecordingCameraCommand = { [weak self] command in self?.camera.perform(command) }
         overlay.recordingCameraFills = { [weak self] in self?.camera.isFilling ?? false }
@@ -351,7 +357,10 @@ final class RecordingCoordinator {
         do {
             let (keys, rings) = showInputOverlays(for: plan)
             // Studio films the camera from a movie of its own, so its bubble stays out of the picture.
+            // Video recordings with Click to Zoom or Follow Mouse also capture pointer telemetry so the
+            // cursor and sharp zoom are rendered cleanly without double cursors.
             let studio = plan.choices.output == .studio
+            let capturesTelemetry = studio || plan.choices.usesCursorCamera
             await hideDesktopForStartup()
             var shown = Set([keys?.windowID, rings?.windowID, studio ? nil : camera.windowID].compactMap(\.self))
             if case .window = plan.target {
@@ -384,17 +393,18 @@ final class RecordingCoordinator {
             ))
             draft = created
             resetRecordingTimeline()
-            // Studio draws the cursor and the clicks again from what the pointer did, so neither is in the picture.
+            // Studio (and Video with cursor camera) draws the cursor and clicks from telemetry, so neither is baked into raw frames.
             let resolvedMic = plan.choices.recordsMicrophone ? RecordingAudio.Microphone.resolve(plan.choices.microphoneID) : nil
             let recorder = try ScreenRecorder(ScreenRecorder.Request(
                 filter: source.filter, sourceRect: source.sourceRect, format: format,
                 audio: RecordingAudio(system: plan.choices.recordsSystemAudio, microphone: resolvedMic?.microphone),
                 // Rings in place of the system's circles, never both.
-                showsCursor: plan.showsCursor && !studio, showsClicks: plan.choices.showsClicks && rings == nil && !studio,
+                showsCursor: plan.showsCursor && !capturesTelemetry, showsClicks: plan.choices.showsClicks && rings == nil && !capturesTelemetry,
                 movieURL: created.movieURL, usesDisplayBoundWindowFilter: source.usesDisplayBoundWindowFilter
             ))
             try await startSession(recorder, plan: plan, draft: created, source: source, pixelsPerPoint: outputPixelsPerPoint ?? 1,
-                                   keys: keys, studio: studio, microphoneFellBack: resolvedMic?.fellBack == true, probe: probe)
+                                   keys: keys, studio: studio, capturesTelemetry: capturesTelemetry,
+                                   microphoneFellBack: resolvedMic?.fellBack == true, probe: probe)
         } catch {
             reportStartFailure(error, draft: draft)
         }
@@ -452,7 +462,7 @@ final class RecordingCoordinator {
 
     private func startSession(
         _ recorder: ScreenRecorder, plan: Plan, draft created: RecordingDrafts.Draft, source: ScreenCapturer.RecordingSource,
-        pixelsPerPoint: Double, keys: KeystrokeDisplay?, studio: Bool, microphoneFellBack: Bool, probe: LatencyProbe
+        pixelsPerPoint: Double, keys: KeystrokeDisplay?, studio: Bool, capturesTelemetry: Bool, microphoneFellBack: Bool, probe: LatencyProbe
     ) async throws {
         var startupInterruption: (any Error)?
         var startupFailure: RecordingWriter.Failure?
@@ -461,8 +471,8 @@ final class RecordingCoordinator {
         recorder.onWriterFailed = { startupFailure = $0 }
         recorder.onFirstFrame = { firstFrame = $0 }
         // The pointer is written down from before the first frame, so the movie begins with its place.
-        let telemetry = studio ? TelemetryRecorder() : nil
-        let checkpointer = studio ? StudioDraftCheckpointer() : nil
+        let telemetry = capturesTelemetry ? TelemetryRecorder() : nil
+        let checkpointer = capturesTelemetry ? StudioDraftCheckpointer() : nil
         startTelemetry(telemetry, plan: plan, source: source, pixelsPerPoint: pixelsPerPoint)
         // The camera's frames are taken before the screen's begin, so its movie covers the first frame.
         let cameraWanted = studio && camera.isShowing
@@ -626,7 +636,8 @@ final class RecordingCoordinator {
     /// Whether clicks are drawn as rings: shown, rings chosen in Settings, and not of a window, which is
     /// recorded alone and so keeps the system's circles.
     private func drawsClickRings(_ plan: Plan) -> Bool {
-        guard plan.choices.showsClicks, settings.recordingClickStyle == .ring, plan.choices.output != .studio else { return false }
+        guard plan.choices.showsClicks, settings.recordingClickStyle == .ring,
+              plan.choices.output != .studio, !plan.choices.usesCursorCamera else { return false }
         if case .window = plan.target { return false }
         return true
     }

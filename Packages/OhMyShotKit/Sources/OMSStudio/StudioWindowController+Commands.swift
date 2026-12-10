@@ -12,6 +12,10 @@ extension StudioWindowController {
         guard !(window.firstResponder is NSText) else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers.contains(.command) {
+            if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "b" {
+                if !event.isARepeat { _ = studio.splitAt() }
+                return true
+            }
             return nudgeRedactionStart(event, modifiers: modifiers) || handleZoomKey(event, modifiers: modifiers)
         }
         guard !modifiers.contains(.control) else { return false }
@@ -98,6 +102,14 @@ extension StudioWindowController {
             stepFrame(forward: key == ".")
         case "j", "k", "l":
             handleShuttleKey(key, event: event)
+        case "[":
+            if !event.isARepeat { studio.trimStart() }
+        case "]":
+            if !event.isARepeat { studio.trimEnd() }
+        case "z":
+            if !event.isARepeat, studio.canAddZoom { studio.addZoom() }
+        case "t":
+            if !event.isARepeat { _ = studio.addTextOverlay() }
         default:
             return false
         }
@@ -118,7 +130,8 @@ extension StudioWindowController {
         let items = StudioTimelineNavigation.items(
             zooms: studio.project.zooms, cuts: studio.project.cuts,
             layouts: studio.canChangeLayoutAlongTheTimeline ? studio.project.cameraSegments : [],
-            speeds: studio.project.speeds, redactions: studio.project.redactions
+            speeds: studio.project.speeds, redactions: studio.project.redactions,
+            textOverlays: studio.project.textOverlays, freezeFrames: studio.project.freezeFrames
         )
         guard let chosen = StudioTimelineNavigation.adjacent(
             in: items, selection: studio.selection, time: studio.time, forward: forward

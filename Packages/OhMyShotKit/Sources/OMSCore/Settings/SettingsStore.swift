@@ -63,6 +63,17 @@ public final class SettingsStore {
         didSet { defaults.set(automationEnabled, forKey: Key.automationEnabled) }
     }
 
+    /// Whether the built-in local MCP server bridge is enabled for AI-assisted video editing (Claude Code, Codex, Cursor).
+    /// Off by default: zero background sockets or listeners until explicitly turned on.
+    public var mcpEnabled: Bool {
+        didSet {
+            defaults.set(mcpEnabled, forKey: Key.mcpEnabled)
+            if mcpEnabled != oldValue { onMCPEnabledChange?(mcpEnabled) }
+        }
+    }
+
+    @ObservationIgnored public var onMCPEnabledChange: ((Bool) -> Void)?
+
     /// Bundle identifiers the user allowed to send commands, or `command-line` for scripts.
     public var approvedAutomationCallers: [String] {
         didSet { defaults.set(approvedAutomationCallers, forKey: Key.approvedAutomationCallers) }
@@ -582,6 +593,47 @@ public final class SettingsStore {
         didSet { defaults.set(recordingGIFFrameRate, forKey: Key.recordingGIFFrameRate) }
     }
 
+    /// Whether recordings automatically zoom into clicks up to 10×.
+    public var recordingClickToZoom: Bool {
+        didSet { defaults.set(recordingClickToZoom, forKey: Key.recordingClickToZoom) }
+    }
+
+    /// Zoom factor used for click-to-zoom (1.2× to 10×).
+    public var recordingClickZoomScale: Double {
+        didSet {
+            let clamped = Self.clampedRecordingZoom(recordingClickZoomScale)
+            if clamped != recordingClickZoomScale { recordingClickZoomScale = clamped; return }
+            defaults.set(clamped, forKey: Key.recordingClickZoomScale)
+        }
+    }
+
+    /// Whether the recording camera smoothly follows the mouse pointer throughout the recording.
+    public var recordingFollowMouse: Bool {
+        didSet { defaults.set(recordingFollowMouse, forKey: Key.recordingFollowMouse) }
+    }
+
+    /// Zoom factor used while following the mouse pointer (1.2× to 10×).
+    public var recordingFollowZoomScale: Double {
+        didSet {
+            let clamped = Self.clampedRecordingZoom(recordingFollowZoomScale)
+            if clamped != recordingFollowZoomScale { recordingFollowZoomScale = clamped; return }
+            defaults.set(clamped, forKey: Key.recordingFollowZoomScale)
+        }
+    }
+
+    /// Whether zoomed frames use sharp bicubic + luminance sharpening to keep UI text crisp up to 10×.
+    public var recordingSharpZoom: Bool {
+        didSet { defaults.set(recordingSharpZoom, forKey: Key.recordingSharpZoom) }
+    }
+
+    /// Zoom presets offered in Settings and the recording bar (up to 10×).
+    public static let recordingZoomPresets: [Double] = [1.5, 2.0, 3.0, 5.0, 8.0, 10.0]
+
+    public nonisolated static func clampedRecordingZoom(_ value: Double) -> Double {
+        guard value.isFinite else { return 2.5 }
+        return min(max(value, 1.2), 10.0)
+    }
+
     /// The GIF frame rates Settings offers.
     public static let recordingGIFFrameRates = [10, 15, 20, 30]
 
@@ -860,6 +912,7 @@ public final class SettingsStore {
             .sendsUsageData: true,
             .checksForUpdates: true,
             .automationEnabled: true,
+            .mcpEnabled: false,
             .copyAfterCapture: true,
             .uploadAfterCapture: false,
             .copyLinkAfterUpload: true,
@@ -952,6 +1005,11 @@ public final class SettingsStore {
             .recordingKeepsKeysForStudio: false,
             .recordingOutput: Default.recordingOutput.rawValue,
             .recordingGIFFrameRate: Default.recordingGIFFrameRate,
+            .recordingClickToZoom: false,
+            .recordingClickZoomScale: Default.recordingClickZoomScale,
+            .recordingFollowMouse: false,
+            .recordingFollowZoomScale: Default.recordingFollowZoomScale,
+            .recordingSharpZoom: true,
             .replaySound: Default.replaySound.rawValue,
             .replayEnabled: false,
             .replayDuration: Default.replayDuration.rawValue,
@@ -995,6 +1053,7 @@ public final class SettingsStore {
         sendsUsageData = defaults.bool(forKey: Key.sendsUsageData)
         checksForUpdates = defaults.bool(forKey: Key.checksForUpdates)
         automationEnabled = defaults.bool(forKey: Key.automationEnabled)
+        mcpEnabled = defaults.bool(forKey: Key.mcpEnabled)
         approvedAutomationCallers = defaults.stringArray(forKey: Key.approvedAutomationCallers) ?? []
         exportDirectory = defaults.string(forKey: Key.exportDirectory).map { URL(filePath: $0, directoryHint: .isDirectory) }
             ?? URL.desktopDirectory
@@ -1049,6 +1108,11 @@ public final class SettingsStore {
         recordingOutput = defaults.string(forKey: Key.recordingOutput).flatMap(RecordingOutput.init(rawValue:)).flatMap { $0 == .studio ? nil : $0 } ?? Default.recordingOutput
         let gifFrameRate = defaults.integer(forKey: Key.recordingGIFFrameRate)
         recordingGIFFrameRate = Self.recordingGIFFrameRates.contains(gifFrameRate) ? gifFrameRate : Default.recordingGIFFrameRate
+        recordingClickToZoom = defaults.bool(forKey: Key.recordingClickToZoom)
+        recordingClickZoomScale = Self.clampedRecordingZoom(defaults.double(forKey: Key.recordingClickZoomScale))
+        recordingFollowMouse = defaults.bool(forKey: Key.recordingFollowMouse)
+        recordingFollowZoomScale = Self.clampedRecordingZoom(defaults.double(forKey: Key.recordingFollowZoomScale))
+        recordingSharpZoom = defaults.bool(forKey: Key.recordingSharpZoom)
         replaySound = defaults.string(forKey: Key.replaySound).flatMap(ReplaySound.init(rawValue:)) ?? Default.replaySound
         replayEnabled = defaults.bool(forKey: Key.replayEnabled)
         replayDuration = ReplayDuration(rawValue: defaults.integer(forKey: Key.replayDuration)) ?? Default.replayDuration
@@ -1181,6 +1245,7 @@ public final class SettingsStore {
         sendsUsageData = fresh.sendsUsageData
         checksForUpdates = fresh.checksForUpdates
         automationEnabled = fresh.automationEnabled
+        mcpEnabled = fresh.mcpEnabled
         copyAfterCapture = fresh.copyAfterCapture
         uploadAfterCapture = fresh.uploadAfterCapture
         copyLinkAfterUpload = fresh.copyLinkAfterUpload
@@ -1263,6 +1328,11 @@ public final class SettingsStore {
         recordingCameraStyle = fresh.recordingCameraStyle
         recordingOutput = fresh.recordingOutput
         recordingGIFFrameRate = fresh.recordingGIFFrameRate
+        recordingClickToZoom = fresh.recordingClickToZoom
+        recordingClickZoomScale = fresh.recordingClickZoomScale
+        recordingFollowMouse = fresh.recordingFollowMouse
+        recordingFollowZoomScale = fresh.recordingFollowZoomScale
+        recordingSharpZoom = fresh.recordingSharpZoom
         replaySound = fresh.replaySound
         replayEnabled = fresh.replayEnabled
         replayDuration = fresh.replayDuration
@@ -1345,6 +1415,8 @@ public final class SettingsStore {
         static let recordingKeystrokeMode = KeystrokeMode.all
         static let recordingOutput = RecordingOutput.video
         static let recordingGIFFrameRate = 15
+        static let recordingClickZoomScale = 2.5
+        static let recordingFollowZoomScale = 2.0
         static let replaySound = ReplaySound.all
         static let replayDuration = ReplayDuration.seconds30
         static let replayResolution = RecordingResolution.p1080
@@ -1375,6 +1447,7 @@ public final class SettingsStore {
         case sendsUsageData
         case checksForUpdates
         case automationEnabled
+        case mcpEnabled
         case approvedAutomationCallers
         case exportDirectory
         case freezeScreen
@@ -1419,6 +1492,11 @@ public final class SettingsStore {
         case recordingKeepsKeysForStudio
         case recordingOutput
         case recordingGIFFrameRate
+        case recordingClickToZoom
+        case recordingClickZoomScale
+        case recordingFollowMouse
+        case recordingFollowZoomScale
+        case recordingSharpZoom
         case replaySound
         case replayEnabled
         case replayDuration

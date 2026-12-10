@@ -122,6 +122,7 @@ nonisolated public struct StudioTrack: Sendable {
         let events = AutoZoom.events(in: telemetry)
         let handovers = Self.samePlaceHandovers(for: zooms, events: events, samples: samples, width: width, height: height, crop: project.crop)
 
+        let baseFollowScale = project.followMouse ? StudioProject.clampedZoomScale(project.followZoomScale) : 1.0
         for frameIndex in 0..<count {
             if frameIndex.isMultiple(of: 512) { try checkCancellation() }
             let time = Double(frameIndex) * step
@@ -184,20 +185,22 @@ nonisolated public struct StudioTrack: Sendable {
                 zoomIndex += 1
             }
             activeZooms.removeAll { $0.end < time }
-            steady.append(activeZooms.contains { zoom in
+            let zoomLevel = Self.zoom(at: time, zooms: activeZooms, handovers: handovers, baseScale: baseFollowScale)
+            let zoomSteady = activeZooms.contains { zoom in
                 let length = Self.transitionLength(zoom)
-                let edge = handovers[zoom.id] ?? (before: 1, after: 1)
-                return time >= zoom.start + (edge.before >= zoom.scale ? 0 : length)
-                    && time <= zoom.end - (edge.after >= zoom.scale ? 0 : length)
-            })
+                let edge = handovers[zoom.id] ?? (before: baseFollowScale, after: baseFollowScale)
+                return time >= zoom.start + (max(edge.before, baseFollowScale) >= zoom.scale ? 0 : length)
+                    && time <= zoom.end - (max(edge.after, baseFollowScale) >= zoom.scale ? 0 : length)
+            }
+            steady.append(project.followMouse ? (activeZooms.isEmpty || zoomSteady) : zoomSteady)
             frames.append(Frame(
-                zoom: Self.zoom(at: time, zooms: activeZooms, handovers: handovers), centerX: width / 2, centerY: height / 2, cursorX: drawn.x, cursorY: drawn.y,
+                zoom: zoomLevel, centerX: width / 2, centerY: height / 2, cursorX: drawn.x, cursorY: drawn.y,
                 cursor: cursor.cursor, cursorOpacity: opacity
             ))
         }
         try StudioFraming.place(
-            &frames, steady: steady, zooms: zooms, events: events, width: width, height: height, crop: project.crop, rate: rate,
-            checkCancellation: checkCancellation
+            &frames, steady: steady, zooms: zooms, events: events, width: width, height: height, crop: project.crop,
+            followMouse: project.followMouse, rate: rate, checkCancellation: checkCancellation
         )
         try checkCancellation()
         self.frames = frames
@@ -324,21 +327,25 @@ nonisolated public struct StudioTrack: Sendable {
     /// scale (its logarithm eased), so each moment of the ease enlarges the picture by the same proportion
     /// rather than rushing at first and crawling at the end.
     static func zoom(
-        at time: Double, zooms: [StudioProject.Zoom], handovers: [UUID: (before: Double, after: Double)] = [:]
+        at time: Double, zooms: [StudioProject.Zoom], handovers: [UUID: (before: Double, after: Double)] = [:],
+        baseScale: Double = 1.0
     ) -> Double {
-        var level = 1.0
-        for zoom in zooms where time >= zoom.start && time <= zoom.end && zoom.scale > 1 {
+        let base = max(1.0, baseScale)
+        var level = base
+        for zoom in zooms where time >= zoom.start && time <= zoom.end && zoom.scale > base {
             let length = transitionLength(zoom)
-            let edge = handovers[zoom.id] ?? (before: 1, after: 1)
-            let coming = log(edge.before) + (log(zoom.scale) - log(edge.before)) * easeInOut(max(0, min(1, (time - zoom.start) / length)))
-            let going = log(edge.after) + (log(zoom.scale) - log(edge.after)) * easeInOut(max(0, min(1, (zoom.end - time) / length)))
+            let edge = handovers[zoom.id] ?? (before: base, after: base)
+            let before = max(edge.before, base)
+            let after = max(edge.after, base)
+            let coming = log(before) + (log(zoom.scale) - log(before)) * easeInOut(max(0, min(1, (time - zoom.start) / length)))
+            let going = log(after) + (log(zoom.scale) - log(after)) * easeInOut(max(0, min(1, (zoom.end - time) / length)))
             level = max(level, exp(min(coming, going)))
         }
         return level
     }
 
     static func transitionLength(_ zoom: StudioProject.Zoom) -> Double {
-        max(0.05, min(transition, (zoom.end - zoom.start) / 3))
+        max(0.05, min(zoom.easing.transitionDuration, (zoom.end - zoom.start) / 3))
     }
 
     static func easeInOut(_ t: Double) -> Double {

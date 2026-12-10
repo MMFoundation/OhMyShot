@@ -331,6 +331,14 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
         bar.onTargetSize = { [weak self] mb, stops in
             self?.change { $0.targetSizeMB = RecordingSizeTarget.clampedMB(mb); $0.stopsAtTargetSize = stops }
         }
+        bar.onCursorCamera = { [weak self] clickZoom, clickScale, follow, followScale in
+            self?.change {
+                $0.clickToZoom = clickZoom
+                $0.clickZoomScale = SettingsStore.clampedRecordingZoom(clickScale)
+                $0.followMouse = follow
+                $0.followZoomScale = SettingsStore.clampedRecordingZoom(followScale)
+            }
+        }
         bar.onCameraCommand = { [weak self] command in
             self?.onCameraCommand?(command)
         }

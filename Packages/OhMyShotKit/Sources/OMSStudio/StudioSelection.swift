@@ -7,6 +7,9 @@ nonisolated public enum StudioSelection: Equatable, Sendable {
     case range(ClosedRange<Double>)
     case zoom(UUID)
     case redaction(UUID)
+    case textOverlay(UUID)
+    case clip(UUID)
+    case freezeFrame(UUID)
     case cut(Double)
     case cameraSegment(UUID)
     /// A stretch played faster or slower, by its start.

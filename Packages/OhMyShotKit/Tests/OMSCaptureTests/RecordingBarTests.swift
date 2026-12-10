@@ -257,4 +257,39 @@ struct RecordingBarTests {
         _ = autoStop.target?.perform(autoStop.action, with: autoStop)
         #expect(reported?.0 == 25 && reported?.1 == false)
     }
+
+    @Test func cursorCameraChipConfiguresClickToZoomUpTo10xAndFollowMouse() throws {
+        let bar = RecordingBar(choices: RecordingChoices())
+        let cursorChip = try #require(chip("Cursor Zoom & Follow", in: bar))
+        #expect(cursorChip.isEnabled)
+        #expect(cursorChip.accessibilityValue() as? String == "Off")
+
+        var callback: (Bool, Double, Bool, Double)?
+        bar.onCursorCamera = { callback = ($0, $1, $2, $3) }
+
+        let menu = bar.makeCursorCameraMenu()
+        // Toggle Click to Zoom on.
+        let clickItem = try #require(menu.items.first { $0.title.contains("Zoom on Clicks") })
+        _ = clickItem.target?.perform(clickItem.action, with: clickItem)
+        #expect(callback?.0 == true && callback?.1 == 2.5)
+
+        // Pick 10× zoom level from submenu.
+        let levelSubmenu = try #require(menu.items.first { $0.title.contains("Click Zoom Level") }?.submenu)
+        let tenX = try #require(levelSubmenu.items.first { ($0.representedObject as? Double) == 10.0 })
+        _ = tenX.target?.perform(tenX.action, with: tenX)
+        #expect(callback?.0 == true && callback?.1 == 10.0)
+
+        // Toggle Follow Mouse on.
+        let followItem = try #require(menu.items.first { $0.title.contains("Follow Mouse Pointer") })
+        _ = followItem.target?.perform(followItem.action, with: followItem)
+        #expect(callback?.2 == true)
+
+        // Active state reflects both modes, and GIF mode disables the chip.
+        bar.update(RecordingChoices(output: .video, clickToZoom: true, clickZoomScale: 10.0, followMouse: true, followZoomScale: 3.0))
+        #expect((cursorChip.accessibilityValue() as? String)?.contains("10×") == true)
+        #expect((cursorChip.accessibilityValue() as? String)?.contains("3×") == true)
+
+        bar.update(RecordingChoices(output: .gif, clickToZoom: true, clickZoomScale: 10.0))
+        #expect(!cursorChip.isEnabled)
+    }
 }

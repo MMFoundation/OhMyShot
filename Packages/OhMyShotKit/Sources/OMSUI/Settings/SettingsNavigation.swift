@@ -197,6 +197,11 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Studio", bundle: .module), terms: [
                     String(localized: "Keep the keys pressed", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_STUDIO", defaultValue: "keystrokes, key presses, record keys, Input Monitoring", bundle: .module)),
+                SettingsSearchRow(String(localized: "Cursor camera", bundle: .module), terms: [
+                    String(localized: "Click to zoom", bundle: .module),
+                    String(localized: "Follow mouse", bundle: .module),
+                    String(localized: "Keep text sharp when zoomed", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_CURSOR_CAMERA", defaultValue: "click zoom, 10x, follow cursor, track mouse, sharp text, smooth capture, pan, zoom", bundle: .module)),
                 SettingsSearchRow(String(localized: "Frame rate", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_FRAME_RATE", defaultValue: "fps, frames per second, smooth", bundle: .module)),
                 SettingsSearchRow(String(localized: "Resolution", bundle: .module), terms: [
                     String(localized: "Original", bundle: .module),
@@ -350,6 +355,12 @@ extension SettingsTab {
                     String(localized: "Command-line tools", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_APPROVED_APPS", defaultValue: "Terminal, CLI, command line, scripts", bundle: .module)),
                 SettingsSearchRow(String(localized: "Blocked apps", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_BLOCKED_APPS", defaultValue: "denied, refused, unblock, callers", bundle: .module)),
+                SettingsSearchRow(String(localized: "AI video editing (MCP)", bundle: .module), terms: [
+                    String(localized: "Enable local MCP server", bundle: .module),
+                    String(localized: "Copy Claude Code Setup", bundle: .module),
+                    String(localized: "Copy Codex Setup", bundle: .module),
+                    String(localized: "Copy Cursor Config", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_AI_MCP", defaultValue: "MCP, Model Context Protocol, Claude Code, Codex, Cursor, AI video editing, agent, studio", bundle: .module)),
             ]
         case .permissions:
             Permission.allCases.map { SettingsSearchRow($0.title, keywords: $0.searchKeywords) }

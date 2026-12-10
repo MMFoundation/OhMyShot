@@ -7,11 +7,14 @@ nonisolated struct StudioMotionKey: Equatable, Sendable {
         let end: Double
         let scale: Double
         let target: StudioProject.Zoom.Spot?
+        let easing: StudioProject.Zoom.Easing
     }
 
     let smoothing: Double
     let hidesWhenIdle: Bool
     let hidesWhileTyping: Bool
+    let followMouse: Bool
+    let followZoomScale: Double
     let crop: CGRect?
     let zooms: [Zoom]
 
@@ -19,13 +22,18 @@ nonisolated struct StudioMotionKey: Equatable, Sendable {
         smoothing = min(max(project.cursor.smoothing, 0), 1)
         hidesWhenIdle = project.cursor.hidesWhenIdle
         hidesWhileTyping = project.cursor.hidesWhileTyping
+        followMouse = project.followMouse
+        followZoomScale = project.followMouse ? StudioProject.clampedZoomScale(project.followZoomScale) : 1
         crop = StudioProject.normalizedCrop(project.crop)
         // In order, as the track takes them: a zoom dragged past another moves in time but not in the project's
         // list, and the same zooms listed otherwise make the same motion.
-        zooms = project.zooms.map { Zoom(start: $0.start, end: $0.end, scale: $0.scale, target: $0.target) }.sorted {
+        zooms = project.zooms.map {
+            Zoom(start: $0.start, end: $0.end, scale: $0.scale, target: $0.target, easing: $0.easing)
+        }.sorted {
             if $0.start != $1.start { return $0.start < $1.start }
             if $0.end != $1.end { return $0.end < $1.end }
             if $0.scale != $1.scale { return $0.scale < $1.scale }
+            if $0.easing != $1.easing { return $0.easing.rawValue < $1.easing.rawValue }
             let ax = $0.target?.x ?? -1
             let bx = $1.target?.x ?? -1
             if ax != bx { return ax < bx }

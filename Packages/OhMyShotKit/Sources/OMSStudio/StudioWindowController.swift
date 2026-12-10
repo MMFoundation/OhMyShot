@@ -216,7 +216,8 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
 
     /// Shows the recording at `time` (its seconds; a time inside a cut shows the cut's end).
     func seek(toRecordingTime time: Double) {
-        let clamped = min(max(time, 0), studio.duration)
+        let limit = studio.timelineDuration
+        let clamped = min(max(time, 0), limit)
         studio.time = clamped
         player.seek(to: CMTime(seconds: loadedMovieTime(clamped), preferredTimescale: 6_000), toleranceBefore: .zero, toleranceAfter: .zero)
     }
@@ -231,9 +232,12 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Maps a recording time onto the `AVPlayerItem` currently loaded in `player` (whose cuts or speeds may
+    /// Maps a timeline time onto the `AVPlayerItem` currently loaded in `player` (whose cuts or speeds may
     /// briefly lag `studio.project` during a debounced rebuild while an edge is dragged).
     func loadedMovieTime(_ recordingTime: Double) -> Double {
+        if studio.isMultiClip {
+            return min(max(recordingTime, 0), studio.composition?.duration ?? studio.timelineDuration)
+        }
         guard let segments = studio.composition?.segments, !segments.isEmpty else {
             return studio.movieTime(recordingTime)
         }
@@ -241,6 +245,9 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
     }
 
     func loadedRecordingTime(_ movieTime: Double) -> Double {
+        if studio.isMultiClip {
+            return min(max(movieTime, 0), studio.timelineDuration)
+        }
         guard let segments = studio.composition?.segments, !segments.isEmpty else {
             return studio.recordingTime(movieTime)
         }
@@ -535,6 +542,31 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
     }
 
     // MARK: Background
+
+    /// Opens a file chooser to append an external MP4 or MOV clip onto the Studio timeline.
+    func importVideoClip() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = String(localized: "Add Clip", bundle: .module)
+        panel.message = String(localized: "Choose a video to add to the timeline.", bundle: .module)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated {
+                guard let self, !self.didClose else { return }
+                Task {
+                    do {
+                        _ = try await self.studio.appendVideoClip(from: url)
+                    } catch {
+                        Log.studio.error("Importing video clip failed: \(String(describing: error), privacy: .public)")
+                        self.fail(error, title: String(localized: "The video clip couldn’t be added", bundle: .module))
+                    }
+                }
+            }
+        }
+    }
 
     /// Asks for a picture for the movie's background, in a sheet, and makes it the background: from the Desktop
     /// Pictures folder until one has been chosen. A file that isn't a picture beeps, as in the editor.

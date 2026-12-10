@@ -2622,6 +2622,40 @@
         }
       }
     },
+    "AI video editing (MCP)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edición de vídeo con IA (MCP)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montage vidéo par IA (MCP)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI ビデオ編集（MCP）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 视频编辑（MCP）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 影片編輯（MCP）"
+          }
+        }
+      }
+    },
     "API key" : {
       "localizations" : {
         "es" : {
@@ -5872,6 +5906,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動貼近螢幕邊緣隱藏"
+          }
+        }
+      }
+    },
+    "Automatically zooms in up to 10× around clicks during recording, using sharp bicubic scaling and luminance sharpening so UI text stays crisp." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acerca automáticamente hasta 10× alrededor de los clics durante la grabación, usando escalado bicúbico y nitidez de luminancia para mantener el texto nítido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoome automatiquement jusqu’à 10× autour des clics pendant l’enregistrement, avec mise à l’échelle bicubique et netteté de luminance pour garder le texte net."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収録中のクリック周辺を最大10×まで自動ズームし、鮮明なバイキュービック拡大と輝度シャープニングで UI の文字をくっきり保ちます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制时在点击位置自动放大最高至 10×，通过清晰双三次缩放与亮度锐化让界面文字保持锐利。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄製時在點擊位置自動放大最高至 10×，透過清晰雙三次縮放與亮度銳化讓介面文字保持銳利。"
           }
         }
       }
@@ -9718,6 +9786,74 @@
         }
       }
     },
+    "Click to zoom" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom al hacer clic"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom au clic"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックでズーム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击放大"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊放大"
+          }
+        }
+      }
+    },
+    "Click zoom level" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nivel de zoom al hacer clic"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niveau de zoom au clic"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックズーム倍率"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击放大倍数"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊放大倍數"
+          }
+        }
+      }
+    },
     "Clicks" : {
       "localizations" : {
         "es" : {
@@ -11692,6 +11828,40 @@
         }
       }
     },
+    "Copy Claude Code Setup" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar configuración de Claude Code"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier la config Claude Code"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 設定をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制 Claude Code 配置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製 Claude Code 設定"
+          }
+        }
+      }
+    },
     "Copy Code “%@”" : {
       "localizations" : {
         "es" : {
@@ -11722,6 +11892,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝碼的內容「%@」"
+          }
+        }
+      }
+    },
+    "Copy Codex Setup" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar configuración de Codex"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier la config Codex"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 設定をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制 Codex 配置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製 Codex 設定"
           }
         }
       }
@@ -11790,6 +11994,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝聯絡人「%@」"
+          }
+        }
+      }
+    },
+    "Copy Cursor Config" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar configuración de Cursor"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier la config Cursor"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor 設定をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制 Cursor 配置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製 Cursor 設定"
           }
         }
       }
@@ -12884,6 +13122,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「拷貝」會將錄影放到剪貼簿。「快速取用」會在螢幕角落以卡片顯示，供你拷貝、儲存或拖移到其他 App。「儲存」會將其放入「截圖」中選擇的檔案夾。「上傳」會將其傳送到你的預設目的地。"
+          }
+        }
+      }
+    },
+    "Copy setup:" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar config.:"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier config. :"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定をコピー："
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制配置："
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製設定："
           }
         }
       }
@@ -14016,6 +14288,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前時間"
+          }
+        }
+      }
+    },
+    "Cursor camera" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cámara de cursor"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caméra du curseur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーソルカメラ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光标镜头"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游標鏡頭"
           }
         }
       }
@@ -17511,6 +17817,40 @@
         }
       }
     },
+    "Enable local MCP server" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar servidor MCP local"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer le serveur MCP local"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカル MCP サーバーを有効にする"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用本地 MCP 服务器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用本機 MCP 伺服器"
+          }
+        }
+      }
+    },
     "Enabled" : {
       "localizations" : {
         "es" : {
@@ -18257,6 +18597,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在輸出 Studio 影片，百分之 %lld"
+          }
+        }
+      }
+    },
+    "Exposes OhMyShot’s Studio timeline editor over a local user-only Model Context Protocol (MCP) server so AI coding tools like Claude Code, Codex, and Cursor can inspect clicks and pauses, render preview frames, add zooms up to 10×, cut, split, add titles, and export videos. Every batch edit stays a single Undo step. Off by default with zero background activity." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expone el editor de línea de tiempo Studio de OhMyShot mediante un servidor local Model Context Protocol (MCP) exclusivo del usuario para que Claude Code, Codex y Cursor inspeccionen clics y pausas, rendericen fotogramas, añadan zooms hasta 10×, corten, dividan, agreguen títulos y exporten vídeos. Cada lote es un solo paso de deshacer. Desactivado por defecto sin actividad en segundo plano."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expose l’éditeur de timeline Studio d’OhMyShot via un serveur local Model Context Protocol (MCP) réservé à l’utilisateur afin que Claude Code, Codex et Cursor puissent inspecter clics et pauses, rendre des images d’aperçu, ajouter des zooms jusqu’à 10×, couper, scinder, ajouter des titres et exporter des vidéos. Chaque lot correspond à une seule annulation. Désactivé par défaut, aucune activité en arrière-plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のユーザー専用のローカル Model Context Protocol（MCP）サーバー経由で OhMyShot の Studio タイムラインエディタを公開し、Claude Code・Codex・Cursor などの AI ツールがクリックや無音の確認、プレビューフレームの描画、最大10×ズームの追加、カット、分割、タイトル追加、書き出しを行えるようにします。一括編集は1回の取り消し操作として扱われます。デフォルトはオフでバックグラウンド負荷ゼロです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过仅限当前用户的本地 Model Context Protocol（MCP）服务器开放 OhMyShot 的 Studio 时间轴编辑器，让 Claude Code、Codex、Cursor 等 AI 工具检查点击与停顿、渲染预览帧、添加最高 10× 缩放、剪切、拆分、添加标题并导出视频。每次批量编辑均为单次撤销步骤。默认关闭，零后台活动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透過僅限目前使用者的本機 Model Context Protocol（MCP）伺服器開放 OhMyShot 的 Studio 時間軸編輯器，讓 Claude Code、Codex、Cursor 等 AI 工具檢查點擊與停頓、算繪預覽影格、加入最高 10× 縮放、剪輯、分割、加入標題並匯出影片。每次批次編輯均為單次還原步驟。預設關閉，零背景活動。"
           }
         }
       }
@@ -19107,6 +19481,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案夾位址"
+          }
+        }
+      }
+    },
+    "Follow mouse" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir el ratón"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suivre le curseur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マウスを追従"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随鼠标"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨滑鼠"
+          }
+        }
+      }
+    },
+    "Follow zoom level" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nivel de zoom de seguimiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niveau de zoom du suivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追従ズーム倍率"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随放大倍数"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨放大倍數"
           }
         }
       }
@@ -20287,6 +20729,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原始大小（%@）"
+          }
+        }
+      }
+    },
+    "Full Timeline…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Línea de tiempo completa…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Timeline complète…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルタイムライン…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整时间轴…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整時間軸…"
           }
         }
       }
@@ -23742,6 +24218,40 @@
         }
       }
     },
+    "Keep text sharp when zoomed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener el texto nítido al hacer zoom"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garder le texte net lors du zoom"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ズーム時にテキストを鮮明に保つ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大时保持文字清晰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大時保持文字清晰"
+          }
+        }
+      }
+    },
     "Keep the detected lines from the image, or join wrapped lines within each paragraph. Sets the default for Capture Text and new Recognized Text windows; the window’s Line Breaks menu changes only that window." : {
       "localizations" : {
         "es" : {
@@ -23914,6 +24424,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存為檔案。也可以把卡片拖到任何 App 中。"
+          }
+        }
+      }
+    },
+    "Kept duration %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración conservada %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée conservée %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持時間 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留时长 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留時長 %@"
           }
         }
       }
@@ -24528,6 +25072,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "讓「自動捲動」在捲動擷取時替你捲動頁面，並讓「擷取文字」直接讀取 App 顯示的文字，而不是從圖片中辨識。沒有此權限，你需要自己捲動，文字從圖片中辨識。"
+          }
+        }
+      }
+    },
+    "Lets Claude Code, Codex, and Cursor edit open Studio projects locally on this Mac." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que Claude Code, Codex y Cursor editen proyectos de Studio abiertos localmente en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet à Claude Code, Codex et Cursor de modifier localement les projets Studio ouverts sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code、Codex、Cursor からこの Mac 上で開いている Studio プロジェクトをローカル編集できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 Claude Code、Codex 和 Cursor 在此 Mac 上本地编辑已打开的 Studio 项目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 Claude Code、Codex 和 Cursor 在此 Mac 上本機編輯已開啟的 Studio 專案。"
           }
         }
       }
@@ -30003,6 +30581,74 @@
         }
       }
     },
+    "Open in OhMyShot’s Studio timeline editor for zooms, splits, titles, transitions, and cuts" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en el editor de línea de tiempo Studio de OhMyShot para zooms, divisiones, títulos, transiciones y cortes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir dans l’éditeur de timeline Studio d’OhMyShot pour les zooms, découpes, titres, transitions et coupes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ズーム・分割・タイトル・トランジション・カットのために OhMyShot の Studio タイムラインエディタで開きます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 OhMyShot Studio 时间轴编辑器中打开，以使用缩放、拆分、标题、转场和剪切功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 OhMyShot Studio 時間軸編輯器中開啟，以使用縮放、分割、標題、轉場和剪輯功能"
+          }
+        }
+      }
+    },
+    "Open in OhMyShot’s timeline editor for cuts, zooms, titles, splits, and transitions" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en el editor de línea de tiempo de OhMyShot para cortes, zooms, títulos, divisiones y transiciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir dans l’éditeur de timeline d’OhMyShot pour les coupes, zooms, titres, découpes et transitions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カット・ズーム・タイトル・分割・トランジションのために OhMyShot のタイムラインエディタで開きます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 OhMyShot 时间轴编辑器中打开，以使用剪切、缩放、标题、拆分和转场功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 OhMyShot 時間軸編輯器中開啟，以使用剪輯、縮放、標題、分割和轉場功能"
+          }
+        }
+      }
+    },
     "Open in Preview" : {
       "localizations" : {
         "es" : {
@@ -30135,6 +30781,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在視窗中打開"
+          }
+        }
+      }
+    },
+    "Open in the Studio timeline editor for zooms, splits, titles, transitions, and cuts" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en el editor de línea de tiempo Studio para zooms, divisiones, títulos, transiciones y cortes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir dans l’éditeur de timeline Studio pour les zooms, découpes, titres, transitions et coupes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ズーム・分割・タイトル・トランジション・カットのために Studio タイムラインエディタで開きます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Studio 时间轴编辑器中打开，以使用缩放、拆分、标题、转场和剪切功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Studio 時間軸編輯器中開啟，以使用縮放、分割、標題、轉場和剪輯功能"
           }
         }
       }
@@ -35949,6 +36629,40 @@
         }
       }
     },
+    "Reset Trim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer recorte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialiser le rognage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トリミングをリセット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重设修剪"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設修剪"
+          }
+        }
+      }
+    },
     "Reset all settings to their defaults?" : {
       "localizations" : {
         "es" : {
@@ -37588,6 +38302,46 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_AI_MCP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, AI video editing, agent, studio"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, edición de vídeo IA, agente, studio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, montage vidéo IA, agent, studio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, AI ビデオ編集, エージェント, Studio"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, AI 视频编辑, 智能体, Studio, 自动化"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP, Model Context Protocol, Claude Code, Codex, Cursor, AI 影片編輯, 代理, Studio, 自動化"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_ALL_IN_ONE" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -38199,6 +38953,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "延遲, 定時, 等待"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_CURSOR_CAMERA" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "click zoom, 10x, follow cursor, track mouse, sharp text, smooth capture, pan, zoom"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zoom al hacer clic, 10x, seguir cursor, seguir ratón, texto nítido, zoom"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zoom au clic, 10x, suivre curseur, suivre souris, texte net, zoom"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックズーム, 10x, マウス追従, カーソル追従, 鮮明テキスト, パン, ズーム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击放大, 10x, 跟随鼠标, 跟随光标, 清晰文字, 平滑缩放, 镜头追踪, zoom"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊放大, 10x, 跟隨滑鼠, 跟隨游標, 清晰文字, 平滑縮放, 鏡頭追蹤, zoom"
           }
         }
       }
@@ -44916,6 +45710,40 @@
         }
       }
     },
+    "Smoothly tracks the pointer throughout the recording at the chosen zoom level. You can also toggle both options on the recording bar or refine them afterward in the Studio timeline editor." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue suavemente el puntero durante toda la grabación al nivel de zoom elegido. También puedes activar ambas opciones en la barra de grabación o ajustarlas después en Studio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suit fluidement le pointeur tout au long de l’enregistrement au niveau de zoom choisi. Vous pouvez aussi activer ces options depuis la barre d’enregistrement ou les ajuster ensuite dans Studio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したズーム倍率で収録中ずっとポインタを滑らかに追従します。収録バーでも切り替えでき、収録後に Studio タイムラインエディタで調整することもできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在录制全程以所选放大倍数平滑追踪鼠标指针。你也可以在录制栏中快速切换这两项，或在录制后于 Studio 时间轴编辑器中微调。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在錄製全程以所選放大倍數平滑追蹤滑鼠指標。你也可以在錄製列中快速切換這兩項，或在錄製後於 Studio 時間軸編輯器中微調。"
+          }
+        }
+      }
+    },
     "Snap selections to content" : {
       "localizations" : {
         "es" : {
@@ -48414,6 +49242,40 @@
         }
       }
     },
+    "Timeline Editor" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editor de línea de tiempo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Éditeur de timeline"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タイムラインエディタ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间轴编辑器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間軸編輯器"
+          }
+        }
+      }
+    },
     "Tip: ⌥ Scroll to Adjust Opacity" : {
       "localizations" : {
         "es" : {
@@ -49726,6 +50588,142 @@
         }
       }
     },
+    "Trim end" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin del recorte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin du rognage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トリミング終了位置"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪结束点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪結束點"
+          }
+        }
+      }
+    },
+    "Trim end %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin del recorte %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin du rognage %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トリミング終了位置 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪结束点 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪結束點 %@"
+          }
+        }
+      }
+    },
+    "Trim start" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio del recorte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Début du rognage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トリミング開始位置"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪开始点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪開始點"
+          }
+        }
+      }
+    },
+    "Trim start %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio del recorte %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Début du rognage %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トリミング開始位置 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪开始点 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修剪開始點 %@"
+          }
+        }
+      }
+    },
     "Trim the start and end" : {
       "localizations" : {
         "es" : {
@@ -49756,6 +50754,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "修剪開頭和結尾"
+          }
+        }
+      }
+    },
+    "Trim the start and end in-app" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recortar el principio y el final dentro de la app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rogner le début et la fin directement dans l’app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリ内で開始位置と終了位置をトリミング"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在应用内直接修剪开头和结尾"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 App 內直接修剪開頭和結尾"
           }
         }
       }

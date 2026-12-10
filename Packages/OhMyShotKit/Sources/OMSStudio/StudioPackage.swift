@@ -54,6 +54,14 @@ nonisolated public enum StudioPackage {
             backgroundAsset = name
         }
 
+        var extraClipAssets: [String] = []
+        for clip in project.clips {
+            if let asset = clip.mediaAsset {
+                guard StudioFiles.isValidAssetName(asset) else { throw PackageError.invalidFileName }
+                if !extraClipAssets.contains(asset) { extraClipAssets.append(asset) }
+            }
+        }
+
         let parent = destinationURL.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
 
@@ -63,7 +71,7 @@ nonisolated public enum StudioPackage {
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         let duration = movieDuration ?? AVMutableMovie(url: sourceMovie, options: nil).duration.seconds
         var files = [(sourceMovie, movieFileName)]
-        for name in optionalSidecars + [backgroundAsset].compactMap({ $0 }) {
+        for name in optionalSidecars + [backgroundAsset].compactMap({ $0 }) + extraClipAssets {
             let url = studioFolder.appending(path: name)
             if isRegularFile(at: url, fm: fm) { files.append((url, name)) }
         }
@@ -150,6 +158,14 @@ nonisolated public enum StudioPackage {
             backgroundAsset = name
         }
 
+        var extraClipAssets: [String] = []
+        for clip in project.clips {
+            if let asset = clip.mediaAsset {
+                guard StudioFiles.isValidAssetName(asset) else { throw PackageError.invalidFileName }
+                if !extraClipAssets.contains(asset) { extraClipAssets.append(asset) }
+            }
+        }
+
         try fm.createDirectory(at: movieURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: studioFolder, withIntermediateDirectories: true)
 
@@ -159,7 +175,7 @@ nonisolated public enum StudioPackage {
         let projectData = try JSONEncoder().encode(project)
         try projectData.write(to: studioFolder.appending(path: StudioFiles.project), options: .atomic)
 
-        for name in optionalSidecars {
+        for name in optionalSidecars + extraClipAssets {
             let source = packageURL.appending(path: name)
             if isRegularFile(at: source, fm: fm) {
                 try copyReplacing(from: source, to: studioFolder.appending(path: name), fm: fm)

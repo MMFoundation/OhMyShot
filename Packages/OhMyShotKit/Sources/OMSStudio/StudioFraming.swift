@@ -74,7 +74,7 @@ nonisolated enum StudioFraming {
     /// strictly inside the cropped region.
     static func place(
         _ frames: inout [StudioTrack.Frame], steady: [Bool], zooms: [StudioProject.Zoom], events: [AutoZoom.Event],
-        width: Double, height: Double, crop: CGRect? = nil, rate: Double, checkCancellation: () throws -> Void
+        width: Double, height: Double, crop: CGRect? = nil, followMouse: Bool = false, rate: Double, checkCancellation: () throws -> Void
     ) rethrows {
         let normalizedCrop = StudioProject.normalizedCrop(crop)
         let activeCrop = normalizedCrop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -84,6 +84,13 @@ nonisolated enum StudioFraming {
             width: Double(activeCrop.width) * width,
             height: Double(activeCrop.height) * height
         )
+        if followMouse {
+            try placeFollowingMouse(
+                &frames, zooms: zooms, width: width, height: height, cropRect: cropRect, rate: rate,
+                checkCancellation: checkCancellation
+            )
+            return
+        }
         var index = 0
         while index < frames.count {
             guard frames[index].zoom > 1 else {
@@ -100,6 +107,48 @@ nonisolated enum StudioFraming {
                 width: width, height: height, cropRect: cropRect, isCropped: normalizedCrop != nil, rate: rate
             )
             index = end + 1
+        }
+    }
+
+    /// Smoothly centers the camera on the pointer across the entire recording when `followMouse` is enabled,
+    /// using a critically-damped camera spring that eliminates hand jitter while staying strictly inside `cropRect`.
+    /// Any fixed-spot aimed zoom (`zoom.target != nil`) still holds its aimed spot cleanly during its interval.
+    private static func placeFollowingMouse(
+        _ frames: inout [StudioTrack.Frame], zooms: [StudioProject.Zoom], width: Double, height: Double,
+        cropRect: CGRect, rate: Double, checkCancellation: () throws -> Void
+    ) rethrows {
+        guard !frames.isEmpty else { return }
+        let minX = Double(cropRect.minX), maxX = Double(cropRect.maxX), cropW = Double(cropRect.width)
+        let minY = Double(cropRect.minY), maxY = Double(cropRect.maxY), cropH = Double(cropRect.height)
+        let step = 1.0 / max(rate, 1)
+        // Smooth camera spring (~0.18 s time constant) gives cinematic glides without nausea or lag.
+        let cameraOmega = 1.0 / 0.18
+        let aimed = zooms.filter { $0.target != nil }.sorted { $0.start < $1.start }
+
+        func targetPoint(at index: Int) -> Point {
+            let time = Double(index) / rate
+            if let fixed = aimed.last(where: { time >= $0.start && time <= $0.end }), let spot = fixed.target {
+                return (spot.x * width, spot.y * height)
+            }
+            return (frames[index].cursorX, frames[index].cursorY)
+        }
+
+        let initial = targetPoint(at: 0)
+        var camX = initial.x, camY = initial.y
+        var velX = 0.0, velY = 0.0
+
+        for index in frames.indices {
+            if index.isMultiple(of: 512) { try checkCancellation() }
+            let target = targetPoint(at: index)
+            if index > 0 {
+                StudioTrack.spring(&camX, &velX, toward: target.x, omega: cameraOmega, step: step)
+                StudioTrack.spring(&camY, &velY, toward: target.y, omega: cameraOmega, step: step)
+            }
+            let zoom = max(1.0, frames[index].zoom)
+            let halfX = cropW / zoom / 2
+            let halfY = cropH / zoom / 2
+            frames[index].centerX = min(max(camX, minX + halfX), maxX - halfX)
+            frames[index].centerY = min(max(camY, minY + halfY), maxY - halfY)
         }
     }
 

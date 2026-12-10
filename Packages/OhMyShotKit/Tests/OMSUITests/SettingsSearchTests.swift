@@ -71,11 +71,11 @@ struct SettingsSearchTests {
         #expect(tab.row(matching: query) == row)
     }
 
-    /// Settings have no auto zoom (Studio zooms in each project), so a search for it finds nothing, and Recording has
-    /// no row for zoom.
-    @Test func autoZoomFindsNothing() {
-        #expect(SettingsTab.found("auto zoom").isEmpty)
-        #expect(SettingsTab.recording.row(matching: "zoom") == nil)
+    /// Recording's Cursor camera row is found by zoom and follow-mouse queries; unrelated queries find nothing.
+    @Test func cursorCameraRowFindsZoomAndFollowMouse() {
+        #expect(SettingsTab.recording.row(matching: "zoom") == "Cursor camera")
+        #expect(SettingsTab.recording.row(matching: "follow mouse") == "Cursor camera")
+        #expect(SettingsTab.found("nonexistent-setting-xyz").isEmpty)
     }
 
     /// A row the pane doesn't draw now, as Recent uploads before any upload has finished, is neither found nor

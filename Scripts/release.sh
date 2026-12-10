@@ -262,6 +262,7 @@ for piece in "$APP"/Contents/Frameworks/*; do
   if [ -e "$piece" ] && [ "$piece" != "$SPARKLE" ]; then sign "$piece"; fi
 done
 sign "$APP/Contents/MacOS/OhMyShot Text Reader"
+sign "$APP/Contents/MacOS/ohmyshot-mcp"
 for piece in "$APP"/Contents/PlugIns/*.appex; do
   if [ -e "$piece" ]; then sign "$piece"; fi
 done

@@ -37,6 +37,7 @@ struct AutomationSettingsView: View {
     let urlScheme: String
     var deniedStore: AutomationDeniedStore = .shared
     @State private var confirmsCommandLineAccess = false
+    @State private var copiedSnippet: String?
 
     var body: some View {
         SettingsPane {
@@ -110,6 +111,51 @@ struct AutomationSettingsView: View {
                     }
                 }
             }
+            SettingsDivider()
+
+            SettingsRow(String(localized: "AI video editing (MCP)", bundle: .module), help: [
+                HelpTopic(String(localized: "Enable local MCP server", bundle: .module), Text("Exposes OhMyShot’s Studio timeline editor over a local user-only Model Context Protocol (MCP) server so AI coding tools like Claude Code, Codex, and Cursor can inspect clicks and pauses, render preview frames, add zooms up to 10×, cut, split, add titles, and export videos. Every batch edit stays a single Undo step. Off by default with zero background activity.", bundle: .module)),
+            ]) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: $settings.mcpEnabled) {
+                        Text("Enable local MCP server", bundle: .module)
+                    }
+                    Text("Lets Claude Code, Codex, and Cursor edit open Studio projects locally on this Mac.", bundle: .module)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: Self.mcpBinaryPath)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        HStack(spacing: 6) {
+                            Text("Copy setup:", bundle: .module)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            copySnippetButton(
+                                id: "claude",
+                                title: "Claude Code",
+                                accessibilityLabel: String(localized: "Copy Claude Code Setup", bundle: .module),
+                                snippet: Self.claudeCodeCommand
+                            )
+                            copySnippetButton(
+                                id: "codex",
+                                title: "Codex",
+                                accessibilityLabel: String(localized: "Copy Codex Setup", bundle: .module),
+                                snippet: Self.codexCommand
+                            )
+                            copySnippetButton(
+                                id: "cursor",
+                                title: "Cursor",
+                                accessibilityLabel: String(localized: "Copy Cursor Config", bundle: .module),
+                                snippet: Self.cursorConfigJSON
+                            )
+                        }
+                    }
+                }
+            }
         }
         .alert(String(localized: "Allow all command-line tools?", bundle: .module), isPresented: $confirmsCommandLineAccess) {
             Button(role: .cancel) { } label: { Text(String(localized: "Don’t Allow", bundle: .module)) }
@@ -119,6 +165,57 @@ struct AutomationSettingsView: View {
         } message: {
             Text(String(localized: "This approves every script and command-line tool that sends OhMyShot commands, not just the last request. They can take screenshots, open files, and upload captures to your configured storage. You can remove this approval in Settings › Automation.", bundle: .module))
         }
+    }
+
+    @ViewBuilder
+    private func copySnippetButton(id: String, title: String, accessibilityLabel: String, snippet: String) -> some View {
+        let isCopied = copiedSnippet == id
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(snippet, forType: .string)
+            copiedSnippet = id
+            Task {
+                try? await Task.sleep(for: .seconds(1.8))
+                if copiedSnippet == id { copiedSnippet = nil }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10))
+                Text(verbatim: isCopied ? String(localized: "Copied", bundle: .module) : title)
+            }
+        }
+        .fixedSize()
+        .controlSize(.small)
+        .accessibilityLabel(Text(verbatim: accessibilityLabel))
+    }
+
+    static var mcpBinaryPath: String {
+        if let dir = Bundle.main.executableURL?.deletingLastPathComponent() {
+            let candidate = dir.appending(path: "ohmyshot-mcp").path(percentEncoded: false)
+            if FileManager.default.fileExists(atPath: candidate) { return candidate }
+        }
+        return "/Applications/OhMyShot.app/Contents/MacOS/ohmyshot-mcp"
+    }
+
+    static var claudeCodeCommand: String {
+        "claude mcp add ohmyshot -- \"\(mcpBinaryPath)\""
+    }
+
+    static var codexCommand: String {
+        "codex mcp add ohmyshot -- \"\(mcpBinaryPath)\""
+    }
+
+    static var cursorConfigJSON: String {
+        """
+        {
+          "mcpServers": {
+            "ohmyshot": {
+              "command": "\(mcpBinaryPath)"
+            }
+          }
+        }
+        """
     }
 
     private func approve(_ identifier: String) {

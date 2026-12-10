@@ -155,6 +155,48 @@ struct RecordingSettingsView: View {
                     }
                 }
             }
+            SettingsRow(String(localized: "Cursor camera", bundle: .module), help: [
+                HelpTopic(String(localized: "Click to zoom", bundle: .module), Text("Automatically zooms in up to 10× around clicks during recording, using sharp bicubic scaling and luminance sharpening so UI text stays crisp.", bundle: .module)),
+                HelpTopic(String(localized: "Follow mouse", bundle: .module), Text("Smoothly tracks the pointer throughout the recording at the chosen zoom level. You can also toggle both options on the recording bar or refine them afterward in the Studio timeline editor.", bundle: .module)),
+            ]) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Toggle(isOn: $settings.recordingClickToZoom) {
+                            Text("Click to zoom", bundle: .module)
+                        }
+                        if settings.recordingClickToZoom {
+                            Picker(selection: $settings.recordingClickZoomScale) {
+                                ForEach(SettingsStore.recordingZoomPresets, id: \.self) { scale in
+                                    Text(verbatim: Self.zoomLabel(scale)).tag(scale)
+                                }
+                            } label: {
+                                Text("Click zoom level", bundle: .module)
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Toggle(isOn: $settings.recordingFollowMouse) {
+                            Text("Follow mouse", bundle: .module)
+                        }
+                        if settings.recordingFollowMouse {
+                            Picker(selection: $settings.recordingFollowZoomScale) {
+                                ForEach(SettingsStore.recordingZoomPresets, id: \.self) { scale in
+                                    Text(verbatim: Self.zoomLabel(scale)).tag(scale)
+                                }
+                            } label: {
+                                Text("Follow zoom level", bundle: .module)
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
+                    }
+                    Toggle(isOn: $settings.recordingSharpZoom) {
+                        Text("Keep text sharp when zoomed", bundle: .module)
+                    }
+                }
+            }
 
             SettingsDivider()
 
@@ -381,6 +423,10 @@ struct RecordingSettingsView: View {
     private func refreshInputMonitoring() {
         permissions?.refresh([.inputMonitoring])
         permissionTick += 1
+    }
+
+    private static func zoomLabel(_ scale: Double) -> String {
+        scale.formatted(.number.precision(.fractionLength(0...1))) + "×"
     }
 
     private func allowInputMonitoring() {

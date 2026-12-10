@@ -426,11 +426,30 @@ final class CompositionRoot {
         }
     }
 
+    /// Optional local MCP bridge for AI-assisted Studio video editing (instantiated only when `settings.mcpEnabled` is on).
+    private var mcpBridgeStorage: StudioMCPBridge?
+    private func syncMCPBridge(enabled: Bool) {
+        if enabled {
+            if mcpBridgeStorage == nil {
+                mcpBridgeStorage = StudioMCPBridge(recordings: recordings, history: history)
+            }
+            mcpBridgeStorage?.setEnabled(true)
+        } else {
+            mcpBridgeStorage?.setEnabled(false)
+        }
+    }
+
     private func configureLaunchEnvironment() {
         settings.onUsageDataChange = { [weak usageTelemetry] enabled in
             usageTelemetry?.setEnabled(enabled)
         }
         usageTelemetry?.setEnabled(settings.sendsUsageData)
+        settings.onMCPEnabledChange = { [weak self] enabled in
+            self?.syncMCPBridge(enabled: enabled)
+        }
+        if settings.mcpEnabled {
+            syncMCPBridge(enabled: true)
+        }
         // As Finder draws it, at the largest size anything of the app shows it (About, alerts): AppKit keeps a
         // snapshot of it at this size.
         let icon = AppActivation.appIcon
@@ -883,6 +902,7 @@ final class CompositionRoot {
     }
 
     func prepareForTermination() {
+        mcpBridgeStorage?.stop()
         usageTelemetry?.stop()
         clearOnboardingEscapeMonitor()
         onboardingWindow?.preserveProgress()

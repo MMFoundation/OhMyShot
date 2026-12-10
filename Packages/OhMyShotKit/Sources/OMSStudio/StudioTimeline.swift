@@ -83,7 +83,7 @@ struct StudioTimeline: View {
     init(document: StudioDocument, model: StudioWindowModel) {
         self.document = document
         self.model = model
-        _viewport = State(initialValue: StudioTimelineViewport(duration: document.duration))
+        _viewport = State(initialValue: StudioTimelineViewport(duration: document.timelineDuration))
     }
 
     var body: some View {
@@ -152,6 +152,11 @@ struct StudioTimeline: View {
                 }
                 .task(id: request) { await filmstrip.load(source: document.source, request: request) }
             }
+            if !document.project.textOverlays.isEmpty {
+                StudioTextOverlayLane(document: document, model: model, viewport: viewport)
+                    .padding(.horizontal, Self.inset)
+                    .frame(height: StudioTextOverlayLane.height(for: document.project.textOverlays))
+            }
             if !document.project.redactions.isEmpty {
                 StudioRedactionLane(document: document, model: model, viewport: viewport)
                     .padding(.horizontal, Self.inset)
@@ -162,7 +167,7 @@ struct StudioTimeline: View {
             } else {
                 StudioTimelineScroller(
                     position: Binding(get: { viewport.start }, set: { viewport.scroll(to: $0) }),
-                    visible: viewport.span, duration: document.duration
+                    visible: viewport.span, duration: document.timelineDuration
                 )
                 .frame(height: 14)
                 .padding(.horizontal, Self.inset)
@@ -173,6 +178,9 @@ struct StudioTimeline: View {
         .focusable()
         .focused($timelineFocused)
         .onDeleteCommand { if timelineFocused { document.deleteSelection() } }
+        .onChange(of: document.timelineDuration) { _, newDuration in
+            viewport = StudioTimelineViewport(duration: newDuration)
+        }
         .onChange(of: document.time) { _, time in
             if document.isPlaying { viewport.reveal(time) }
         }
@@ -193,7 +201,116 @@ struct StudioTimeline: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Timeline", bundle: .module))
         .accessibilityIdentifier("studio-timeline")
-        .help(Text("← and → move the playhead; comma and period step a frame; J, K, and L play back, pause, and play on. Option-← and Option-→ choose an edit. I and O mark a range; Delete removes it. Scroll to move along a zoomed timeline.", bundle: .module))
+        .help(Text("← and → move the playhead; comma and period step a frame; J, K, and L play back, pause, and play on. ⌘B splits at playhead; [ and ] trim start/end; Z adds a zoom; T adds a title. Option-← and Option-→ choose an edit. I and O mark a range; Delete removes it.", bundle: .module))
+    }
+
+    /// Multi-clip track showing split segments and imported external video clips with clickable transitions.
+    @ViewBuilder
+    private func multiClipTrack(width: CGFloat) -> some View {
+        let clips = document.project.clips
+        let segments = StudioComposition.clipSegments(clips: clips, primaryDuration: document.duration)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(zip(clips.indices, clips)), id: \.1.id) { index, clip in
+                if segments.indices.contains(index) {
+                    let seg = segments[index]
+                    let segLeft = x(seg.movieStart, width: width)
+                    let segRight = x(seg.movieStart + seg.duration, width: width)
+                    let blockWidth = max(segRight - segLeft - 2, 10)
+                    let chosen = document.selectedClip == clip.id
+                    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Button {
+                        document.selection = .clip(clip.id)
+                        model.controller?.seek(toRecordingTime: seg.movieStart)
+                    } label: {
+                        ZStack {
+                            shape.fill(clip.isPrimarySource
+                                ? Color(nsColor: .quaternaryLabelColor)
+                                : Color.accentColor.opacity(0.14))
+                            HStack(spacing: 4) {
+                                Image(systemName: clip.isPrimarySource ? "film" : "plus.rectangle.on.rectangle")
+                                    .font(.system(size: 10, weight: .medium))
+                                if blockWidth >= 56 {
+                                    Text(verbatim: "\(TransportBar.oneDecimal(seg.duration))s")
+                                        .font(.system(size: 10, weight: chosen ? .semibold : .regular).monospacedDigit())
+                                }
+                                if abs(clip.speed - 1) > 0.01, blockWidth >= 82 {
+                                    Text(verbatim: TransportBar.speed(clip.speed))
+                                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                if clip.isMuted, blockWidth >= 44 {
+                                    Image(systemName: "speaker.slash.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                        }
+                        .overlay(shape.strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 2 : lineWidth))
+                        .frame(width: blockWidth, height: Self.clipHeight)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button { _ = document.splitAt(document.time) } label: { Text("Split at Playhead", bundle: .module) }
+                        if index > 0 {
+                            Button { document.moveClip(clip.id, by: -1) } label: { Text("Move Left", bundle: .module) }
+                        }
+                        if index + 1 < clips.count {
+                            Button { document.moveClip(clip.id, by: 1) } label: { Text("Move Right", bundle: .module) }
+                        }
+                        Button { _ = document.duplicateClip(clip.id) } label: { Text("Duplicate Clip", bundle: .module) }
+                        Button { document.updateClip(clip.id, named: clip.isMuted ? String(localized: "Unmute Clip", bundle: .module) : String(localized: "Mute Clip", bundle: .module)) { $0.isMuted.toggle() } } label: {
+                            Text(clip.isMuted ? "Unmute Clip" : "Mute Clip", bundle: .module)
+                        }
+                        if index > 0 {
+                            Menu {
+                                ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
+                                    Button {
+                                        document.updateClip(clip.id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style }
+                                    } label: {
+                                        Text(verbatim: style.displayName)
+                                    }
+                                }
+                            } label: {
+                                Text("Transition", bundle: .module)
+                            }
+                        }
+                        if clips.count > 1 {
+                            Divider()
+                            Button(role: .destructive) { document.deleteClip(clip.id) } label: { Text("Delete Clip", bundle: .module) }
+                        }
+                    }
+                    .offset(x: segLeft + 1, y: Self.clipTop)
+                    .accessibilityLabel(Text("Clip \(index + 1), \(TransportBar.oneDecimal(seg.duration)) seconds", bundle: .module))
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+
+                    if index > 0 {
+                        Menu {
+                            ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
+                                Button {
+                                    document.updateClip(clip.id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style }
+                                } label: {
+                                    Text(verbatim: style.displayName)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: clip.transitionIn == .none ? "circle.dotted" : "circle.lefthalf.filled")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(clip.transitionIn == .none ? Color.secondary : Color.accentColor)
+                                .frame(width: 18, height: 18)
+                                .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Circle())
+                                .overlay(Circle().strokeBorder(lineColor, lineWidth: lineWidth))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .frame(width: 18, height: 18)
+                        .help(Text("Transition: \(clip.transitionIn.displayName)", bundle: .module))
+                        .offset(x: segLeft - 9, y: Self.clipTop + (Self.clipHeight - 18) / 2)
+                    }
+                }
+            }
+        }
     }
 
     private var viewportControls: some View {
@@ -241,6 +358,9 @@ struct StudioTimeline: View {
     private var selectionRange: ClosedRange<Double>? {
         switch document.selection {
         case .redaction(let id): document.project.redactions.first { $0.id == id }.map { $0.start...$0.end }
+        case .textOverlay(let id): document.project.textOverlays.first { $0.id == id }.map { $0.start...$0.end }
+        case .clip(let id): clipRange(for: id)
+        case .freezeFrame(let id): document.project.freezeFrames.first { $0.id == id }.map { max(0, $0.at - 0.5)...min(document.duration, $0.at + 0.5) }
         case .range(let range): range
         case .zoom(let id): document.project.zooms.first { $0.id == id }.map { $0.start...$0.end }
         case .cut(let start): document.project.cuts.first { $0.lowerBound == start }
@@ -248,6 +368,14 @@ struct StudioTimeline: View {
         case .cameraSegment(let id): document.project.cameraSegments.first { $0.id == id }.map { $0.start...$0.end }
         case .none: nil
         }
+    }
+
+    private func clipRange(for id: UUID) -> ClosedRange<Double>? {
+        let segments = StudioComposition.clipSegments(clips: document.project.clips, primaryDuration: document.duration)
+        guard let index = document.project.clips.firstIndex(where: { $0.id == id }),
+              segments.indices.contains(index) else { return nil }
+        let seg = segments[index]
+        return seg.movieStart...(seg.movieStart + seg.duration)
     }
 
     // MARK: Drawing
@@ -516,15 +644,46 @@ struct StudioTimeline: View {
         let left = Self.inset, right = width - Self.inset
         let clipWidth = max(right - left, 1)
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor))
-                .overlay(alignment: .leading) { filmstrip(width: clipWidth, request: request) }
-                .overlay(alignment: .bottomLeading) { waveformOverlay(width: clipWidth) }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(lineColor, lineWidth: lineWidth))
-                .frame(width: clipWidth, height: Self.clipHeight)
-                .pointerStyle(.horizontalText)
-                .offset(x: left, y: Self.clipTop)
+            if document.isMultiClip {
+                multiClipTrack(width: width)
+            } else {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .quaternaryLabelColor))
+                    .overlay(alignment: .leading) { filmstrip(width: clipWidth, request: request) }
+                    .overlay(alignment: .bottomLeading) { waveformOverlay(width: clipWidth) }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(lineColor, lineWidth: lineWidth))
+                    .frame(width: clipWidth, height: Self.clipHeight)
+                    .pointerStyle(.horizontalText)
+                    .offset(x: left, y: Self.clipTop)
+            }
+            if !document.isMultiClip {
+                ForEach(document.project.freezeFrames.filter { viewport.contains($0.at, $0.at) }) { freeze in
+                let chosen = document.selectedFreezeFrame == freeze.id
+                let fx = x(freeze.at, width: width)
+                Button {
+                    document.selection = .freezeFrame(freeze.id)
+                    model.controller?.seek(toRecordingTime: freeze.at)
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "snowflake")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(verbatim: "\(TransportBar.oneDecimal(freeze.duration))s")
+                            .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Capsule())
+                    .overlay(Capsule().strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 1.5 : lineWidth))
+                    .foregroundStyle(chosen ? Color.accentColor : Color.primary)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button { document.removeFreezeFrame(freeze.id) } label: { Text("Remove Freeze Frame", bundle: .module) }
+                }
+                .offset(x: max(Self.inset, fx - 20), y: Self.clipTop + 2)
+                .accessibilityLabel(Text("Freeze frame at \(TransportBar.format(freeze.at)), \(TransportBar.oneDecimal(freeze.duration)) seconds", bundle: .module))
+            }
             ForEach(document.project.speeds.filter { viewport.contains($0.start, $0.end) }, id: \.start) { speed in
                 let chosen = document.selectedSpeed == speed.start
                 let speedLeft = x(speed.start, width: width), speedRight = x(speed.end, width: width)
@@ -615,6 +774,7 @@ struct StudioTimeline: View {
                     .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: true, by: Self.zoomStep) }
                     .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: false, by: -Self.zoomStep) }
                     .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: false, by: Self.zoomStep) }
+            }
             }
             if let range = document.selectedRange, viewport.contains(range.lowerBound, range.upperBound) {
                 let rangeLeft = x(range.lowerBound, width: width), rangeRight = x(range.upperBound, width: width)
@@ -983,7 +1143,7 @@ struct StudioTimeline: View {
     }
 
     private func scrubPreview(to time: Double, snapped: Bool = false) {
-        let clamped = min(max(time, 0), document.duration)
+        let clamped = min(max(time, 0), document.timelineDuration)
         guard Self.shouldSeekPreview(to: clamped, lastSeeked: lastScrubTime, force: snapped) else { return }
         lastScrubTime = clamped
         model.controller?.seek(toRecordingTime: clamped)
@@ -1006,7 +1166,7 @@ struct StudioTimeline: View {
         case .scrub:
             let snapped = Self.snappedTime(
                 rawNow, candidates: snapCandidates(includePlayhead: false),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
+                duration: document.timelineDuration, width: width, viewport: viewport, enabled: snapEnabled
             )
             snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
             scrubPreview(to: snapped.time, snapped: snapped.snapped)
@@ -1120,7 +1280,7 @@ struct StudioTimeline: View {
             let snapEnabled = !NSEvent.modifierFlags.contains(.command)
             let at = Self.snappedTime(
                 rawAt, candidates: snapCandidates(includePlayhead: false),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
+                duration: document.timelineDuration, width: width, viewport: viewport, enabled: snapEnabled
             ).time
             let nowUptime = ProcessInfo.processInfo.systemUptime
             let isDoubleClick: Bool = if let prev = lastClick,
@@ -1197,6 +1357,9 @@ struct StudioTimeline: View {
             document.beginContinuousChange()
             return .cutResize(start, leading: isStart)
         case .cut, .clipRange:
+            if document.isMultiClip {
+                return .scrub
+            }
             document.selection = .none
             return .select(from: at)
         }

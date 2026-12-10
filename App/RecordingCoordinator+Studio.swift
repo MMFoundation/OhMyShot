@@ -155,8 +155,100 @@ extension RecordingCoordinator {
                 try Task.checkCancellation()
                 let outcome = await AtomicFileCopy.save(movie.url, as: destination)
                 if case .failed(let failure) = outcome { throw failure }
+            },
+            openInTimelineEditor: { [weak self] fileURL, edit in
+                guard let self else { return }
+                Task { await self.openExternalVideoInTimelineEditor(at: fileURL, initialEdit: edit) }
             }
         )
+    }
+
+    /// Upgrades a regular recording or Instant Replay clip in Capture History into a non-destructive Studio
+    /// project and opens it in the full Studio timeline editor (preserving any active quick-trim/audio/color edits).
+    func openRecordingInTimelineEditor(id: UUID, initialEdit: RecordingEdit = RecordingEdit()) async {
+        guard let entry = history.item(id: id) else { return }
+        if !history.hasStudioProject(entry) {
+            let fileURL = history.fileURL(for: entry)
+            let (duration, size) = await studioMovieDimensions(at: fileURL) ?? (entry.duration ?? 0, CGSize(width: entry.pixelWidth, height: entry.pixelHeight))
+            guard duration > 0, size.width > 0, size.height > 0 else { return }
+            let scale = max(entry.pixelsPerPoint ?? 1, 1)
+            let telemetry = StudioTelemetry(
+                width: Double(size.width) / scale,
+                height: Double(size.height) / scale,
+                pixelsPerPoint: scale
+            )
+            let project = Self.timelineProject(from: initialEdit, duration: duration)
+            _ = saveStudioProject(telemetry, project: project, camera: nil, for: entry)
+        }
+        if let lightweight = windows[id] {
+            lightweight.discardEditsAndClose()
+            windows[id] = nil
+        }
+        await openStudio(entry, shows: true)
+    }
+
+    /// Imports an external video opened in `.player` mode into Capture History as a Studio project (leaving the
+    /// original file on disk untouched) and opens it in the full Studio timeline editor.
+    func openExternalVideoInTimelineEditor(at url: URL, initialEdit: RecordingEdit = RecordingEdit()) async {
+        let key = url.standardizedFileURL
+        guard let dimensions = await Self.externalVideoDimensions(at: key) else { return }
+        let asset = AVURLAsset(url: key)
+        guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0 else { return }
+        let ext = key.pathExtension.isEmpty ? "mp4" : key.pathExtension
+        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(ext)")
+        do {
+            try FileManager.default.copyItem(at: key, to: copy)
+            let baseName = key.deletingPathExtension().lastPathComponent
+            let entry = try history.add(
+                movingFileAt: copy,
+                name: baseName.isEmpty ? "Video" : baseName,
+                kind: .recording,
+                pixelWidth: dimensions.pixelWidth,
+                pixelHeight: dimensions.pixelHeight,
+                appName: nil,
+                duration: duration,
+                pixelsPerPoint: 1
+            )
+            let telemetry = StudioTelemetry(width: Double(dimensions.pixelWidth), height: Double(dimensions.pixelHeight), pixelsPerPoint: 1)
+            let project = Self.timelineProject(from: initialEdit, duration: duration)
+            _ = saveStudioProject(telemetry, project: project, camera: nil, for: entry)
+            onKept?(entry)
+            if let playerWindow = playerWindows[key] {
+                playerWindow.window?.close()
+                playerWindows[key] = nil
+            }
+            await openStudio(entry, shows: true)
+        } catch {
+            try? FileManager.default.removeItem(at: copy)
+            Log.recording.error("Opening external video in timeline editor failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
+            NSSound.beep()
+        }
+    }
+
+    /// Builds a clean full-bleed `StudioProject` carrying over any trim, audio, or color edits from the recording window.
+    private static func timelineProject(from edit: RecordingEdit, duration: Double) -> StudioProject {
+        var cuts: [ClosedRange<Double>] = []
+        if let range = edit.timeRange {
+            let start = max(0, range.start.seconds)
+            let end = min(duration, range.end.seconds)
+            if start > 0.02 { cuts.append(0...start) }
+            if duration - end > 0.02 { cuts.append(end...duration) }
+        }
+        var project = StudioProject(
+            background: .color(red: 0, green: 0, blue: 0),
+            padding: 0,
+            cornerRadius: 0,
+            shadow: 0,
+            zooms: [],
+            cuts: cuts,
+            showsKeys: false,
+            automaticZooms: false,
+            showsCursor: false,
+            colorAdjustments: edit.adjustments
+        )
+        project.audio.master.isMuted = !edit.keepsAudio
+        project.audio.master.volume = edit.volume
+        return project
     }
 
     @concurrent
@@ -368,7 +460,7 @@ extension RecordingCoordinator {
     }
 
     /// How far along a Studio export is while its window is gone, in the menu bar; nil when it is done.
-    private func showStudioExport(_ fraction: Double?) {
+    func showStudioExport(_ fraction: Double?) {
         guard case .idle = phase else { return }
         guard let fraction else { return showStatusAfterRecording() }
         report(.exportingStudio(progress: fraction))
@@ -470,7 +562,11 @@ extension RecordingCoordinator {
                 try await makeGIF(of: id, edit: edit, progress: progress)
             },
             save: { [weak self] url in self?.saveCopy(of: url) },
-            copy: { [weak self] url in self?.files.copy(fileAt: url) }
+            copy: { [weak self] url in self?.files.copy(fileAt: url) },
+            openInTimelineEditor: { [weak self] _, edit in
+                guard let self else { return }
+                Task { await self.openRecordingInTimelineEditor(id: id, initialEdit: edit) }
+            }
         )
     }
 

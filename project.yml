@@ -57,6 +57,11 @@ targets:
         codeSign: true
         copy:
           destination: executables
+      - target: OhMyShotMCP
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
       - target: ShareExtension
         embed: true
         codeSign: true
@@ -94,6 +99,23 @@ targets:
         product: OMSCore
       - package: OhMyShotVLM
         product: OMSVLM
+
+  # Local stdio MCP server for AI-assisted Studio video editing (Claude Code, Codex, Cursor).
+  OhMyShotMCP:
+    type: tool
+    platform: macOS
+    configFiles:
+      Debug: Config/MCPServer-Debug.xcconfig
+      Release: Config/MCPServer-Release.xcconfig
+    sources:
+      - path: Helpers/MCPServer
+    dependencies:
+      - package: OhMyShotKit
+        product: OMSCore
+      - package: OhMyShotKit
+        product: OMSStudio
+      - package: OhMyShotKit
+        product: OMSDesign
 
   # OhMyShot in any app's Share menu: pictures to annotate or pin, handed over through the Share Inbox (see
   # Extensions/Share/ShareViewController.swift). Sandboxed, as extensions must be; the app is not.

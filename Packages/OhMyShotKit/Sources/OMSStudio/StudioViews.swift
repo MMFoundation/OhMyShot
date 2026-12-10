@@ -30,6 +30,7 @@ struct StudioView: View {
                 if case .failed = document.saveState { saveFailure }
                 StudioTimeline(document: document, model: model)
                     .frame(height: (document.canChangeLayoutAlongTheTimeline ? StudioTimeline.heightWithLayouts : StudioTimeline.height)
+                        + StudioTextOverlayLane.height(for: document.project.textOverlays)
                         + StudioRedactionLane.height(for: document.project.redactions))
             }
             Divider()
@@ -269,7 +270,7 @@ struct TransportBar: View {
 
     @ViewBuilder
     private func transportActions(compact: Bool) -> some View {
-        HStack(spacing: compact ? 6 : 12) {
+        HStack(spacing: compact ? 6 : 8) {
             Button {
                 document.addZoom()
             } label: {
@@ -278,8 +279,38 @@ struct TransportBar: View {
             // Dimmed rather than doing nothing where zooms fill the playhead's place to the end.
             .disabled(!document.canAddZoom)
             .help(document.canAddZoom
-                ? Text("A zoom at the playhead, following the pointer", bundle: .module)
+                ? Text("A zoom at the playhead, following the pointer (Z)", bundle: .module)
                 : Text("No room for a zoom at the playhead: move it past the zooms there", bundle: .module))
+            Button {
+                _ = document.splitAt(document.time)
+            } label: {
+                Label { Text("Split", bundle: .module) } icon: { Image(systemName: "rectangle.split.2x1") }
+            }
+            .disabled(document.timelineDuration < StudioProject.TimelineClip.minimumDuration * 2)
+            .help(Text("Split the clip at the playhead (⌘B)", bundle: .module))
+            Menu {
+                Button {
+                    _ = document.addTextOverlay()
+                } label: {
+                    Label { Text("Add Title", bundle: .module) } icon: { Image(systemName: "textformat") }
+                }
+                .disabled(document.timelineDuration <= 0)
+                Button {
+                    model.controller?.importVideoClip()
+                } label: {
+                    Label { Text("Add Video Clip…", bundle: .module) } icon: { Image(systemName: "plus.rectangle.on.rectangle") }
+                }
+                Button {
+                    _ = document.addFreezeFrame()
+                } label: {
+                    Label { Text("Add Freeze Frame", bundle: .module) } icon: { Image(systemName: "snowflake") }
+                }
+                .disabled(document.isMultiClip || document.duration <= 0)
+            } label: {
+                Label { Text("Insert", bundle: .module) } icon: { Image(systemName: "plus.circle") }
+            }
+            .fixedSize()
+            .help(Text("Insert a title, freeze frame, or another video clip", bundle: .module))
             Button {
                 document.addSpeed()
             } label: {
@@ -319,15 +350,6 @@ struct TransportBar: View {
                         Label { Text("Keep Only", bundle: .module) } icon: { Image(systemName: "timeline.selection") }
                     }
                     .help(Text("Trim the movie to only the chosen range", bundle: .module))
-                } else if !compact {
-                    // Nothing chosen yet: how to choose it, while the row has room to say so.
-                    ViewThatFits(in: .horizontal) {
-                        Text("Drag along the clip to choose what to cut", bundle: .module)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Color.clear.frame(width: 0, height: 0)
-                    }
                 }
                 Button {
                     if document.selectedRange != nil { document.deleteSelection() }
@@ -416,14 +438,28 @@ struct StudioInspector: View {
     /// The Blurred recording tile's picture: a frame of the recording, blurred, once it is read.
     @State private var blurredFrame: CGImage?
     @State private var sourceInfo: VideoInspectorInfo?
+    @State private var detectingPauses = false
+    @State private var pauseStatus: String?
 
     var body: some View {
         ScrollViewReader { proxy in
             form
-                // A zoom, cut, speed stretch, or layout chosen on the timeline brings its section into view.
+                // A zoom, cut, speed stretch, clip, title, freeze frame, or layout chosen on the timeline brings its section into view.
                 .onChange(of: document.selectedZoom) { _, chosen in
                     guard chosen != nil else { return }
                     proxy.scrollTo(Self.chosenZoomID, anchor: .top)
+                }
+                .onChange(of: document.selectedClip) { _, chosen in
+                    guard chosen != nil else { return }
+                    proxy.scrollTo(Self.chosenClipID, anchor: .top)
+                }
+                .onChange(of: document.selectedTextOverlay) { _, chosen in
+                    guard chosen != nil else { return }
+                    proxy.scrollTo(Self.chosenTitleID, anchor: .top)
+                }
+                .onChange(of: document.selectedFreezeFrame) { _, chosen in
+                    guard chosen != nil else { return }
+                    proxy.scrollTo(Self.chosenFreezeID, anchor: .top)
                 }
                 .onChange(of: document.selectedRedaction) { _, chosen in
                     if chosen != nil { proxy.scrollTo("redaction-controls", anchor: .top) }
@@ -444,6 +480,9 @@ struct StudioInspector: View {
     }
 
     private static let chosenZoomID = "chosen-zoom"
+    private static let chosenClipID = "chosen-clip"
+    private static let chosenTitleID = "chosen-title"
+    private static let chosenFreezeID = "chosen-freeze"
     private static let chosenCutID = "chosen-cut"
     private static let chosenSpeedID = "chosen-speed"
     private static let chosenLayoutID = "chosen-layout"
@@ -460,8 +499,23 @@ struct StudioInspector: View {
                     LabeledSlider(
                         title: Text("Zoom", bundle: .module),
                         value: Binding(get: { zoom.scale }, set: { scale in document.updateZoom(id) { $0.scale = scale } }),
-                        range: 1.2...4, reading: { TransportBar.scale($0) }, document: document
+                        range: StudioProject.minZoomScale...StudioProject.maxZoomScale,
+                        reading: { TransportBar.scale($0) }, document: document
                     )
+                    zoomPresetRow(current: zoom.scale) { preset in
+                        document.updateZoom(id) { $0.scale = preset }
+                    }
+                    Picker(selection: Binding(
+                        get: { zoom.easing },
+                        set: { easing in document.updateZoom(id) { $0.easing = easing } }
+                    )) {
+                        ForEach(StudioProject.Zoom.Easing.allCases, id: \.self) { easing in
+                            Text(verbatim: easing.displayName).tag(easing)
+                        }
+                    } label: {
+                        Text("Easing", bundle: .module)
+                    }
+                    .accessibilityLabel(Text("Zoom easing", bundle: .module))
                     Picker(selection: Binding(
                         get: { zoom.target == nil ? ZoomTarget.pointer : .spot },
                         set: { document.setZoomTarget(id, $0 == .pointer ? nil : document.aim(of: id)) }
@@ -487,6 +541,9 @@ struct StudioInspector: View {
                 }
                 .id(Self.chosenZoomID)
             }
+            chosenClipControls
+            chosenTitleControls
+            chosenFreezeControls
             chosenRedactionControls
             if let cutStart = document.selectedCut,
                let cutIndex = document.project.cuts.firstIndex(where: { $0.lowerBound == cutStart }) {
@@ -923,6 +980,46 @@ struct StudioInspector: View {
                 Toggle(isOn: Binding(get: { document.project.automaticZooms }, set: { document.setAutomaticZooms($0) })) {
                     document.hasKeyPresses ? Text("Zoom on clicks and typing", bundle: .module) : Text("Zoom on clicks", bundle: .module)
                 }
+                if document.project.automaticZooms {
+                    LabeledSlider(
+                        title: Text("Click zoom", bundle: .module),
+                        value: Binding(get: { document.project.clickZoomScale }, set: { document.setClickZoomScale($0) }),
+                        range: StudioProject.minZoomScale...StudioProject.maxZoomScale,
+                        reading: { TransportBar.scale($0) }, document: document
+                    )
+                    zoomPresetRow(current: document.project.clickZoomScale) { preset in
+                        document.setClickZoomScale(preset)
+                    }
+                    Toggle(isOn: Binding(
+                        get: { document.project.zoomsOnSingleClick },
+                        set: { document.setZoomsOnSingleClick($0) }
+                    )) {
+                        Text("Zoom on single clicks", bundle: .module)
+                    }
+                    .help(Text("Zoom in on individual clicks as well as rapid bursts", bundle: .module))
+                }
+                Toggle(isOn: Binding(
+                    get: { document.project.followMouse },
+                    set: { document.setFollowMouse($0) }
+                )) {
+                    Text("Follow mouse", bundle: .module)
+                }
+                .help(Text("Smoothly keep the camera centered on the pointer throughout the recording", bundle: .module))
+                if document.project.followMouse {
+                    LabeledSlider(
+                        title: Text("Follow zoom", bundle: .module),
+                        value: Binding(get: { document.project.followZoomScale }, set: { document.setFollowZoomScale($0) }),
+                        range: StudioProject.minZoomScale...StudioProject.maxZoomScale,
+                        reading: { TransportBar.scale($0) }, document: document
+                    )
+                }
+                Toggle(isOn: Binding(
+                    get: { document.project.sharpTextZoom },
+                    set: { document.setSharpTextZoom($0) }
+                )) {
+                    Text("Keep text sharp when zoomed", bundle: .module)
+                }
+                .help(Text("Uses bicubic upscaling and luminance sharpening so UI text stays crisp up to 10× zoom", bundle: .module))
                 Toggle(isOn: $document.project.motionBlur) { Text("Motion blur", bundle: .module) }
                     .help(Text("Blurs the picture while the view zooms or pans, as a camera would. Still frames stay sharp.", bundle: .module))
                 if document.project.automaticZooms, document.automaticZooms.isEmpty {
@@ -1037,6 +1134,31 @@ struct StudioInspector: View {
                         range: 0...3, reading: Self.seconds, document: document
                     )
                     .disabled(document.project.audio.master.isMuted)
+                    Button {
+                        detectingPauses = true
+                        pauseStatus = nil
+                        Task {
+                            let removed = await document.removePauses()
+                            detectingPauses = false
+                            if removed > 0 {
+                                pauseStatus = String(localized: "Removed \(removed) long pauses", bundle: .module)
+                            } else {
+                                pauseStatus = String(localized: "No long pauses found", bundle: .module)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Label { Text("Remove Pauses", bundle: .module) } icon: { Image(systemName: "waveform.badge.minus") }
+                            if detectingPauses { ProgressView().controlSize(.small) }
+                        }
+                    }
+                    .disabled(detectingPauses || document.isMultiClip)
+                    .help(Text("Automatically cut long silent pauses from the recording", bundle: .module))
+                    if let pauseStatus {
+                        Text(verbatim: pauseStatus)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text("Audio", bundle: .module)
                 }
@@ -1177,6 +1299,262 @@ struct StudioInspector: View {
         case none
         case ring
         case ripple
+    }
+
+    @ViewBuilder
+    private func zoomPresetRow(current: Double, choose: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 4) {
+            ForEach(StudioProject.zoomPresets, id: \.self) { preset in
+                let selected = abs(current - preset) < 0.05
+                if selected {
+                    Button {
+                        choose(preset)
+                    } label: {
+                        Text(verbatim: TransportBar.speed(preset))
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .accessibilityLabel(Text("Zoom \(TransportBar.speed(preset))", bundle: .module))
+                    .accessibilityAddTraits(.isSelected)
+                } else {
+                    Button {
+                        choose(preset)
+                    } label: {
+                        Text(verbatim: TransportBar.speed(preset))
+                            .font(.system(size: 10, weight: .regular).monospacedDigit())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .accessibilityLabel(Text("Zoom \(TransportBar.speed(preset))", bundle: .module))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chosenClipControls: some View {
+        if let id = document.selectedClip,
+           let index = document.project.clips.firstIndex(where: { $0.id == id }) {
+            let clip = document.project.clips[index]
+            let sourceLimit = clip.isPrimarySource ? document.duration : max(clip.sourceEnd, clip.sourceStart + StudioProject.TimelineClip.minimumDuration)
+            Section {
+                StudioTimeRangeFields(start: clip.sourceStart, end: clip.sourceEnd) { value, isStart in
+                    document.updateClip(id, named: String(localized: "Trim Clip", bundle: .module)) { item in
+                        if isStart {
+                            item.sourceStart = min(max(value, 0), item.sourceEnd - StudioProject.TimelineClip.minimumDuration)
+                        } else {
+                            item.sourceEnd = max(min(value, sourceLimit), item.sourceStart + StudioProject.TimelineClip.minimumDuration)
+                        }
+                    }
+                    let updated = document.project.clips.first(where: { $0.id == id }) ?? clip
+                    return updated.sourceStart...updated.sourceEnd
+                }
+                .id(clip.id)
+                Picker(selection: Binding(
+                    get: { clip.speed },
+                    set: { speed in document.updateClip(id, named: String(localized: "Change Clip Speed", bundle: .module)) { $0.speed = speed } }
+                )) {
+                    Text("As recorded", bundle: .module).tag(1.0)
+                    ForEach(StudioProject.speedRates, id: \.self) { rate in
+                        Text(verbatim: TransportBar.speed(rate)).tag(rate)
+                    }
+                } label: {
+                    Text("Speed", bundle: .module)
+                }
+                Toggle(isOn: Binding(
+                    get: { clip.isMuted },
+                    set: { muted in document.updateClip(id, named: muted ? String(localized: "Mute Clip", bundle: .module) : String(localized: "Unmute Clip", bundle: .module)) { $0.isMuted = muted } }
+                )) {
+                    Text("Mute clip", bundle: .module)
+                }
+                LabeledSlider(
+                    title: Text("Volume", bundle: .module),
+                    value: Binding(
+                        get: { clip.volume },
+                        set: { vol in document.updateClip(id, named: String(localized: "Change Clip Volume", bundle: .module)) { $0.volume = vol } }
+                    ),
+                    range: 0...1, reading: Self.percent, document: document
+                )
+                .disabled(clip.isMuted)
+                if index > 0 {
+                    Picker(selection: Binding(
+                        get: { clip.transitionIn },
+                        set: { style in document.updateClip(id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style } }
+                    )) {
+                        ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
+                            Text(verbatim: style.displayName).tag(style)
+                        }
+                    } label: {
+                        Text("Transition", bundle: .module)
+                    }
+                    if clip.transitionIn != .none {
+                        LabeledSlider(
+                            title: Text("Duration", bundle: .module),
+                            value: Binding(
+                                get: { clip.transitionDuration },
+                                set: { dur in document.updateClip(id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionDuration = dur } }
+                            ),
+                            range: 0.1...2.0, reading: Self.seconds, document: document
+                        )
+                    }
+                }
+                HStack(spacing: 6) {
+                    Button { document.moveClip(id, by: -1) } label: { Image(systemName: "arrow.left") }
+                        .disabled(index == 0)
+                        .help(Text("Move clip earlier", bundle: .module))
+                        .accessibilityLabel(Text("Move clip left", bundle: .module))
+                    Button { document.moveClip(id, by: 1) } label: { Image(systemName: "arrow.right") }
+                        .disabled(index + 1 >= document.project.clips.count)
+                        .help(Text("Move clip later", bundle: .module))
+                        .accessibilityLabel(Text("Move clip right", bundle: .module))
+                    Button { _ = document.duplicateClip(id) } label: { Text("Duplicate", bundle: .module) }
+                    Spacer(minLength: 4)
+                    if document.project.clips.count > 1 {
+                        Button(role: .destructive) { document.deleteClip(id) } label: { Text("Delete", bundle: .module) }
+                    }
+                }
+                .controlSize(.small)
+            } header: {
+                Text("Clip \(index + 1)", bundle: .module)
+            }
+            .id(Self.chosenClipID)
+        }
+    }
+
+    @ViewBuilder
+    private var chosenTitleControls: some View {
+        if let id = document.selectedTextOverlay,
+           let overlay = document.project.textOverlays.first(where: { $0.id == id }) {
+            Section {
+                StudioTimeRangeFields(start: overlay.start, end: overlay.end) { value, isStart in
+                    let edited = StudioTextOverlayLane.edited(
+                        overlay, edge: isStart ? .start : .end,
+                        shift: value - (isStart ? overlay.start : overlay.end),
+                        duration: document.timelineDuration
+                    )
+                    document.updateTextOverlay(edited)
+                    return edited.start...edited.end
+                }
+                .id(overlay.id)
+                TextField(text: Binding(
+                    get: { document.project.textOverlays.first(where: { $0.id == id })?.text ?? overlay.text },
+                    set: { text in
+                        guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                        current.text = text
+                        document.updateTextOverlay(current)
+                    }
+                )) {
+                    Text("Text", bundle: .module)
+                }
+                Picker(selection: Binding(
+                    get: { overlay.style },
+                    set: { style in
+                        guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                        current.style = style
+                        document.updateTextOverlay(current)
+                    }
+                )) {
+                    ForEach(StudioProject.TextOverlay.Style.allCases, id: \.self) { style in
+                        Text(verbatim: style.displayName).tag(style)
+                    }
+                } label: {
+                    Text("Style", bundle: .module)
+                }
+                LabeledSlider(
+                    title: Text("Size", bundle: .module),
+                    accessibilityTitle: Text("Title font size", bundle: .module),
+                    value: Binding(
+                        get: { overlay.fontSize },
+                        set: { size in
+                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                            current.fontSize = size
+                            document.updateTextOverlay(current)
+                        }
+                    ),
+                    range: 12...120, reading: { "\(Int($0.rounded())) pt" }, document: document
+                )
+                LabeledSlider(
+                    title: Text("Horizontal", bundle: .module),
+                    value: Binding(
+                        get: { overlay.x },
+                        set: { x in
+                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                            current.x = x
+                            document.updateTextOverlay(current)
+                        }
+                    ),
+                    range: 0.05...0.95, reading: Self.percent, document: document
+                )
+                LabeledSlider(
+                    title: Text("Vertical", bundle: .module),
+                    value: Binding(
+                        get: { overlay.y },
+                        set: { y in
+                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                            current.y = y
+                            document.updateTextOverlay(current)
+                        }
+                    ),
+                    range: 0.05...0.95, reading: Self.percent, document: document
+                )
+                LabeledSlider(
+                    title: Text("Fade", bundle: .module),
+                    value: Binding(
+                        get: { overlay.fadeDuration },
+                        set: { fade in
+                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
+                            current.fadeDuration = fade
+                            document.updateTextOverlay(current)
+                        }
+                    ),
+                    range: 0...1.5, reading: Self.seconds, document: document
+                )
+                Button(role: .destructive) { document.removeTextOverlay(id) } label: {
+                    Text("Remove Title", bundle: .module)
+                }
+            } header: {
+                Text("Chosen Title", bundle: .module)
+            }
+            .id(Self.chosenTitleID)
+        }
+    }
+
+    @ViewBuilder
+    private var chosenFreezeControls: some View {
+        if let id = document.selectedFreezeFrame,
+           let freeze = document.project.freezeFrames.first(where: { $0.id == id }) {
+            Section {
+                LabeledContent {
+                    Text(verbatim: TransportBar.format(freeze.at))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Text("At", bundle: .module)
+                }
+                LabeledSlider(
+                    title: Text("Hold", bundle: .module),
+                    value: Binding(
+                        get: { freeze.duration },
+                        set: { duration in
+                            guard var current = document.project.freezeFrames.first(where: { $0.id == id }) else { return }
+                            current.duration = duration
+                            document.updateFreezeFrame(current)
+                        }
+                    ),
+                    range: StudioProject.FreezeFrame.minimumDuration...StudioProject.FreezeFrame.maximumDuration,
+                    reading: Self.seconds, document: document
+                )
+                Button(role: .destructive) { document.removeFreezeFrame(id) } label: {
+                    Text("Remove Freeze Frame", bundle: .module)
+                }
+            } header: {
+                Text("Chosen Freeze Frame", bundle: .module)
+            }
+            .id(Self.chosenFreezeID)
+        }
     }
 
     private var redactionControls: some View {
@@ -1497,6 +1875,36 @@ struct StudioInspector: View {
     static let swatchEdgeStrong = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.isDark ? NSColor(white: 1, alpha: 0.6) : NSColor(white: 0, alpha: 0.4)
     })
+}
+
+extension StudioProject.TransitionStyle {
+    var displayName: String {
+        switch self {
+        case .none: String(localized: "None", bundle: .module)
+        case .crossfade: String(localized: "Crossfade", bundle: .module)
+        case .fadeBlack: String(localized: "Fade to Black", bundle: .module)
+        }
+    }
+}
+
+extension StudioProject.Zoom.Easing {
+    var displayName: String {
+        switch self {
+        case .smooth: String(localized: "Smooth", bundle: .module)
+        case .snappy: String(localized: "Snappy", bundle: .module)
+        case .cinematic: String(localized: "Cinematic", bundle: .module)
+        }
+    }
+}
+
+extension StudioProject.TextOverlay.Style {
+    var displayName: String {
+        switch self {
+        case .pill: String(localized: "Pill", bundle: .module)
+        case .banner: String(localized: "Banner", bundle: .module)
+        case .plain: String(localized: "Plain", bundle: .module)
+        }
+    }
 }
 
 extension StudioProject.Camera.Layout {

@@ -47,6 +47,8 @@ final class RecordingBar: NSView {
     var onResolution: ((RecordingResolution) -> Void)?
     /// Target file size (MB, 0 = off) and auto-stop flag chosen from the target-size chip or options menu.
     var onTargetSize: ((Int, Bool) -> Void)?
+    /// Cursor camera settings changed (clickToZoom, clickZoomScale, followMouse, followZoomScale).
+    var onCursorCamera: ((Bool, Double, Bool, Double) -> Void)?
     var onRecord: (() -> Void)?
     var onCancel: (() -> Void)?
     /// The all-windows selector requires an explicit selection before Record can run.
@@ -73,12 +75,17 @@ final class RecordingBar: NSView {
     private var resolution: RecordingResolution = .native
     private var targetSizeMB = 0
     private var stopsAtTargetSize = false
+    private var clickToZoom = false
+    private var clickZoomScale = 2.5
+    private var followMouse = false
+    private var followZoomScale = 2.0
     private var sourcePixelSize: CGSize = .zero
     private var showsResolutionChip: Bool
     /// A window is recorded on its own: what the app shows over the screen can't be in it.
     private(set) var recordsWindow: Bool
     private let compact: Bool
     private var optionsButton: BarButton?
+    private var cursorCameraButton: BarButton?
     private var resolutionButton: BarButton?
     private var targetSizeButton: BarButton?
     private var targetSizeWidth: NSLayoutConstraint?
@@ -153,6 +160,10 @@ final class RecordingBar: NSView {
             optionsButton = button
             stack.addArrangedSubview(button)
         } else {
+            let cursorCamButton = makeCursorCameraButton()
+            cursorCameraButton = cursorCamButton
+            stack.addArrangedSubview(cursorCamButton)
+
             let resButton = makeResolutionButton()
             resolutionButton = resButton
             resButton.isHidden = !showsResolutionChip
@@ -240,6 +251,11 @@ final class RecordingBar: NSView {
         resolution = choices.resolution
         targetSizeMB = choices.targetSizeMB
         stopsAtTargetSize = choices.stopsAtTargetSize
+        clickToZoom = choices.clickToZoom
+        clickZoomScale = choices.clickZoomScale
+        followMouse = choices.followMouse
+        followZoomScale = choices.followZoomScale
+        updateCursorCameraChip()
         updateResolutionChip()
         updateTargetSizeChip()
         optionsButton?.title = switch choices.output {
@@ -350,6 +366,10 @@ final class RecordingBar: NSView {
             }
             for button in [recordButton, cancelButton] + [optionsButton].compactMap({ $0 }) {
                 button.layer?.backgroundColor = button === hovered ? hover : .clear
+            }
+            if let cursorCameraButton {
+                let active = output != .gif && (clickToZoom || followMouse)
+                cursorCameraButton.layer?.backgroundColor = active ? selected : (cursorCameraButton === hovered && cursorCameraButton.isEnabled) ? hover : .clear
             }
             if let resolutionButton {
                 let active = effectiveResolution != .native
@@ -591,6 +611,12 @@ final class RecordingBar: NSView {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        if output != .gif {
+            let cursorItem = NSMenuItem(title: String(localized: "Cursor Zoom & Follow", bundle: .module), action: nil, keyEquivalent: "")
+            cursorItem.state = (clickToZoom || followMouse) ? .on : .off
+            cursorItem.submenu = makeCursorCameraMenu()
+            menu.addItem(cursorItem)
+        }
         let resolutionItem = NSMenuItem(title: String(localized: "Resolution", bundle: .module), action: nil, keyEquivalent: "")
         resolutionItem.submenu = makeResolutionMenu()
         menu.addItem(resolutionItem)
@@ -598,6 +624,137 @@ final class RecordingBar: NSView {
         sizeItem.submenu = makeTargetSizeMenu()
         menu.addItem(sizeItem)
         menu.popUp(under: sender)
+    }
+
+    // MARK: Cursor Zoom & Follow
+
+    private func makeCursorCameraButton() -> BarButton {
+        let image = NSImage(systemSymbolName: "scope", accessibilityDescription: String(localized: "Cursor Zoom & Follow", bundle: .module))?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
+        let button = BarButton(title: "", image: image ?? NSImage(), target: self, action: #selector(showCursorCameraMenu(_:)))
+        configureChip(button)
+        button.imagePosition = .imageOnly
+        button.setAccessibilityRole(.popUpButton)
+        button.setAccessibilityLabel(String(localized: "Cursor Zoom & Follow", bundle: .module))
+        button.widthAnchor.constraint(equalToConstant: Self.chip).isActive = true
+        return button
+    }
+
+    private func updateCursorCameraChip() {
+        guard let button = cursorCameraButton else { return }
+        let enabled = output != .gif
+        let active = enabled && (clickToZoom || followMouse)
+        button.isEnabled = enabled
+        button.state = active ? .on : .off
+        button.contentTintColor = active ? .controlAccentColor : enabled ? .labelColor : .tertiaryLabelColor
+        let tip: String
+        let value: String
+        if !enabled {
+            tip = String(localized: "Cursor zoom and follow mouse are available for Video and Studio recordings", bundle: .module)
+            value = String(localized: "Off", bundle: .module)
+        } else if clickToZoom && followMouse {
+            let clickText = Self.zoomLabel(clickZoomScale)
+            let followText = Self.zoomLabel(followZoomScale)
+            tip = String(localized: "Click to Zoom (\(clickText)) & Follow Mouse (\(followText))", bundle: .module)
+            value = tip
+        } else if clickToZoom {
+            let clickText = Self.zoomLabel(clickZoomScale)
+            tip = String(localized: "Click to Zoom: \(clickText)", bundle: .module)
+            value = tip
+        } else if followMouse {
+            let followText = Self.zoomLabel(followZoomScale)
+            tip = String(localized: "Follow Mouse: \(followText)", bundle: .module)
+            value = tip
+        } else {
+            tip = String(localized: "Click to zoom (up to 10×) or follow the mouse during recording", bundle: .module)
+            value = String(localized: "Off", bundle: .module)
+        }
+        button.toolTip = tip
+        button.setAccessibilityValue(value)
+        button.setAccessibilityHelp(tip)
+    }
+
+    private static func zoomLabel(_ scale: Double) -> String {
+        scale.formatted(.number.precision(.fractionLength(0...1))) + "×"
+    }
+
+    @objc private func showCursorCameraMenu(_ sender: NSButton) {
+        makeCursorCameraMenu().popUp(under: sender)
+    }
+
+    func makeCursorCameraMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(.sectionHeader(title: String(localized: "Click to Zoom", bundle: .module)))
+        let clickToggle = NSMenuItem(
+            title: String(localized: "Zoom on Clicks (Sharp Text)", bundle: .module),
+            action: #selector(clickToZoomToggled(_:)),
+            keyEquivalent: ""
+        )
+        clickToggle.target = self
+        clickToggle.state = clickToZoom ? .on : .off
+        menu.addItem(clickToggle)
+
+        let clickLevelItem = NSMenuItem(
+            title: String(localized: "Click Zoom Level (\(Self.zoomLabel(clickZoomScale)))", bundle: .module),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let clickSubmenu = NSMenu()
+        for preset in SettingsStore.recordingZoomPresets {
+            let item = NSMenuItem(title: Self.zoomLabel(preset), action: #selector(clickZoomScaleChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset
+            item.state = abs(clickZoomScale - preset) < 0.05 ? .on : .off
+            clickSubmenu.addItem(item)
+        }
+        clickLevelItem.submenu = clickSubmenu
+        menu.addItem(clickLevelItem)
+
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: String(localized: "Follow Mouse", bundle: .module)))
+        let followToggle = NSMenuItem(
+            title: String(localized: "Follow Mouse Pointer", bundle: .module),
+            action: #selector(followMouseToggled(_:)),
+            keyEquivalent: ""
+        )
+        followToggle.target = self
+        followToggle.state = followMouse ? .on : .off
+        menu.addItem(followToggle)
+
+        let followLevelItem = NSMenuItem(
+            title: String(localized: "Follow Zoom Level (\(Self.zoomLabel(followZoomScale)))", bundle: .module),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let followSubmenu = NSMenu()
+        for preset in SettingsStore.recordingZoomPresets {
+            let item = NSMenuItem(title: Self.zoomLabel(preset), action: #selector(followZoomScaleChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset
+            item.state = abs(followZoomScale - preset) < 0.05 ? .on : .off
+            followSubmenu.addItem(item)
+        }
+        followLevelItem.submenu = followSubmenu
+        menu.addItem(followLevelItem)
+        return menu
+    }
+
+    @objc private func clickToZoomToggled(_ sender: NSMenuItem) {
+        onCursorCamera?(!clickToZoom, clickZoomScale, followMouse, followZoomScale)
+    }
+
+    @objc private func clickZoomScaleChosen(_ sender: NSMenuItem) {
+        guard let preset = sender.representedObject as? Double else { return }
+        onCursorCamera?(true, preset, followMouse, followZoomScale)
+    }
+
+    @objc private func followMouseToggled(_ sender: NSMenuItem) {
+        onCursorCamera?(clickToZoom, clickZoomScale, !followMouse, followZoomScale)
+    }
+
+    @objc private func followZoomScaleChosen(_ sender: NSMenuItem) {
+        guard let preset = sender.representedObject as? Double else { return }
+        onCursorCamera?(clickToZoom, clickZoomScale, true, preset)
     }
 
     // MARK: Resolution & Target File Size
