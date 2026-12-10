@@ -195,8 +195,10 @@ public final class StatusItemController {
     /// Actions while recording; nil when idle.
     private var recordingActions: RecordingActions?
     private var recordingPaused = false
-    /// Whether Replay (Keep Last 15 Seconds) is actively buffering at least one display.
+    /// Whether Instant Replay is actively buffering at least one display.
     private var replayActive = false
+    /// Compact duration label shown in VoiceOver accessibility descriptions while Instant Replay is active (e.g. "30s", "2m").
+    private var replayDurationLabel: String?
     /// While recording or making a GIF, the item shows that in place of the icon and its menu.
     private var showsActivity = false
     /// The symbol a progress shows, so a change of what is being made changes it.
@@ -355,18 +357,25 @@ public final class StatusItemController {
         if let item = statusItem, !showsActivity { applyIdleAppearance(to: item) }
     }
 
-    /// Shows or clears a subtle dot indicator on the menu bar icon while Replay (Keep Last 15 Seconds)
-    /// is buffering, without interfering with active recording or export status.
-    public func setReplayActive(_ active: Bool) {
-        guard replayActive != active else { return }
+    /// Shows or clears a subtle dot indicator on the menu bar icon while Instant Replay is buffering,
+    /// without interfering with active recording or export status.
+    public func setReplayActive(_ active: Bool, durationLabel: String? = nil) {
+        guard replayActive != active || replayDurationLabel != durationLabel else { return }
         replayActive = active
+        replayDurationLabel = active ? durationLabel : nil
         if let item = statusItem, !showsActivity { applyIdleAppearance(to: item) }
     }
 
     private func applyIdleAppearance(to item: NSStatusItem) {
-        let description = replayActive
-            ? String(localized: "\(appName), keeping last 15 seconds", bundle: .module)
-            : appName
+        let description: String = if replayActive {
+            if let durationLabel = replayDurationLabel {
+                String(localized: "\(appName), Instant Replay on (\(durationLabel))", bundle: .module)
+            } else {
+                String(localized: "\(appName), keeping last 15 seconds", bundle: .module)
+            }
+        } else {
+            appName
+        }
         item.length = updateVersion == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         guard let button = item.button else { return }
         button.image = Self.statusIcon(replayActive: replayActive, accessibilityDescription: description)

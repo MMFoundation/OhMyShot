@@ -107,6 +107,10 @@ public enum AutomationURLParser {
             return .screenGuides
         case "save-replay":
             return .saveReplay
+        case "toggle-replay":
+            return .toggleReplay
+        case "replay-overlay", "toggle-replay-overlay":
+            return .toggleReplayOverlay
         case "open-annotate":
             return .openAnnotate(file: try p.file())
         case "open-from-clipboard":

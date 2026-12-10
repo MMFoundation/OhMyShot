@@ -459,15 +459,34 @@ struct ScreenGuidesIntent: AppIntent {
 }
 
 struct SaveReplayIntent: AppIntent {
-    static let title: LocalizedStringResource = "Save Replay"
-    static let description = IntentDescription("Save the last 15 seconds buffered by Replay.")
+    static let title: LocalizedStringResource = "Save Instant Replay"
+    static let description = IntentDescription("Save the recent rolling clip buffered by Instant Replay.")
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard #available(macOS 27, *) else {
-            throw ShortcutFailure.unsupportedMacOS
-        }
         try await run(.saveReplay)
+        return .result()
+    }
+}
+
+struct ToggleReplayIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle Instant Replay"
+    static let description = IntentDescription("Turn Instant Replay background buffering on or off.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try await run(.toggleReplay)
+        return .result()
+    }
+}
+
+struct ToggleReplayOverlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "Instant Replay Overlay"
+    static let description = IntentDescription("Show or hide the Instant Replay quick control overlay.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try await run(.toggleReplayOverlay)
         return .result()
     }
 }

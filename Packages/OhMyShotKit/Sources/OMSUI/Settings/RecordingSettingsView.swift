@@ -252,6 +252,108 @@ struct RecordingSettingsView: View {
 
             SettingsDivider()
 
+            SettingsRow(String(localized: "Instant Replay", bundle: .module), help: [
+                HelpTopic(String(localized: "Instant Replay", bundle: .module), Text("Continuously buffers recent screen activity in memory using hardware video encoding so you can save what just happened at any moment without writing to disk while idle. Stays armed across launches while turned on.", bundle: .module)),
+                HelpTopic(String(localized: "Replay length", bundle: .module), Text("How far back Instant Replay keeps video and audio in memory (15 seconds to 5 minutes). Longer durations use proportionally more memory during active motion.", bundle: .module)),
+                HelpTopic(String(localized: "Replay quality", bundle: .module), Text("Caps the resolution and frame rate of Instant Replay buffers independently from manual recordings. HEVC uses roughly half the memory of H.264 and supports displays wider than 4096 pixels.", bundle: .module)),
+                HelpTopic(String(localized: "Replay audio", bundle: .module), Text("Which audio tracks Instant Replay keeps in saved clips. You can also mute or unmute the microphone live from the Instant Replay overlay without interrupting the buffer.", bundle: .module)),
+                HelpTopic(String(localized: "Replay display", bundle: .module), Text("Active Display automatically follows your focused screen. Primary Display always buffers your main display. Selected Displays lets you check specific monitors in the menu bar or overlay.", bundle: .module)),
+                HelpTopic(String(localized: "Replay HUD", bundle: .module), Text("Shows a compact click-through status badge in a corner of the screen while Instant Replay is armed (excluded from captures and recordings), or Off for a completely clean desktop.", bundle: .module)),
+            ]) {
+                Toggle(isOn: $settings.replayEnabled) {
+                    Text("Keep Instant Replay on", bundle: .module)
+                }
+            }
+            SettingsRow(String(localized: "Replay length", bundle: .module)) {
+                Picker(selection: $settings.replayDuration) {
+                    ForEach(ReplayDuration.allCases) { duration in
+                        Text(verbatim: duration.localizedTitle).tag(duration)
+                    }
+                } label: {
+                    Text("Replay length", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            SettingsRow(String(localized: "Replay quality", bundle: .module)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Picker(selection: $settings.replayResolution) {
+                            Text("Original", bundle: .module).tag(RecordingResolution.native)
+                            Text("4K (2160p)", bundle: .module).tag(RecordingResolution.p2160)
+                            Text("1440p", bundle: .module).tag(RecordingResolution.p1440)
+                            Text("1080p", bundle: .module).tag(RecordingResolution.p1080)
+                            Text("720p", bundle: .module).tag(RecordingResolution.p720)
+                        } label: {
+                            Text("Replay resolution", bundle: .module)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+
+                        Picker(selection: $settings.replayFrameRate) {
+                            ForEach(SettingsStore.replayFrameRates, id: \.self) { rate in
+                                Text("\(rate) fps", bundle: .module).tag(rate)
+                            }
+                        } label: {
+                            Text("Replay frame rate", bundle: .module)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Toggle(isOn: $settings.replayPrefersHEVC) {
+                        Text("Use HEVC (smaller memory buffer)", bundle: .module)
+                    }
+                }
+            }
+            SettingsRow(String(localized: "Replay audio", bundle: .module)) {
+                Picker(selection: $settings.replaySound) {
+                    Text("System and Microphone", bundle: .module).tag(ReplaySound.all)
+                    Text("System Only", bundle: .module).tag(ReplaySound.system)
+                    Text("Microphone Only", bundle: .module).tag(ReplaySound.microphone)
+                    Text("No Sound", bundle: .module).tag(ReplaySound.none)
+                } label: {
+                    Text("Replay audio", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            SettingsRow(String(localized: "Replay display", bundle: .module)) {
+                Picker(selection: $settings.replayTargetMode) {
+                    ForEach(ReplayTargetMode.allCases) { mode in
+                        Text(verbatim: mode.localizedTitle).tag(mode)
+                    }
+                } label: {
+                    Text("Replay display", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            SettingsRow(String(localized: "Replay HUD", bundle: .module)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker(selection: $settings.replayHUDPosition) {
+                        ForEach(ReplayHUDPosition.allCases) { position in
+                            Text(verbatim: position.localizedTitle).tag(position)
+                        }
+                    } label: {
+                        Text("Status indicator", bundle: .module)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Toggle(isOn: $settings.replayShowsSaveToast) {
+                        Text("Show toast notification after saving", bundle: .module)
+                    }
+                    Toggle(isOn: $settings.replayPlaysSaveSound) {
+                        Text("Play confirmation sound after saving", bundle: .module)
+                    }
+                    Toggle(isOn: $settings.replayPauseInLowPowerMode) {
+                        Text("Pause in Low Power Mode", bundle: .module)
+                    }
+                }
+            }
+
+            SettingsDivider()
+
             SettingsRow(String(localized: "After recording", bundle: .module), help: [
                 HelpTopic(String(localized: "After recording", bundle: .module), hasDestination
                     ? Text("Copy puts the recording on the clipboard. Quick Access shows it as a card in the corner of the screen, to copy, save, or drag into another app. Save puts it in the folder chosen in General. Upload sends it to your default destination.", bundle: .module)

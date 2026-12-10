@@ -585,11 +585,78 @@ public final class SettingsStore {
     /// The GIF frame rates Settings offers.
     public static let recordingGIFFrameRates = [10, 15, 20, 30]
 
-    /// What clips saved from the replay keep of the sound buffered with them. Chosen in the menu bar's replay
-    /// menu; remembered, though the replay itself stops when the app quits.
+    /// What clips saved from Instant Replay keep of the sound buffered with them.
     public var replaySound: ReplaySound {
         didSet { defaults.set(replaySound.rawValue, forKey: Key.replaySound) }
     }
+
+    /// Whether Instant Replay stays armed continuously (remembered across app launches).
+    public var replayEnabled: Bool {
+        didSet { defaults.set(replayEnabled, forKey: Key.replayEnabled) }
+    }
+
+    /// How many seconds of recent screen activity Instant Replay keeps in its rolling buffer.
+    public var replayDuration: ReplayDuration {
+        didSet { defaults.set(replayDuration.rawValue, forKey: Key.replayDuration) }
+    }
+
+    /// Output resolution cap for Instant Replay buffers. Defaults to 1080p for low memory and CPU overhead.
+    public var replayResolution: RecordingResolution {
+        didSet { defaults.set(replayResolution.rawValue, forKey: Key.replayResolution) }
+    }
+
+    /// Frame rate for Instant Replay buffers (30 or 60 fps).
+    public var replayFrameRate: Int {
+        didSet { defaults.set(replayFrameRate, forKey: Key.replayFrameRate) }
+    }
+
+    /// Effective Instant Replay frame rate: steps down to 30 in Low Power Mode.
+    public var replayFramesPerSecond: Int {
+        ProcessInfo.processInfo.isLowPowerModeEnabled ? min(replayFrameRate, 30) : replayFrameRate
+    }
+
+    /// Whether Instant Replay prefers HEVC hardware encoding (smaller ring buffer and >4096 px support).
+    public var replayPrefersHEVC: Bool {
+        didSet { defaults.set(replayPrefersHEVC, forKey: Key.replayPrefersHEVC) }
+    }
+
+    /// Live microphone mute state for Instant Replay; toggles immediately without restarting active buffers.
+    public var replayMicrophoneMuted: Bool {
+        didSet { defaults.set(replayMicrophoneMuted, forKey: Key.replayMicrophoneMuted) }
+    }
+
+    /// Corner placement for the unobtrusive ShadowPlay-style on-screen status indicator (`.off` hides it).
+    public var replayHUDPosition: ReplayHUDPosition {
+        didSet { defaults.set(replayHUDPosition.rawValue, forKey: Key.replayHUDPosition) }
+    }
+
+    /// Whether saving an Instant Replay clip shows a non-intrusive corner toast notification with quick actions.
+    public var replayShowsSaveToast: Bool {
+        didSet { defaults.set(replayShowsSaveToast, forKey: Key.replayShowsSaveToast) }
+    }
+
+    /// Whether saving an Instant Replay clip plays a crisp confirmation sound (also respects global `playSounds`).
+    public var replayPlaysSaveSound: Bool {
+        didSet { defaults.set(replayPlaysSaveSound, forKey: Key.replayPlaysSaveSound) }
+    }
+
+    /// Which display(s) Instant Replay keeps in its rolling buffer.
+    public var replayTargetMode: ReplayTargetMode {
+        didSet { defaults.set(replayTargetMode.rawValue, forKey: Key.replayTargetMode) }
+    }
+
+    /// Remembered display IDs when `replayTargetMode == .selectedDisplays`.
+    public var replayDisplayIDs: [UInt32] {
+        didSet { defaults.set(replayDisplayIDs.map(Int.init), forKey: Key.replayDisplayIDs) }
+    }
+
+    /// Whether Instant Replay automatically pauses background buffering while macOS Low Power Mode is active.
+    public var replayPauseInLowPowerMode: Bool {
+        didSet { defaults.set(replayPauseInLowPowerMode, forKey: Key.replayPauseInLowPowerMode) }
+    }
+
+    /// Frame rates offered for Instant Replay.
+    public static let replayFrameRates = [30, 60]
 
     /// Hide Desktop Icons: a picture of the wallpaper covers them, and does again after a relaunch.
     public var hidesDesktopIcons: Bool {
@@ -886,6 +953,18 @@ public final class SettingsStore {
             .recordingOutput: Default.recordingOutput.rawValue,
             .recordingGIFFrameRate: Default.recordingGIFFrameRate,
             .replaySound: Default.replaySound.rawValue,
+            .replayEnabled: false,
+            .replayDuration: Default.replayDuration.rawValue,
+            .replayResolution: Default.replayResolution.rawValue,
+            .replayFrameRate: Default.replayFrameRate,
+            .replayPrefersHEVC: true,
+            .replayMicrophoneMuted: false,
+            .replayHUDPosition: Default.replayHUDPosition.rawValue,
+            .replayShowsSaveToast: true,
+            .replayPlaysSaveSound: true,
+            .replayTargetMode: Default.replayTargetMode.rawValue,
+            .replayDisplayIDs: [Int](),
+            .replayPauseInLowPowerMode: false,
             .quickAccessCorner: Default.quickAccessCorner.rawValue,
             .quickAccessSize: Default.quickAccessSize.rawValue,
             .quickAccessOffsetX: 0.0,
@@ -971,6 +1050,19 @@ public final class SettingsStore {
         let gifFrameRate = defaults.integer(forKey: Key.recordingGIFFrameRate)
         recordingGIFFrameRate = Self.recordingGIFFrameRates.contains(gifFrameRate) ? gifFrameRate : Default.recordingGIFFrameRate
         replaySound = defaults.string(forKey: Key.replaySound).flatMap(ReplaySound.init(rawValue:)) ?? Default.replaySound
+        replayEnabled = defaults.bool(forKey: Key.replayEnabled)
+        replayDuration = ReplayDuration(rawValue: defaults.integer(forKey: Key.replayDuration)) ?? Default.replayDuration
+        replayResolution = defaults.string(forKey: Key.replayResolution).flatMap(RecordingResolution.init(rawValue:)) ?? Default.replayResolution
+        let savedReplayFPS = defaults.integer(forKey: Key.replayFrameRate)
+        replayFrameRate = Self.replayFrameRates.contains(savedReplayFPS) ? savedReplayFPS : Default.replayFrameRate
+        replayPrefersHEVC = defaults.bool(forKey: Key.replayPrefersHEVC)
+        replayMicrophoneMuted = defaults.bool(forKey: Key.replayMicrophoneMuted)
+        replayHUDPosition = defaults.string(forKey: Key.replayHUDPosition).flatMap(ReplayHUDPosition.init(rawValue:)) ?? Default.replayHUDPosition
+        replayShowsSaveToast = defaults.bool(forKey: Key.replayShowsSaveToast)
+        replayPlaysSaveSound = defaults.bool(forKey: Key.replayPlaysSaveSound)
+        replayTargetMode = defaults.string(forKey: Key.replayTargetMode).flatMap(ReplayTargetMode.init(rawValue:)) ?? Default.replayTargetMode
+        replayDisplayIDs = (defaults.array(forKey: Key.replayDisplayIDs.rawValue) as? [Int] ?? []).compactMap { UInt32(exactly: $0) }
+        replayPauseInLowPowerMode = defaults.bool(forKey: Key.replayPauseInLowPowerMode)
         hidesDesktopIcons = defaults.bool(forKey: Key.hidesDesktopIcons)
         let remembersArea = defaults.bool(forKey: Key.allInOneRemembersArea)
         allInOneRemembersArea = remembersArea
@@ -1172,6 +1264,18 @@ public final class SettingsStore {
         recordingOutput = fresh.recordingOutput
         recordingGIFFrameRate = fresh.recordingGIFFrameRate
         replaySound = fresh.replaySound
+        replayEnabled = fresh.replayEnabled
+        replayDuration = fresh.replayDuration
+        replayResolution = fresh.replayResolution
+        replayFrameRate = fresh.replayFrameRate
+        replayPrefersHEVC = fresh.replayPrefersHEVC
+        replayMicrophoneMuted = fresh.replayMicrophoneMuted
+        replayHUDPosition = fresh.replayHUDPosition
+        replayShowsSaveToast = fresh.replayShowsSaveToast
+        replayPlaysSaveSound = fresh.replayPlaysSaveSound
+        replayTargetMode = fresh.replayTargetMode
+        replayDisplayIDs = fresh.replayDisplayIDs
+        replayPauseInLowPowerMode = fresh.replayPauseInLowPowerMode
         windowShadow = fresh.windowShadow
         windowBackground = fresh.windowBackground
         allInOneCapturesClickedWindow = fresh.allInOneCapturesClickedWindow
@@ -1242,6 +1346,11 @@ public final class SettingsStore {
         static let recordingOutput = RecordingOutput.video
         static let recordingGIFFrameRate = 15
         static let replaySound = ReplaySound.all
+        static let replayDuration = ReplayDuration.seconds30
+        static let replayResolution = RecordingResolution.p1080
+        static let replayFrameRate = 60
+        static let replayHUDPosition = ReplayHUDPosition.topRight
+        static let replayTargetMode = ReplayTargetMode.activeDisplay
         static let quickAccessCorner = QuickAccessCorner.bottomLeft
         static let quickAccessSize = QuickAccessSize.medium
         static let quickAccessCloseAfter = 0
@@ -1311,6 +1420,18 @@ public final class SettingsStore {
         case recordingOutput
         case recordingGIFFrameRate
         case replaySound
+        case replayEnabled
+        case replayDuration
+        case replayResolution
+        case replayFrameRate
+        case replayPrefersHEVC
+        case replayMicrophoneMuted
+        case replayHUDPosition
+        case replayShowsSaveToast
+        case replayPlaysSaveSound
+        case replayTargetMode
+        case replayDisplayIDs
+        case replayPauseInLowPowerMode
         case copyAfterCapture
         case hidesDesktopIcons
         case allInOneRemembersArea

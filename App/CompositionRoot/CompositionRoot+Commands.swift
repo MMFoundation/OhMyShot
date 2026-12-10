@@ -79,6 +79,9 @@ extension CompositionRoot {
             // Drawn over the screen, not taken from it: no Screen Recording needed.
             toggleScreenGuides()
             return
+        case .toggleReplayOverlay:
+            replay?.toggleOverlay()
+            return
         case .measure where clearsPinnedMeasurements(from: source):
             pinnedMeasurements.clear()
             return
@@ -158,8 +161,10 @@ extension CompositionRoot {
         case .recordScreen:
             captures.cancelSelfTimer()
             recordings.recordScreen()
+        case .toggleReplay:
+            replay?.toggleEnabled()
         case .saveReplay:
-            if #available(macOS 27, *) { replay?.save() }
+            replay?.save()
         case .scrollingCapture:
             scrolling.begin()
         default:
@@ -320,6 +325,7 @@ extension CompositionRoot {
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive
         case "liveTranslate": isLiveTranslationActive
+        case "toggleReplay": replay?.isArmed == true
         case "measure": clearsPinnedMeasurements(from: source)
         default: false
         }
@@ -422,7 +428,11 @@ extension CompositionRoot {
         case .screenGuides:
             toggleScreenGuides()
         case .saveReplay:
-            if #available(macOS 27, *) { replay?.save() }
+            replay?.save()
+        case .toggleReplay:
+            replay?.toggleEnabled()
+        case .toggleReplayOverlay:
+            replay?.toggleOverlay()
         case .openAnnotate(let file):
             if let file { open([file]) } else { chooseFilesToAnnotate() }
         case .openFromClipboard:
@@ -620,6 +630,8 @@ extension AutomationCommand {
         case .drawOnScreen: "drawOnScreen"
         case .screenGuides: "screenGuides"
         case .saveReplay: "saveReplay"
+        case .toggleReplay: "toggleReplay"
+        case .toggleReplayOverlay: "toggleReplayOverlay"
         }
     }
 }

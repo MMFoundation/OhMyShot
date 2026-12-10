@@ -284,7 +284,7 @@ final class CompositionRoot {
         cover.canReadScreen = { [weak self] in self?.permissions.status(of: .screenRecording) == .granted }
         return cover
     }()
-    /// The replay (macOS 27), kept as any object: a stored property can't be of a type this macOS may lack.
+    /// Instant Replay coordinator (macOS 15+).
     private(set) var replayStorage: AnyObject?
     let hotkeys: HotkeyCenter
     let urlScheme: String
@@ -422,6 +422,7 @@ final class CompositionRoot {
             // first: the app is listed in the shareable content only once it has windows.
             overlay.prepare()
             shareableContent.refresh()
+            replay?.startIfPersisted()
         }
     }
 
@@ -459,13 +460,27 @@ final class CompositionRoot {
     }
 
     private func configureReplay() {
-        if #available(macOS 27, *) {
-            let coordinator = ReplayCoordinator(settings: settings, displays: displays, capturer: capturer, permissions: permissions, recordings: recordings)
-            coordinator.onStateChange = { [weak self] active in
-                self?.statusItem?.setReplayActive(active)
-            }
-            replayStorage = coordinator
+        let coordinator = ReplayCoordinator(
+            settings: settings,
+            displays: displays,
+            capturer: capturer,
+            permissions: permissions,
+            recordings: recordings,
+            history: history
+        )
+        coordinator.onStateChange = { [weak self] active, durationLabel in
+            self?.statusItem?.setReplayActive(active, durationLabel: durationLabel)
         }
+        coordinator.onNeedsScreenRecording = { [weak self] in
+            self?.showOnboarding()
+        }
+        coordinator.onOpenSettings = { [weak self] in
+            self?.showSettings(.recording, landingOn: SettingsWindowController.instantReplayRow)
+        }
+        coordinator.onOpenHistory = { [weak self] in
+            self?.showHistory()
+        }
+        replayStorage = coordinator
     }
 
     private func observeOverlaySettings(_ settings: SettingsStore) {
@@ -862,6 +877,7 @@ final class CompositionRoot {
             quickAccess.displaysChanged()
             pins.displaysChanged()
             pinnedMeasurements.displaysChanged(to: layout.displays)
+            replay?.displaysChanged(to: layout)
             if desktopIcons.isShown { desktopIcons.refresh() }
         }
     }
@@ -895,13 +911,12 @@ final class CompositionRoot {
         }) { waiting += 1 }
         // An upload still going is cancelled, and quitting waits until its transfer has stopped and cleaned up.
         if uploads.cancelAll(then: finished) { waiting += 1 }
-        if #available(macOS 27, *), replay?.finishBeforeQuitting(finished) == true { waiting += 1 }
+        if replay?.finishBeforeQuitting(finished) == true { waiting += 1 }
         // The count's own share: what still waits calls `done` when it ends.
         waiting -= 1
         return waiting > 0
     }
 
-    @available(macOS 27, *)
     var replay: ReplayCoordinator? {
         replayStorage as? ReplayCoordinator
     }

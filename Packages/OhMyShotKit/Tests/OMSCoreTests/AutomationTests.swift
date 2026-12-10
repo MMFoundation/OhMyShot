@@ -138,17 +138,22 @@ struct AutomationURLParserTests {
         #expect(parse("ohmyshot://screen-guides") == .success(.screenGuides))
         #expect(parse("ohmyshot://guides") == .success(.screenGuides))
         #expect(parse("ohmyshot://save-replay") == .success(.saveReplay))
+        #expect(parse("ohmyshot://toggle-replay") == .success(.toggleReplay))
+        #expect(parse("ohmyshot://replay-overlay") == .success(.toggleReplayOverlay))
+        #expect(parse("ohmyshot://toggle-replay-overlay") == .success(.toggleReplayOverlay))
 
         #expect(AutomationCommand.annotateArea(AutomationRegion()).readsScreen)
         #expect(AutomationCommand.translateArea(AutomationRegion()).readsScreen)
         #expect(AutomationCommand.pickColor.readsScreen)
         #expect(AutomationCommand.measure.readsScreen)
         #expect(AutomationCommand.saveReplay.readsScreen)
+        #expect(AutomationCommand.toggleReplay.readsScreen)
+        #expect(!AutomationCommand.toggleReplayOverlay.readsScreen)
         #expect(!AutomationCommand.drawOnScreen.readsScreen)
         #expect(!AutomationCommand.screenGuides.readsScreen)
 
         for cmd: AutomationCommand in [
-            .annotateArea(region), .translateArea(region), .pickColor, .measure, .drawOnScreen, .screenGuides, .saveReplay,
+            .annotateArea(region), .translateArea(region), .pickColor, .measure, .drawOnScreen, .screenGuides, .saveReplay, .toggleReplay, .toggleReplayOverlay,
         ] {
             #expect(cmd.fileURLs.isEmpty)
         }

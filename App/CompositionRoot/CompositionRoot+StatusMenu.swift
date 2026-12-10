@@ -354,38 +354,140 @@ extension CompositionRoot {
         ) { [weak self] in self?.handle(.measure, from: .menu) }
     }
 
-    /// The replay's menu bar entries: the displays to keep (with how saved clips sound), and Save.
+    /// Instant Replay menu bar entries: active top banner while buffering, quick overlay tile, and full options submenu.
     private func replayEntries() -> [StatusItemController.Entry] {
-        guard #available(macOS 27, *), replay != nil else { return [] }
+        guard replay != nil else { return [] }
         return [
-            .init(id: "keepLast15Seconds", title: String(localized: "Keep Last 15 Seconds"), systemImage: "gobackward.15") { [weak self] in self?.replayMenu() ?? [] },
+            .init(
+                title: String(localized: "Save Instant Replay"),
+                systemImage: "arrow.counterclockwise.circle.fill",
+                currentTitle: { [weak self] in
+                    let length = self?.replay?.durationLabel ?? "30s"
+                    return String(localized: "Save Instant Replay (\(length))")
+                },
+                isHidden: { [weak self] in self?.replay?.isOn != true }
+            ) { [weak self] in
+                self?.handle(.saveReplay, from: .menu)
+            },
+            .init(
+                title: String(localized: "Instant Replay"),
+                systemImage: "arrow.counterclockwise.circle",
+                currentSystemImage: { [weak self] in
+                    self?.replay?.isOn == true ? "arrow.counterclockwise.circle.fill" : "arrow.counterclockwise.circle"
+                },
+                shortcut: .toggleReplayOverlay,
+                currentTitle: { [weak self] in
+                    guard let replay = self?.replay, replay.isOn else {
+                        return String(localized: "Instant Replay")
+                    }
+                    return String(localized: "Instant Replay (\(replay.durationLabel))")
+                }
+            ) { [weak self] in
+                self?.handle(.toggleReplayOverlay, from: .menu)
+            },
+            .init(
+                id: "keepLast15Seconds",
+                title: String(localized: "Instant Replay Options"),
+                systemImage: "gobackward"
+            ) { [weak self] in self?.replayMenu() ?? [] },
         ]
     }
 
-    /// The replay's submenu, made each time it opens: saving what was kept, a checkmark for each display
-    /// kept, then the sound saved clips keep.
-    @available(macOS 27, *)
+    /// Instant Replay submenu: master ON/OFF, Save, Overlay, Live Mic Mute, Length, Display target, Sound, Corner HUD, and Settings.
     private func replayMenu() -> [StatusItemController.Entry] {
         guard let replay else { return [] }
+        let length = replay.durationLabel
         var entries: [StatusItemController.Entry] = [
             .init(
-                title: String(localized: "Save Last 15 Seconds"), shortcut: .saveReplay,
+                title: replay.isArmed ? String(localized: "Turn Instant Replay Off") : String(localized: "Turn Instant Replay On"),
+                shortcut: .toggleReplay,
+                isChecked: { [weak replay] in replay?.isArmed == true }
+            ) { [weak self] in
+                self?.handle(.toggleReplay, from: .menu)
+            },
+            .init(
+                title: String(localized: "Save Last \(length)"),
+                shortcut: .saveReplay,
                 isEnabled: { [weak replay] in replay?.canSave == true }
             ) { [weak self] in
                 self?.handle(.saveReplay, from: .menu)
             },
-            .separator,
-            .header(String(localized: "Displays")),
+            .init(
+                title: String(localized: "Open Instant Replay Overlay"),
+                shortcut: .toggleReplayOverlay
+            ) { [weak self] in
+                self?.handle(.toggleReplayOverlay, from: .menu)
+            },
         ]
-        for display in displays.layout.displays {
-            entries.append(.init(title: display.name, isChecked: { [weak replay] in replay?.isKeeping(display.id) == true }) { [weak self, weak replay] in
-                guard self?.permissions.status(of: .screenRecording) == .granted else {
-                    self?.showOnboarding()
-                    return
-                }
-                replay?.toggle(display)
+
+        if settings.replaySound.keepsMicrophone {
+            entries.append(.init(
+                title: settings.replayMicrophoneMuted ? String(localized: "Unmute Microphone") : String(localized: "Mute Microphone"),
+                isEnabled: { [weak self] in self?.permissions.status(of: .microphone) != .denied },
+                isChecked: { [weak self] in self?.settings.replayMicrophoneMuted == true }
+            ) { [weak replay] in
+                replay?.toggleMicrophoneMute()
             })
         }
+
+        entries.append(.separator)
+        entries.append(.init(title: String(localized: "Replay Length (\(length))"), children: { [weak self] in
+            ReplayDuration.allCases.map { option in
+                StatusItemController.Entry(
+                    title: option.localizedTitle,
+                    isChecked: { [weak self] in self?.settings.replayDuration == option }
+                ) { [weak self] in
+                    self?.settings.replayDuration = option
+                }
+            }
+        }))
+
+        entries.append(.init(title: String(localized: "Display"), children: { [weak self, weak replay] in
+            guard let self else { return [] }
+            var items: [StatusItemController.Entry] = [
+                .init(
+                    title: ReplayTargetMode.activeDisplay.localizedTitle,
+                    isChecked: { [weak self] in self?.settings.replayTargetMode == .activeDisplay }
+                ) { [weak self] in
+                    self?.settings.replayTargetMode = .activeDisplay
+                },
+                .init(
+                    title: ReplayTargetMode.primaryDisplay.localizedTitle,
+                    isChecked: { [weak self] in self?.settings.replayTargetMode == .primaryDisplay }
+                ) { [weak self] in
+                    self?.settings.replayTargetMode = .primaryDisplay
+                },
+                .separator,
+                .header(String(localized: "Specific Displays")),
+            ]
+            for display in displays.layout.displays {
+                items.append(.init(
+                    title: display.name,
+                    isChecked: { [weak self, weak replay] in
+                        self?.settings.replayTargetMode == .selectedDisplays && replay?.isKeeping(display.id) == true
+                    }
+                ) { [weak self, weak replay] in
+                    guard self?.permissions.status(of: .screenRecording) == .granted else {
+                        self?.showOnboarding()
+                        return
+                    }
+                    replay?.toggle(display)
+                })
+            }
+            return items
+        }))
+
+        entries.append(.init(title: String(localized: "Corner Status HUD"), children: { [weak self] in
+            ReplayHUDPosition.allCases.map { position in
+                StatusItemController.Entry(
+                    title: position.localizedTitle,
+                    isChecked: { [weak self] in self?.settings.replayHUDPosition == position }
+                ) { [weak self] in
+                    self?.settings.replayHUDPosition = position
+                }
+            }
+        }))
+
         entries.append(.separator)
         entries.append(.header(String(localized: "Sound in Saved Clips")))
         for sound in ReplaySound.allCases {
@@ -395,8 +497,6 @@ extension CompositionRoot {
             case .microphone: String(localized: "Microphone Only")
             case .none: String(localized: "No Sound")
             }
-            // Without microphone access only the system's sound is kept: the choices with the microphone
-            // step back, their check kept for when access comes back.
             let needsMicrophone = sound.keepsMicrophone
             entries.append(.init(
                 title: title,
@@ -406,6 +506,11 @@ extension CompositionRoot {
                 self?.settings.replaySound = sound
             })
         }
+
+        entries.append(.separator)
+        entries.append(.init(title: String(localized: "Instant Replay Settings…")) { [weak self] in
+            self?.showSettings(.recording, landingOn: SettingsWindowController.instantReplayRow)
+        })
         return entries
     }
 }

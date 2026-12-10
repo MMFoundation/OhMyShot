@@ -62,7 +62,7 @@ struct DebugHooks {
     let pressShortcut: (CaptureShortcut) -> Void
     /// The newest capture's id in the history.
     let latestCaptureID: () -> UUID?
-    /// The replay's coordinator on macOS 27, as any object.
+    /// Instant Replay's coordinator, as any object.
     let replay: () -> AnyObject?
     /// What the Shortcuts action Recognize Formula in Image answers for a picture's data.
     let shortcutFormula: (Data) async throws -> String?

@@ -272,40 +272,38 @@ extension DebugHooks {
                 Log.app.notice("debug.studio-window \(action, privacy: .public): \(recordings.debugStudioDemoState, privacy: .public)")
             }
         case "replay":
-            // The replay through the app's own coordinator, on the scrolling window behind the desktop picture
+            // Instant Replay through the app's own coordinator, on the scrolling window behind the desktop picture
             // kept as if it were a display (nothing of the user's read): action=on (w=/h= points), save (writes
             // replay-saved.mp4 to the snapshot folder instead of the history; sound=all|system|microphone|none
-            // sets the replay's sound first, a real setting: put it back), off, state.
-            if #available(macOS 27, *) {
-                let value = { (name: String) in Self.parameter(name, in: url) }
-                let action = value("action") ?? "state"
-                Task {
-                    guard let replay = replay() as? ReplayCoordinator else { return }
-                    switch action {
-                    case "on":
-                        let size = CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500)
-                        if let window = await DebugRecordingDemo.openReplayWindow(size: size) {
-                            do {
-                                try await replay.debugKeep(filter: window.filter, width: window.width, height: window.height, as: 0)
-                            } catch {
-                                Log.app.error("debug.replay couldn't start: \(String(describing: error), privacy: .public)")
-                            }
+            // sets the replay's sound first, a real setting: put it back), off, overlay, state.
+            let value = { (name: String) in Self.parameter(name, in: url) }
+            let action = value("action") ?? "state"
+            Task {
+                guard let replay = replay() as? ReplayCoordinator else { return }
+                switch action {
+                case "on":
+                    let size = CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500)
+                    if let window = await DebugRecordingDemo.openReplayWindow(size: size) {
+                        do {
+                            try await replay.debugKeep(filter: window.filter, width: window.width, height: window.height, as: 0)
+                        } catch {
+                            Log.app.error("debug.replay couldn't start: \(String(describing: error), privacy: .public)")
                         }
-                    case "save":
-                        if let sound = value("sound").flatMap(ReplaySound.init(rawValue:)) { settings.replaySound = sound }
-                        replay.debugSaveFolder = Self.snapshotDirectory
-                        replay.save()
-                    case "off":
-                        await replay.debugStopAll()
-                        replay.debugSaveFolder = nil
-                        DebugRecordingDemo.closeReplayWindow()
-                    default:
-                        break
                     }
-                    Log.app.notice("debug.replay \(action, privacy: .public): \(replay.debugState, privacy: .public)")
+                case "save":
+                    if let sound = value("sound").flatMap(ReplaySound.init(rawValue:)) { settings.replaySound = sound }
+                    replay.debugSaveFolder = Self.snapshotDirectory
+                    replay.save()
+                case "overlay":
+                    replay.toggleOverlay()
+                case "off":
+                    await replay.debugStopAll()
+                    replay.debugSaveFolder = nil
+                    DebugRecordingDemo.closeReplayWindow()
+                default:
+                    break
                 }
-            } else {
-                Log.app.notice("debug.replay needs macOS 27")
+                Log.app.notice("debug.replay \(action, privacy: .public): \(replay.debugState, privacy: .public)")
             }
         case "replay-demo":
             // The replay spike (macOS 27): the last-15-seconds buffer on the scrolling window behind the

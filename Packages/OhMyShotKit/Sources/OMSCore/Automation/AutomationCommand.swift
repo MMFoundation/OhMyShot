@@ -46,6 +46,8 @@ public enum AutomationCommand: Equatable, Sendable {
     /// OhMyShot's own: shows or hides alignment guides and layout grids on screen.
     case screenGuides
     case saveReplay
+    case toggleReplay
+    case toggleReplayOverlay
     case openAnnotate(file: URL?)
     case openFromClipboard
     /// OhMyShot's own: pins what the clipboard holds, as the menu's Pin from Clipboard does.
@@ -64,11 +66,11 @@ public enum AutomationCommand: Equatable, Sendable {
     public var readsScreen: Bool {
         switch self {
         case .allInOne, .captureArea, .capturePreviousArea, .captureFullscreen, .captureWindow, .selfTimer,
-             .scrollingCapture, .recordScreen, .annotateArea, .translateArea, .pickColor, .measure, .saveReplay:
+             .scrollingCapture, .recordScreen, .annotateArea, .translateArea, .pickColor, .measure, .saveReplay, .toggleReplay:
             true
         case .captureText(let file, _, _), .captureFormula(let file, _):
             file == nil
-        case .pin, .drawOnScreen, .screenGuides, .openAnnotate, .openFromClipboard, .pinFromClipboard, .togglePins, .toggleDesktopIcons,
+        case .pin, .drawOnScreen, .screenGuides, .toggleReplayOverlay, .openAnnotate, .openFromClipboard, .pinFromClipboard, .togglePins, .toggleDesktopIcons,
              .hideDesktopIcons, .showDesktopIcons, .addQuickAccessOverlay, .openHistory, .restoreRecentlyClosed, .openSettings:
             false
         }

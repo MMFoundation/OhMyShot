@@ -215,6 +215,36 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "GIF", bundle: .module), terms: [
                     String(localized: "GIF frame rate", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_GIF", defaultValue: "animated, animation", bundle: .module)),
+                SettingsSearchRow(String(localized: "Instant Replay", bundle: .module), terms: [
+                    String(localized: "Keep Instant Replay on", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_INSTANT_REPLAY", defaultValue: "replay, shadowplay, geforce, highlight, clip, last 15 seconds, last 30 seconds, rolling buffer", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay length", bundle: .module), terms: [
+                    String(localized: "15 seconds", bundle: .module),
+                    String(localized: "30 seconds", bundle: .module),
+                    String(localized: "1 minute", bundle: .module),
+                    String(localized: "2 minutes", bundle: .module),
+                    String(localized: "3 minutes", bundle: .module),
+                    String(localized: "5 minutes", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_LENGTH", defaultValue: "replay duration, buffer length, clip length, minutes, seconds", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay quality", bundle: .module), terms: [
+                    String(localized: "Use HEVC (smaller memory buffer)", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_QUALITY", defaultValue: "replay resolution, replay fps, replay codec, memory", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay audio", bundle: .module), terms: [
+                    String(localized: "System and Microphone", bundle: .module),
+                    String(localized: "System Only", bundle: .module),
+                    String(localized: "Microphone Only", bundle: .module),
+                    String(localized: "No Sound", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_AUDIO", defaultValue: "replay sound, replay microphone, replay mic", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay display", bundle: .module), terms: [
+                    String(localized: "Active Display", bundle: .module),
+                    String(localized: "Primary Display", bundle: .module),
+                    String(localized: "Selected Displays", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_DISPLAY", defaultValue: "replay monitor, replay screen, active screen", bundle: .module)),
+                SettingsSearchRow(String(localized: "Replay HUD", bundle: .module), terms: [
+                    String(localized: "Show toast notification after saving", bundle: .module),
+                    String(localized: "Play confirmation sound after saving", bundle: .module),
+                    String(localized: "Pause in Low Power Mode", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_HUD", defaultValue: "status indicator, corner badge, overlay, toast, chime, low power", bundle: .module)),
                 SettingsSearchRow(String(localized: "After recording", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_AFTER_RECORDING", defaultValue: "clipboard, auto save, video, movie", bundle: .module)),
             ]
         case .text:

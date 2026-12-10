@@ -17,6 +17,60 @@ struct SettingsStoreTests {
         #expect(!ReplaySound.none.keepsSystem && !ReplaySound.none.keepsMicrophone)
     }
 
+    @Test func instantReplaySettingsPersistClampAndReset() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+
+        #expect(!settings.replayEnabled)
+        #expect(settings.replayDuration == .seconds30)
+        #expect(settings.replayResolution == .p1080)
+        #expect(settings.replayFrameRate == 60)
+        #expect(settings.replayPrefersHEVC)
+        #expect(!settings.replayMicrophoneMuted)
+        #expect(settings.replayHUDPosition == .topRight)
+        #expect(settings.replayShowsSaveToast)
+        #expect(settings.replayPlaysSaveSound)
+        #expect(settings.replayTargetMode == .activeDisplay)
+        #expect(settings.replayDisplayIDs.isEmpty)
+        #expect(!settings.replayPauseInLowPowerMode)
+
+        settings.replayEnabled = true
+        settings.replayDuration = .minutes2
+        settings.replayResolution = .p1440
+        settings.replayFrameRate = 30
+        settings.replayPrefersHEVC = false
+        settings.replayMicrophoneMuted = true
+        settings.replayHUDPosition = .bottomLeft
+        settings.replayShowsSaveToast = false
+        settings.replayPlaysSaveSound = false
+        settings.replayTargetMode = .selectedDisplays
+        settings.replayDisplayIDs = [1, 2]
+        settings.replayPauseInLowPowerMode = true
+
+        let reopened = SettingsStore(defaults: defaults)
+        #expect(reopened.replayEnabled)
+        #expect(reopened.replayDuration == .minutes2)
+        #expect(reopened.replayResolution == .p1440)
+        #expect(reopened.replayFrameRate == 30)
+        #expect(!reopened.replayPrefersHEVC)
+        #expect(reopened.replayMicrophoneMuted)
+        #expect(reopened.replayHUDPosition == .bottomLeft)
+        #expect(!reopened.replayShowsSaveToast)
+        #expect(!reopened.replayPlaysSaveSound)
+        #expect(reopened.replayTargetMode == .selectedDisplays)
+        #expect(reopened.replayDisplayIDs == [1, 2])
+        #expect(reopened.replayPauseInLowPowerMode)
+
+        reopened.resetToDefaults()
+        #expect(!reopened.replayEnabled)
+        #expect(reopened.replayDuration == .seconds30)
+        #expect(reopened.replayHUDPosition == .topRight)
+        #expect(reopened.replayTargetMode == .activeDisplay)
+        #expect(reopened.replayDisplayIDs.isEmpty)
+    }
+
     /// The recording bar opens with the last of Video and GIF; a Studio take is never kept for the next.
     @Test func studioIsNotKeptForTheNextRecording() throws {
         let suite = "OMSCoreTests-\(UUID().uuidString)"
