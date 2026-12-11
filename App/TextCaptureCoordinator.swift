@@ -906,6 +906,14 @@ final class TextCaptureCoordinator {
 
     // MARK: Translate Text
 
+    /// What Translate Text reads: the area dragged over or the windows picked, where it is on screen, what it is of (as
+    /// the Recognized Text window names it), and how it is captured.
+    private struct TextToTranslate {
+        var area: CGRect
+        var source: String
+        var capture: @MainActor () async throws -> CapturedFrame
+    }
+
     /// Translate Text: drag over text, or pick a window, and the Translation Card opens beside the pointer with the text
     /// and its translation, which can be changed, translated from and into other languages, and copied. While Keep Open
     /// holds the card, the text goes into it where it is.
@@ -924,94 +932,96 @@ final class TextCaptureCoordinator {
             warmup?.cancel()
             warmup = nil
             let pointer = NSEvent.mouseLocation
+            let picked: TextToTranslate?
             switch outcome {
             case .region(let rect, _, _, let frozen):
-                highlight.show(rect)
-                Task { await self.translateText(in: rect, frozen: frozen, near: pointer, requestID: requestID) }
+                picked = TextToTranslate(area: rect, source: String(localized: "Screen Area")) { try await self.capture(rect, frozen: frozen) }
             case .window(let target, _):
-                highlight.show(target.frame)
-                Task { await self.translateText(in: [target], near: pointer, requestID: requestID) }
+                picked = textToTranslate(in: [target])
             case .windows(let targets, _):
-                guard let union = targets.combinedFrame else {
-                    activeRequest = nil
-                    return
-                }
-                highlight.show(union)
-                Task { await self.translateText(in: targets, near: pointer, requestID: requestID) }
+                picked = textToTranslate(in: targets)
             case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
+                picked = nil
+            }
+            guard let picked else {
                 activeRequest = nil
-            }
-        }
-    }
-
-    private func translateText(in rect: CGRect, frozen: CapturedFrame?, near pointer: CGPoint, requestID: UUID) async {
-        await runReading(continuing: requestID) { [self] in
-            do {
-                let frame = try await capture(rect, frozen: frozen)
-                try Task.checkCancellation()
-                await translateText(frame.image, scale: Self.scale(of: frame), over: rect, source: String(localized: "Screen Area"), near: pointer)
-            } catch {
-                guard !Task.isCancelled else { return }
-                Log.capture.error("Translate Text failed to capture: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: true)
-            }
-        }
-    }
-
-    private func translateText(in targets: [WindowTarget], near pointer: CGPoint, requestID: UUID) async {
-        guard let area = targets.combinedFrame else { return }
-        await runReading(continuing: requestID) { [self] in
-            do {
-                let frame = try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
-                try Task.checkCancellation()
-                await translateText(frame.image, scale: Self.scale(of: frame), over: area, source: targets.ownerNames, near: pointer)
-            } catch {
-                guard !Task.isCancelled else { return }
-                Log.capture.error("Translate Text failed to capture the windows: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: true)
-            }
-        }
-    }
-
-    /// Reads `image`, of `frame` on screen, and shows its text in the Translation Card by `pointer`, which translates it
-    /// as Translate Area does (with the cloud model Settings chose, if any). With no text in it, the highlight fades
-    /// with the beep, as for Capture Text.
-    private func translateText(_ image: CGImage, scale: CGFloat, over frame: CGRect, source: String, near pointer: CGPoint) async {
-        cancelTranslatorRelease()
-        let probe = LatencyProbe("ocr.translate-text")
-        do {
-            async let targets = translationTargets()
-            let lines = try await pipeline.recognize(image).lines
-            try Task.checkCancellation()
-            let text = TranslationUnits.text(of: TranslationUnits.group(lines, image: image))
-            let languages = await targets
-            try Task.checkCancellation()
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                Log.capture.notice("Translate Text found no text")
-                highlight.finish(copied: nil, announces: true)
                 return
             }
-            probe.end()
-            onTextRecognized?()
-            highlight.hide()
-            let place = AppTextPlace(frame: frame, scale: scale)
-            card.show(
-                text, near: pointer, selection: frame, target: settings.translationTarget, languages: languages,
-                translate: { [weak self] text, from, into in
-                    guard let self else { throw CancellationError() }
-                    return try await cardTranslation(of: text, from: from, to: into)
-                },
-                onChangeTarget: { [weak self] identifier in self?.settings.translationTarget = identifier },
-                openInWindow: { [weak self] in
-                    self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines)
-                }
-            )
-            Log.capture.notice("Translate Text read \(lines.count, privacy: .public) lines")
-        } catch {
-            guard !Task.isCancelled else { return }
-            Log.capture.error("Translate Text failed: \(String(describing: error), privacy: .public)")
-            highlight.finish(copied: nil, announces: true)
+            highlight.show(picked.area)
+            Task { await self.translateText(picked, near: pointer, requestID: requestID) }
         }
+    }
+
+    /// The windows picked, for Translate Text to read; nil for none.
+    private func textToTranslate(in targets: [WindowTarget]) -> TextToTranslate? {
+        guard let area = targets.combinedFrame else { return nil }
+        return TextToTranslate(area: area, source: targets.ownerNames) { [self] in
+            try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
+        }
+    }
+
+    /// Captures and reads what was picked, and shows its text in the Translation Card by `pointer`, which translates it
+    /// as Translate Area does (with the cloud model Settings chose, if any). With no text in it, or when it can't be
+    /// captured, the highlight fades with the beep, as for Capture Text.
+    private func translateText(_ picked: TextToTranslate, near pointer: CGPoint, requestID: UUID) async {
+        await runReading(continuing: requestID) { [self] in
+            do {
+                let frame = try await picked.capture()
+                try Task.checkCancellation()
+                cancelTranslatorRelease()
+                let probe = LatencyProbe("ocr.translate-text")
+                async let targets = translationTargets()
+                let lines = try await pipeline.recognize(frame.image).lines
+                try Task.checkCancellation()
+                let text = TranslationUnits.text(of: TranslationUnits.group(lines, image: frame.image))
+                let languages = await targets
+                try Task.checkCancellation()
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    Log.capture.notice("Translate Text found no text")
+                    highlight.finish(copied: nil, announces: true)
+                    return
+                }
+                probe.end()
+                onTextRecognized?()
+                highlight.hide()
+                showCard(text, read: lines, in: frame, of: picked, languages: languages, near: pointer)
+                Log.capture.notice("Translate Text read \(lines.count, privacy: .public) lines")
+            } catch {
+                guard !Task.isCancelled else { return }
+                Log.capture.error("Translate Text failed: \(String(describing: error), privacy: .public)")
+                highlight.finish(copied: nil, announces: true)
+            }
+        }
+    }
+
+    /// Shows `text`, read as `lines` from `frame`, the picture of what was picked, in the Translation Card by `pointer`.
+    /// Open in Window opens the picture in the Recognized Text window, translated; so does Download…, which asks the
+    /// window for the languages the card's own translation needs, the system's sheet showing there.
+    private func showCard(
+        _ text: String, read lines: [OCRLine], in frame: CapturedFrame, of picked: TextToTranslate, languages: [Locale.Language],
+        near pointer: CGPoint
+    ) {
+        let image = frame.image
+        let scale = Self.scale(of: frame)
+        let source = picked.source
+        let place = AppTextPlace(frame: picked.area, scale: scale)
+        let openInWindow: () -> Void = { [weak self] in
+            self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines)
+        }
+        card.show(
+            text, near: pointer, selection: picked.area, target: settings.translationTarget, languages: languages,
+            translate: { [weak self] text, from, into in
+                guard let self else { throw CancellationError() }
+                return try await cardTranslation(of: text, from: from, to: into)
+            },
+            onChangeTarget: { [weak self] identifier in self?.settings.translationTarget = identifier },
+            openInWindow: openInWindow,
+            download: { [weak self] language, target, finished in
+                openInWindow()
+                guard let panel = self?.panel else { return finished(false) }
+                panel.downloadLanguages(from: language, to: target, then: finished)
+            }
+        )
     }
 
     /// The Translation Card's translation of `text`, each of its lines translated as Translate Area translates a

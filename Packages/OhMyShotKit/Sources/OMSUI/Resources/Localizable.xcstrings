@@ -31941,40 +31941,6 @@
         }
       }
     },
-    "Open it in a window to download the languages." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ábrelo en una ventana para descargar los idiomas."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrez-le dans une fenêtre pour télécharger les langues."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ウインドウで開くと、言語をダウンロードできます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在窗口中打开即可下载语言。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在視窗中打開即可下載語言。"
-          }
-        }
-      }
-    },
     "OpenAI-compatible" : {
       "extractionState" : "stale",
       "localizations" : {

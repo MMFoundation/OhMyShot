@@ -34,6 +34,27 @@ struct WrittenTextTranslationTests {
         #expect(TranslationUnits.lines(of: text).map(\.bulleted) == [false, false, true])
     }
 
+    @Test func codeFiguresLinksAndFormulasWrittenOutStayAsTheyAre() {
+        let text = "let x = 1\n5 GB\n\nhttps://example.com\n$$x^2 + y^2 = z^2$$\nThe area is $\\pi r^2$ here"
+        let units = TranslationUnits.lines(of: text)
+        #expect(units.map(\.skip) == [.code, .figures, .link, .formula, nil])
+        #expect(units.map(\.hasMath) == [false, false, false, true, true])
+        #expect(units.map(\.lines) == [[0], [1], [3], [4], [5]])
+    }
+
+    @Test func aListingWrittenOutStaysAsItIsButForItsSentences() {
+        let text = "Clear the cache before you quit.\nlet cache = Cache()\ncache.clear()\nreturn cache"
+        #expect(TranslationUnits.lines(of: text).map(\.skip) == [nil, .code, .code, .code])
+    }
+
+    @Test func codeWrittenOutAsksForNoDownloadEvenFromALanguageThePersonChose() async throws {
+        let translator = Translator(host: nil, ownsSessions: false) { _, _ in .supported }
+        let units = TranslationUnits.lines(of: "let x = 1")
+        let outcome = try await translator.translate(units, to: hans, from: english, preferred: [english, hans])
+        #expect(outcome.needsDownload.isEmpty)
+        #expect(outcome.translations.isEmpty)
+    }
+
     /// Records what the host is asked to translate from.
     private final class Host: Sendable {
         let sources = Mutex<[Locale.Language]>([])

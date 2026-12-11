@@ -21,8 +21,8 @@ final class TranslationCardModel {
         case noText
         /// All of it is in the language to translate into already.
         case inTarget(Locale.Language)
-        /// Translating into the language needs a download.
-        case needsDownload(into: Locale.Language)
+        /// Translating the language into the target needs a download.
+        case needsDownload(Locale.Language, into: Locale.Language)
         /// The system doesn't translate the language into the target.
         case unsupported(Locale.Language, into: Locale.Language)
         /// Nothing in it is translated: links, numbers, code.
@@ -44,10 +44,15 @@ final class TranslationCardModel {
     /// Keep Open: the card stays as another window takes the keys.
     var isPinned = false
     private(set) var canOpenInWindow = false
+    private(set) var canDownload = false
 
     @ObservationIgnored var onChangeTarget: ((String) -> Void)?
     @ObservationIgnored var onOpenInWindow: (() -> Void)? {
         didSet { canOpenInWindow = onOpenInWindow != nil }
+    }
+    /// Asks for what translating one language into another needs downloaded.
+    @ObservationIgnored var onDownload: ((_ source: Locale.Language, _ target: Locale.Language) -> Void)? {
+        didSet { canDownload = onDownload != nil }
     }
     @ObservationIgnored var onClose: (() -> Void)?
     /// What is translating the text now.
@@ -129,6 +134,14 @@ final class TranslationCardModel {
         open?()
     }
 
+    /// Asks for the languages the translation shown needs, from the language it is from into the one it is into. Keep
+    /// Open turns on, so the card and its text stay while they download.
+    func download() {
+        guard case .nothing(.needsDownload(let language, let target)) = phase, let onDownload else { return }
+        isPinned = true
+        onDownload(language, target)
+    }
+
     /// "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.
     var summary: String? {
         guard case .translated(let result) = phase, !result.outcome.sources.isEmpty else { return nil }
@@ -148,7 +161,7 @@ final class TranslationCardModel {
         guard targetLanguage.isEmpty else { return nil }
         return switch phase {
         case .translated(let result): result.outcome.target
-        case .nothing(.inTarget(let target)), .nothing(.needsDownload(let target)), .nothing(.unsupported(_, let target)): target
+        case .nothing(.inTarget(let target)), .nothing(.needsDownload(_, let target)), .nothing(.unsupported(_, let target)): target
         case .translating, .failed, .nothing: nil
         }
     }
@@ -157,7 +170,7 @@ final class TranslationCardModel {
     static func phase(for result: TranslationCard.Result) -> Phase {
         let outcome = result.outcome
         if !outcome.translations.isEmpty { return .translated(result) }
-        if !outcome.needsDownload.isEmpty { return .nothing(.needsDownload(into: outcome.target)) }
+        if let language = outcome.needsDownload.first { return .nothing(.needsDownload(language, into: outcome.target)) }
         if let language = outcome.unsupported.first { return .nothing(.unsupported(language, into: outcome.target)) }
         if !outcome.inTarget.isEmpty { return .nothing(.inTarget(outcome.target)) }
         return .nothing(.other)
@@ -381,14 +394,14 @@ struct TranslationCardView: View {
                 symbol: "checkmark.circle", title: Text("Already in \(Translator.name(of: target))", bundle: .module),
                 message: Text("Choose another language above.", bundle: .module)
             ) {}
-        case .needsDownload(let target):
+        case .needsDownload(_, let target):
             notice(
                 symbol: "arrow.down.circle",
                 title: Text("Translating into \(Translator.name(of: target)) needs a download", bundle: .module),
-                message: Text("Open it in a window to download the languages.", bundle: .module)
+                message: Text("Languages are downloaded once. After that, translation runs on this Mac without a connection.", bundle: .module)
             ) {
-                if model.canOpenInWindow {
-                    Button { model.openInWindow() } label: { Text("Open in Window", bundle: .module) }
+                if model.canDownload {
+                    Button { model.download() } label: { Text("Download…", bundle: .module) }
                 }
             }
         case .unsupported(let language, let target):

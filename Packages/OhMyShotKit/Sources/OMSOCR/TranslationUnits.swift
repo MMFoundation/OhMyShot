@@ -99,18 +99,38 @@ public enum TranslationUnits {
     /// Units for text written out rather than read from a picture, as the Translation Card's holds it: one for each line
     /// with anything on it, a drawn bullet (`Bullets.drawnMark`) taken off a list item as `group` takes a read one off.
     /// A unit's `lines` holds the index of its line in `text`, blank lines counted, so `Translator.text(of:lines:_:)`
-    /// puts each translation back on its own line.
+    /// puts each translation back on its own line. What stays as written is told as `group` tells it of a reading, from
+    /// the text alone: a line of code, or a listing's, figures, a link alone, a formula set apart (`$$…$$`); and a
+    /// line's formulas (`$…$`) are kept as they are written in its translation.
     public static func lines(of text: String) -> [TranslationUnit] {
         let bullet = Bullets.drawnMark.trimmingCharacters(in: .whitespaces)
-        var units: [TranslationUnit] = []
+        var written: [(index: Int, line: OCRLine, bulleted: Bool)] = []
         for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             var text = line.trimmingCharacters(in: .whitespaces)
             let bulleted = text.hasPrefix(bullet)
             if bulleted { text = text.dropFirst(bullet.count).trimmingCharacters(in: .whitespaces) }
             guard !text.isEmpty else { continue }
-            units.append(TranslationUnit(lines: [index], text: text, box: .zero, bulleted: bulleted))
+            written.append((index, OCRLine(text: text, box: .zero, confidence: 1, math: writtenMath(in: text)), bulleted))
         }
-        return units
+        let lines = written.map(\.line)
+        let technical = isTechnical(lines.map(\.text))
+        let inCode = codeLines(lines, carries: lines.map { _ in false })
+        return written.indices.map { position in
+            let (index, line, bulleted) = written[position]
+            let prose = line.math == nil ? line.text : line.text.replacing(TextAssembler.mathSpan, with: " ")
+            return TranslationUnit(
+                lines: [index], text: line.text, box: .zero,
+                skip: skip(prose, members: [line], isCode: inCode[position], technical: technical),
+                hasMath: line.math != nil, bulleted: bulleted
+            )
+        }
+    }
+
+    /// The formulas written-out `text` holds, as `FormulaMerge` writes them: the whole of it one set apart (`$$…$$`),
+    /// or some within it (`$…$`).
+    static func writtenMath(in text: String) -> OCRLine.Math? {
+        guard let formula = text.firstMatch(of: TextAssembler.mathSpan) else { return nil }
+        return formula.range == text.startIndex..<text.endIndex && text.hasPrefix("$$") ? .display : .inline
     }
 
     /// The text of `units` one to a line, each list item behind its drawn bullet: what was read, written out.

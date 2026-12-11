@@ -30,6 +30,8 @@ public final class TranslationCard {
 
     /// Translates text from a language, nil to detect it, into one, nil to choose it as Automatic does.
     public typealias Translate = (_ text: String, _ source: Locale.Language?, _ target: Locale.Language?) async throws -> Result
+    /// Asks for what translating one language into another needs downloaded, and tells `finished` whether it came in.
+    public typealias Download = (_ source: Locale.Language, _ target: Locale.Language, _ finished: @escaping (Bool) -> Void) -> Void
 
     static let width: CGFloat = 360
     /// How far the card stands from the pointer.
@@ -56,14 +58,18 @@ public final class TranslationCard {
     /// Shows `text`, read from `selection`, and translates it with `translate` into `target` (an identifier, empty for
     /// Automatic): beside `pointer`, or where it is while Keep Open holds it. `languages`: what its menus offer
     /// (`Translator.targets()`). `onChangeTarget`: keeps a target chosen on it. `openInWindow`: opens the area in the
-    /// Recognized Text window, translated.
+    /// Recognized Text window, translated. `download`: asks for the languages a translation needs; once they are in, the
+    /// card translates again.
     public func show(
         _ text: String, near pointer: CGPoint, selection: CGRect, target: String, languages: [Locale.Language],
-        translate: @escaping Translate, onChangeTarget: @escaping (String) -> Void, openInWindow: (() -> Void)?
+        translate: @escaping Translate, onChangeTarget: @escaping (String) -> Void, openInWindow: (() -> Void)?, download: Download?
     ) {
         let open = panel.map { $0.frame.insetBy(dx: Self.shadowMargin, dy: Self.shadowMargin) }
         model.onChangeTarget = onChangeTarget
         model.onOpenInWindow = openInWindow
+        model.onDownload = download.map { download in
+            { [weak self] source, target in download(source, target) { self?.downloaded($0) } }
+        }
         model.fill(text, target: target, languages: languages, translate: translate)
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -108,8 +114,15 @@ public final class TranslationCard {
             guard let self, self.panel == nil else { return }
             windowLease = nil
             model.onOpenInWindow = nil
+            model.onDownload = nil
         }
         onClose?()
+    }
+
+    /// The languages asked for came in, or didn't: in, the card translates its text again, if it is still open.
+    private func downloaded(_ succeeded: Bool) {
+        guard succeeded, isOpen else { return }
+        model.retry()
     }
 
     /// Where the card stands as it shows text. While Keep Open holds it `open`, where it is, its top edge kept. Else

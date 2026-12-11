@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
+@preconcurrency import Translation
 @testable import OMSOCR
 @testable import OMSUI
 
@@ -73,11 +75,17 @@ struct TranslationCardModelTests {
     private final class Translations {
         var asked: [(text: String, source: Locale.Language?, target: Locale.Language?)] = []
         var fails = false
+        /// A language whose translation needs a download, so nothing is translated.
+        var needs: Locale.Language?
 
         func translate(_ text: String, from source: Locale.Language?, to target: Locale.Language?) async throws -> TranslationCard.Result {
             asked.append((text, source, target))
             if fails { throw Translator.SessionUnavailable() }
             var outcome = Translator.Outcome(target: target ?? Locale.Language(identifier: "zh-Hans"))
+            if let needs {
+                outcome.needsDownload = [needs]
+                return TranslationCard.Result(outcome: outcome, text: text)
+            }
             outcome.translations = [0: "〔\(text)〕"]
             outcome.sources = [source ?? Locale.Language(identifier: "en")]
             return TranslationCard.Result(outcome: outcome, text: "〔\(text)〕")
@@ -185,7 +193,7 @@ struct TranslationCardModelTests {
             change(&outcome)
             return TranslationCardModel.phase(for: TranslationCard.Result(outcome: outcome, text: ""))
         }
-        #expect(phase { $0.needsDownload = [english] } == .nothing(.needsDownload(into: hans)))
+        #expect(phase { $0.needsDownload = [english] } == .nothing(.needsDownload(english, into: hans)))
         #expect(phase { $0.unsupported = [english] } == .nothing(.unsupported(english, into: hans)))
         #expect(phase { $0.inTarget = [0] } == .nothing(.inTarget(hans)))
         #expect(phase { _ in } == .nothing(.other))
@@ -213,5 +221,67 @@ struct TranslationCardModelTests {
         model.isPinned = true
         model.openInWindow()
         #expect(closed == 1 && opened == 2)
+    }
+
+    @Test func theLanguagesItsOwnTextNeedsAreAskedForAndKeepOpenHoldsIt() async {
+        let french = Locale.Language(identifier: "fr")
+        let translations = Translations()
+        translations.needs = french
+        var asked: [[Locale.Language]] = []
+        var closed = 0
+        let model = TranslationCardModel(typingPause: .zero)
+        #expect(!model.canDownload)
+        model.onClose = { closed += 1 }
+        model.onDownload = { asked.append([$0, $1]) }
+        #expect(model.canDownload)
+        fill(model, with: "Bonjour", translations)
+        await model.translation?.value
+        #expect(model.phase == .nothing(.needsDownload(french, into: hans)))
+        #expect(model.chosenTarget == hans)
+        model.download()
+        #expect(asked == [[french, hans]])
+        #expect(model.isPinned)
+        #expect(closed == 0)
+    }
+
+    @Test func withNothingToDownloadNothingIsAskedFor() async {
+        let translations = Translations()
+        var asked = 0
+        let model = TranslationCardModel(typingPause: .zero)
+        model.onDownload = { _, _ in asked += 1 }
+        fill(model, with: "Developer", translations)
+        await model.translation?.value
+        model.download()
+        #expect(asked == 0)
+        #expect(!model.isPinned)
+    }
+}
+
+/// The Recognized Text window's download, as the Translation Card asks for it.
+@MainActor
+struct TranslationDownloadRequestTests {
+    @Test func whoeverAskedIsToldOnceWhenTheDownloadIsDropped() throws {
+        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
+        defer { model.unload() }
+        let french = Locale.Language(identifier: "fr")
+        let hans = Locale.Language(identifier: "zh-Hans")
+        var told: [Bool] = []
+        model.requestDownload(french, into: hans) { told.append($0) }
+        #expect(model.download?.source == french && model.download?.target == hans)
+        // Another download asked for over it: this one didn't come in.
+        model.requestDownload(Locale.Language(identifier: "de"), into: hans)
+        #expect(told == [false])
+        // Turning the translation off drops the download, and says so once.
+        model.requestDownload(french, into: hans) { told.append($0) }
+        model.translates = true
+        model.translates = false
+        #expect(model.download == nil)
+        #expect(told == [false, false])
+        model.translates = true
+        model.translates = false
+        #expect(told == [false, false])
     }
 }

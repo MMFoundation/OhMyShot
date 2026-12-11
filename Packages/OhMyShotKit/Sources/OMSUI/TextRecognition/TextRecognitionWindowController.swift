@@ -213,6 +213,13 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
         set { model.translates = newValue }
     }
 
+    /// Asks the system to download what translating `source` into `target` needs, with the translation on, where its
+    /// sheet shows: so the Translation Card gets the languages its own text needs. `finished` is told whether they came in.
+    public func downloadLanguages(from source: Locale.Language, to target: Locale.Language, then finished: @escaping (Bool) -> Void) {
+        model.translates = true
+        model.requestDownload(source, into: target, then: finished)
+    }
+
     /// Shows why there is nothing to read.
     public func show(_ failure: OpenFailure, source: String) {
         model.fail(failure)
