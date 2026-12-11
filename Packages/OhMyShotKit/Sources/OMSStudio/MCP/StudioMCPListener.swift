@@ -22,8 +22,9 @@ public nonisolated final class StudioMCPListener: Sendable {
     private let stopped = Atomic<Bool>(false)
 
     /// Listens at `socketURL`, replacing any socket file left there, readable and writable by this user alone. Nil,
-    /// with the reason logged, when the socket can't be made.
-    public init?(socketURL: URL, host: any StudioMCPHost) {
+    /// with the reason logged, when the socket can't be made. A client's read or write that waits longer than
+    /// `clientTimeout` ends its exchange, so a client that stalls gives back its thread and descriptor.
+    public init?(socketURL: URL, host: any StudioMCPHost, clientTimeout: Duration = .seconds(10)) {
         let path = socketURL.path(percentEncoded: false)
         try? FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         unlink(path)
@@ -70,7 +71,7 @@ public nonisolated final class StudioMCPListener: Sendable {
 
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: Self.queue)
         source.setEventHandler { [weak host] in
-            Self.acceptPendingClients(on: descriptor, host: host)
+            Self.acceptPendingClients(on: descriptor, host: host, timeout: clientTimeout)
         }
         source.setCancelHandler {
             Darwin.close(descriptor)
@@ -93,15 +94,20 @@ public nonisolated final class StudioMCPListener: Sendable {
         source.cancel()
     }
 
-    /// Accepts every waiting client and answers each on a global queue. A client's socket goes back to blocking:
-    /// it inherits the listening socket's nonblocking mode, in which a read before the request arrives finds nothing
-    /// and a write past the socket's buffer stops short, dropping the request or cutting the answer.
-    private static func acceptPendingClients(on descriptor: Int32, host: (any StudioMCPHost)?) {
+    /// Accepts every waiting client and answers each on a global queue. A client's socket goes back to blocking, each
+    /// read and write waiting at most `timeout`: it inherits the listening socket's nonblocking mode, in which a read
+    /// before the request arrives finds nothing and a write past the socket's buffer stops short, dropping the request
+    /// or cutting the answer.
+    private static func acceptPendingClients(on descriptor: Int32, host: (any StudioMCPHost)?, timeout: Duration) {
+        let (seconds, attoseconds) = timeout.components
+        var wait = timeval(tv_sec: Int(seconds), tv_usec: Int32(attoseconds / 1_000_000_000_000))
         while true {
             let client = Darwin.accept(descriptor, nil, nil)
             guard client >= 0 else { return }
             var one: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
             let flags = fcntl(client, F_GETFL, 0)
             _ = fcntl(client, F_SETFL, flags & ~O_NONBLOCK)
             DispatchQueue.global(qos: .userInitiated).async {

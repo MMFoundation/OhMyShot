@@ -83,6 +83,14 @@ struct StudioMCPListenerTests {
         #expect(!socketFileExists)
     }
 
+    @Test func aClientThatStallsIsDroppedAndOneThatKeepsUpIsAnsweredWhole() async throws {
+        let listener = try #require(StudioMCPListener(socketURL: socketURL, host: host, clientTimeout: .seconds(1)))
+        defer { listener.stop() }
+
+        #expect(await Self.hangsUpOnASilentClient(at: socketURL))
+        #expect(await Self.listedProjectCount(at: socketURL) == 400)
+    }
+
     /// How many projects the bridge at `socketURL` lists, asked as `ohmyshot-mcp` asks; nil without a whole answer.
     private static func listedProjectCount(at socketURL: URL) async -> Int? {
         let request = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}"#
@@ -94,27 +102,20 @@ struct StudioMCPListenerTests {
         return listing["count"]?.intValue
     }
 
+    /// Whether the bridge at `socketURL` hangs up, within 10 seconds, on a client that connects and sends nothing.
+    @concurrent private static func hangsUpOnASilentClient(at socketURL: URL) async -> Bool {
+        guard let descriptor = connection(to: socketURL) else { return false }
+        defer { close(descriptor) }
+        var wait = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        var byte: UInt8 = 0
+        return read(descriptor, &byte, 1) == 0
+    }
+
     /// Sends one request line over the socket and reads the answer to its end, off the main actor, which answers it.
     @concurrent private static func send(_ request: String, to socketURL: URL) async -> Data? {
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { return nil }
+        guard let descriptor = connection(to: socketURL) else { return nil }
         defer { close(descriptor) }
-        var one: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let path = socketURL.path(percentEncoded: false).utf8CString
-        guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else { return nil }
-        withUnsafeMutableBytes(of: &address.sun_path) { destination in
-            path.withUnsafeBytes { destination.copyMemory(from: $0) }
-        }
-        let connected = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connected == 0 else { return nil }
 
         let line = Array((request + "\n").utf8)
         guard write(descriptor, line, line.count) == line.count else { return nil }
@@ -127,5 +128,31 @@ struct StudioMCPListenerTests {
             answer.append(contentsOf: chunk[0..<count])
         }
         return answer.isEmpty ? nil : answer
+    }
+
+    /// A socket connected to the bridge at `socketURL`, or nil when nothing listens there.
+    private nonisolated static func connection(to socketURL: URL) -> Int32? {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = socketURL.path(percentEncoded: false).utf8CString
+        guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { destination in
+            path.withUnsafeBytes { destination.copyMemory(from: $0) }
+        }
+
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return nil }
+        var one: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            close(descriptor)
+            return nil
+        }
+        return descriptor
     }
 }
