@@ -179,6 +179,17 @@ struct SettingsSearchTests {
         #expect(SettingsTab.found("straight to Mark Up").first?.tab == .capture)
     }
 
+    /// The tool Mark Up starts with and keeping tools in hand are found by their names and by what people call them.
+    @Test func markUpsToolsAreFound() {
+        #expect(SettingsTab.capture.row(matching: "Keep tools in hand") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "Last tool used") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "Start with") == "Mark Up")
+        for query in ["default tool", "continuous", "sticky tool", "keep tool selected"] {
+            #expect(SettingsTab.found(query).first?.tab == .capture, "\(query)")
+            #expect(SettingsTab.capture.row(matching: query) == "Mark Up", "\(query)")
+        }
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

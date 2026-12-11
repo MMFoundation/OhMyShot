@@ -18,8 +18,9 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     /// The background's adjustments, while their popover is open.
     private var adjustments: BackdropAdjustments?
     private weak var adjustPopover: NSPopover?
-    /// Tracks a locked tool unlocked by the first click of a double-click so click 2 does not re-lock it.
-    private var unlockedOnFirstClick: (tool: AnnotationTool, at: ContinuousClock.Instant)?
+    /// The last click on a tool's chip and whether it took the tool's lock off, so the second click of a double-click
+    /// keeps a lock it took off off and locks a tool it picked up, even one Settings keep in hand.
+    private var firstClick: (tool: AnnotationTool, at: ContinuousClock.Instant, unlocked: Bool)?
 
     private static let railInset: CGFloat = 12
     /// The band along the bottom where the capsule rests when nothing is selected.
@@ -35,6 +36,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         addSubview(capsule)
         capsule.alphaValue = 0
 
+        rail.toolPreferences = session.toolPreferences
         rail.select(session.tool, locked: session.isToolLocked)
         rail.onSelect = { [weak self] tool in self?.choose(tool) }
         rail.onLock = { [weak self] tool in self?.lock(tool) }
@@ -74,28 +76,25 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         adjustPopover?.close()
     }
 
+    /// A locked tool's chip takes the lock off: the tool goes down after its next mark.
     private func choose(_ tool: AnnotationTool) {
-        if session.tool == tool, session.isToolLocked {
+        let unlocks = session.tool == tool && session.isToolLocked
+        if unlocks {
             session.isToolLocked = false
-            unlockedOnFirstClick = (tool, .now)
         } else {
-            unlockedOnFirstClick = nil
             session.tool = tool
         }
+        firstClick = (tool, .now, unlocks)
         window?.makeFirstResponder(canvas)
     }
 
+    /// A double-click on a chip keeps its tool in hand, unless its first click took the lock off; VoiceOver's Lock Tool
+    /// and Unlock Tool, with no click before them, turn the lock over.
     private func lock(_ tool: AnnotationTool) {
         guard tool.isPutDownAfterMark else { return }
-        if let recent = unlockedOnFirstClick, recent.tool == tool,
-           recent.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) {
-            unlockedOnFirstClick = nil
-            VoiceOver.announce(String(localized: "\(tool.name) unlocked", bundle: .module), from: rail)
-            window?.makeFirstResponder(canvas)
-            return
-        }
-        unlockedOnFirstClick = nil
-        if session.tool == tool, session.isToolLocked {
+        let recent = firstClick.flatMap { $0.tool == tool && $0.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) ? $0 : nil }
+        firstClick = nil
+        if recent?.unlocked ?? (session.tool == tool && session.isToolLocked) {
             session.isToolLocked = false
             VoiceOver.announce(String(localized: "\(tool.name) unlocked", bundle: .module), from: rail)
         } else {

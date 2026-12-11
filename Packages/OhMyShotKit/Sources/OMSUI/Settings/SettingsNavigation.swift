@@ -96,6 +96,15 @@ extension SettingsTab {
                     String(localized: "Desktop wallpaper", bundle: .module),
                     String(localized: "All-In-One captures a window in one click", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_WINDOWS", defaultValue: "window screenshot, drop shadow, padding, no background", bundle: .module)),
+                SettingsSearchRow(String(localized: "Mark Up", bundle: .module), terms: [
+                    String(localized: "Start with", bundle: .module),
+                    String(localized: "Last tool used", bundle: .module),
+                    String(localized: "Keep tools in hand", bundle: .module),
+                ], keywords: String(
+                    localized: "SEARCH_KEYWORDS_MARK_UP",
+                    defaultValue: "annotate, annotation, default tool, first tool, starting tool, continuous, sticky tool, keep tool selected, lock tool, repeat",
+                    bundle: .module
+                )),
             ]
         case .screenshots:
             [

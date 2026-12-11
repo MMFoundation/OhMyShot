@@ -72,13 +72,13 @@ nonisolated extension AnnotationTool {
 
     /// The tool's help tag: its name and `key`, the one that picks it now, and under them what its chip cannot show: how
     /// the highlighter meets text, and that a tool put down after one mark stays in hand after a double-click (the ring
-    /// around its chip).
-    func help(key: EditorKey?) -> String {
+    /// around its chip), unless Settings keep every tool in hand.
+    func help(key: EditorKey?, keepsToolsInHand: Bool = false) -> String {
         let title = key.map { "\(name) (\($0.displayString))" } ?? name
         if self == .highlighter {
             return title + "\n" + String(localized: "Snaps to text. Hold ⌘ to draw freely.", bundle: .module)
         }
-        if isPutDownAfterMark {
+        if isPutDownAfterMark, !keepsToolsInHand {
             return title + "\n" + String(localized: "Double-click to keep it in hand.", bundle: .module)
         }
         return title

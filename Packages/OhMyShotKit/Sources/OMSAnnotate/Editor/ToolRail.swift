@@ -19,6 +19,10 @@ final class ToolRail: NSView {
     var shortcuts: EditorShortcuts = .shared {
         didSet { showKeys() }
     }
+    /// Whether Settings keep tools in hand, so that the tags offer no double-click to keep one.
+    var toolPreferences: EditorToolPreferences = .shared {
+        didSet { showKeys() }
+    }
 
     static let width: CGFloat = 42
     private static let inset: CGFloat = 6
@@ -41,6 +45,7 @@ final class ToolRail: NSView {
     private var isLocked = false
     private var displayOptions: NSObjectProtocol?
     private var shortcutsChange: NSObjectProtocol?
+    private var toolPreferencesChange: NSObjectProtocol?
 
     init() {
         super.init(frame: .zero)
@@ -83,6 +88,9 @@ final class ToolRail: NSView {
         shortcutsChange = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.showKeys() }
         }
+        toolPreferencesChange = NotificationCenter.default.addObserver(forName: EditorToolPreferences.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showKeys() }
+        }
     }
 
     /// Glass, or a solid capsule with Reduce Transparency; swapped when the setting changes.
@@ -102,6 +110,7 @@ final class ToolRail: NSView {
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         if let shortcutsChange { NotificationCenter.default.removeObserver(shortcutsChange) }
+        if let toolPreferencesChange { NotificationCenter.default.removeObserver(toolPreferencesChange) }
     }
 
     override func viewDidMoveToWindow() {
@@ -200,7 +209,7 @@ final class ToolRail: NSView {
         chip.wantsLayer = true
         chip.layer?.cornerRadius = Self.chip / 2
         chip.setButtonType(.onOff)
-        chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
+        chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
         // The rail stands at the canvas's left edge: each tag stands to its right, over the canvas.
         chip.hoverTagEdge = .maxX
         chip.setAccessibilityLabel(name)
@@ -214,7 +223,7 @@ final class ToolRail: NSView {
     /// Names each chip's tool and the key that picks it now in the chip's tag.
     private func showKeys() {
         for (tool, chip) in chips {
-            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
+            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
         }
     }
 

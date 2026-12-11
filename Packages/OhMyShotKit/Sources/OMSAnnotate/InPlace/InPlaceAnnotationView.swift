@@ -59,8 +59,9 @@ public final class InPlaceAnnotationView: NSView {
     private var discard = InPlaceDiscardConfirmation()
     private var discardHint: Task<Void, Never>?
     private var isArmingDiscard = false
-    /// Tracks a locked tool unlocked by the first click of a double-click so click 2 does not re-lock it.
-    private var unlockedOnFirstClick: (tool: AnnotationTool, at: ContinuousClock.Instant)?
+    /// The last click on a tool's chip and whether it took the tool's lock off, so the second click of a double-click
+    /// keeps a lock it took off off and locks a tool it picked up, even one Settings keep in hand.
+    private var firstClick: (tool: AnnotationTool, at: ContinuousClock.Instant, unlocked: Bool)?
     enum PlacementZone: Equatable {
         case below
         case above
@@ -89,12 +90,18 @@ public final class InPlaceAnnotationView: NSView {
     ///   - scale: pixels per point of the display.
     ///   - size: the display's size in points, which this view covers.
     ///   - selection: the chosen area, in points from the display's top-left corner.
-    public init(frame image: CGImage, scale: CGFloat, size: CGSize, selection: CGRect, actions: Actions) {
+    ///   - toolPreferences: the tool to start with, and whether tools stay in hand, as Settings choose.
+    public init(
+        frame image: CGImage, scale: CGFloat, size: CGSize, selection: CGRect, actions: Actions, toolPreferences: EditorToolPreferences = .shared
+    ) {
         var document = AnnotationDocument(pixelSize: CGSize(width: image.width, height: image.height), scale: scale)
         document.canvas = Self.pixels(selection, scale: scale, within: document.imageBounds)
-        session = AnnotationSession(image: image, scale: scale, document: document, tool: .select)
+        session = AnnotationSession(
+            image: image, scale: scale, document: document, tool: Self.startingTool(toolPreferences), toolPreferences: toolPreferences
+        )
         canvas = AnnotationCanvasView(session: session)
         toolbar = InPlaceToolbar(offersPin: actions.pin != nil, offersUpload: actions.upload != nil)
+        toolbar.toolPreferences = toolPreferences
         self.actions = actions
         super.init(frame: CGRect(origin: .zero, size: size))
         canvas.configureInPlace()
@@ -131,7 +138,9 @@ public final class InPlaceAnnotationView: NSView {
             return cursor(at: convert(point, from: canvas), overCanvas: true)
         }
         session.observe { [weak self] event in self?.sessionChanged(event) }
-        toolbar.select(nil)
+        toolbar.select(session.tool == .select ? nil : session.tool, locked: session.isToolLocked)
+        rememberToolInHand()
+        capsule.refresh(from: session, canvas: canvas)
         layoutSelection()
         setAccessibilityElement(true)
         setAccessibilityRole(.layoutArea)
@@ -142,6 +151,12 @@ public final class InPlaceAnnotationView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// The tool Mark Up starts with, as Settings › Capture › Mark Up chooses: Select unless another is chosen, or the
+    /// last one in hand in place; one it doesn't offer is Select.
+    static func startingTool(_ preferences: EditorToolPreferences) -> AnnotationTool {
+        preferences.inPlaceStartingTool.tool.flatMap { $0.isOfferedInPlace ? $0 : nil } ?? .select
     }
 
     isolated deinit {
@@ -350,6 +365,7 @@ public final class InPlaceAnnotationView: NSView {
             refreshCapsule()
         case .tool:
             toolbar.select(session.tool == .select ? nil : session.tool, locked: session.isToolLocked)
+            rememberToolInHand()
             refreshCapsule()
             window?.invalidateCursorRects(for: self)
         case .history:
@@ -359,6 +375,13 @@ public final class InPlaceAnnotationView: NSView {
         case .textLines:
             if session.tool == .highlighter { refreshCapsule() }
         }
+    }
+
+    /// The tool in hand, the one Mark Up started with or one picked up since, which Last tool used starts with next time;
+    /// Select, as one is put down, is none.
+    private func rememberToolInHand() {
+        guard session.tool != .select else { return }
+        session.toolPreferences.lastInPlaceTool = session.tool.shortcut
     }
 
     private func undoChanged() {
@@ -372,35 +395,30 @@ public final class InPlaceAnnotationView: NSView {
         placeAccessories()
     }
 
-    /// The chip of the tool in hand puts it down again: the selection itself or its marks are adjusted then.
+    /// The chip of the tool in hand puts it down again: the selection itself or its marks are adjusted then. A
+    /// locked tool's chip takes the lock off first.
     private func choose(_ tool: AnnotationTool) {
         clearDiscardHint()
-        if session.tool == tool, session.isToolLocked {
+        let unlocks = session.tool == tool && session.isToolLocked
+        if unlocks {
             session.isToolLocked = false
-            unlockedOnFirstClick = (tool, .now)
+        } else if tool == .select {
+            session.tool = .select
         } else {
-            unlockedOnFirstClick = nil
-            if tool == .select {
-                session.tool = .select
-            } else {
-                session.tool = session.tool == tool ? .select : tool
-            }
+            session.tool = session.tool == tool ? .select : tool
         }
+        firstClick = (tool, .now, unlocks)
         window?.makeFirstResponder(canvas)
     }
 
+    /// A double-click on a chip keeps its tool in hand, unless its first click took the lock off; VoiceOver's Lock Tool
+    /// and Unlock Tool, with no click before them, turn the lock over.
     private func lock(_ tool: AnnotationTool) {
         guard tool.isPutDownAfterMark else { return }
         clearDiscardHint()
-        if let recent = unlockedOnFirstClick, recent.tool == tool,
-           recent.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) {
-            unlockedOnFirstClick = nil
-            VoiceOver.announce(String(localized: "\(tool.name) unlocked", bundle: .module), from: toolbar)
-            window?.makeFirstResponder(canvas)
-            return
-        }
-        unlockedOnFirstClick = nil
-        if session.tool == tool, session.isToolLocked {
+        let recent = firstClick.flatMap { $0.tool == tool && $0.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) ? $0 : nil }
+        firstClick = nil
+        if recent?.unlocked ?? (session.tool == tool && session.isToolLocked) {
             session.isToolLocked = false
             VoiceOver.announce(String(localized: "\(tool.name) unlocked", bundle: .module), from: toolbar)
         } else {
