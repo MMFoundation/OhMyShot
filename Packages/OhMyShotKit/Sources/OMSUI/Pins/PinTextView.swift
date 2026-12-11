@@ -4,10 +4,17 @@ import AppKit
 /// and forwards Option-scroll (opacity), Command-scroll (zoom), and non-overflowing scrolls to the pin.
 final class PinTextScrollView: NSScrollView {
     var onForwardScroll: ((NSEvent) -> Void)?
+    /// While a scroll runs through the scroll view, so one it passes up to the pin does not come back down.
+    private var isScrollingText = false
 
     var canScrollVertically: Bool {
         guard let documentView else { return false }
         return documentView.frame.height > contentView.bounds.height + 1.0
+    }
+
+    /// Whether `event` scrolls the text rather than zooming or fading the pin: a plain scroll, on text longer than the card.
+    func scrollsText(_ event: NSEvent) -> Bool {
+        canScrollVertically && event.modifierFlags.isDisjoint(with: [.option, .command])
     }
 
     override init(frame frameRect: NSRect) {
@@ -27,10 +34,13 @@ final class PinTextScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command) || !canScrollVertically {
+        guard scrollsText(event) else {
             onForwardScroll?(event)
             return
         }
+        guard !isScrollingText else { return }
+        isScrollingText = true
+        defer { isScrollingText = false }
         super.scrollWheel(with: event)
     }
 }

@@ -616,8 +616,13 @@ final class PinView: NSView, NSDraggingSource {
         if event.buttonNumber == 2 { pinWindow?.closePin() } else { super.otherMouseDown(with: event) }
     }
 
-    /// Scrolling zooms around the pointer; with Option it fades or firms the pin.
+    /// Scrolling zooms around the pointer; with Option it fades or firms the pin. On a card too long for its
+    /// height it scrolls the text instead, wherever on the card the pointer is, and zooms only with ⌘.
     override func scrollWheel(with event: NSEvent) {
+        if let textScrollView, textScrollView.scrollsText(event) {
+            textScrollView.scrollWheel(with: event)
+            return
+        }
         // A trackpad's coasting after the fingers lift would go on zooming: only the gesture itself counts.
         guard let pin = pinWindow, event.momentumPhase.isEmpty else { return }
         let delta = event.scrollingDeltaY * (event.isDirectionInvertedFromDevice ? -1 : 1)

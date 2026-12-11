@@ -90,6 +90,14 @@ extension PinViewTests {
         return (view, try #require(view.textView))
     }
 
+    /// A trackpad's scroll of `delta` points, up (positive) or down, at `point` in `view`, sent as the window sends it:
+    /// to the view under the pointer. (The window drops a made-up scroll, which belongs to no window.)
+    private static func scroll(by delta: Int32, at point: CGPoint, in view: PinView, flags: CGEventFlags = []) throws {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
+        event.flags = flags
+        try #require(view.hitTest(point)).scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+    }
+
     @Test func aPictureGoesOnlyAsTheAppHandsItOver() throws {
         let context = try #require(CGContext(
             data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
@@ -159,6 +167,39 @@ extension PinViewTests {
         #expect(view.bounds.height == PinText.cardSize(for: text).height)
         #expect(scrollView.canScrollVertically)
         #expect(textView.frame.height > scrollView.contentView.bounds.height)
+    }
+
+    @Test func aLongCardScrollsItsTextWhereverThePointerIsAndZoomsOnlyWithCommand() throws {
+        // Short lines between long ones, so much of the card lies beside its text.
+        let text = (1...45).map { $0.isMultiple(of: 2) ? "Line \($0)" : "Line \($0) of the log, longer than the next one" }.joined(separator: "\n")
+        let (view, textView) = try card(text)
+        let pin = try #require(view.pinWindow)
+        let layout = try #require(textView.layoutManager), container = try #require(textView.textContainer)
+        let shortLine = layout.boundingRect(
+            forGlyphRange: layout.glyphRange(forCharacterRange: (text as NSString).range(of: "Line 2"), actualCharacterRange: nil), in: container
+        )
+        // Past the end of a short line and in the padding, where a press goes to the pin and drags it, and on the text.
+        let pastLine = view.convert(CGPoint(x: shortLine.maxX + 40, y: shortLine.midY), from: textView)
+        let beside = CGPoint(x: PinText.padding.width / 2 + 2, y: view.bounds.midY)
+        let onText = CGPoint(x: PinText.padding.width + 20, y: view.bounds.midY)
+        #expect(view.hitTest(pastLine) === view && view.hitTest(beside) === view && view.hitTest(onText) === textView)
+        // A plain scroll is the text's wherever it lands: the scroll view moves the text on a later pass of the run loop.
+        for point in [pastLine, beside, onText] {
+            try Self.scroll(by: -30, at: point, in: view)
+            #expect(pin.zoom == 1)
+        }
+        // ⌘ zooms it and ⌥ fades it, as any pin.
+        try Self.scroll(by: 30, at: beside, in: view, flags: .maskCommand)
+        #expect(pin.zoom > 1)
+        try Self.scroll(by: -30, at: beside, in: view, flags: .maskAlternate)
+        #expect(pin.opacity < 1)
+    }
+
+    @Test func aShortCardZoomsAsItScrolls() throws {
+        let (view, _) = try card("npm run dev")
+        let pin = try #require(view.pinWindow)
+        try Self.scroll(by: 30, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY), in: view)
+        #expect(pin.zoom > 1)
     }
 
     @Test func textPinDetectsClickableHTTPLinksWhilePreservingCommandDrag() throws {
