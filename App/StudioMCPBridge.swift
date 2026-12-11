@@ -1,24 +1,20 @@
 import AppKit
-import Darwin
 import Foundation
 import OMSCore
 import OMSStudio
-import OSLog
-import Synchronization
 
-/// Event-driven, local user-only Unix domain socket bridge (`~/Library/Application Support/<bundle-id>/mcp.sock`)
-/// connecting the embedded `ohmyshot-mcp` server to live Studio windows and Capture History.
+/// Connects the embedded `ohmyshot-mcp` server to live Studio windows and Capture History while Settings › Automation
+/// › Enable local MCP server is on, through a `StudioMCPListener` on the local user-only Unix domain socket
+/// (`~/Library/Application Support/<bundle-id>/mcp.sock`).
 ///
 /// Zero background threads, timers, or wakeups when disabled (`settings.mcpEnabled == false`), and event-driven
-/// `DispatchSource` accept I/O with 0.0% idle CPU when enabled.
+/// `DispatchSource` accept I/O with 0.0% idle CPU when enabled. Turning it off and on again, however quickly, stops
+/// one listener and makes another.
 final class StudioMCPBridge: StudioMCPHost {
     private let recordings: RecordingCoordinator
     private let history: HistoryStore
     private let socketURL: URL
-    private let queue = DispatchQueue(label: "io.github.fzlzjerry.ohmyshot.mcp-bridge", qos: .utility)
-
-    private var listenFD: Int32 = -1
-    private var acceptSource: DispatchSourceRead?
+    private var listener: StudioMCPListener?
 
     init(recordings: RecordingCoordinator, history: HistoryStore, bundleIdentifier: String = AppIdentity.bundleIdentifier) {
         self.recordings = recordings
@@ -26,12 +22,8 @@ final class StudioMCPBridge: StudioMCPHost {
         self.socketURL = StudioMCPPaths.socketURL(bundleIdentifier: bundleIdentifier)
     }
 
-    isolated deinit {
-        stop()
-    }
-
     var isRunning: Bool {
-        acceptSource != nil
+        listener != nil
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -43,152 +35,13 @@ final class StudioMCPBridge: StudioMCPHost {
     }
 
     func start() {
-        guard acceptSource == nil else { return }
-        let dir = socketURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let path = socketURL.path(percentEncoded: false)
-        unlink(path)
-
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            Log.app.error("MCP bridge failed to create Unix socket: errno \(errno, privacy: .public)")
-            return
-        }
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let maxPathLength = MemoryLayout.size(ofValue: addr.sun_path)
-        let utf8 = path.utf8CString
-        guard utf8.count <= maxPathLength else {
-            Darwin.close(fd)
-            Log.app.error("MCP bridge socket path exceeds sun_path limit")
-            return
-        }
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: maxPathLength) { dst in
-                for (i, ch) in utf8.enumerated() { dst[i] = ch }
-            }
-        }
-
-        let bindResult = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bindResult == 0 else {
-            Darwin.close(fd)
-            Log.app.error("MCP bridge bind failed: errno \(errno, privacy: .public)")
-            return
-        }
-        // Restrict socket strictly to current user (owner read/write only).
-        _ = chmod(path, 0o600)
-        guard Darwin.listen(fd, 8) == 0 else {
-            Darwin.close(fd)
-            unlink(path)
-            Log.app.error("MCP bridge listen failed: errno \(errno, privacy: .public)")
-            return
-        }
-        let flags = fcntl(fd, F_GETFL, 0)
-        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in
-            self?.acceptPendingClients(on: fd)
-        }
-        source.setCancelHandler {
-            Darwin.close(fd)
-            unlink(path)
-        }
-        listenFD = fd
-        acceptSource = source
-        source.resume()
-        Log.app.notice("MCP local bridge listening at \(path, privacy: .private)")
+        guard listener == nil else { return }
+        listener = StudioMCPListener(socketURL: socketURL, host: self)
     }
 
     func stop() {
-        guard let source = acceptSource else { return }
-        acceptSource = nil
-        listenFD = -1
-        source.cancel()
-    }
-
-    // MARK: Socket I/O
-
-    private nonisolated func acceptPendingClients(on fd: Int32) {
-        while true {
-            let client = Darwin.accept(fd, nil, nil)
-            if client < 0 { break }
-            var one: Int32 = 1
-            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            let handleQueue = DispatchQueue.global(qos: .userInitiated)
-            handleQueue.async { [weak self] in
-                self?.serve(clientFD: client)
-            }
-        }
-    }
-
-    private nonisolated func serve(clientFD: Int32) {
-        defer { Darwin.close(clientFD) }
-        var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
-        let maxRequestBytes = 4 * 1024 * 1024
-
-        while buffer.count < maxRequestBytes {
-            let count = Darwin.read(clientFD, &chunk, chunk.count)
-            if count <= 0 { break }
-            buffer.append(contentsOf: chunk[0..<count])
-            if buffer.contains(UInt8(ascii: "\n")) { break }
-        }
-        guard !buffer.isEmpty else { return }
-
-        let lineData: Data
-        if let newlineIndex = buffer.firstIndex(of: UInt8(ascii: "\n")) {
-            lineData = buffer[..<newlineIndex]
-        } else {
-            lineData = buffer
-        }
-
-        let responseData: Data
-        do {
-            let request = try JSONDecoder().decode(MCPRequest.self, from: lineData)
-            let semaphore = DispatchSemaphore(value: 0)
-            let responseBox = Mutex<MCPResponse?>(nil)
-            Task { @MainActor [weak self] in
-                defer { semaphore.signal() }
-                guard let self else { return }
-                let reply = await StudioMCPEditEngine.handle(request, host: self)
-                responseBox.withLock { $0 = reply }
-            }
-            semaphore.wait()
-            if let response = responseBox.withLock({ $0 }) {
-                var encoded = try JSONEncoder().encode(response)
-                encoded.append(UInt8(ascii: "\n"))
-                responseData = encoded
-            } else {
-                responseData = Data()
-            }
-        } catch {
-            let errResponse = MCPResponse(id: .null, error: .parseError(error.localizedDescription))
-            var encoded = (try? JSONEncoder().encode(errResponse)) ?? Data()
-            encoded.append(UInt8(ascii: "\n"))
-            responseData = encoded
-        }
-
-        if !responseData.isEmpty {
-            Self.writeAll(responseData, to: clientFD)
-        }
-    }
-
-    private nonisolated static func writeAll(_ data: Data, to fd: Int32) {
-        data.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress else { return }
-            var written = 0
-            while written < data.count {
-                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
-                if n <= 0 { break }
-                written += n
-            }
-        }
+        listener?.stop()
+        listener = nil
     }
 
     // MARK: StudioMCPHost

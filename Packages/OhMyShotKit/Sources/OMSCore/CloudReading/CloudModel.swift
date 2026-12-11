@@ -8,8 +8,8 @@ import Foundation
 public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
     /// The protocol the service speaks.
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        /// Chat Completions with an `image_url` part, which OpenAI, Alibaba Cloud's Qwen, Ollama, LM Studio, and many
-        /// others accept.
+        /// Chat Completions with an `image_url` part, which OpenAI, Google's Gemini, Alibaba Cloud's Qwen, Ollama, LM
+        /// Studio, and many others accept.
         case openAICompatible
         /// Anthropic's Messages API.
         case anthropic
@@ -41,8 +41,8 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
         return trimmed.isEmpty ? (host ?? String(localized: "Cloud model", bundle: .module)) : trimmed
     }
 
-    /// The address requests go to: Chat Completions under the address given, Anthropic's Messages, or DeepL's
-    /// translations. Nil when the address isn't an http or https URL with a host.
+    /// The address requests go to: Chat Completions under the address given, Anthropic's Messages, or DeepL's or
+    /// Lara Translate's translations. Nil when the address isn't an http or https URL with a host.
     public var endpoint: URL? {
         guard var components = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
@@ -51,8 +51,8 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
         switch kind {
-        case _ where preset == .deepL:
-            // Its address is the host alone, whatever `kind` says.
+        case _ where preset?.onlyTranslates == true:
+            // Its address is the host alone, whatever `kind` says; DeepL and Lara Translate both translate here.
             path += "/v2/translate"
         case .openAICompatible:
             // The address carries its version ("/v1", "/compatible-mode/v1", "/api/paas/v4"): nothing is added to it.
@@ -140,17 +140,25 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
 }
 
 public extension CloudModel {
-    /// The services the Add menu starts from, each filled in as its documentation gives it (checked 2026-10-18).
-    /// Anything else that speaks Chat Completions starts from `other`. DeepL, which reads no pictures, isn't in that
-    /// menu: it is set up under Cloud translation (`CloudModelStore.deepLModel`), and asked in its own protocol
-    /// (DeepLTranslation.swift), whatever its `kind` says.
+    /// The services the Add menu starts from, each filled in as its documentation gives it (checked 2026-10-18; Gemini,
+    /// Jan, LM Studio, Osaurus, and Lara Translate 2026-12-11), in the order Settings lists them: the services in the
+    /// cloud, then the servers on this Mac, each under the heading its address puts it (`CloudModel.isLocal`). Anything
+    /// else that speaks Chat Completions starts from `other`.
+    /// DeepL and Lara Translate, which read no pictures, aren't in that menu (`onlyTranslates`): they are set up under
+    /// Cloud translation (`CloudModelStore.deepLModel`, `CloudModelStore.setKey(_:for:)`), and asked in their own
+    /// protocols (DeepLTranslation.swift, LaraTranslation.swift), whatever their `kind` says.
     enum Preset: String, CaseIterable, Codable, Identifiable, Sendable {
         case anthropic
+        case gemini
         case openAI
         case qwen
+        case jan
+        case lmStudio
         case ollama
+        case osaurus
         case other
         case deepL
+        case lara
 
         public var id: String { rawValue }
 
@@ -158,39 +166,59 @@ public extension CloudModel {
             self == .anthropic ? .anthropic : .openAICompatible
         }
 
+        /// Whether the service only translates: it is set up under Cloud translation rather than Cloud reading, and
+        /// asked in its own protocol.
+        public var onlyTranslates: Bool {
+            self == .deepL || self == .lara
+        }
+
         /// The menu item, and the name a new model starts with.
         public var title: String {
             switch self {
             case .anthropic: "Claude"
+            case .gemini: "Gemini"
             case .openAI: "OpenAI"
             case .qwen: "Qwen"
+            case .jan: "Jan"
+            case .lmStudio: "LM Studio"
             case .ollama: "Ollama"
+            case .osaurus: "Osaurus"
             case .other: String(localized: "Other OpenAI-Compatible Service", bundle: .module)
             case .deepL: "DeepL"
+            case .lara: "Lara Translate"
             }
         }
 
         public var address: String {
             switch self {
             case .anthropic: "https://api.anthropic.com"
+            // The Gemini API's OpenAI compatibility, which takes a Gemini API key as its bearer token.
+            case .gemini: "https://generativelanguage.googleapis.com/v1beta/openai"
             case .openAI: "https://api.openai.com/v1"
             // Alibaba Cloud Model Studio's Beijing address; other regions and workspaces have their own.
             case .qwen: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            // Jan and Osaurus both listen on port 1337 unless told otherwise.
+            case .jan, .osaurus: "http://127.0.0.1:1337/v1"
+            case .lmStudio: "http://localhost:1234/v1"
             case .ollama: "http://localhost:11434/v1"
             case .other: ""
             // Its Pro API's, until a key says which (`deepLAddress(forKey:)`).
             case .deepL: "https://api.deepl.com"
+            case .lara: "https://api.laratranslate.com"
             }
         }
 
-        /// A model to start with where the service's documentation names one that reads pictures. DeepL has no models
-        /// to choose from: its name stands for one, so it isn't taken as not filled in.
+        /// A model to start with where the service's documentation names one that reads pictures (Gemini's, one its free
+        /// tier serves). DeepL and Lara Translate have no models to choose from: their names stand for one, so they
+        /// aren't taken as not filled in.
         public var model: String {
             switch self {
             case .anthropic: "claude-opus-5-5"
+            case .gemini: "gemini-4-hydrogen"
             case .qwen: "qwen3-vl-plus"
             case .deepL: "DeepL"
-            case .openAI, .ollama, .other: ""
+            case .lara: "Lara"
+            case .openAI, .jan, .lmStudio, .ollama, .osaurus, .other: ""
             }
         }
 

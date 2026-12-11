@@ -46,9 +46,10 @@ public nonisolated struct StudioMCPProjectSummary: Equatable, Sendable {
     }
 }
 
-/// Live host interface bridged by the running OhMyShot app (`StudioMCPBridge`).
+/// Live host interface bridged by the running OhMyShot app (`StudioMCPBridge`). Sendable, as `StudioMCPListener`
+/// keeps it on its own queue and answers each request with it on the main actor.
 @MainActor
-public protocol StudioMCPHost: AnyObject {
+public protocol StudioMCPHost: AnyObject, Sendable {
     func listProjects() -> [StudioMCPProjectSummary]
     func activeDocument(projectID: String?) -> (id: String, document: StudioDocument)?
     func openInStudio(projectID: String?, filePath: String?) async throws -> (id: String, document: StudioDocument)

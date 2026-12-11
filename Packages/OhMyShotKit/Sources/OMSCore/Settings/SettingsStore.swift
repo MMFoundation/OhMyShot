@@ -740,6 +740,13 @@ public final class SettingsStore {
         didSet { defaults.set(allInOneCapturesClickedWindow, forKey: Key.allInOneCapturesClickedWindow) }
     }
 
+    /// A window clicked or an area dragged over in All-In-One with nothing chosen first is marked up in place at once,
+    /// as Mark Up would, rather than framed with the bar of every way to take it (Settings › Capture › All-In-One ›
+    /// Go straight to Mark Up). Off by default: what is chosen is framed.
+    public var allInOneMarksUpChosenArea: Bool {
+        didSet { defaults.set(allInOneMarksUpChosenArea, forKey: Key.allInOneMarksUpChosenArea) }
+    }
+
     /// All-In-One opens with the area it last captured, framed to adjust or take again. Off by default: All-In-One opens
     /// with nothing chosen.
     public var allInOneRemembersArea: Bool {
@@ -979,6 +986,7 @@ public final class SettingsStore {
             .recordingsHideDock: false,
             .windowShadow: true,
             .allInOneCapturesClickedWindow: false,
+            .allInOneMarksUpChosenArea: false,
             .selfTimerDelay: Default.selfTimerDelay,
             .pinCornerRadius: 12.0,
             .pinShadow: true,
@@ -1159,6 +1167,7 @@ public final class SettingsStore {
         windowShadow = defaults.bool(forKey: Key.windowShadow)
         windowBackground = defaults.string(forKey: Key.windowBackground).flatMap(WindowBackground.init(rawValue:)) ?? .asScreenshots
         allInOneCapturesClickedWindow = defaults.bool(forKey: Key.allInOneCapturesClickedWindow)
+        allInOneMarksUpChosenArea = defaults.bool(forKey: Key.allInOneMarksUpChosenArea)
         // Only while it is remembered: an area kept before (when remembering was on by default, too) would otherwise come
         // back with L long after it was taken.
         allInOneArea = remembersArea
@@ -1361,6 +1370,7 @@ public final class SettingsStore {
         windowShadow = fresh.windowShadow
         windowBackground = fresh.windowBackground
         allInOneCapturesClickedWindow = fresh.allInOneCapturesClickedWindow
+        allInOneMarksUpChosenArea = fresh.allInOneMarksUpChosenArea
         allInOneRemembersArea = fresh.allInOneRemembersArea
         allInOneToolbar = fresh.allInOneToolbar
         allInOneModes = fresh.allInOneModes
@@ -1540,6 +1550,7 @@ public final class SettingsStore {
         case windowShadow
         case windowBackground
         case allInOneCapturesClickedWindow
+        case allInOneMarksUpChosenArea
         case allInOneArea
         case quickAccessCorner
         case quickAccessSize
