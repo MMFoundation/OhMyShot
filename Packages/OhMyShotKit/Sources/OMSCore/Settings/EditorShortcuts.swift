@@ -23,14 +23,22 @@ public struct EditorKey: Hashable, Codable, Sendable {
         modifierFlags = held.isDisjoint(with: [.command, .control]) ? 0 : held.rawValue
     }
 
-    /// The key `event` presses; nil for a key that types nothing, as a dead key does.
+    /// The key `event` presses; nil for a key that types nothing, as a dead key does. The keys the editor reads by where
+    /// they are on the keyboard are themselves whatever they type, so that Option-Space is Space.
     public init?(event: NSEvent) {
         guard event.type == .keyDown || event.type == .keyUp else { return nil }
         let held = event.modifierFlags.intersection(Self.matched)
-        let typed = held.isDisjoint(with: [.command, .control]) ? event.characters : event.charactersIgnoringModifiers
+        let typed = Self.placed[event.keyCode]
+            ?? (held.isDisjoint(with: [.command, .control]) ? event.characters : event.charactersIgnoringModifiers)
         guard let typed, !typed.isEmpty else { return nil }
         self.init(typed, modifiers: held)
     }
+
+    /// Space, Return, Enter, Tab, Escape, Delete, Forward Delete, and the arrows by their key codes, as each types alone.
+    private static let placed: [UInt16: String] = [
+        49: " ", 36: "\r", 76: "\r", 48: "\t", 53: "\u{1b}", 51: "\u{7f}", 117: "\u{F728}",
+        123: "\u{F702}", 124: "\u{F703}", 125: "\u{F701}", 126: "\u{F700}",
+    ]
 
     /// Whether `event` presses this key.
     public func matches(_ event: NSEvent) -> Bool {

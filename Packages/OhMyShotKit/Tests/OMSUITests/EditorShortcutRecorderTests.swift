@@ -57,9 +57,12 @@ struct EditorShortcutRecorderTests {
         #expect(recorded.last == EditorKey("j", modifiers: [.control, .option, .command]))
         #expect(recorder.stringValue == "⌃⌥⌘J")
 
-        // 1 chooses a color in the editor: refused, the key left as it was.
+        // 1 chooses a color in the editor, and Option-Space is Space, whatever it types: both refused, the key left as it was.
         #expect(window.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try keyDown("1", keyCode: kVK_ANSI_1))
+        #expect(recorded.count == 2 && recorder.stringValue == "⌃⌥⌘J")
+        #expect(window.makeFirstResponder(recorder))
+        _ = recorder.processRecordingEvent(try keyDown("\u{A0}", keyCode: kVK_Space, modifiers: .option))
         #expect(recorded.count == 2 && recorder.stringValue == "⌃⌥⌘J")
 
         // Delete clears it; Escape leaves it.

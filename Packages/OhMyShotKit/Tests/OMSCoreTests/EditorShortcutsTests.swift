@@ -49,6 +49,9 @@ struct EditorShortcutsTests {
         // Shift and Option alone are part of what a key types, never modifiers of their own; Enter is Return.
         #expect(EditorKey("X", modifiers: [.shift, .option]) == EditorKey("x"))
         #expect(try EditorKey(event: key("\u{3}", keyCode: 76)) == EditorKey("\r"))
+        // The keys the editor reads by where they are stay themselves whatever they type: Option-Space is Space.
+        #expect(try EditorKey(event: key("\u{A0}", ignoring: " ", modifiers: .option, keyCode: 49)) == EditorKey(" "))
+        #expect(try EditorKey(event: key("\u{19}", modifiers: .shift, keyCode: 48)) == EditorKey("\t"))
         #expect(try EditorKey(event: key("", ignoring: "´")) == nil)
     }
 
