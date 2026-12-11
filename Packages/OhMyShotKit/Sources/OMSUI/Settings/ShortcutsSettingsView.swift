@@ -9,6 +9,7 @@ struct ShortcutsSettingsView: View {
     let customShortcuts: CustomCaptureShortcutStore
     let destinations: UploadDestinationStore
     let backgrounds: SettingsDependencies.Backgrounds
+    let editorShortcuts: EditorShortcuts
     /// Whether the formula pack is installed, read as the pane opens.
     let hasFormulaPack: () -> Bool
     private let resetShortcuts: () -> Void
@@ -47,6 +48,7 @@ struct ShortcutsSettingsView: View {
         customShortcuts: CustomCaptureShortcutStore = CustomCaptureShortcutStore(),
         destinations: UploadDestinationStore,
         backgrounds: SettingsDependencies.Backgrounds = .none,
+        editorShortcuts: EditorShortcuts = .shared,
         resetShortcuts: (() -> Void)? = nil,
         hasFormulaPack: @escaping () -> Bool
     ) {
@@ -54,6 +56,7 @@ struct ShortcutsSettingsView: View {
         self.customShortcuts = customShortcuts
         self.destinations = destinations
         self.backgrounds = backgrounds
+        self.editorShortcuts = editorShortcuts
         self.resetShortcuts = resetShortcuts ?? {
             HotkeyCenter(profile: Self.defaultProfile).resetToDefaults(clearingConflictsOn: customShortcuts.shortcuts)
         }
@@ -110,6 +113,8 @@ struct ShortcutsSettingsView: View {
             customShortcutsSection
             SettingsDivider()
             builtInGroups(groups)
+            SettingsDivider()
+            EditorShortcutsGroup(shortcuts: editorShortcuts)
             SettingsDivider()
             footerSection
         }
@@ -363,6 +368,7 @@ struct ShortcutsSettingsView: View {
 
     private func performReset() {
         resetShortcuts()
+        editorShortcuts.restoreDefaults()
         noticeTask?.cancel()
         noticeTask = nil
         clearedNotice = nil

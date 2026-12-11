@@ -23,6 +23,10 @@ final class InPlaceToolbar: NSView {
     /// Double-clicking a single-shot tool chip locks or unlocks it so it stays in hand across marks.
     var onLockTool: ((AnnotationTool) -> Void)?
     var onAction: ((Action) -> Void)?
+    /// The keys the chips' tags name, as Settings › Shortcuts has them.
+    var shortcuts: EditorShortcuts = .shared {
+        didSet { showKeys() }
+    }
 
     /// The rail's tools that in-place annotation offers, grouped and ordered as the editor's rail has them:
     /// pointing, drawing, words and numbers, hiding and showing. The picture's own group drops out.
@@ -40,6 +44,7 @@ final class InPlaceToolbar: NSView {
     private var selected: AnnotationTool? = .select
     private var isLocked = false
     private var displayOptions: NSObjectProtocol?
+    private var shortcutsChange: NSObjectProtocol?
 
     var hasSelectChip: Bool { toolChips[.select] != nil }
     /// The actions on the bar, in their order, for tests.
@@ -89,6 +94,9 @@ final class InPlaceToolbar: NSView {
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(String(localized: "Mark Up", bundle: .module))
         applyAppearance()
+        shortcutsChange = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showKeys() }
+        }
     }
 
     @available(*, unavailable)
@@ -98,6 +106,7 @@ final class InPlaceToolbar: NSView {
 
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
+        if let shortcutsChange { NotificationCenter.default.removeObserver(shortcutsChange) }
     }
 
     override var fittingSize: NSSize {
@@ -215,7 +224,7 @@ final class InPlaceToolbar: NSView {
 
     private func makeToolChip(_ tool: AnnotationTool) -> RailChip {
         let name = tool.name
-        let chip = makeChip(symbol: tool.symbol, name: name, help: tool.help)
+        let chip = makeChip(symbol: tool.symbol, name: name, help: tool.help(key: shortcuts.key(for: tool.shortcut)))
         chip.setButtonType(.onOff)
         if tool.isPutDownAfterMark {
             chip.onDoubleClick = { [weak self] in self?.onLockTool?(tool) }
@@ -229,7 +238,7 @@ final class InPlaceToolbar: NSView {
         case .undo: ("arrow.uturn.backward", String(localized: "Undo", bundle: .module), String(localized: "Undo (⌘Z)", bundle: .module))
         case .redo: ("arrow.uturn.forward", String(localized: "Redo", bundle: .module), String(localized: "Redo (⇧⌘Z)", bundle: .module))
         case .openInEditor: ("arrow.up.forward.square", String(localized: "Open in Editor", bundle: .module), String(localized: "Open in the editor, to zoom, crop, or set a background (⌘E)", bundle: .module))
-        case .save: ("square.and.arrow.down", String(localized: "Save", bundle: .module), String(localized: "Save to the export folder (⌘S)", bundle: .module))
+        case .save: ("square.and.arrow.down", String(localized: "Save", bundle: .module), Self.saveHelp(key: shortcuts.key(for: .save)))
         case .pin: ("pin", String(localized: "Pin to Screen", bundle: .module), String(localized: "Pin over the selection (⇧⌘P)", bundle: .module))
         case .upload: ("icloud.and.arrow.up", String(localized: "Upload", bundle: .module), String(localized: "Upload to the default destination (⇧⌘U)", bundle: .module))
         case .cancel: ("xmark", String(localized: "Cancel", bundle: .module), String(localized: "Cancel (Esc)", bundle: .module))
@@ -239,6 +248,20 @@ final class InPlaceToolbar: NSView {
         chip.setButtonType(.momentaryChange)
         actionChips[action] = chip
         return chip
+    }
+
+    /// Save's tag, with the key that saves now.
+    static func saveHelp(key: EditorKey?) -> String {
+        key.map { String(localized: "Save to the export folder (\($0.displayString))", bundle: .module) }
+            ?? String(localized: "Save to the export folder", bundle: .module)
+    }
+
+    /// Names in the chips' tags the keys that pick the tools and save now.
+    private func showKeys() {
+        for (tool, chip) in toolChips {
+            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
+        }
+        actionChips[.save]?.toolTip = Self.saveHelp(key: shortcuts.key(for: .save))
     }
 
     private func makeChip(symbol: String, name: String, help: String) -> RailChip {

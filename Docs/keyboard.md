@@ -217,6 +217,7 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 | Arrows | Move the selected marks a point, ten with Shift. |
 | Command-Z, Shift-Command-Z | Undo, redo. |
 | Command-E | Opens the marked area in the editor, to zoom, crop, or set a background. |
+| Command-C | Copies the area and finishes, as Return does. |
 | Command-S | Saves the marked area to the export folder. |
 | Shift-Command-P | Pins the marked area over the selection. |
 | Shift-Command-U | Uploads the marked area to the default destination, when one is set up. |
@@ -224,7 +225,17 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 | Double-click inside | With Select active and no marks yet, copies the area and finishes. Once it has marks, a double-click stays in the canvas (for example, to edit a text mark); use Return or Copy to finish. |
 | Escape | Ends an adjustment, then puts the tool down, then cancels. |
 
+The tool keys, Command-C, and Command-S are the defaults: Settings › Shortcuts › Annotation Editor changes them
+here as in the editor (see below).
+
 ## Annotation editor
+
+These are the defaults. In Settings › Shortcuts › Annotation Editor, the tools, Pick Color from Canvas, Smaller and
+Larger, Copy, and Save can be given other keys, a single key or one with Command or Control, in place as in the
+editor's window; Restore Defaults puts them back. Tooltips and the tool rail's right-click menu show the keys in
+use. Return, Escape, Space, Tab, Delete, the arrows, 1 to 9, Q, and the editor's other Command keys can't be given
+away. The menu bar's Command-C and Command-S still copy and save unless they are given to another of the editor's
+actions.
 
 | Key | Tool |
 | --- | --- |
@@ -255,6 +266,8 @@ another tool, or Escape puts it down. The same holds in place.
 | --- | --- |
 | Return, Enter | Copies the picture and closes, when nothing else takes Return: it opens a selected text mark, applies a crop, and leaves Background. |
 | Command-Return | With a drawing tool active and nothing selected, inserts a mark at the placement cursor or the center of the visible picture. To position it first, choose the tool by its key, move the cursor with arrows (ten points with Shift), then press Return. |
+| 1–9 | With a mark selected or a tool in hand, choose the style capsule's colors in order. |
+| `[`, `]` | With a mark selected or a tool in hand, one size down or up: a line's width, or a text's type size. |
 | Command-C | Copies the picture and keeps the window open. |
 | Option-Command-C | Copies the selected marks to paste into another editor. |
 | Command-S | Saves a copy to the export folder. |

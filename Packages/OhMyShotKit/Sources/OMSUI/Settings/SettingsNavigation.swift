@@ -339,7 +339,13 @@ extension SettingsTab {
                     defaultValue: "custom capture, per shortcut, override, fixed size, preset, workflow",
                     bundle: .module
                 )),
-            ] + CaptureShortcut.allCases.filter(\.isAvailable).map { SettingsSearchRow($0.title) }
+            ] + CaptureShortcut.allCases.filter(\.isAvailable).map { SettingsSearchRow($0.title) } + [
+                SettingsSearchRow(EditorShortcutsGroup.title, terms: EditorShortcut.allCases.map(\.title), keywords: String(
+                    localized: "SEARCH_KEYWORDS_EDITOR_SHORTCUTS",
+                    defaultValue: "annotate, mark up, markup, tool keys, single-key shortcuts, eyedropper, line width, font size",
+                    bundle: .module
+                )),
+            ]
         case .automation:
             [
                 SettingsSearchRow(String(localized: "URL scheme", bundle: .module), terms: [
