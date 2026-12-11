@@ -173,6 +173,12 @@ struct SettingsSearchTests {
         #expect(SettingsTab.capture.row(matching: "reorder") == "All-In-One")
     }
 
+    /// Go straight to Mark Up is found in All-In-One's row.
+    @Test func goingStraightToMarkUpIsFound() {
+        #expect(SettingsTab.capture.row(matching: "Go straight to Mark Up") == "All-In-One")
+        #expect(SettingsTab.found("straight to Mark Up").first?.tab == .capture)
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -221,5 +227,15 @@ struct SettingsSearchNewRowsTests {
         #expect(SettingsTab.screenshots.row(matching: "dock") == "Hide")
         #expect(SettingsTab.recording.row(matching: "dock") == "Hide")
         #expect(SettingsTab.capture.row(matching: "remembers area or window") == "Selecting")
+    }
+
+    @Test func theTranslationServicesAndTheServersOnThisMacAreFound() {
+        #expect(SettingsTab.text.row(matching: "Lara") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "Translation Services") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "Gemini") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "LM Studio") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Jan") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Osaurus") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Local AI") == "Cloud reading")
     }
 }

@@ -2963,6 +2963,40 @@
         }
       }
     },
+    "Access key secret" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secreto de la clave de acceso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secret de la clé d’accès"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセスキーシークレット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "访问密钥 Secret"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存取密鑰 Secret"
+          }
+        }
+      }
+    },
     "Accessibility" : {
       "localizations" : {
         "es" : {
@@ -10769,6 +10803,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在拷貝、儲存、釘選、列印、分享或拖出卡片後將其關閉。關閉此選項可讓卡片保持開啟以進行多項操作，或在按一下「拷貝」或「儲存」時按住 Option 鍵。"
+          }
+        }
+      }
+    },
+    "Cloud AI" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IA en la nube"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IA dans le cloud"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウドAI"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "云端 AI"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雲端 AI"
           }
         }
       }
@@ -18701,6 +18769,40 @@
         }
       }
     },
+    "Enter the access key ID and secret." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce el ID y el secreto de la clave de acceso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez l’identifiant et le secret de la clé d’accès."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセスキーIDとシークレットを入力してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入访问密钥 ID 和 Secret。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入存取密鑰 ID 和 Secret。"
+          }
+        }
+      }
+    },
     "Enter watermark text above to apply it to exported screenshots." : {
       "localizations" : {
         "es" : {
@@ -21749,6 +21851,40 @@
         }
       }
     },
+    "Go straight to Mark Up" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir directamente a Marcar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer directement à Annoter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択後すぐにマークアップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接进入原地标注"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接進入原地標註"
+          }
+        }
+      }
+    },
     "Got It" : {
       "localizations" : {
         "en" : {
@@ -23527,6 +23663,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已輸入「%@」"
+          }
+        }
+      }
+    },
+    "In All-In-One, a window you click or an area you drag opens in Mark Up right away, as it would with Mark Up chosen, without framing it first. Windows chosen with Shift are marked up together with the one you click. An area All-In-One brings back, with L or because it remembers it, is still framed, and with All-In-One captures a window in one click on, a click still captures the window. Without it, what you choose is framed so you can choose what to do with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Todo en uno, la ventana en la que haces clic o el área que arrastras se abre al instante en Marcar, como si hubieras elegido Marcar, sin enmarcarla antes. Las ventanas elegidas con Mayúsculas se marcan junto con la que pulses. Un área que Todo en uno recupera, con L o porque la recuerda, se sigue enmarcando, y con «Todo en uno captura una ventana con un clic» activado, un clic sigue capturando la ventana. Sin esto, lo que eliges se enmarca para que elijas qué hacer con ello."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans Tout-en-un, la fenêtre sur laquelle vous cliquez ou la zone que vous faites glisser s’ouvre aussitôt dans Annoter, comme si vous aviez choisi Annoter, sans être encadrée d’abord. Les fenêtres choisies avec Maj sont annotées avec celle sur laquelle vous cliquez. Une zone que Tout-en-un rappelle, avec L ou parce qu’il la mémorise, reste encadrée, et avec « Tout-en-un capture une fenêtre en un clic » activé, un clic capture toujours la fenêtre. Sans cela, ce que vous choisissez est encadré pour que vous choisissiez quoi en faire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンでは、クリックしたウインドウやドラッグした範囲が、枠で囲まれずにすぐにマークアップで開きます。先にマークアップを選んだときと同じです。Shift キーで選択したウインドウは、クリックしたウインドウと一緒にマークアップされます。L キーで呼び戻した範囲や記憶された範囲は、これまでどおり枠で表示されます。「オールインワンでクリックしたウインドウをすぐにキャプチャ」がオンのときは、クリックしたウインドウはキャプチャされます。オフのときは、選んだものが枠で囲まれ、どうするかを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在多合一中，你点按的窗口或拖移选择的区域会立即进入原地标注，如同先选择了“原地标注”，不会先框出。按住 Shift 选中的窗口会与你点按的窗口一起标注。多合一找回的区域（按 L 找回或因记住而框出的区域）仍会先框出；若同时打开了“多合一点按一下即截取窗口”，点按窗口仍会截取它。不勾选时，选中的内容会被框出，以便你选择如何处理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「多合一」中，你按一下的視窗或拖移選取的區域會立即進入原地標註，如同先選擇了「原地標註」，不會先框出。按住 Shift 選取的視窗會與你按一下的視窗一起標註。「多合一」找回的區域（按 L 找回或因記住而框出的區域）仍會先框出；若同時開啟了「『多合一』按一下即擷取視窗」，按一下視窗仍會擷取它。不勾選時，選取的內容會被框出，讓你選擇要如何處理。"
           }
         }
       }
@@ -25688,6 +25858,40 @@
         }
       }
     },
+    "Lara Translate accepted the access key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lara Translate aceptó la clave de acceso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lara Translate a accepté la clé d’accès."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lara Translateがアクセスキーを受け付けました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lara Translate 已接受访问密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lara Translate 已接受存取密鑰。"
+          }
+        }
+      }
+    },
     "Large" : {
       "localizations" : {
         "es" : {
@@ -26672,6 +26876,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在載入擷取記錄…"
+          }
+        }
+      }
+    },
+    "Local AI" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IA local"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IA locale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルAI"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地 AI"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機 AI"
           }
         }
       }
@@ -45909,6 +46147,7 @@
       }
     },
     "Set up a model under Cloud reading to add it to this menu." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -51977,6 +52216,40 @@
         }
       }
     },
+    "To translate with %@, set it up under Cloud reading. It keeps translating here after Cloud reading is switched to another service or turned off." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para traducir con %@, configúralo en Lectura en la nube. Seguirá traduciendo aquí aunque cambies Lectura en la nube a otro servicio o la desactives."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour traduire avec %@, configurez-le dans Lecture dans le cloud. Il continue de traduire ici si Lecture dans le cloud passe à un autre service ou est désactivée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で翻訳するには、「クラウド読み取り」で設定してください。設定後は、「クラウド読み取り」を別のサービスに切り替えたりオフにしたりしても、ここで翻訳に使われます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用 %@ 翻译，请在“云端读取”中设置它。设置好后，即使“云端读取”切换到其他服务或关闭，它仍会在这里用于翻译。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用 %@ 翻譯，請在「雲端讀取」中設定它。設定好後，即使「雲端讀取」切換到其他服務或關閉，它仍會在這裡用於翻譯。"
+          }
+        }
+      }
+    },
     "Today" : {
       "localizations" : {
         "es" : {
@@ -52879,7 +53152,42 @@
         }
       }
     },
+    "Translates with DeepL or Lara Translate, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. A model under Local AI runs on this Mac or your local network, and the text goes no further. When the service can’t translate, this Mac translates and says why." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce con DeepL o Lara Translate, o con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Un modelo de IA local se ejecuta en este Mac o en tu red local, y el texto no va más allá. Cuando el servicio no puede traducir, este Mac traduce y explica por qué."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit avec DeepL ou Lara Translate, ou avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Un modèle de la section IA locale tourne sur ce Mac ou sur votre réseau local, et le texte ne va pas plus loin. Quand le service ne peut pas traduire, ce Mac traduit et indique pourquoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacの代わりに、DeepLやLara Translate、または「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。「ローカルAI」のモデルはこのMacまたはローカルネットワーク上で動作し、テキストはその外へ出ません。サービスが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 DeepL、Lara Translate 或你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。“本地 AI”下的模型运行在这台 Mac 或你的局域网中，文字不会再往外发送。服务无法翻译时，由这台 Mac 翻译，并说明原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 DeepL、Lara Translate 或你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。「本機 AI」下的模型在這台 Mac 或你的區域網路中執行，文字不會再往外傳送。服務無法翻譯時，由這台 Mac 翻譯，並說明原因。"
+          }
+        }
+      }
+    },
     "Translates with DeepL, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the service can’t translate, this Mac translates and says why." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -53080,6 +53388,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻譯"
+          }
+        }
+      }
+    },
+    "Translation Services" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servicios de traducción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Services de traduction"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳サービス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻译服务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻譯服務"
           }
         }
       }

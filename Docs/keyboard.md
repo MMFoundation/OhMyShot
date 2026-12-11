@@ -70,7 +70,7 @@ After Space, or in a purpose that starts on windows:
 
 ## All-In-One
 
-In Auto, All-In-One highlights the window under the pointer. Click to frame that window, or drag to frame a screen area. Space and the Auto button keep the selected purpose.
+In Auto, All-In-One highlights the window under the pointer. Click to frame that window, or drag to frame a screen area. Space and the Auto button keep the selected purpose. With Settings › Capture › All-In-One › Go straight to Mark Up on, the window or area is marked up in place instead of framed, and the Annotate Area (in place) keys below apply.
 
 | Key | What it does |
 | --- | --- |

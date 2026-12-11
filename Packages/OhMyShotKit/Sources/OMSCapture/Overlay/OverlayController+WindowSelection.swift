@@ -58,6 +58,12 @@ extension OverlayController {
         framesScreenshotWindows && options.allInOne?.capturesClickedWindow == true
     }
 
+    /// Whether what a click on a window or a drag chooses with nothing chosen yet is marked up in place at once rather
+    /// than framed: Settings' Go straight to Mark Up. A window captured in one click is captured still.
+    var marksUpChosenAreas: Bool {
+        framesScreenshotWindows && options.allInOne?.marksUpChosenArea == true
+    }
+
     private func visibleArea(of rect: CGRect, on display: DisplayInfo) -> CGRect? {
         let area = rect.intersection(display.frame)
         guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
@@ -135,12 +141,16 @@ extension OverlayController {
     }
 
     /// Frames the windows chosen together, their part on the display most of them are on, to choose what to do with
-    /// them; with Settings' one-click window capture they are captured at once instead.
+    /// them; with Settings' one-click window capture they are captured at once instead, and with Go straight to Mark Up
+    /// that part is marked up in place.
     private func frameWindows(_ targets: [WindowTarget], in unionFrame: CGRect, modifiers: NSEvent.ModifierFlags) {
         guard let display = Self.displayForSetup(targets: targets, in: currentLayout) else { return }
         let area = unionFrame.intersection(display.frame)
         if capturesClickedWindows {
             captureClickedWindows(targets, area: area, on: display, modifiers: modifiers)
+        } else if marksUpChosenAreas {
+            guard let visible = visibleArea(of: unionFrame, on: display) else { return }
+            startAllInOneAnnotation(on: display, area: visible)
         } else {
             startAllInOneSetup(on: display, area: area, targets: targets)
         }

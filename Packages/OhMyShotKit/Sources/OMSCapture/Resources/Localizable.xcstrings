@@ -521,6 +521,40 @@
         }
       }
     },
+    "All-In-One. Click a window or drag over an area to mark it up in place." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo en uno. Haz clic en una ventana o arrastra sobre un área para anotarla en el sitio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout-en-un. Cliquez sur une fenêtre ou faites glisser le pointeur sur une zone pour l’annoter sur place."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワン。ウインドウをクリックするか範囲をドラッグすると、その場で注釈を付けられます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一。点按一个窗口或拖移选择一个区域，即可在屏幕上直接标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一。按一下一個視窗或拖移選取一個區域，即可在螢幕上直接標註。"
+          }
+        }
+      }
+    },
     "All-In-One. Click a window or drag over an area, then choose what to do with it." : {
       "localizations" : {
         "es" : {
@@ -551,6 +585,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "多合一。按一下一個視窗或拖移選取一個區域，然後選擇要對它做什麼。"
+          }
+        }
+      }
+    },
+    "All-In-One. Click a window to capture it, or drag over an area to mark it up in place." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo en uno. Haz clic en una ventana para capturarla o arrastra sobre un área para anotarla en el sitio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout-en-un. Cliquez sur une fenêtre pour la capturer, ou faites glisser le pointeur sur une zone pour l’annoter sur place."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワン。ウインドウをクリックするとキャプチャし、範囲をドラッグするとその場で注釈を付けられます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一。点按一个窗口即可截取它，拖移选择一个区域即可在屏幕上直接标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多合一。按一下一個視窗即可擷取它，拖移選取一個區域即可在螢幕上直接標註。"
           }
         }
       }
