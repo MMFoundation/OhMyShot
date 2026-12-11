@@ -523,7 +523,7 @@ extension CaptureShortcut {
             0
         case .recordScreen, .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .saveReplay, .toggleReplayOverlay:
             1
-        case .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate:
+        case .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate, .translateText:
             2
         case .pickColor, .measure, .drawOnScreen, .screenGuides, .toggleDesktopIcons, .togglePins:
             3

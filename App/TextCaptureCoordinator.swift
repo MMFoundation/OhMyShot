@@ -30,9 +30,11 @@ final class TextCaptureCoordinator {
         return VisionPipeline(options: options)
     }
     /// Shared by the panel and Translate Area: a language pair's first translation loads its model.
-    let translator = Translator()
+    let translator = Translator(host: SystemTranslationHost.shared.sessionHost)
     let highlight = TextSelectionHighlight()
     private let lens = TranslationLens()
+    /// Translate Text's result.
+    private let card = TranslationCard()
     /// What a shortcut that can't run says by the pointer.
     private lazy var notice = CopiedHUD()
     private let selection = TextSelectionSession()
@@ -139,6 +141,7 @@ final class TextCaptureCoordinator {
             self.lensGeneration &+= 1
             self.scheduleTranslatorRelease()
         }
+        card.onClose = { [weak self] in self?.scheduleTranslatorRelease() }
     }
 
     deinit {
@@ -163,7 +166,9 @@ final class TextCaptureCoordinator {
         }
     }
 
-    private var usesTranslator: Bool { lensOpen || panel != nil || !extraPanels.isEmpty || liveTranslationIsActive?() == true }
+    private var usesTranslator: Bool {
+        lensOpen || card.isOpen || panel != nil || !extraPanels.isEmpty || liveTranslationIsActive?() == true
+    }
 
     /// Releases idle on-device Translation sessions immediately (e.g. on system sleep, memory pressure, or quit).
     func releaseIdleModels(force: Bool = false) {
@@ -835,18 +840,19 @@ final class TextCaptureCoordinator {
     /// Translates `units` with the cloud model Settings chose, when there is one and the area may go to the cloud, else
     /// on this Mac; when the model can't, this Mac translates in its place. `translatedBy`: the model's name when it
     /// translated; `failedWith`: its name when it couldn't.
+    /// `source`: the language the text is in, when the person said (the Translation Card's menu); else it is detected.
     private func translation(
-        of units: [TranslationUnit], to target: Locale.Language?, allowsCloud: Bool
+        of units: [TranslationUnit], to target: Locale.Language?, from source: Locale.Language? = nil, allowsCloud: Bool
     ) async throws -> (outcome: Translator.Outcome, translatedBy: String?, failedWith: String?) {
         if allowsCloud, let cloud = cloudTranslation?() {
             do {
-                return (try await translator.translate(units, to: target, with: cloud.translate), cloud.model.displayName, nil)
+                return (try await translator.translate(units, to: target, from: source, with: cloud.translate), cloud.model.displayName, nil)
             } catch let error where !(error is CancellationError) && !Task.isCancelled {
                 Log.capture.error("Translate Area couldn't translate with the cloud model, translating on this Mac: \((error as? CloudReadingError)?.logDescription ?? String(describing: type(of: error)), privacy: .public)")
-                return (try await translator.translate(units, to: target), nil, cloud.model.displayName)
+                return (try await translator.translate(units, to: target, from: source), nil, cloud.model.displayName)
             }
         }
-        return (try await translator.translate(units, to: target), nil, nil)
+        return (try await translator.translate(units, to: target, from: source), nil, nil)
     }
 
     /// The lens's summary: "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.
@@ -875,12 +881,17 @@ final class TextCaptureCoordinator {
     }
 
     private func availableTranslationTargets() async -> [(id: String, name: String)] {
+        await translationTargets().map {
+            (id: Translator.identifier(of: $0), name: Translator.name(of: $0))
+        }
+    }
+
+    /// The languages there are to translate into (`Translator.targets()`), asked for once.
+    private func translationTargets() async -> [Locale.Language] {
         if cachedTranslationTargets.isEmpty {
             cachedTranslationTargets = await Translator.targets()
         }
-        return cachedTranslationTargets.map {
-            (id: Translator.identifier(of: $0), name: Translator.name(of: $0))
-        }
+        return cachedTranslationTargets
     }
 
     private func resolvedTargetOptions(base: [(id: String, name: String)]) -> [(id: String, name: String)] {
@@ -891,6 +902,143 @@ final class TextCaptureCoordinator {
             options.insert((id: Translator.identifier(of: language), name: Translator.name(of: language)), at: 0)
         }
         return options
+    }
+
+    // MARK: Translate Text
+
+    /// What Translate Text reads: the area dragged over or the windows picked, where it is on screen, what it is of (as
+    /// the Recognized Text window names it), and how it is captured.
+    private struct TextToTranslate {
+        var area: CGRect
+        var source: String
+        var capture: @MainActor () async throws -> CapturedFrame
+    }
+
+    /// Translate Text: drag over text, or pick a window, and the Translation Card opens beside the pointer with the text
+    /// and its translation, which can be changed, translated from and into other languages, and copied. While Keep Open
+    /// holds the card, the text goes into it where it is.
+    func translateText() {
+        guard !overlay.isActive else { return }
+        cancelTranslatorRelease()
+        let requestID = UUID()
+        beginRequest(requestID, selecting: true)
+        let pipeline = pipeline
+        warmup?.cancel()
+        warmup = Task { await pipeline.prewarm() }
+        overlay.freezesScreen = settings.freezeScreen
+        overlay.begin(mode: .area, purpose: .text) { [weak self] outcome in
+            guard let self, activeRequest == requestID else { return }
+            selectingRequest = nil
+            warmup?.cancel()
+            warmup = nil
+            let pointer = NSEvent.mouseLocation
+            let picked: TextToTranslate?
+            switch outcome {
+            case .region(let rect, _, _, let frozen):
+                picked = TextToTranslate(area: rect, source: String(localized: "Screen Area")) { try await self.capture(rect, frozen: frozen) }
+            case .window(let target, _):
+                picked = textToTranslate(in: [target])
+            case .windows(let targets, _):
+                picked = textToTranslate(in: targets)
+            case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
+                picked = nil
+            }
+            guard let picked else {
+                activeRequest = nil
+                return
+            }
+            highlight.show(picked.area)
+            Task { await self.translateText(picked, near: pointer, requestID: requestID) }
+        }
+    }
+
+    /// The windows picked, for Translate Text to read; nil for none.
+    private func textToTranslate(in targets: [WindowTarget]) -> TextToTranslate? {
+        guard let area = targets.combinedFrame else { return nil }
+        return TextToTranslate(area: area, source: targets.ownerNames) { [self] in
+            try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
+        }
+    }
+
+    /// Captures and reads what was picked, and shows its text in the Translation Card by `pointer`, which translates it
+    /// as Translate Area does (with the cloud model Settings chose, if any). With no text in it, or when it can't be
+    /// captured, the highlight fades with the beep, as for Capture Text.
+    private func translateText(_ picked: TextToTranslate, near pointer: CGPoint, requestID: UUID) async {
+        await runReading(continuing: requestID) { [self] in
+            do {
+                let frame = try await picked.capture()
+                try Task.checkCancellation()
+                cancelTranslatorRelease()
+                let probe = LatencyProbe("ocr.translate-text")
+                async let targets = translationTargets()
+                let lines = try await pipeline.recognize(frame.image).lines
+                try Task.checkCancellation()
+                let read = TranslationUnits.group(lines, image: frame.image)
+                let text = TranslationUnits.text(of: read)
+                let languages = await targets
+                try Task.checkCancellation()
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    Log.capture.notice("Translate Text found no text")
+                    highlight.finish(copied: nil, announces: true)
+                    return
+                }
+                probe.end()
+                onTextRecognized?()
+                highlight.hide()
+                showCard(text, readAs: read, from: lines, in: frame, of: picked, languages: languages, near: pointer)
+                Log.capture.notice("Translate Text read \(lines.count, privacy: .public) lines")
+            } catch {
+                guard !Task.isCancelled else { return }
+                Log.capture.error("Translate Text failed: \(String(describing: error), privacy: .public)")
+                highlight.finish(copied: nil, announces: true)
+            }
+        }
+    }
+
+    /// Shows `text`, written out from the units `read`, of `lines` read from `frame`, the picture of what was picked, in
+    /// the Translation Card by `pointer`. Open in Window opens the picture in the Recognized Text window, translated; so
+    /// does Download…, which asks the window for the languages the card's own translation needs, the system's sheet
+    /// showing there.
+    private func showCard(
+        _ text: String, readAs read: [TranslationUnit], from lines: [OCRLine], in frame: CapturedFrame, of picked: TextToTranslate,
+        languages: [Locale.Language], near pointer: CGPoint
+    ) {
+        let image = frame.image
+        let scale = Self.scale(of: frame)
+        let source = picked.source
+        let place = AppTextPlace(frame: picked.area, scale: scale)
+        let openInWindow: () -> Void = { [weak self] in
+            self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines)
+        }
+        card.show(
+            text, near: pointer, selection: picked.area, target: settings.translationTarget, languages: languages,
+            translate: { [weak self] text, from, into in
+                guard let self else { throw CancellationError() }
+                return try await cardTranslation(of: text, readAs: read, from: from, to: into)
+            },
+            onChangeTarget: { [weak self] identifier in self?.settings.translationTarget = identifier },
+            openInWindow: openInWindow,
+            download: { [weak self] language, target, finished in
+                openInWindow()
+                guard let panel = self?.panel else { return finished(false) }
+                panel.downloadLanguages(from: language, to: target, then: finished)
+            }
+        )
+    }
+
+    /// The Translation Card's translation of `text`, each of its lines translated as Translate Area translates a
+    /// paragraph, with the cloud model Settings chose when there is one. A line still as one of `read` has it is told as
+    /// it was read (`TranslationUnits.lines(of:read:)`).
+    private func cardTranslation(
+        of text: String, readAs read: [TranslationUnit], from source: Locale.Language?, to target: Locale.Language?
+    ) async throws -> TranslationCard.Result {
+        cancelTranslatorRelease()
+        let units = TranslationUnits.lines(of: text, read: read)
+        let (outcome, translatedBy, failedWith) = try await translation(of: units, to: target, from: source, allowsCloud: true)
+        Log.capture.notice("Translate Text translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) lines into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(translatedBy != nil ? "translated" : failedWith != nil ? "failed" : "none", privacy: .public))")
+        return TranslationCard.Result(
+            outcome: outcome, text: Translator.text(of: text, lines: units, outcome), translatedBy: translatedBy, failedWith: failedWith
+        )
     }
 
     #if DEBUG

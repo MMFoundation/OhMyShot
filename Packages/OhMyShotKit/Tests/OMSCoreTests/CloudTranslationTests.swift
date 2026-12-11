@@ -32,6 +32,13 @@ struct CloudTranslationTests {
         #expect(CloudTranslation.instruction(into: "ja").contains("into Japanese (ja)."))
     }
 
+    @Test func thePromptNamesTheLanguageTheTextsAreInWhenThePersonSaid() throws {
+        let said = try CloudTranslation.prompt(for: [(0, "Pain")], from: "fr", into: "zh-Hans")
+        #expect(said.hasPrefix("Translate each text in the JSON array below from French (fr) into Chinese, Simplified (zh-Hans)."))
+        let detected = try CloudTranslation.prompt(for: [(0, "Pain")], into: "zh-Hans")
+        #expect(detected.hasPrefix("Translate each text in the JSON array below into Chinese, Simplified (zh-Hans)."))
+    }
+
     @Test func translationsAreFoundWhereverTheAnswerPutsThem() throws {
         let plain = #"[{"i":0,"text":"打开"},{"i":1,"text":"免费"},{"i":2,"text":"套餐"}]"#
         #expect(try CloudTranslation.translations(in: plain, of: batch) == [0: "打开", 1: "免费", 2: "套餐"])
@@ -98,6 +105,25 @@ struct CloudReaderTranslationTests {
         #expect(CloudReader.deepLTarget("en") == "EN-US")
         #expect(CloudReader.deepLTarget("pt") == "PT-BR")
         #expect(CloudReader.deepLTarget("ja") == "ja")
+    }
+
+    @Test func deepLIsToldTheLanguageTheTextsAreInByItsBaseCodeOnlyWhenThePersonSaid() async throws {
+        let host = "deepl-source.test"
+        let model = Self.deepL(at: host)
+        let secrets = InMemorySecretStore()
+        try Self.keyed(model, "test:fx", in: secrets)
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"translations":[{"text":"面包"}]}"#))
+        let reader = Self.reader(secrets, ActiveResources())
+        _ = try await reader.translate([0: "Pain"], from: "fr", into: "zh-Hans", with: model)
+        _ = try await reader.translate([0: "麵包"], from: "zh-Hant", into: "en", with: model)
+        _ = try await reader.translate([0: "Pain"], into: "zh-Hans", with: model)
+        let bodies = try CloudStubProtocol.requests(host: host).map { try json($0.body) }
+        #expect(bodies.map { $0["source_lang"] as? String } == ["FR", "ZH", nil])
+        #expect(bodies.map { $0["target_lang"] as? String } == ["zh-Hans", "EN-US", "zh-Hans"])
+        // A variant is told by its base code alone, the only form DeepL takes for a source.
+        #expect(CloudReader.deepLSource("pt-BR") == "PT")
+        #expect(CloudReader.deepLSource("en") == "EN")
+        #expect(CloudReader.deepLSource("zh-Hans") == "ZH")
     }
 
     @Test func deepLsErrorsAndShortAnswersFailTheTranslation() async throws {
@@ -235,6 +261,23 @@ struct CloudReaderTranslationTests {
         let message = try #require((body["messages"] as? [[String: Any]])?.first)
         #expect((message["content"] as? String)?.contains("into Spanish (es).") == true)
         #expect(resources.isIdle)
+    }
+
+    @Test func aModelIsToldTheLanguageTheTextsAreInOnlyWhenThePersonSaid() async throws {
+        let host = "translate-chat-source.test"
+        let secrets = InMemorySecretStore()
+        let model = CloudModel(kind: .openAICompatible, name: "DeepSeek", address: "https://\(host)/v1", model: "deepseek-chat")
+        try Self.keyed(model, "sk-test", in: secrets)
+        CloudStubProtocol.install(host: host, .init(status: 200, body: Self.chatStream(#"[{"i":0,"text":"Pan"}]"#)))
+        let reader = Self.reader(secrets, ActiveResources())
+        _ = try await reader.translate([0: "Pain"], from: "fr", into: "es", with: model)
+        _ = try await reader.translate([0: "Pain"], into: "es", with: model)
+        let prompts = try CloudStubProtocol.requests(host: host).map { sent in
+            try #require(((try json(sent.body))["messages"] as? [[String: Any]])?.first?["content"] as? String)
+        }
+        try #require(prompts.count == 2)
+        #expect(prompts[0].hasPrefix("Translate each text in the JSON array below from French (fr) into Spanish (es)."))
+        #expect(prompts[1].hasPrefix("Translate each text in the JSON array below into Spanish (es)."))
     }
 
     @Test func aLongListGoesInSeveralRequestsAndComesBackWhole() async throws {

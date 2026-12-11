@@ -92,14 +92,14 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
         public let store: CloudModelStore
         /// Reads a picture with a model, telling how many characters have come so far.
         public let read: @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading
-        /// Translates texts by index with a model, into a language as translation targets are kept ("zh-Hans")
-        /// (`CloudReader.translate`); nil where text is translated on this Mac only.
-        public let translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])?
+        /// Translates texts by index with a model, from a language, nil for the model to tell each text's, into one, as
+        /// translation targets are kept ("zh-Hans") (`CloudReader.translate`); nil where text is translated on this Mac only.
+        public let translate: (@Sendable (_ texts: [Int: String], _ source: String?, _ target: String, CloudModel) async throws -> [Int: String])?
 
         public init(
             store: CloudModelStore,
             read: @escaping @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading,
-            translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])? = nil
+            translate: (@Sendable (_ texts: [Int: String], _ source: String?, _ target: String, CloudModel) async throws -> [Int: String])? = nil
         ) {
             self.store = store
             self.read = read
@@ -211,6 +211,13 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
     public var translates: Bool {
         get { model.translates }
         set { model.translates = newValue }
+    }
+
+    /// Asks the system to download what translating `source` into `target` needs, with the translation on, where its
+    /// sheet shows: so the Translation Card gets the languages its own text needs. `finished` is told whether they came in.
+    public func downloadLanguages(from source: Locale.Language, to target: Locale.Language, then finished: @escaping (Bool) -> Void) {
+        model.translates = true
+        model.requestDownload(source, into: target, then: finished)
     }
 
     /// Shows why there is nothing to read.

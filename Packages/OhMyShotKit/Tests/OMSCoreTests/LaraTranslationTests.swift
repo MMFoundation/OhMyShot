@@ -120,11 +120,25 @@ struct LaraTranslationTests {
         #expect(throws: CloudReadingError.unexpectedAnswer) { try CloudReader.laraTranslations(in: Data(#"{"status":200,"data":{}}"#.utf8)) }
     }
 
+    @Test func laraIsToldTheLanguageTheTextsAreInAsItNamesATarget() async throws {
+        let host = "lara-source.test"
+        let model = Self.lara(at: host)
+        let secrets = InMemorySecretStore()
+        try Self.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
+        CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"token":"jwt-test","translation":["Bread"]}"#))
+        let reader = Self.reader(secrets, ActiveResources())
+        _ = try await reader.translate([0: "麵包"], from: "zh-Hant", into: "en", with: model)
+        _ = try await reader.translate([0: "Pain"], from: "fr", into: "en", with: model)
+        let bodies = try CloudStubProtocol.requests(host: host).filter { $0.request.url?.path == "/v2/translate" }.map { try json($0.body) }
+        #expect(bodies.map { $0["source"] as? String } == ["zh-TW", "fr"])
+        #expect(bodies.map { $0["target"] as? String } == ["en", "en"])
+    }
+
     @Test func chineseIsAskedForByRegionAndTheRestAsStored() {
-        #expect(CloudReader.laraTarget("zh-Hans") == "zh-CN")
-        #expect(CloudReader.laraTarget("zh-Hant") == "zh-TW")
-        #expect(CloudReader.laraTarget("ja") == "ja")
-        #expect(CloudReader.laraTarget("pt-BR") == "pt-BR")
+        #expect(CloudReader.laraLanguage("zh-Hans") == "zh-CN")
+        #expect(CloudReader.laraLanguage("zh-Hant") == "zh-TW")
+        #expect(CloudReader.laraLanguage("ja") == "ja")
+        #expect(CloudReader.laraLanguage("pt-BR") == "pt-BR")
     }
 
     private static func lara(at host: String) -> CloudModel {

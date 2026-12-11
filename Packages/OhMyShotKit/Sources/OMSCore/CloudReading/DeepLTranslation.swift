@@ -25,14 +25,15 @@ extension CloudReader {
     ///   give one translation for each text, `.noTranslation` for one whose translations are all empty, or what
     ///   URLSession throws.
     func deepLTranslate(
-        _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, key: String
+        _ batch: [(index: Int, text: String)], from source: String?, into target: String, with model: CloudModel, endpoint: URL, key: String
     ) async throws -> [Int: String] {
         var request = Self.deepLRequest(to: endpoint, key: key)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // No source language: DeepL detects each text's. Its formatting is kept, so a label's capitals and punctuation
-        // stay as read.
-        let body: [String: Any] = ["text": batch.map(\.text), "target_lang": Self.deepLTarget(target), "preserve_formatting": true]
+        // With no source language, DeepL detects each text's. Its formatting is kept, so a label's capitals and
+        // punctuation stay as read.
+        var body: [String: Any] = ["text": batch.map(\.text), "target_lang": Self.deepLTarget(target), "preserve_formatting": true]
+        if let source { body["source_lang"] = Self.deepLSource(source) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
         let data = try await deepLAnswer(to: request, origin: model.origin)
         guard let answer = try? JSONDecoder().decode(DeepLTranslations.self, from: data), answer.translations.count == batch.count else {
@@ -93,6 +94,12 @@ extension CloudReader {
         case "pt": "PT-BR"
         default: target
         }
+    }
+
+    /// The language DeepL is told the texts are in, by `source` as translation languages are stored ("en", "zh-Hans"):
+    /// its base code alone, the only form DeepL takes for a source ("EN", "ZH").
+    static func deepLSource(_ source: String) -> String {
+        (Locale.Language(identifier: source).languageCode?.identifier ?? source).uppercased()
     }
 }
 

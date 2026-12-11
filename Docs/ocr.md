@@ -293,7 +293,7 @@ geometric layout inference, not semantic reconstruction of arbitrary magazine or
 
 ## Translation (`Translator`, `TranslationUnits`, `TranslationOverlay`, 2026-10-08)
 
-Translation runs on the system's on-device models (the Translation framework): `TranslationSession(installedSource:target:)` needs no interface for a pair already downloaded; a pair the system can download is offered through SwiftUI's `.translationTask` and `prepareTranslation()`, which shows the system's own sheet. Simplified and Traditional Chinese, which the framework does not translate between, are converted character by character (ICU's `Hans-Hant`). On this Mac, English↔Chinese, French, German, Dutch, and Arabic are downloaded; 21 languages in all can be.
+Translation runs on the system's on-device models (the Translation framework): `TranslationSession(installedSource:target:)` needs no interface for a pair already downloaded. That initializer is macOS 26's: macOS 15 hands a session only to a SwiftUI view that asks for one (`.translationTask`), so there each pair's session comes from a 1 pt clear, click-through view in a window no one sees and screen captures leave out (`SystemTranslationHost`, a session within a few hundredths of a second), kept until the translator lets its sessions go; before it, macOS 15 took every pair already downloaded for one the system can't translate (#124). A pair the system can download is offered through SwiftUI's `.translationTask` and `prepareTranslation()`, which shows the system's own sheet. Simplified and Traditional Chinese, which the framework does not translate between, are converted character by character (ICU's `Hans-Hant`). On this Mac, English↔Chinese, French, German, Dutch, and Arabic are downloaded; 21 languages in all can be.
 
 **Units.** Lines that wrap into each other (as when assembling with joined lines) are translated as one, so a paragraph reads as a paragraph; every other line stands alone. Left as they are: code (a listing, or a code-like line), vertical text, figures and figures with an abbreviation ("5 GB", "iOS 26", which a model spells out: "5千兆字节"), a link or address alone, names of files, commands, and handles ("package.json", "--force", "@name", "camelCase", or more of those than words in a line), and, on a technical page (a third of its words or more identifiers and figures: the command line, a code editor), any word on its own and any line that is not mostly words. A sentence there, such as an error message, is still translated.
 
@@ -343,9 +343,12 @@ in it already (read as it with confidence or by their Chinese, Japanese, or Kore
 a part in it), and sends every other unit, whatever its language, so nothing needs a download. A word or two in Latin
 letters read as the target only by a guess goes too ("Bonjour" takes English, the page's or the first preferred
 language that writes its letters, `Translator.languages`): the model tells, and one it gives back as it was is in the
-target; one it translates is named by Natural Language's likeliest reading after the target. Only text goes, never the
+target; one it translates is named by Natural Language's likeliest reading after the target. With `from`, the language
+the person said the text is in (the Translation Card's first menu), every unit is taken as in it, and the service is told
+so (`Translator.Cloud`'s `source`); without, it tells each text's language itself. Only text goes, never the
 picture. `CloudReader.translate` (`CloudTranslation.swift`) sends the texts as a JSON array of `{"i": index, "text": …}`
-after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), up to 40 texts or about 2,000 characters to
+after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), and the source when the person said it ("from
+French (fr)"), up to 40 texts or about 2,000 characters to
 a request, three requests at a time, through what reading uses (the address, the key's header, the model's name, the
 timeouts, redirects kept to the origin, the `.cloudReading` lease, the streamed answer, the errors); the text goes to
 Chat Completions as a plain string, which models that read no pictures take too. The answer is read wherever the
@@ -358,7 +361,8 @@ stays as read. An answer with no translation in it is `CloudReadingError.noTrans
 
 DeepL takes the same batches without a prompt (`DeepLTranslation.swift`): the texts go as `text` to `/v2/translate`
 with `target_lang` (the target as it is stored, but EN-US for English and PT-BR for Portuguese, which DeepL translates
-into only by variant) and `preserve_formatting`, its source detected, and the translations come back in the texts'
+into only by variant) and `preserve_formatting`, its source detected unless the person said it, when it goes as
+`source_lang` by its base code alone (EN, ZH, PT), the only form DeepL takes for a source, and the translations come back in the texts'
 order; an answer with another count is `.unexpectedAnswer`, and one whose translations are all empty `.noTranslation`.
 A request goes once, as to any other service: a used-up quota (456) is `CloudReadingError.rateLimited`, as too many
 requests (429) are, and an error logs DeepL's `X-Trace-ID` beside it, which names the request in DeepL's logs for a
@@ -371,7 +375,8 @@ first trades the key for a token at `/v2/auth`: the ID in the body, signed with 
 (`X-Lara-Date`), a line each, so the secret never leaves this Mac. Each batch then goes to `/v2/translate` with the
 token as `Authorization: Bearer`, `X-No-Trace: true` (Lara's Incognito Mode: neither the texts nor their translations
 are kept), the texts as `q`, `target` (the target as it is stored, but zh-CN and zh-TW for Chinese, which Lara names by
-region), and `content_type: text/plain`, its source detected. The answer streams a line of JSON at a time, the last one
+region), and `content_type: text/plain`, its source detected unless the person said it, when it goes as `source`, named
+as a target is. The answer streams a line of JSON at a time, the last one
 whole: the translations in the texts' order under `data` (`content` before its second version) beside a `status`, or
 alone; a last line whose status is an error is Lara's error. A payment due (402) is `CloudReadingError.rateLimited`,
 as DeepL's used-up quota is.

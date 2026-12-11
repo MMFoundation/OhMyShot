@@ -68,7 +68,7 @@ struct OCRPanelCloudTranslationTests {
         let cloud = TextRecognitionWindowController.Cloud(
             store: store,
             read: { _, _, _ in throw CancellationError() },
-            translate: { texts, target, model in try service.translate(texts, target, model) }
+            translate: { texts, _, target, model in try service.translate(texts, target, model) }
         )
         return (TextRecognitionModel(settings: settings, translator: Translator(), cloud: cloud), settings, claude, service)
     }

@@ -2,8 +2,9 @@ import Foundation
 import OMSOCR
 import SwiftUI
 
-/// The languages text can be translated into, Automatic first: Settings › Text's Translate into, and the menu of the
-/// Recognized Text window's toolbar. A choice is a language's identifier ("zh-Hans"), empty for Automatic, as
+/// The languages text can be translated into, Automatic first: Settings › Text's Translate into, the menu of the
+/// Recognized Text window's toolbar, and the Translation Card's two menus (from, Detect Language first, and into). A
+/// choice is a language's identifier ("zh-Hans"), empty for Automatic, as
 /// `SettingsStore.translationTarget` keeps it; the chosen one is listed even before the languages have loaded, so the
 /// picker never shows a choice it does not have.
 struct TranslationTargetPicker<Automatic: View, Title: View>: View {

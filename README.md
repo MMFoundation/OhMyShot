@@ -219,7 +219,7 @@ Releases are signed with a Developer ID and notarized by Apple, and the app keep
 
 ### Requirements
 
-- macOS 15 Sequoia or later on Apple silicon (Liquid Glass, HDR dual-capture, Vision document table recognition, and direct overlay translation use macOS 26+ APIs; Screen Replay requires macOS 27+)
+- macOS 15 Sequoia or later on Apple silicon (Liquid Glass, HDR dual-capture, and Vision document table recognition use macOS 26+ APIs; Screen Replay requires macOS 27+)
 - Xcode 27 or later (the app is built with the macOS 27 SDK), with its Metal Toolchain (the VLM pack's MLX kernels
   need it): `xcodebuild -downloadComponent MetalToolchain`
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`

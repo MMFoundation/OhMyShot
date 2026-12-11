@@ -88,27 +88,6 @@ extension CompositionRoot {
                 self?.recordings.cancelStudioExports()
             },
         ]
-        let textCaptureEntries: [StatusItemController.Entry] = [
-            .init(title: String(localized: "Capture Text"), systemImage: "text.viewfinder", shortcut: .captureText) { [weak self] in self?.handle(.captureText, from: .menu) },
-            .init(
-                title: String(localized: "Capture Formula"), systemImage: "function", shortcut: .captureFormula,
-                isHidden: { [weak self] in self?.readerPacks.formula == nil }
-            ) { [weak self] in
-                self?.handle(.captureFormula, from: .menu)
-            },
-            .init(title: String(localized: "Translate Area"), systemImage: "translate", shortcut: .translateArea) { [weak self] in self?.handle(.translateArea, from: .menu) },
-            .init(
-                title: String(localized: "Live Translate"),
-                systemImage: "captions.bubble",
-                shortcut: .liveTranslate,
-                currentTitle: { [weak self] in
-                    self?.isLiveTranslationActive == true ? String(localized: "Stop Live Translate") : String(localized: "Live Translate")
-                },
-                isActiveStatus: { [weak self] in self?.isLiveTranslationActive == true }
-            ) { [weak self] in
-                self?.handle(.liveTranslate, from: .menu)
-            },
-        ]
         let toolEntries: [StatusItemController.Entry] = [
             .init(title: String(localized: "Pick Color"), systemImage: "eyedropper", shortcut: .pickColor) { [weak self] in self?.handle(.pickColor, from: .menu) },
             measureEntry(),
@@ -220,7 +199,7 @@ extension CompositionRoot {
             togglePins,
         ]
         let statusItem = StatusItemController(
-            captureEntries: captureEntries + replayEntries() + textCaptureEntries,
+            captureEntries: captureEntries + replayEntries() + textCaptureEntries(),
             // The status menu holds these in Tools; the launcher lists them.
             toolEntries: toolEntries,
             imageEntries: imageEntries,
@@ -352,6 +331,31 @@ extension CompositionRoot {
             },
             isActiveStatus: { [weak self] in self?.clearsPinnedMeasurements(from: .menu) == true }
         ) { [weak self] in self?.handle(.measure, from: .menu) }
+    }
+
+    private func textCaptureEntries() -> [StatusItemController.Entry] {
+        [
+            .init(title: String(localized: "Capture Text"), systemImage: "text.viewfinder", shortcut: .captureText) { [weak self] in self?.handle(.captureText, from: .menu) },
+            .init(
+                title: String(localized: "Capture Formula"), systemImage: "function", shortcut: .captureFormula,
+                isHidden: { [weak self] in self?.readerPacks.formula == nil }
+            ) { [weak self] in
+                self?.handle(.captureFormula, from: .menu)
+            },
+            .init(title: String(localized: "Translate Area"), systemImage: "translate", shortcut: .translateArea) { [weak self] in self?.handle(.translateArea, from: .menu) },
+            .init(title: String(localized: "Translate Text"), systemImage: "text.bubble", shortcut: .translateText) { [weak self] in self?.handle(.translateText, from: .menu) },
+            .init(
+                title: String(localized: "Live Translate"),
+                systemImage: "captions.bubble",
+                shortcut: .liveTranslate,
+                currentTitle: { [weak self] in
+                    self?.isLiveTranslationActive == true ? String(localized: "Stop Live Translate") : String(localized: "Live Translate")
+                },
+                isActiveStatus: { [weak self] in self?.isLiveTranslationActive == true }
+            ) { [weak self] in
+                self?.handle(.liveTranslate, from: .menu)
+            },
+        ]
     }
 
     private func replayEntries() -> [StatusItemController.Entry] {
