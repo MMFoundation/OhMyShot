@@ -222,4 +222,14 @@ struct SettingsSearchNewRowsTests {
         #expect(SettingsTab.recording.row(matching: "dock") == "Hide")
         #expect(SettingsTab.capture.row(matching: "remembers area or window") == "Selecting")
     }
+
+    @Test func theTranslationServicesAndTheServersOnThisMacAreFound() {
+        #expect(SettingsTab.text.row(matching: "Lara") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "Translation Services") == "Cloud translation")
+        #expect(SettingsTab.text.row(matching: "Gemini") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "LM Studio") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Jan") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Osaurus") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Local AI") == "Cloud reading")
+    }
 }

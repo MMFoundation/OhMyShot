@@ -11,7 +11,8 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
     case keyRejected(String?)
     /// The address or the model's name is wrong (404).
     case notFound(String?)
-    /// Too many requests, or the account's credit ran out (429), or its quota at DeepL (456).
+    /// Too many requests, or the account's credit ran out (429), its payment is due (402, as at Lara Translate), or its
+    /// quota at DeepL ran out (456).
     case rateLimited(String?)
     /// The service is busy (503, 529, or an `overloaded_error` in the answer).
     case overloaded(String?)
@@ -113,7 +114,7 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
         switch status {
         case 401, 403: return .keyRejected(message)
         case 404: return .notFound(message)
-        case 429, 456: return .rateLimited(message)
+        case 402, 429, 456: return .rateLimited(message)
         case 503, 529: return .overloaded(message)
         default: return .service(status: status, message: message)
         }
