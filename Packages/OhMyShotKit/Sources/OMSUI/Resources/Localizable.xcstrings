@@ -144,6 +144,40 @@
         }
       }
     },
+    "%@ is already used in the annotation editor." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ya se usa en el editor de anotaciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ est déjà utilisé dans l’éditeur d’annotations."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は注釈エディタですでに使われています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已在标注编辑器中使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已在標註編輯器中使用。"
+          }
+        }
+      }
+    },
     "%@ is currently assigned to macOS Screenshots in System Settings." : {
       "localizations" : {
         "es" : {
@@ -5023,6 +5057,40 @@
         }
       }
     },
+    "Annotation Editor" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editor de anotaciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Éditeur d’annotations"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈エディタ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注编辑器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註編輯器"
+          }
+        }
+      }
+    },
     "Anthropic" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5463,6 +5531,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排列"
+          }
+        }
+      }
+    },
+    "Arrow" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flecha"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flèche"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矢印"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "箭头"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "箭頭"
           }
         }
       }
@@ -14768,6 +14870,40 @@
         }
       }
     },
+    "Crop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recortar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rogner"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切り取り"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裁剪"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裁切"
+          }
+        }
+      }
+    },
     "Current Size" : {
       "localizations" : {
         "es" : {
@@ -18357,6 +18493,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯…"
+          }
+        }
+      }
+    },
+    "Ellipse" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elipse"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ellipse"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "楕円"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "椭圆"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "橢圓形"
           }
         }
       }
@@ -22639,6 +22809,74 @@
         }
       }
     },
+    "Highlight Box" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuadro de resaltado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cadre de surbrillance"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハイライトボックス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高亮框"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "醒目標示框"
+          }
+        }
+      }
+    },
+    "Highlighter" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rotulador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surligneur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蛍光ペン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "荧光笔"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢光筆"
+          }
+        }
+      }
+    },
     "History & Clipboard" : {
       "localizations" : {
         "es" : {
@@ -23675,6 +23913,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在系統設定的「螢幕與系統錄音」中開啟 OhMyShot。"
+          }
+        }
+      }
+    },
+    "In the editor’s window, copies the picture without closing it; Return copies and closes. In place, copies and finishes, as Return does." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En la ventana del editor, copia la imagen sin cerrarla; Retorno copia y cierra. En el sitio, copia y termina, como Retorno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans la fenêtre de l’éditeur, copie l’image sans la fermer ; Retour copie et ferme. Sur place, copie et termine, comme Retour."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エディタウインドウでは、閉じずに画像をコピーします（return はコピーして閉じます）。その場での注釈では、return と同じくコピーして終了します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在编辑器窗口中，拷贝图片但不关闭窗口；按 Return 则拷贝并关闭。就地标注时，与 Return 一样拷贝并完成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在編輯器視窗中，拷貝圖片但不關閉視窗；按 Return 則拷貝並關閉。就地標註時，與 Return 一樣拷貝並完成。"
           }
         }
       }
@@ -25790,6 +26062,40 @@
         }
       }
     },
+    "Larger" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más grande"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus grand"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大きく"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更大"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更大"
+          }
+        }
+      }
+    },
     "Last 30 Days" : {
       "localizations" : {
         "es" : {
@@ -26296,6 +26602,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "淺灰色"
+          }
+        }
+      }
+    },
+    "Line" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Línea"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligne"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "線"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "線條"
           }
         }
       }
@@ -33008,6 +33348,40 @@
         }
       }
     },
+    "Pen" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bolígrafo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stylo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画笔"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆"
+          }
+        }
+      }
+    },
     "Period" : {
       "localizations" : {
         "es" : {
@@ -33174,6 +33548,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拾取顏色"
+          }
+        }
+      }
+    },
+    "Pick Color from Canvas" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tomar color del lienzo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prélever une couleur sur le canevas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャンバスから色を取得"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从画布取色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從畫布拾取顏色"
           }
         }
       }
@@ -36928,6 +37336,40 @@
         }
       }
     },
+    "Rectangle" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rectángulo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rectangle"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長方形"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矩形"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矩形"
+          }
+        }
+      }
+    },
     "Red frame" : {
       "localizations" : {
         "es" : {
@@ -36958,6 +37400,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "紅色框線"
+          }
+        }
+      }
+    },
+    "Redact" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar datos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "墨消し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遮盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遮蔽"
           }
         }
       }
@@ -40936,6 +41412,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_EDITOR_SHORTCUTS" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "annotate, mark up, markup, tool keys, single-key shortcuts, eyedropper, line width, font size"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "anotar, marcar, teclas de herramientas, atajos de una tecla, cuentagotas, grosor de línea, tamaño de letra"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "annoter, annotation, touches des outils, raccourcis à une touche, pipette, épaisseur du trait, taille de police"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈, マークアップ, ツールのキー, 1キーのショートカット, スポイト, 線の太さ, フォントサイズ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注, 批注, 工具快捷键, 单键快捷键, 编辑页快捷键, 取色, 线条粗细, 字号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註, 註解, 工具快速鍵, 單鍵快速鍵, 編輯頁快速鍵, 取色, 線條粗細, 字級"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_FILE_NAME" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -44803,6 +45320,40 @@
         }
       }
     },
+    "Select" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionner"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取"
+          }
+        }
+      }
+    },
     "Select All Text" : {
       "localizations" : {
         "es" : {
@@ -47861,6 +48412,40 @@
         }
       }
     },
+    "Smaller" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más pequeño"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus petit"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小さく"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更小"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更小"
+          }
+        }
+      }
+    },
     "Smoothly tracks the pointer throughout the recording at the chosen zoom level. You can also toggle both options on the recording bar or refine them afterward in the Studio timeline editor." : {
       "localizations" : {
         "es" : {
@@ -48299,6 +48884,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "西班牙文與英文"
+          }
+        }
+      }
+    },
+    "Spotlight" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foco"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projecteur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スポットライト"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚光灯"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚光燈"
           }
         }
       }
@@ -50442,6 +51061,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "影像，譯文覆蓋在其文字上"
+          }
+        }
+      }
+    },
+    "The keys of the annotation editor, in place and in its window. A key works on its own, as the tools’ letters do, or with ⌘ or ⌃. Return, Escape, Space, Tab, Delete, the arrow keys, 1 to 9, Q, and the editor’s other ⌘ keys keep what they do." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las teclas del editor de anotaciones, en el sitio y en su ventana. Una tecla funciona sola, como las letras de las herramientas, o con ⌘ o ⌃. Retorno, Escape, Espacio, Tab, Eliminar, las flechas, 1 a 9, Q y las demás teclas con ⌘ del editor siguen haciendo lo que hacen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les touches de l’éditeur d’annotations, sur place et dans sa fenêtre. Une touche agit seule, comme les lettres des outils, ou avec ⌘ ou ⌃. Retour, Échap, Espace, Tab, Supprimer, les flèches, 1 à 9, Q et les autres touches ⌘ de l’éditeur gardent leur rôle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈エディタのキーです（その場での注釈とエディタウインドウの両方）。ツールの文字キーのように単独でも、⌘ や ⌃ と組み合わせても使えます。return、esc、スペース、tab、delete、矢印キー、1〜9、Q、およびエディタのほかの ⌘ キーは今の役割のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注编辑器的按键，就地标注和编辑器窗口中都适用。按键可以单独使用（如工具的字母键），也可以配合 ⌘ 或 ⌃。Return、Esc、空格、Tab、Delete、方向键、1 到 9、Q 以及编辑器的其他 ⌘ 快捷键保持原有功能。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註編輯器的按鍵，就地標註和編輯器視窗中都適用。按鍵可以單獨使用（如工具的字母鍵），也可以搭配 ⌘ 或 ⌃。Return、Esc、空白鍵、Tab、Delete、方向鍵、1 到 9、Q 以及編輯器的其他 ⌘ 快速鍵保持原有功能。"
           }
         }
       }

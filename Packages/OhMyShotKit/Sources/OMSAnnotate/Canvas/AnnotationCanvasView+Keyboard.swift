@@ -1,4 +1,5 @@
 import AppKit
+import OMSCore
 import OMSDesign
 
 extension AnnotationCanvasView {
@@ -97,40 +98,55 @@ extension AnnotationCanvasView {
     }
 
     private func handleCharacter(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
-        if !isEditingText {
-            if let index = colorIndex(for: event, flags: flags) { return chooseColor(at: index) }
-            if let step = sizeStep(for: event, flags: flags) { return stepSize(by: step) }
-        }
-        guard flags.subtracting([.shift, .capsLock]).isEmpty,
-              let character = event.charactersIgnoringModifiers?.lowercased().first else { return false }
-        if character == "i", !isEditingText {
-            toggleColorPicker()
-            return true
-        }
-        return chooseTool(for: character)
+        if !isEditingText, let index = colorIndex(for: event, flags: flags) { return chooseColor(at: index) }
+        guard let action = shortcuts.action(for: event) else { return false }
+        return performShortcut(action)
     }
 
-    // Digits from the keypad too, and brackets as typed, Option and all, for layouts that need Option for them.
+    // Digits from the keypad too.
     private func colorIndex(for event: NSEvent, flags: NSEvent.ModifierFlags) -> Int? {
         guard flags.subtracting([.shift, .capsLock, .numericPad]).isEmpty,
               let digit = event.charactersIgnoringModifiers?.first?.wholeNumberValue, (1...9).contains(digit) else { return nil }
         return digit - 1
     }
 
-    private func sizeStep(for event: NSEvent, flags: NSEvent.ModifierFlags) -> Int? {
-        guard flags.subtracting([.shift, .capsLock, .option]).isEmpty else { return nil }
-        switch event.characters {
-        case "]": return 1
-        case "[": return -1
-        default: return nil
+    /// Does what a key Settings › Shortcuts gives the editor does: picks its tool, or does its action where that applies
+    /// (the eyedropper and the sizes not while text is typed, Copy only on the canvas). False where it doesn't, so the
+    /// key goes on.
+    func performShortcut(_ action: EditorShortcut) -> Bool {
+        switch action {
+        case .pickColor:
+            guard !isEditingText else { return false }
+            toggleColorPicker()
+            return true
+        case .smaller, .larger:
+            return !isEditingText && stepSize(by: action == .larger ? 1 : -1)
+        case .copy:
+            guard !isEditingText, let onCopy else { return false }
+            onCopy()
+            return true
+        case .save:
+            guard let onSave else { return false }
+            onSave()
+            return true
+        default:
+            return action.tool.map(chooseTool) ?? false
         }
     }
 
-    private func chooseTool(for character: Character) -> Bool {
-        guard
-            let tool = AnnotationTool.allCases.first(where: { $0.key == character }),
-            !isInPlace || tool.isOfferedInPlace
-        else { return false }
+    /// A key Settings › Shortcuts gave the editor with ⌘ or ⌃, answered ahead of the menu bar, whose keys every window
+    /// shares. While text is typed only Save is: the text's own Copy and the rest keep the keys.
+    func handleShortcutEquivalent(_ event: NSEvent, isCanvas: Bool) -> Bool {
+        guard let key = EditorKey(event: event), !key.modifiers.isEmpty, let action = shortcuts.action(for: key) else { return false }
+        switch action {
+        case .save: return performShortcut(action)
+        case .copy: return isCanvas && performShortcut(action)
+        default: return isCanvas && !isDragging && !session.isInLiveChange && performShortcut(action)
+        }
+    }
+
+    private func chooseTool(_ tool: AnnotationTool) -> Bool {
+        guard !isInPlace || tool.isOfferedInPlace else { return false }
         cancelColorPicker()
         session.tool = tool
         if canInsertMark {

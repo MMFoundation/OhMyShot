@@ -1009,10 +1009,25 @@ struct EditorView: View {
     let colorAdjustments: ColorAdjustmentsModel
 
     static var copyActionTitle: String { String(localized: "Copy & Close", bundle: .module) }
-    static var copyActionHelp: String {
-        String(localized: "Copy the edited capture and close this window (Return). Press ⌘C to copy without closing.", bundle: .module)
+    /// Copy & Close's tag, naming the key that copies without closing as Settings › Shortcuts has it.
+    static var copyActionHelp: String { copyActionHelp(copyKey: EditorShortcuts.shared.key(for: .copy)) }
+    static var copyWithoutClosingTitle: String { copyWithoutClosingTitle(copyKey: EditorShortcuts.shared.key(for: .copy)) }
+    static var saveActionHelp: String { saveActionHelp(saveKey: EditorShortcuts.shared.key(for: .save)) }
+
+    static func copyActionHelp(copyKey: EditorKey?) -> String {
+        copyKey.map { String(localized: "Copy the edited capture and close this window (Return). Press \($0.displayString) to copy without closing.", bundle: .module) }
+            ?? String(localized: "Copy the edited capture and close this window (Return).", bundle: .module)
     }
-    static var copyWithoutClosingTitle: String { String(localized: "Copy Without Closing (⌘C)", bundle: .module) }
+
+    static func copyWithoutClosingTitle(copyKey: EditorKey?) -> String {
+        copyKey.map { String(localized: "Copy Without Closing (\($0.displayString))", bundle: .module) }
+            ?? String(localized: "Copy Without Closing", bundle: .module)
+    }
+
+    static func saveActionHelp(saveKey: EditorKey?) -> String {
+        saveKey.map { String(localized: "Save a Copy (\($0.displayString))", bundle: .module) }
+            ?? String(localized: "Save a Copy", bundle: .module)
+    }
 
     var body: some View {
         EditorArea(content: content)
@@ -1128,7 +1143,7 @@ struct EditorView: View {
                     Image(systemName: model.saved ? "checkmark" : "square.and.arrow.down")
                 }
             }
-            .help(Text("Save a Copy (⌘S)", bundle: .module))
+            .help(Text(verbatim: Self.saveActionHelp))
             .accessibilityLabel(model.saved ? Text("Saved", bundle: .module) : Text("Save", bundle: .module))
         }
         ToolbarItem(placement: .primaryAction) {

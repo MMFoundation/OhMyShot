@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSAnnotate
 
@@ -24,9 +25,9 @@ struct HighlightBoxTests {
     }
 
     @Test func everyToolHasItsOwnKey() {
-        let keys = AnnotationTool.allCases.map(\.key)
+        let keys = AnnotationTool.allCases.map(\.shortcut.defaultKey)
         #expect(Set(keys).count == keys.count)
-        #expect(AnnotationTool.highlightBox.key == "m")
+        #expect(AnnotationTool.highlightBox.shortcut.defaultKey == EditorKey("m"))
         // On the rail and in place, next to the highlighter.
         #expect(ToolRail.groups[1].contains(.highlightBox))
         #expect(InPlaceToolbar.toolGroups.contains { $0.contains(.highlighter) && $0.contains(.highlightBox) })
