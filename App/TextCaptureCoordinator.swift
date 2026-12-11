@@ -973,7 +973,8 @@ final class TextCaptureCoordinator {
                 async let targets = translationTargets()
                 let lines = try await pipeline.recognize(frame.image).lines
                 try Task.checkCancellation()
-                let text = TranslationUnits.text(of: TranslationUnits.group(lines, image: frame.image))
+                let read = TranslationUnits.group(lines, image: frame.image)
+                let text = TranslationUnits.text(of: read)
                 let languages = await targets
                 try Task.checkCancellation()
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -984,7 +985,7 @@ final class TextCaptureCoordinator {
                 probe.end()
                 onTextRecognized?()
                 highlight.hide()
-                showCard(text, read: lines, in: frame, of: picked, languages: languages, near: pointer)
+                showCard(text, readAs: read, from: lines, in: frame, of: picked, languages: languages, near: pointer)
                 Log.capture.notice("Translate Text read \(lines.count, privacy: .public) lines")
             } catch {
                 guard !Task.isCancelled else { return }
@@ -994,12 +995,13 @@ final class TextCaptureCoordinator {
         }
     }
 
-    /// Shows `text`, read as `lines` from `frame`, the picture of what was picked, in the Translation Card by `pointer`.
-    /// Open in Window opens the picture in the Recognized Text window, translated; so does Download…, which asks the
-    /// window for the languages the card's own translation needs, the system's sheet showing there.
+    /// Shows `text`, written out from the units `read`, of `lines` read from `frame`, the picture of what was picked, in
+    /// the Translation Card by `pointer`. Open in Window opens the picture in the Recognized Text window, translated; so
+    /// does Download…, which asks the window for the languages the card's own translation needs, the system's sheet
+    /// showing there.
     private func showCard(
-        _ text: String, read lines: [OCRLine], in frame: CapturedFrame, of picked: TextToTranslate, languages: [Locale.Language],
-        near pointer: CGPoint
+        _ text: String, readAs read: [TranslationUnit], from lines: [OCRLine], in frame: CapturedFrame, of picked: TextToTranslate,
+        languages: [Locale.Language], near pointer: CGPoint
     ) {
         let image = frame.image
         let scale = Self.scale(of: frame)
@@ -1012,7 +1014,7 @@ final class TextCaptureCoordinator {
             text, near: pointer, selection: picked.area, target: settings.translationTarget, languages: languages,
             translate: { [weak self] text, from, into in
                 guard let self else { throw CancellationError() }
-                return try await cardTranslation(of: text, from: from, to: into)
+                return try await cardTranslation(of: text, readAs: read, from: from, to: into)
             },
             onChangeTarget: { [weak self] identifier in self?.settings.translationTarget = identifier },
             openInWindow: openInWindow,
@@ -1025,10 +1027,13 @@ final class TextCaptureCoordinator {
     }
 
     /// The Translation Card's translation of `text`, each of its lines translated as Translate Area translates a
-    /// paragraph, with the cloud model Settings chose when there is one.
-    private func cardTranslation(of text: String, from source: Locale.Language?, to target: Locale.Language?) async throws -> TranslationCard.Result {
+    /// paragraph, with the cloud model Settings chose when there is one. A line still as one of `read` has it is told as
+    /// it was read (`TranslationUnits.lines(of:read:)`).
+    private func cardTranslation(
+        of text: String, readAs read: [TranslationUnit], from source: Locale.Language?, to target: Locale.Language?
+    ) async throws -> TranslationCard.Result {
         cancelTranslatorRelease()
-        let units = TranslationUnits.lines(of: text)
+        let units = TranslationUnits.lines(of: text, read: read)
         let (outcome, translatedBy, failedWith) = try await translation(of: units, to: target, from: source, allowsCloud: true)
         Log.capture.notice("Translate Text translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) lines into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(translatedBy != nil ? "translated" : failedWith != nil ? "failed" : "none", privacy: .public))")
         return TranslationCard.Result(

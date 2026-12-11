@@ -197,8 +197,9 @@ final class TextRecognitionModel {
     private(set) var targets: [Locale.Language] = []
     /// A language to download: the view hands it to the system, which asks the person first.
     var download: TranslationSession.Configuration?
-    /// Told whether the languages `download` asks for came in, by whoever asked for them from outside the window.
-    @ObservationIgnored private var downloadFinished: ((Bool) -> Void)?
+    /// The download asked for last, known apart from any asked for before it, and whoever asked for it from outside the
+    /// window, to be told whether its languages came in.
+    @ObservationIgnored private var downloadRequest: (id: UUID, finished: ((Bool) -> Void)?)?
 
     /// How many formulas and tables the packs found and are reading, once they said; nil when none are being read.
     private(set) var beingRead: TextRecognitionWindowController.Elements.Counts?
@@ -1276,29 +1277,40 @@ final class TextRecognitionModel {
     /// `finished`: told whether the languages came in; a download asked for over it, or dropped, didn't.
     func requestDownload(_ language: Locale.Language, into target: Locale.Language? = nil, then finished: ((Bool) -> Void)? = nil) {
         finishDownload(false)
-        downloadFinished = finished
+        downloadRequest = (UUID(), finished)
         download = TranslationSession.Configuration(source: language, target: target ?? translation?.outcome.target)
     }
+
+    /// The download asked for last, as a session preparing one tells it apart from a download asked for over it.
+    var downloadRequestID: UUID? { downloadRequest?.id }
 
     /// The session the system made for a download: once the language is in, translates again. Declined
     /// or failed, the Download button stays.
     func prepare(_ session: TranslationSession) async {
+        let request = downloadRequestID
         do {
             try await session.prepareTranslation()
-            download = nil
-            finishDownload(true)
-            translate()
+            prepared(request, succeeded: true)
         } catch {
             Log.capture.notice("Language download not completed: \(String(describing: error), privacy: .public)")
-            download = nil
-            finishDownload(false)
+            prepared(request, succeeded: false)
         }
     }
 
-    /// Tells whoever asked for the download under way whether its languages came in, once.
+    /// The download `request` came in, or didn't. Only the download asked for last is let go, whoever asked for it told,
+    /// and, once in, the text translated again: one asked for over `request` while the system prepared it is left to its
+    /// own session.
+    func prepared(_ request: UUID?, succeeded: Bool) {
+        guard request == downloadRequestID else { return }
+        download = nil
+        finishDownload(succeeded)
+        if succeeded { translate() }
+    }
+
+    /// Tells whoever asked for the download asked for last whether its languages came in, once, and lets it go.
     private func finishDownload(_ succeeded: Bool) {
-        let finished = downloadFinished
-        downloadFinished = nil
+        let finished = downloadRequest?.finished
+        downloadRequest = nil
         finished?(succeeded)
     }
 

@@ -284,4 +284,28 @@ struct TranslationDownloadRequestTests {
         model.translates = false
         #expect(told == [false, false])
     }
+
+    @Test func aDownloadAskedForOverAnotherIsLeftToItsOwnSession() throws {
+        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
+        defer { model.unload() }
+        let french = Locale.Language(identifier: "fr")
+        let german = Locale.Language(identifier: "de")
+        let hans = Locale.Language(identifier: "zh-Hans")
+        var told: [String] = []
+        model.requestDownload(french, into: hans) { told.append("fr \($0)") }
+        let first = model.downloadRequestID
+        model.requestDownload(german, into: hans) { told.append("de \($0)") }
+        #expect(told == ["fr false"])
+        // The first download's session comes back after the second was asked for, done or cancelled: the second stands.
+        model.prepared(first, succeeded: true)
+        model.prepared(first, succeeded: false)
+        #expect(model.download?.source == german)
+        #expect(told == ["fr false"])
+        model.prepared(model.downloadRequestID, succeeded: true)
+        #expect(told == ["fr false", "de true"])
+        #expect(model.download == nil)
+    }
 }

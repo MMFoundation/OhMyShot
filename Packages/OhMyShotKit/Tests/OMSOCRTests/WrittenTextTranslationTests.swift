@@ -42,6 +42,29 @@ struct WrittenTextTranslationTests {
         #expect(units.map(\.lines) == [[0], [1], [3], [4], [5]])
     }
 
+    @Test func pricesAreNoFormulas() {
+        let units = TranslationUnits.lines(of: "$5 per month or $50\n$5-$10 a month")
+        #expect(units.map(\.skip) == [nil, nil])
+        #expect(units.map(\.hasMath) == [false, false])
+        #expect(TranslationUnits.writtenMath(in: "The loss $L(\\theta)$ falls") == .inline)
+        #expect(TranslationUnits.writtenMath(in: "$$E = mc^2$$") == .display)
+    }
+
+    @Test func aLineStillAsItWasReadIsToldAsItWasRead() {
+        let read = [
+            TranslationUnit(lines: [0], text: "SELECT name FROM users", box: .zero, skip: .code),
+            TranslationUnit(lines: [1], text: "Plan\tPrice", box: .zero, skip: .table),
+            TranslationUnit(lines: [2], text: "縦書きの見出し", box: .zero, skip: .vertical),
+            TranslationUnit(lines: [3], text: "The loss $L(\\theta)$ falls", box: .zero, hasMath: true),
+        ]
+        let text = TranslationUnits.text(of: read) + "\nSELECT name FROM users WHERE id = 1"
+        let units = TranslationUnits.lines(of: text, read: read)
+        // Code stays as read; a table's row and vertical text, kept only off the picture, are translated; a changed line is told anew.
+        #expect(units.map(\.skip) == [.code, nil, nil, nil, nil])
+        #expect(units.map(\.hasMath) == [false, false, false, true, false])
+        #expect(units.map(\.lines) == [[0], [1], [2], [3], [4]])
+    }
+
     @Test func aListingWrittenOutStaysAsItIsButForItsSentences() {
         let text = "Clear the cache before you quit.\nlet cache = Cache()\ncache.clear()\nreturn cache"
         #expect(TranslationUnits.lines(of: text).map(\.skip) == [nil, .code, .code, .code])
