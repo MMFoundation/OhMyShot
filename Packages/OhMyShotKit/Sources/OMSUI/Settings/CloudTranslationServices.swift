@@ -1,6 +1,14 @@
 import OMSCore
 import SwiftUI
 
+extension CloudModel.Preset {
+    /// The service's model as `store` keeps it, or as it starts for a service never chosen: what Settings' menus list
+    /// the service by, under the heading its address puts it.
+    func model(in store: CloudModelStore) -> CloudModel {
+        store.savedModel(self) ?? makeModel()
+    }
+}
+
 /// What Settings › Text › Cloud translation's menu offers: Off, or a service, by the model kept for it
 /// (`CloudModelStore.savedModel(_:)`).
 enum CloudTranslationChoice: Hashable {
@@ -55,7 +63,7 @@ struct CloudTranslationMenu: View {
     /// chosen; Other, which has no address to start with, only once it has one.
     static func offers(in store: CloudModelStore) -> [Offer] {
         CloudModel.Preset.allCases.filter { !$0.onlyTranslates }.compactMap { preset in
-            let model = store.savedModel(preset) ?? preset.makeModel()
+            let model = preset.model(in: store)
             return model.origin == nil ? nil : Offer(preset: preset, model: model)
         }
     }

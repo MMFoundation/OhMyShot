@@ -9,9 +9,23 @@ import Testing
 /// in the cloud, and the servers on this Mac under headings of their own, and Cloud reading's, likewise.
 @MainActor
 struct CloudTranslationMenuTests {
-    @Test func cloudReadingListsTheServersOnThisMacApartFromTheServicesInTheCloud() {
-        #expect(CloudReadingRow.services(local: false) == [.anthropic, .gemini, .openAI, .qwen])
-        #expect(CloudReadingRow.services(local: true) == [.jan, .lmStudio, .ollama, .osaurus])
+    @Test func cloudReadingListsTheServersOnThisMacApartFromTheServicesInTheCloud() throws {
+        let store = Self.store()
+        #expect(CloudReadingRow.services(local: false, in: store) == [.anthropic, .gemini, .openAI, .qwen])
+        #expect(CloudReadingRow.services(local: true, in: store) == [.jan, .lmStudio, .ollama, .osaurus])
+
+        // Each goes under the heading of the address it is set up at: LM Studio served from elsewhere is in the cloud,
+        // and OpenAI's protocol served on this Mac is local.
+        store.choose(.lmStudio)
+        var lmStudio = try #require(store.model)
+        lmStudio.address = "https://models.example.com/v1"
+        store.update(lmStudio)
+        store.choose(.openAI)
+        var openAI = try #require(store.model)
+        openAI.address = "http://localhost:8080/v1"
+        store.update(openAI)
+        #expect(CloudReadingRow.services(local: false, in: store) == [.anthropic, .gemini, .qwen, .lmStudio])
+        #expect(CloudReadingRow.services(local: true, in: store) == [.openAI, .jan, .ollama, .osaurus])
     }
 
     @Test func everyAIServiceIsOfferedByItsModelOnceItCanTranslate() throws {

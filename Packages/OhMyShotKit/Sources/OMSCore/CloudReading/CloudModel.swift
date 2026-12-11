@@ -142,7 +142,8 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
 public extension CloudModel {
     /// The services the Add menu starts from, each filled in as its documentation gives it (checked 2026-10-18; Gemini,
     /// Jan, LM Studio, Osaurus, and Lara Translate 2026-12-11), in the order Settings lists them: the services in the
-    /// cloud, then the servers on this Mac (`isLocal`). Anything else that speaks Chat Completions starts from `other`.
+    /// cloud, then the servers on this Mac, each under the heading its address puts it (`CloudModel.isLocal`). Anything
+    /// else that speaks Chat Completions starts from `other`.
     /// DeepL and Lara Translate, which read no pictures, aren't in that menu (`onlyTranslates`): they are set up under
     /// Cloud translation (`CloudModelStore.deepLModel`, `CloudModelStore.setKey(_:for:)`), and asked in their own
     /// protocols (DeepLTranslation.swift, LaraTranslation.swift), whatever their `kind` says.
@@ -163,12 +164,6 @@ public extension CloudModel {
 
         public var kind: Kind {
             self == .anthropic ? .anthropic : .openAICompatible
-        }
-
-        /// Whether the service runs on this Mac at the address it starts with: a local server, which Settings lists
-        /// apart from the services in the cloud, and which takes no key unless it was set up to.
-        public var isLocal: Bool {
-            makeModel().isLocal
         }
 
         /// Whether the service only translates: it is set up under Cloud translation rather than Cloud reading, and

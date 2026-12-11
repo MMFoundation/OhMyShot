@@ -32,10 +32,11 @@ struct CloudReadingRow: View {
     /// The fields' width, so they end at one edge.
     private static let fieldWidth: CGFloat = 250
 
-    /// The services the menu lists under a heading, those in the cloud or the servers on this Mac, in their order; Other,
-    /// which can be either, comes after both.
-    static func services(local: Bool) -> [CloudModel.Preset] {
-        CloudModel.Preset.allCases.filter { !$0.onlyTranslates && $0 != .other && $0.isLocal == local }
+    /// The services the menu lists under a heading, those in the cloud or the servers on this Mac or the local network, in
+    /// their order, each by the address it is set up at in `store` (`CloudModel.Preset.model(in:)`); Other, which can be
+    /// either, comes after both.
+    static func services(local: Bool, in store: CloudModelStore) -> [CloudModel.Preset] {
+        CloudModel.Preset.allCases.filter { !$0.onlyTranslates && $0 != .other && $0.model(in: store).isLocal == local }
     }
 
     var body: some View {
@@ -44,14 +45,14 @@ struct CloudReadingRow: View {
                 Picker(selection: Binding(get: { store.model?.preset ?? (store.model == nil ? nil : .other) }, set: choose)) {
                     Text("Off", bundle: .module).tag(CloudModel.Preset?.none)
                     Section {
-                        ForEach(Self.services(local: false)) { preset in
+                        ForEach(Self.services(local: false, in: store)) { preset in
                             Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
                         }
                     } header: {
                         Text("Cloud AI", bundle: .module)
                     }
                     Section {
-                        ForEach(Self.services(local: true)) { preset in
+                        ForEach(Self.services(local: true, in: store)) { preset in
                             Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
                         }
                     } header: {
