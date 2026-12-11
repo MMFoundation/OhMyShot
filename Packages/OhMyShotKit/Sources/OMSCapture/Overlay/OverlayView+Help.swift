@@ -3,6 +3,10 @@ import OMSCore
 import OMSDesign
 
 extension OverlayView {
+    static var liveTranslationHelp: String {
+        String(localized: "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels.", bundle: .module)
+    }
+
     /// The keys of what is being chosen, for VoiceOver's help and for ? to show: the purpose's while an area is chosen, and
     /// while pointing at a window, the window controls.
     func updateHelp() {
@@ -40,6 +44,7 @@ extension OverlayView {
 
     private var areaSelectionHelp: String {
         switch purpose {
+        case .text where selectsLiveTranslation: Self.liveTranslationHelp
         case .text: String(localized: "Drag over text to copy it. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
         case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to choose a window instead. Press Escape to cancel.", bundle: .module)
         case .screenshot where isAllInOne: String(localized: "Drag to select an area. In Auto, you can also click a window. Press W to choose a window, F to capture the whole screen, E to mark up, O to copy text, T to translate, S for a scrolling capture, R to record, D for a self-timer, I to pick a color, or M to measure. Press Escape to cancel.", bundle: .module)
@@ -164,12 +169,14 @@ extension OverlayView {
     private var pointerHint: String? {
         guard !isAnnotating, !isDraggingSelection, currentPointer != nil else { return nil }
         if mode == .window {
+            if selectsLiveTranslation { return String(localized: "Tab Cycle", bundle: .module) }
             if purpose.takesPicture && purpose.choosesSeveralWindows {
                 return String(localized: "Scroll Element · Tab Cycle · ⇧ Click Multi-select", bundle: .module)
             }
             return purpose.choosesSeveralWindows ? String(localized: "Tab Cycle · ⇧ Click Multi-select", bundle: .module) : String(localized: "Tab Cycle", bundle: .module)
         }
         if purpose == .color { return String(localized: "⌥ Click for details · Tab Format", bundle: .module) }
+        if selectsLiveTranslation, selection.rect == nil { return Self.liveTranslationHelp }
         guard selection.rect == nil, let name = purpose.hintName else { return nil }
         return String(localized: "\(name) · ? Keys · Esc Cancel", bundle: .module)
     }

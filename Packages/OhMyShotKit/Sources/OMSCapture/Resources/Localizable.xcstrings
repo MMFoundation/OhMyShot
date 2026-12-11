@@ -3940,6 +3940,40 @@
         }
       }
     },
+    "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre el texto que quieras seguir. Pulsa Espacio para elegir una ventana o F para traducir esta pantalla. Escape cancela."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur le texte à suivre. Appuyez sur Espace pour choisir une fenêtre ou sur F pour traduire cet écran. Échap annule la sélection."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳したい範囲をドラッグします。スペースキーでウインドウを選択、F キーでこの画面全体を翻訳します。Esc キーでキャンセルします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖选要持续翻译的文字。按空格键选择窗口，按 F 翻译当前屏幕，按 Esc 取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖曳選取要持續翻譯的文字。按空白鍵選擇視窗，按 F 翻譯目前螢幕，按 Esc 取消。"
+          }
+        }
+      }
+    },
     "Drag over text to copy it (O)" : {
       "localizations" : {
         "es" : {

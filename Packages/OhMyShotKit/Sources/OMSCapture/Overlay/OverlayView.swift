@@ -127,6 +127,7 @@ final class OverlayView: NSView {
     /// Copying text gets a lighter overlay than a screenshot: no dimming, no magnifier or readings, the
     /// system crosshair, and a selection drawn like selected text.
     private(set) var purpose: OverlayController.Purpose = .screenshot
+    private(set) var selectsLiveTranslation = false
     /// The notation picked colors are copied in, which the magnifier's reading shows while picking.
     private(set) var colorFormat: ColorFormat = .hex
     /// The ruler, while measuring.
@@ -170,7 +171,7 @@ final class OverlayView: NSView {
     /// (Customize Toolbar…); a mode left out keeps its letter.
     func reset(
         pointer globalPointer: CGPoint, mode: Mode, windows: [WindowTarget], showsToolbar: Bool, showsPointer: Bool = true,
-        purpose: OverlayController.Purpose = .screenshot, colorFormat: ColorFormat = .hex,
+        purpose: OverlayController.Purpose = .screenshot, selectsLiveTranslation: Bool = false, colorFormat: ColorFormat = .hex,
         captureLoupeStyle: CaptureLoupeStyle = .magnified, captureLoupeSize: CaptureLoupeSize = .small, measureUnit: MeasureUnit = .points,
         measureTolerance: MeasureTolerance = .medium, measureSnapsToContent: Bool = true,
         allInOne: Bool = false, modes: ItemLayout = ItemLayout(), snapsToText: Bool = false, selfTimerDelay: Int? = nil
@@ -191,6 +192,7 @@ final class OverlayView: NSView {
         capturedFrame = nil
         increasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         self.purpose = purpose
+        self.selectsLiveTranslation = purpose == .text && selectsLiveTranslation
         self.captureLoupeStyle = captureLoupeStyle
         self.captureLoupeSize = captureLoupeSize
         self.colorFormat = colorFormat
@@ -1028,7 +1030,7 @@ final class OverlayView: NSView {
         if mode == .window {
             let press = windowPress ?? (hoveredWindow, pickedElement?.frame)
             windowPress = nil
-            let allowsMultiple = purpose.choosesSeveralWindows
+            let allowsMultiple = purpose.choosesSeveralWindows && !selectsLiveTranslation
             if allowsMultiple, event.modifierFlags.contains(.shift), let target = press.target {
                 toggleSelectedWindow(target)
                 return

@@ -571,7 +571,7 @@ extension CompositionRoot {
         switch shortcut {
         case .captureArea, .allInOne, .annotateArea, .pinArea, .captureAreaAndCopy, .captureAreaAndSave,
              .captureAreaAndAnnotate, .captureAreaAndUpload, .captureWindow, .selfTimer,
-             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea,
+             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate,
              .pickColor, .measure, .recordScreen, .scrollingCapture:
             true
         default:

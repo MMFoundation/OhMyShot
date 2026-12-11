@@ -141,11 +141,16 @@ The translation lies over the area and takes the keys without bringing OhMyShot 
 
 ### Live Translate
 
-Press the **Live Translate** shortcut (or choose it from the menu bar) to continuously watch and translate text on
-your screen—including vertical manga speech bubbles—without re-selecting each page. Use the floating toolbar to switch
-between **Replace** (in-place) and **Beside** (adjacent callouts), change the watched scope (whole screen, area, or
-window), pick a target language, toggle whether translations appear in screen recordings, pause, or stop. Pressing
-the shortcut again stops Live Translate.
+Press the **Live Translate** shortcut (or choose it from the menu bar), then drag over the part you want to read.
+For video subtitles, select just the subtitle strip. **Space** selects a window instead; **F** watches the whole
+display under the pointer. **Escape** cancels without translating anything.
+
+Scroll or turn the page without selecting again. While you scroll the watched content, the old translations
+disappear instead of covering text that has moved. After the scroll and its momentum stop, Live Translate
+reads the page you landed on. A video playing behind a selected subtitle strip doesn't count as a scroll.
+The toolbar lets you replace text in place or show translations
+beside it, change the area, window, or target language, and **Copy Translation** in reading order. You can also
+refresh, pause, or include the overlay in recordings. Press the Live Translate shortcut again to stop.
 
 ## Pick Color
 

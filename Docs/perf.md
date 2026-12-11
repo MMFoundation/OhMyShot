@@ -3069,3 +3069,40 @@ the paired off intervals. These measurements do not establish a whole-desktop re
 ```sh
 OMS_REPLAY_CAPTURE_BENCHMARK=1 OMS_REPLAY_CAPTURE_FPS=30 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter armAndBufferOwnWindow
 ```
+
+## Live Translate — a changing subtitle (2026-12-11)
+
+M3 Max, macOS 27.3. On a 1920×1080 English timetable, three lines stayed put while the last line
+alternated nine times. With Vision warm, the median for OCR **and translation-unit grouping** was
+**129 ms** reading the whole page and **81 ms** re-reading the changed band. Both paths returned the
+same unit texts on every frame. This is not translation latency; a scroll that changes most of the
+page still needs a full read.
+
+```sh
+OMS_LIVE_REPLAY=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter benchmarkCaptionChanges
+```
+
+In a separate native-window replay, ScreenCaptureKit watched a 1640×850 test window using a
+640-pixel-wide preview. With the English–Simplified Chinese pack installed and warm, changing the
+departure from 07:30 to 08:45 took **0.99 s** until Copy Translation returned the updated Chinese
+text in one Release run; that includes polling, capture, OCR and local translation. An unchanged
+window could be moved without reading it again. No cloud service was used.
+
+### Fast scrolling
+
+A separate 3-second replay scrolled a 680×380 pt AppKit window through 43 rows. It fed wheel and
+momentum events to the test process, checked the actual overlay layer and Copy Translation about
+every 20 ms, and counted translation batches with an in-memory provider.
+
+| Wheel replay, Release on M3 Max | Before | After |
+| --- | ---: | ---: |
+| Samples with the old overlay visible during motion | 137 / 140 | 1 / 137 |
+| Translation requests during motion | 3 | 0 |
+| Stop to copyable final page | 0.41 s | 0.60 s |
+
+The extra settling time is intentional: the first sample after the wheel event was clear, and the
+overlay stayed clear through momentum. With **no** wheel events, both continuous movement and jumps
+of a whole viewport also stayed clear after motion was detected and sent no intermediate requests.
+A delayed provider that returned despite cancellation did not publish its old page. These are
+scheduling measurements, not network translation timings. The gesture and visual-motion regressions
+run with `swift test --package-path Packages/OhMyShotKit --filter LiveTranslationScrollTests`.

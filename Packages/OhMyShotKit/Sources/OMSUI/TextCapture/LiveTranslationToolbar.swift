@@ -18,6 +18,8 @@ public final class LiveTranslationToolbar {
         case paused
         case needsDownload
         case noText
+        case inTarget(String)
+        case failed
     }
 
     public struct State: Equatable, Sendable {
@@ -27,6 +29,7 @@ public final class LiveTranslationToolbar {
         public var targetLanguageID: String
         public var targetLanguageTitle: String
         public var appearsInRecordings: Bool
+        public var canCopy: Bool
         public var availableLanguages: [(id: String, name: String)]
 
         public init(
@@ -36,6 +39,7 @@ public final class LiveTranslationToolbar {
             targetLanguageID: String = "",
             targetLanguageTitle: String = "",
             appearsInRecordings: Bool = true,
+            canCopy: Bool = false,
             availableLanguages: [(id: String, name: String)] = []
         ) {
             self.status = status
@@ -44,6 +48,7 @@ public final class LiveTranslationToolbar {
             self.targetLanguageID = targetLanguageID
             self.targetLanguageTitle = targetLanguageTitle
             self.appearsInRecordings = appearsInRecordings
+            self.canCopy = canCopy
             self.availableLanguages = availableLanguages
         }
 
@@ -54,6 +59,7 @@ public final class LiveTranslationToolbar {
                 && lhs.targetLanguageID == rhs.targetLanguageID
                 && lhs.targetLanguageTitle == rhs.targetLanguageTitle
                 && lhs.appearsInRecordings == rhs.appearsInRecordings
+                && lhs.canCopy == rhs.canCopy
                 && lhs.availableLanguages.map(\.id) == rhs.availableLanguages.map(\.id)
         }
     }
@@ -65,6 +71,7 @@ public final class LiveTranslationToolbar {
         public var onToggleAppearsInRecordings: () -> Void
         public var onTogglePause: () -> Void
         public var onRefreshNow: () -> Void
+        public var onCopy: () -> Void
         public var onClose: () -> Void
 
         public init(
@@ -74,6 +81,7 @@ public final class LiveTranslationToolbar {
             onToggleAppearsInRecordings: @escaping () -> Void,
             onTogglePause: @escaping () -> Void,
             onRefreshNow: @escaping () -> Void,
+            onCopy: @escaping () -> Void = {},
             onClose: @escaping () -> Void
         ) {
             self.onChangePlacement = onChangePlacement
@@ -82,6 +90,7 @@ public final class LiveTranslationToolbar {
             self.onToggleAppearsInRecordings = onToggleAppearsInRecordings
             self.onTogglePause = onTogglePause
             self.onRefreshNow = onRefreshNow
+            self.onCopy = onCopy
             self.onClose = onClose
         }
     }
@@ -208,6 +217,7 @@ final class ToolbarContentView: NSView {
     private let recordVisibilityButton = CardButton(style: .barIcon, title: String(localized: "Show in Recordings", bundle: .module), symbolName: "video")
     private let pauseButton = CardButton(style: .barIcon, title: String(localized: "Pause", bundle: .module), symbolName: "pause.fill")
     private let refreshButton = CardButton(style: .barIcon, title: String(localized: "Refresh Translation", bundle: .module), symbolName: "arrow.clockwise")
+    private let copyButton = CardButton(style: .barIcon, title: String(localized: "Copy Translation", bundle: .module), symbolName: "doc.on.doc")
     private let closeButton = CardButton(style: .barIcon, title: String(localized: "Stop Live Translate", bundle: .module), symbolName: "xmark")
     private var displayOptions: (any NSObjectProtocol)?
 
@@ -241,7 +251,7 @@ final class ToolbarContentView: NSView {
 
         statusLabel.font = Theme.Typeface.label(size: 12, weight: .semibold)
         statusLabel.textColor = .labelColor
-        statusLabel.setAccessibilityElement(false)
+        statusLabel.setAccessibilityElement(true)
 
         replaceButton.target = self
         replaceButton.action = #selector(replaceClicked)
@@ -265,6 +275,8 @@ final class ToolbarContentView: NSView {
         pauseButton.action = #selector(pauseClicked)
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
+        copyButton.target = self
+        copyButton.action = #selector(copyClicked)
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
 
@@ -287,6 +299,7 @@ final class ToolbarContentView: NSView {
         stack.addArrangedSubview(recordVisibilityButton)
         stack.addArrangedSubview(pauseButton)
         stack.addArrangedSubview(refreshButton)
+        stack.addArrangedSubview(copyButton)
         stack.addArrangedSubview(closeButton)
 
         backing.wantsLayer = true
@@ -370,33 +383,21 @@ final class ToolbarContentView: NSView {
 
     func apply(_ state: LiveTranslationToolbar.State) {
         self.state = state
-        switch state.status {
-        case .watching:
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            statusDot.isHidden = false
-            statusLabel.stringValue = String(localized: "Live Translate", bundle: .module)
-        case .translating:
-            statusDot.isHidden = true
-            spinner.isHidden = false
-            spinner.startAnimation(nil)
-            statusLabel.stringValue = String(localized: "Translating…", bundle: .module)
-        case .paused:
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            statusDot.isHidden = false
-            statusLabel.stringValue = String(localized: "Paused", bundle: .module)
-        case .needsDownload:
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            statusDot.isHidden = false
-            statusLabel.stringValue = String(localized: "Language Pack Needed", bundle: .module)
-        case .noText:
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            statusDot.isHidden = false
-            statusLabel.stringValue = String(localized: "Live Translate", bundle: .module)
+        let busy = state.status == .translating
+        statusDot.isHidden = busy
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        statusLabel.stringValue = switch state.status {
+        case .watching: String(localized: "Live Translate", bundle: .module)
+        case .translating: String(localized: "Translating…", bundle: .module)
+        case .paused: String(localized: "Paused", bundle: .module)
+        case .needsDownload: String(localized: "Language Pack Needed", bundle: .module)
+        case .noText: String(localized: "No text found", bundle: .module)
+        case .inTarget(let language): String(localized: "Already in \(language)", bundle: .module)
+        case .failed: String(localized: "Couldn’t translate", bundle: .module)
         }
+        copyButton.isEnabled = state.canCopy
+        copyButton.alphaValue = state.canCopy ? 1 : 0.4
 
         replaceButton.isSelected = state.placement == .replace
         besideButton.isSelected = state.placement == .beside
@@ -438,8 +439,8 @@ final class ToolbarContentView: NSView {
                 ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
                 : NSColor.separatorColor.cgColor
             statusDot.layer?.backgroundColor = switch state.status {
-            case .watching, .noText, .translating: NSColor.systemGreen.cgColor
-            case .paused, .needsDownload: NSColor.systemOrange.cgColor
+            case .watching, .noText, .inTarget, .translating: NSColor.systemGreen.cgColor
+            case .paused, .needsDownload, .failed: NSColor.systemOrange.cgColor
             }
         }
     }
@@ -457,6 +458,7 @@ final class ToolbarContentView: NSView {
     @objc private func recordVisibilityClicked() { actions.onToggleAppearsInRecordings() }
     @objc private func pauseClicked() { actions.onTogglePause() }
     @objc private func refreshClicked() { actions.onRefreshNow() }
+    @objc private func copyClicked() { if state.canCopy { actions.onCopy() } }
     @objc private func closeClicked() { actions.onClose() }
 
     @objc private func scopeClicked(_ sender: NSView) {

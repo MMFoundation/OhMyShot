@@ -2,14 +2,14 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// Fast downsampled grayscale fingerprinting for live screen change detection (< 0.5 ms per frame).
+/// Downsampled luma for the watch preview and the native-resolution OCR frame.
 public enum LiveFrameDiff {
-    public static let sampleWidth = 64
-    public static let sampleHeight = 36
+    public static let sampleWidth = 192
+    public static let sampleHeight = 108
     /// Mean absolute luma difference (0...255) above which a watched frame is considered visually changed.
     public static let changeThreshold: Double = 2.0
 
-    /// Produces a compact 64×36 grayscale byte array of `image`, or nil if a bitmap context cannot be created.
+    /// Rows are in image order, from top to bottom.
     public static func fingerprint(of image: CGImage) -> [UInt8]? {
         let count = sampleWidth * sampleHeight
         var buffer = [UInt8](repeating: 0, count: count)
@@ -25,7 +25,7 @@ public enum LiveFrameDiff {
                       space: space,
                       bitmapInfo: CGImageAlphaInfo.none.rawValue
                   ) else { return false }
-            context.interpolationQuality = .low
+            context.interpolationQuality = .medium
             context.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: sampleHeight))
             return true
         }
@@ -44,7 +44,20 @@ public enum LiveFrameDiff {
 
     /// Whether two fingerprints differ enough to warrant re-running OCR and translation.
     public static func hasChanged(_ lhs: [UInt8], _ rhs: [UInt8], threshold: Double = changeThreshold) -> Bool {
-        meanAbsoluteDifference(lhs, rhs) >= threshold
+        guard lhs != rhs else { return false }
+        guard lhs.count == sampleWidth * sampleHeight, rhs.count == lhs.count else { return true }
+        if meanAbsoluteDifference(lhs, rhs) >= threshold { return true }
+        for y in stride(from: 0, to: sampleHeight, by: 4) {
+            for x in stride(from: 0, to: sampleWidth, by: 8) {
+                var delta = 0
+                for row in y..<(y + 4) {
+                    let start = row * sampleWidth + x
+                    for i in start..<(start + 8) { delta += abs(Int(lhs[i]) - Int(rhs[i])) }
+                }
+                if Double(delta) >= threshold * 3 * 32 { return true }
+            }
+        }
+        return false
     }
 }
 
@@ -71,6 +84,36 @@ public struct LiveTranslationCache: Sendable {
     }
 
     public var count: Int { entries.count }
+
+    public struct Batch {
+        public fileprivate(set) var translations: [Int: String] = [:]
+        public fileprivate(set) var requests: [TranslationUnit] = []
+        fileprivate var occurrences: [[Int]] = []
+
+        public mutating func apply(_ results: [Int: String], cache: inout LiveTranslationCache, target: String, model: String) {
+            for (index, text) in results where occurrences.indices.contains(index) {
+                cache.store(text, for: requests[index].text, target: target, model: model)
+                for location in occurrences[index] { translations[location] = text }
+            }
+        }
+    }
+
+    public mutating func batch(for units: [TranslationUnit], target: String, model: String) -> Batch {
+        var batch = Batch()
+        var requested: [String: Int] = [:]
+        for (index, unit) in units.enumerated() where unit.skip == nil {
+            if let hit = lookup(text: unit.text, target: target, model: model) {
+                batch.translations[index] = hit
+            } else if let request = requested[unit.text] {
+                batch.occurrences[request].append(index)
+            } else {
+                requested[unit.text] = batch.requests.count
+                batch.requests.append(unit)
+                batch.occurrences.append([index])
+            }
+        }
+        return batch
+    }
 
     public mutating func lookup(text: String, target: String, model: String) -> String? {
         let key = Key(text: text, target: target, model: model)

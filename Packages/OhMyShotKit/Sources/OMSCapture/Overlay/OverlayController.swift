@@ -146,11 +146,12 @@ public final class OverlayController {
         /// Capture Area, while Settings › Capture › Selecting keeps how it was last left: each change between choosing
         /// an area and pointing at windows is told to `onCaptureMethodChange`.
         public var remembersMethod: Bool
+        public var selectsLiveTranslation: Bool
 
         public init(
             allInOne: AllInOneOptions? = nil, startsScrollingAtOnce: Bool = false, recapturesLive: Bool = false,
             selfTimerDelay: Int? = nil, windowSelectionSnapshots: WindowSnapshotOptions? = nil,
-            overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false
+            overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false, selectsLiveTranslation: Bool = false
         ) {
             self.allInOne = allInOne
             self.windowSelectionSnapshots = windowSelectionSnapshots
@@ -159,6 +160,7 @@ public final class OverlayController {
             self.selfTimerDelay = selfTimerDelay
             self.overrides = overrides
             self.remembersMethod = remembersMethod
+            self.selectsLiveTranslation = selectsLiveTranslation
         }
     }
 
@@ -591,6 +593,7 @@ public final class OverlayController {
                 showsToolbar: id == pointerDisplay?.id && purpose.showsModeBar,
                 showsPointer: !holdsStill,
                 purpose: purpose,
+                selectsLiveTranslation: self.options.selectsLiveTranslation,
                 colorFormat: colorFormat,
                 captureLoupeStyle: self.options.overrides.captureLoupeStyle ?? captureLoupeStyle,
                 captureLoupeSize: self.options.overrides.captureLoupeSize ?? captureLoupeSize,
@@ -803,6 +806,7 @@ public final class OverlayController {
                 showsToolbar: id == pointer.display?.id && purpose.showsModeBar,
                 showsPointer: !holdsStill,
                 purpose: purpose,
+                selectsLiveTranslation: self.options.selectsLiveTranslation,
                 colorFormat: colorFormat,
                 captureLoupeStyle: self.options.overrides.captureLoupeStyle ?? captureLoupeStyle,
                 captureLoupeSize: self.options.overrides.captureLoupeSize ?? captureLoupeSize,
@@ -991,6 +995,7 @@ public final class OverlayController {
     /// What VoiceOver says as the overlay takes input, or as All-In-One turns into Measure.
     private var announcement: String {
         switch purpose {
+        case .text where options.selectsLiveTranslation: OverlayView.liveTranslationHelp
         case .text: String(localized: "Drag over text to copy it, or press Space to choose a window.", bundle: .module)
         case .annotate: String(localized: "Drag over an area to mark it up, or press Space to choose a window.", bundle: .module)
         case .screenshot where isAllInOne && allInOneAreaOnly: String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)

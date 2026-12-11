@@ -52,6 +52,12 @@ public actor Translator {
 
     public init() {}
 
+    public func automaticTarget(for units: [TranslationUnit], preferred: [Locale.Language] = Translator.preferredLanguages()) -> Locale.Language {
+        let texts = units.filter { $0.skip == nil }.map(\.text)
+        let readings = Self.languages(of: texts, preferred: preferred)
+        return Self.automaticTarget(for: zip(texts, readings).map { ($0, $1.language) }, preferred: preferred)
+    }
+
     /// The languages the system translates, for a target menu.
     @concurrent
     public static func supportedLanguages() async -> [Locale.Language] {

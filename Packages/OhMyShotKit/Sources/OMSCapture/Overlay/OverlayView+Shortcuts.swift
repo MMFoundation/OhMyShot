@@ -5,6 +5,11 @@ extension OverlayView {
     func handleShortcut(_ event: NSEvent) {
         if handlesKeyHelp(event) { return }
         let character = event.charactersIgnoringModifiers?.lowercased()
+        if selectsLiveTranslation, !isDraggingSelection, !selection.usesKeyboard, character == "f",
+           event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty {
+            delegate?.overlayViewDidRequestDisplayCapture(self)
+            return
+        }
         if chooseTimerShortcut(character, event: event) { return }
         if openWindowPicker(character, event: event) { return }
         if changeTolerance(character, event: event) { return }

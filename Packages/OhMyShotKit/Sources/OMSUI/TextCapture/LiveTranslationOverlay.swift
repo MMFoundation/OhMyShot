@@ -47,6 +47,10 @@ public final class LiveTranslationOverlay {
         }
     }
 
+    public func move(to frame: CGRect) {
+        panel?.setFrameOrigin(frame.origin)
+    }
+
     /// Clears the rendered overlay content while keeping the panel ready for the next translated frame.
     public func clear() {
         guard let layer = imageLayer else { return }

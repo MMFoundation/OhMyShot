@@ -30,6 +30,11 @@ final class LiveTranslationCoordinator {
             return false
         }
 
+        var isSubtitleStrip: Bool {
+            if case .area(let rect, _) = self { return rect.height <= 160 && rect.width >= 4 * rect.height }
+            return false
+        }
+
         var fallbackFrame: CGRect {
             switch self {
             case .display(let display): display.frame
@@ -40,12 +45,12 @@ final class LiveTranslationCoordinator {
     }
 
     private struct RenderedSnapshot {
+        let id = UUID()
         let image: CGImage
         let scale: CGFloat
-        let frame: CGRect
+        var frame: CGRect
         let coversDisplay: Bool
-        let lines: [OCRLine]
-        let units: [TranslationUnit]
+        let reading: LiveTranslationReading
         let translations: [Int: String]
         let language: Locale.Language
     }
@@ -55,6 +60,7 @@ final class LiveTranslationCoordinator {
     private let capturer: ScreenCapturer
     private let overlay: OverlayController
     private let translator: Translator
+    private let pasteboard: NSPasteboard
     private let liveOverlay = LiveTranslationOverlay()
     private lazy var toolbar = LiveTranslationToolbar(actions: .init(
         onChangePlacement: { [weak self] placement in self?.setPlacement(placement) },
@@ -63,6 +69,7 @@ final class LiveTranslationCoordinator {
         onToggleAppearsInRecordings: { [weak self] in self?.toggleAppearsInRecordings() },
         onTogglePause: { [weak self] in self?.togglePause() },
         onRefreshNow: { [weak self] in self?.refreshNow() },
+        onCopy: { [weak self] in self?.copyTranslation() },
         onClose: { [weak self] in self?.stop() }
     ))
     private let notice = CopiedHUD()
@@ -77,29 +84,32 @@ final class LiveTranslationCoordinator {
     private var status: LiveTranslationToolbar.Status = .watching
     private var availableLanguages: [(id: String, name: String)] = []
     private var watchTask: Task<Void, Never>?
+    private var watchSession: WatchSession?
+    private var removeScrollMonitors: (() -> Void)?
+    private var warmup: Task<Bool, Never>?
     private var watchLease: ActiveResources.Lease?
-    private var lastFingerprint: [UInt8]?
+    private var pickingScope = false
     private var lastSnapshot: RenderedSnapshot?
     private var lastOverlayWindowID: CGWindowID?
     private var cache = LiveTranslationCache(capacity: 500)
-    private var forceNextScan = false
     private var generation = 0
 
-    private static let pollInterval: Duration = .milliseconds(550)
-    private static let settleDelay: Duration = .milliseconds(300)
+    private static let previewDimension = 640
 
     init(
         settings: SettingsStore,
         displays: DisplayTopology,
         capturer: ScreenCapturer,
         overlay: OverlayController,
-        translator: Translator
+        translator: Translator,
+        pasteboard: NSPasteboard = .general
     ) {
         self.settings = settings
         self.displays = displays
         self.capturer = capturer
         self.overlay = overlay
         self.translator = translator
+        self.pasteboard = pasteboard
     }
 
     isolated deinit {
@@ -112,12 +122,11 @@ final class LiveTranslationCoordinator {
         return liveOverlay.windowID
     }
 
-    /// Toggles Live Translate on (watching the pointer's current display immediately) or off.
     func toggle() {
         if isActive {
             stop()
         } else {
-            startWholeScreen()
+            pickScopeFromOverlay(mode: .area)
         }
     }
 
@@ -134,9 +143,7 @@ final class LiveTranslationCoordinator {
         isActive = true
         isPaused = false
         status = .translating
-        lastFingerprint = nil
         lastSnapshot = nil
-        forceNextScan = true
         liveOverlay.clear()
         showToolbar()
         loadAvailableLanguagesIfNeeded()
@@ -148,13 +155,16 @@ final class LiveTranslationCoordinator {
     func stop() {
         guard isActive || liveOverlay.isShowing || toolbar.isShowing else { return }
         generation &+= 1
+        if pickingScope {
+            pickingScope = false
+            overlay.cancel()
+        }
+        warmup?.cancel()
+        warmup = nil
         isActive = false
         isPaused = false
         scope = nil
-        watchTask?.cancel()
-        watchTask = nil
-        watchLease = nil
-        lastFingerprint = nil
+        stopWatchingLoop()
         lastSnapshot = nil
         liveOverlay.hide()
         toolbar.hide()
@@ -165,6 +175,14 @@ final class LiveTranslationCoordinator {
     }
 
     // MARK: Toolbar Actions
+
+    private func copyTranslation() {
+        guard let snapshot = lastSnapshot else { return }
+        let text = snapshot.reading.units.indices.compactMap { snapshot.translations[$0] }.joined(separator: "\n")
+        guard !text.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
 
     private func setPlacement(_ placement: LiveTranslationPlacement) {
         guard settings.liveTranslationPlacement != placement else { return }
@@ -195,16 +213,12 @@ final class LiveTranslationCoordinator {
         guard isActive else { return }
         isPaused.toggle()
         if isPaused {
-            watchTask?.cancel()
-            watchTask = nil
-            watchLease = nil
+            stopWatchingLoop()
             status = .paused
-            liveOverlay.clear()
+            clearTranslation()
             notifyRecordingVisibilityIfChanged()
         } else {
             status = .translating
-            lastFingerprint = nil
-            forceNextScan = true
             startWatchingLoop()
         }
         updateToolbar()
@@ -216,8 +230,8 @@ final class LiveTranslationCoordinator {
             togglePause()
             return
         }
-        lastFingerprint = nil
-        forceNextScan = true
+        clearTranslation()
+        setStatus(.translating)
         startWatchingLoop()
     }
 
@@ -232,17 +246,27 @@ final class LiveTranslationCoordinator {
 
     private func pickScopeFromOverlay(mode: OverlayController.Mode) {
         guard !overlay.isActive else { return }
-        watchTask?.cancel()
-        watchTask = nil
-        watchLease = nil
-        liveOverlay.clear()
+        generation &+= 1
+        pickingScope = true
+        if !isActive {
+            isActive = true
+            onStateChange?()
+        }
+        stopWatchingLoop()
+        clearTranslation()
         toolbar.hide()
         overlay.freezesScreen = false
-        overlay.begin(mode: mode, purpose: .text) { [weak self] outcome in
-            guard let self else { return }
+        let pipeline = LiveTranslationReading.pipeline(for: settings.ocrLanguages)
+        warmup = Task { await pipeline.prewarm() }
+        overlay.begin(mode: mode, purpose: .text, options: .init(selectsLiveTranslation: true)) { [weak self] outcome in
+            guard let self, self.pickingScope else { return }
+            self.pickingScope = false
+            self.warmup?.cancel()
+            self.warmup = nil
             switch outcome {
             case .region(let rect, let display, _, _):
-                self.start(scope: .area(rect, display))
+                let area = rect.intersection(display.frame)
+                self.start(scope: area == display.frame ? .display(display) : .area(area, display))
             case .window(let target, _):
                 self.start(scope: .window(target))
             case .windows(let targets, _):
@@ -258,200 +282,299 @@ final class LiveTranslationCoordinator {
     }
 
     private func resumeOrStopAfterScopeCancel() {
-        guard isActive, let scope else { return }
+        guard isActive, scope != nil else { return stop() }
         showToolbar()
         if !isPaused {
-            self.scope = scope
-            lastFingerprint = nil
-            forceNextScan = true
             startWatchingLoop()
         }
     }
 
     // MARK: Watching Loop
 
-    private func startWatchingLoop() {
+    private final class WatchSession {
+        var watch = LiveTranslationWatch()
+        var scroll = LiveTranslationScroll()
+        var work: Task<Void, Never>?
+        var outstandingReads = 0
+        var previous: LiveTranslationReading?
+        var display: CGDirectDisplayID?
+        var frame: CGRect?
+        var failures = 0
+        var retryAt: ContinuousClock.Instant?
+    }
+
+    private func stopWatchingLoop() {
+        removeScrollMonitors?()
+        removeScrollMonitors = nil
         watchTask?.cancel()
+        watchTask = nil
+        watchSession?.work?.cancel()
+        watchSession?.work = nil
+        watchSession = nil
+        watchLease = nil
+    }
+
+    private func startWatchingLoop() {
+        guard let scope else { return }
+        stopWatchingLoop()
+        generation &+= 1
         watchLease = ActiveResources.shared.acquire(.timer)
-        let currentGeneration = generation
-        watchTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, self.isActive, !self.isPaused, self.generation == currentGeneration else { return }
-                await self.scanOnce(generation: currentGeneration)
-                guard !Task.isCancelled, self.isActive, !self.isPaused, self.generation == currentGeneration else { return }
-                do {
-                    try await Task.sleep(for: Self.pollInterval, tolerance: .milliseconds(80))
-                } catch {
-                    return
+        let session = WatchSession()
+        watchSession = session
+        let receive: (NSEvent) -> Void = { [weak self, weak session] event in
+            guard let self, let session, self.watchSession === session,
+                  event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return }
+            let point = event.cgEvent.map { self.displays.layout.flipped($0.location) }
+                ?? event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+            guard (session.frame ?? scope.fallbackFrame).contains(point) else {
+                if case .area(_, let display) = scope, display.frame.contains(point),
+                   session.scroll.nearbyWheel(), !session.scroll.isScrolling {
+                    self.poll(scope, session: session, generation: self.generation)
                 }
+                return
+            }
+            let wasScrolling = session.scroll.isScrolling
+            session.scroll.wheel()
+            if !wasScrolling {
+                self.discardMovingFrame(session)
+                self.poll(scope, session: session, generation: self.generation)
+            }
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in receive(event); return event }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: receive)
+        let lease = ActiveResources.shared.acquire(.eventMonitor)
+        removeScrollMonitors = {
+            if let local { NSEvent.removeMonitor(local) }
+            if let global { NSEvent.removeMonitor(global) }
+            _ = lease
+        }
+        poll(scope, session: session, generation: generation)
+    }
+
+    private func poll(_ scope: Scope, session: WatchSession, generation: Int) {
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled, let next = await self?.scan(scope, generation: generation, session: session) {
+                try? await Task.sleep(until: next, tolerance: .milliseconds(25), clock: .continuous)
             }
         }
     }
 
-    private func scanOnce(generation: Int) async {
-        guard let scope else { return }
-        guard let captured = await captureScope(scope) else { return }
-        guard !Task.isCancelled, self.generation == generation, isActive, !isPaused else { return }
+    private func isWatching(_ generation: Int) -> Bool {
+        !Task.isCancelled && self.generation == generation && isActive && !isPaused && !pickingScope
+    }
 
-        let fingerprint = LiveFrameDiff.fingerprint(of: captured.image)
-        if !forceNextScan, let prev = lastFingerprint, let next = fingerprint, !LiveFrameDiff.hasChanged(prev, next) {
-            // Frame is unchanged; if a watched window moved, simply reposition the existing overlay without re-OCR.
-            if let snapshot = lastSnapshot, snapshot.frame != captured.frame {
-                let moved = RenderedSnapshot(
-                    image: snapshot.image, scale: snapshot.scale, frame: captured.frame,
-                    coversDisplay: snapshot.coversDisplay, lines: snapshot.lines, units: snapshot.units,
-                    translations: snapshot.translations, language: snapshot.language
-                )
-                lastSnapshot = moved
-                await renderSnapshot(moved, generation: generation)
-            }
-            return
-        }
+    private func clearTranslation() {
+        let hadTranslation = lastSnapshot != nil
+        lastSnapshot = nil
+        liveOverlay.clear()
+        if hadTranslation { updateToolbar() }
+    }
 
-        // Visual content changed: wait briefly for scroll/page transition to settle before running OCR.
-        var working = captured
-        var workingFingerprint = fingerprint
-        if !forceNextScan, lastFingerprint != nil {
-            liveOverlay.clear()
-            do {
-                try await Task.sleep(for: Self.settleDelay)
-            } catch {
-                return
+    private func discardMovingFrame(_ session: WatchSession) {
+        session.work?.cancel()
+        session.work = nil
+        session.watch = LiveTranslationWatch()
+        session.previous = nil
+        session.retryAt = nil
+        session.failures = 0
+        clearTranslation()
+        setStatus(.watching)
+    }
+
+    private func scan(_ scope: Scope, generation: Int, session: WatchSession) async -> ContinuousClock.Instant? {
+        guard isWatching(generation) else { return nil }
+        let start = ContinuousClock.now
+        if let deadline = session.scroll.inputDeadline, start < deadline { return deadline }
+        if let retry = session.retryAt, start < retry { return retry }
+        do {
+            let preview = try await captureScope(scope, maximumDimension: Self.previewDimension)
+            guard isWatching(generation) else { return nil }
+            if let retry = session.retryAt, ContinuousClock.now < retry { return retry }
+            if let display = session.display, display != preview.displayID || session.frame?.size != preview.frame.size {
+                discardMovingFrame(session)
+                session.scroll = LiveTranslationScroll()
             }
-            guard !Task.isCancelled, self.generation == generation, isActive, !isPaused else { return }
-            if let settled = await captureScope(scope) {
-                let settledFP = LiveFrameDiff.fingerprint(of: settled.image)
-                if let firstFP = workingFingerprint, let secondFP = settledFP, LiveFrameDiff.hasChanged(firstFP, secondFP) {
-                    // Still actively scrolling: save latest fingerprint and wait for next poll cycle.
-                    lastFingerprint = secondFP
-                    return
+            session.display = preview.displayID
+            session.frame = preview.frame
+            if let frame = lastSnapshot?.frame, frame != preview.frame {
+                if frame.size == preview.frame.size {
+                    lastSnapshot?.frame = preview.frame
+                    liveOverlay.move(to: preview.frame)
+                } else {
+                    clearTranslation()
                 }
-                working = settled
-                workingFingerprint = settledFP
             }
+            let fingerprint = LiveFrameDiff.fingerprint(of: preview.image)
+            let wasScrolling = session.scroll.isScrolling
+            session.scroll.observe(fingerprint, detectsPageMotion: !scope.isSubtitleStrip)
+            if session.scroll.isScrolling {
+                if !wasScrolling { discardMovingFrame(session) }
+                return .now + LiveTranslationScroll.sampleInterval
+            }
+            if session.work != nil || session.outstandingReads >= 2 { return start + .milliseconds(125) }
+            if session.watch.observe(fingerprint, size: preview.frame.size) == .read {
+                if lastSnapshot == nil { setStatus(.translating) }
+                session.outstandingReads += 1
+                session.work = Task { [weak self] in
+                    await self?.read(scope, preview: preview, fingerprint: fingerprint, session: session, generation: generation)
+                }
+                return start + .milliseconds(125)
+            }
+            let delay = session.scroll.probingNearbyWheel() ? min(session.watch.delay, LiveTranslationScroll.sampleInterval) : session.watch.delay
+            return start + delay
+        } catch {
+            guard isWatching(generation) else { return nil }
+            failed(error, session: session)
+            return session.retryAt
         }
+    }
 
-        forceNextScan = false
-        lastFingerprint = workingFingerprint
-        setStatus(.translating)
-
-        let pipeline = VisionPipeline(options: VisionPipeline.Options.configured(settings.ocrLanguages))
-        guard let lines = try? await pipeline.recognize(working.image).lines else {
-            setStatus(.watching)
-            return
+    private func read(
+        _ scope: Scope, preview: CapturedFrame, fingerprint: [UInt8]?, session: WatchSession, generation: Int
+    ) async {
+        defer {
+            session.outstandingReads -= 1
+            if !Task.isCancelled { session.work = nil }
         }
-        guard !Task.isCancelled, self.generation == generation, isActive, !isPaused else { return }
-
-        let units = TranslationUnits.group(lines, image: working.image, includeVertical: true)
-        guard !units.isEmpty else {
-            lastSnapshot = nil
-            liveOverlay.clear()
-            setStatus(.noText)
-            return
-        }
-
-        let targetIdentifier = settings.translationTarget
-        let target: Locale.Language? = targetIdentifier.isEmpty ? nil : Locale.Language(identifier: targetIdentifier)
-        let cloud = cloudTranslation?()
-        let modelKey = cloud?.model.id.uuidString ?? "local"
-        let cacheTargetKey = targetIdentifier.isEmpty ? "auto" : targetIdentifier
-
-        // Fulfill hits from cache, translate only misses.
-        var translations: [Int: String] = [:]
-        var missUnits: [TranslationUnit] = []
-        var missOriginalIndices: [Int] = []
-        for index in units.indices where units[index].skip == nil {
-            if let cached = cache.lookup(text: units[index].text, target: cacheTargetKey, model: modelKey) {
-                translations[index] = cached
+        guard isWatching(generation) else { return }
+        do {
+            let captured: CapturedFrame
+            if case .window = scope {
+                captured = try await captureScope(scope)
+            } else if max(preview.image.width, preview.image.height) < Self.previewDimension {
+                captured = preview
             } else {
-                missUnits.append(units[index])
-                missOriginalIndices.append(index)
+                captured = try await captureScope(scope)
             }
-        }
-
-        var resolvedLanguage = target ?? Translator.preferredLanguages().first ?? Locale.Language(languageCode: .english)
-        var needsDownload = false
-
-        if !missUnits.isEmpty {
-            do {
-                let outcome = try await translateUnits(missUnits, to: target, cloud: cloud)
-                guard !Task.isCancelled, self.generation == generation, isActive, !isPaused else { return }
-                resolvedLanguage = outcome.target
-                needsDownload = !outcome.needsDownload.isEmpty && outcome.translations.isEmpty
-                for (missOffset, translated) in outcome.translations {
-                    let originalIndex = missOriginalIndices[missOffset]
-                    translations[originalIndex] = translated
-                    cache.store(translated, for: units[originalIndex].text, target: cacheTargetKey, model: modelKey)
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                Log.capture.error("Live Translate failed: \(String(describing: error), privacy: .public)")
-                setStatus(.watching)
-                return
+            try Task.checkCancellation()
+            let reading = try await LiveTranslationReading.read(captured.image, languages: settings.ocrLanguages, previous: session.previous)
+            guard isWatching(generation) else { return }
+            session.previous = reading
+            let presented = try await present(reading, on: captured, scope: scope, preview: (preview.frame, fingerprint), generation: generation)
+            guard isWatching(generation) else { return }
+            if presented {
+                session.watch.didRead(fingerprint, size: captured.frame.size)
+            } else {
+                session.watch = LiveTranslationWatch()
             }
+            session.failures = 0
+            session.retryAt = nil
+        } catch {
+            guard isWatching(generation) else { return }
+            failed(error, session: session)
         }
+    }
 
-        guard !translations.isEmpty else {
-            lastSnapshot = nil
-            liveOverlay.clear()
-            setStatus(needsDownload ? .needsDownload : .noText)
+    private func failed(_ error: any Error, session: WatchSession) {
+        if case CaptureError.windowNotFound = error {
+            notice.show(String(localized: "Watched window closed. Live Translate stopped."), near: NSEvent.mouseLocation)
+            stop()
             return
         }
+        session.work?.cancel()
+        session.work = nil
+        clearTranslation()
+        setStatus(.failed)
+        session.watch = LiveTranslationWatch()
+        session.failures = min(session.failures + 1, 4)
+        session.retryAt = .now + .seconds(1 << (session.failures - 1))
+    }
 
-        let scale = working.frame.width > 0 ? CGFloat(working.image.width) / working.frame.width : 1
-        let snapshot = RenderedSnapshot(
-            image: working.image,
-            scale: scale,
-            frame: working.frame,
-            coversDisplay: scope.coversDisplay,
-            lines: lines,
-            units: units,
-            translations: translations,
-            language: resolvedLanguage
-        )
-        lastSnapshot = snapshot
-        await renderSnapshot(snapshot, generation: generation)
-        setStatus(needsDownload ? .needsDownload : .watching)
+    private func present(
+        _ reading: LiveTranslationReading, on frame: CapturedFrame, scope: Scope,
+        preview: (frame: CGRect, fingerprint: [UInt8]?), generation: Int
+    ) async throws -> Bool {
+        let units = reading.units
+        guard units.contains(where: { $0.skip == nil }) else {
+            clearTranslation()
+            setStatus(.noText)
+            return true
+        }
+        let targetIdentifier = settings.translationTarget
+        let target = targetIdentifier.isEmpty ? await translator.automaticTarget(for: units) : Locale.Language(identifier: targetIdentifier)
+        guard isWatching(generation) else { return false }
+        let cloud = cloudTranslation?()
+        let targetKey = Translator.identifier(of: target)
+        var batch = cache.batch(for: units, target: targetKey, model: cloud?.model.id.uuidString ?? "local")
+        var resultStatus: LiveTranslationToolbar.Status = .watching
+        let hits = batch.translations.count
+        func show(_ translations: [Int: String]) async {
+            let snapshot = RenderedSnapshot(
+                image: frame.image, scale: frame.pixelsPerPoint, frame: frame.frame, coversDisplay: scope.coversDisplay,
+                reading: reading, translations: translations, language: target
+            )
+            let first = lastSnapshot == nil
+            lastSnapshot = snapshot
+            await renderSnapshot(snapshot, generation: generation)
+            if first, isWatching(generation) { updateToolbar() }
+        }
+        if !batch.requests.isEmpty {
+            if hits > 0 {
+                await show(batch.translations)
+            } else {
+                clearTranslation()
+            }
+            guard isWatching(generation) else { return false }
+            setStatus(.translating)
+            let requested = ContinuousClock.now
+            let (outcome, model) = try await translateUnits(batch.requests, to: target, cloud: cloud)
+            guard isWatching(generation) else { return false }
+            batch.apply(outcome.translations, cache: &cache, target: targetKey, model: model)
+            if ContinuousClock.now - requested >= .milliseconds(700), let fingerprint = preview.fingerprint {
+                let latest = try await captureScope(scope, maximumDimension: Self.previewDimension)
+                guard isWatching(generation) else { return false }
+                guard latest.frame == preview.frame, let now = LiveFrameDiff.fingerprint(of: latest.image),
+                      !LiveFrameDiff.hasChanged(fingerprint, now) else {
+                    clearTranslation()
+                    return false
+                }
+            }
+            if !outcome.needsDownload.isEmpty {
+                resultStatus = .needsDownload
+            } else if batch.translations.isEmpty {
+                resultStatus = outcome.inTarget.count == batch.requests.count ? .inTarget(Translator.name(of: target)) : .failed
+            }
+        }
+
+        if !batch.translations.isEmpty, batch.requests.isEmpty || batch.translations.count > hits {
+            await show(batch.translations)
+        }
+        guard isWatching(generation) else { return false }
+        setStatus(resultStatus)
+        return true
     }
 
     private func renderSnapshot(_ snapshot: RenderedSnapshot, generation: Int) async {
-        let placement: LiveTranslationOverlayRenderer.Placement = switch settings.liveTranslationPlacement {
+        let selected = settings.liveTranslationPlacement
+        let placement: LiveTranslationOverlayRenderer.Placement = switch selected {
         case .replace: .replace
         case .beside: .beside
         }
         guard let rendered = await LiveTranslationOverlayRenderer.render(
             snapshot.image,
-            lines: snapshot.lines,
-            units: snapshot.units,
+            lines: snapshot.reading.lines,
+            units: snapshot.reading.units,
             translations: snapshot.translations,
             language: snapshot.language,
             placement: placement,
             scale: snapshot.scale
         ) else { return }
-        guard !Task.isCancelled, self.generation == generation, isActive, !isPaused else { return }
-        liveOverlay.show(rendered, scale: snapshot.scale, over: snapshot.frame, coversDisplay: snapshot.coversDisplay)
+        guard isWatching(generation), selected == settings.liveTranslationPlacement,
+              let current = lastSnapshot, current.id == snapshot.id else { return }
+        liveOverlay.show(rendered, scale: snapshot.scale, over: current.frame, coversDisplay: snapshot.coversDisplay)
         notifyRecordingVisibilityIfChanged()
     }
 
-    private func captureScope(_ scope: Scope) async -> (image: CGImage, frame: CGRect)? {
-        do {
-            switch scope {
-            case .display(let display):
-                let frame = try await capturer.captureDisplay(display, dynamicRange: .sdr, showsCursor: false)
-                return (frame.image, display.frame)
-            case .area(let rect, let display):
-                let frame = try await capturer.captureRegion(rect, on: display, dynamicRange: .sdr, showsCursor: false)
-                return (frame.image, rect)
-            case .window(let target):
-                let frame = try await capturer.captureWindow(target, shadow: false, layout: displays.layout, showsCursor: false)
-                return (frame.image, frame.frame)
+    private func captureScope(_ scope: Scope, maximumDimension: Int? = nil) async throws -> CapturedFrame {
+        switch scope {
+        case .display(let display), .area(_, let display):
+            return try await capturer.captureRegion(scope.fallbackFrame, on: display, maximumPixelDimension: maximumDimension)
+        case .window(let target):
+            if let maximumDimension {
+                return try await capturer.watchPreview(of: target, layout: displays.layout, maximumDimension: maximumDimension)
             }
-        } catch {
-            if case CaptureError.windowNotFound = error {
-                notice.show(String(localized: "Watched window closed. Live Translate stopped."), near: NSEvent.mouseLocation)
-                stop()
-            }
-            return nil
+            return try await capturer.captureWindow(target, shadow: false, layout: displays.layout)
         }
     }
 
@@ -459,16 +582,15 @@ final class LiveTranslationCoordinator {
         _ units: [TranslationUnit],
         to target: Locale.Language?,
         cloud: (model: CloudModel, translate: Translator.Cloud)?
-    ) async throws -> Translator.Outcome {
+    ) async throws -> (Translator.Outcome, String) {
         if let cloud {
             do {
-                return try await translator.translate(units, to: target, with: cloud.translate)
+                return (try await translator.translate(units, to: target, with: cloud.translate), cloud.model.id.uuidString)
             } catch let error where !(error is CancellationError) && !Task.isCancelled {
                 Log.capture.error("Live Translate cloud failed, falling back to on-device: \(String(describing: error), privacy: .public)")
-                return try await translator.translate(units, to: target)
             }
         }
-        return try await translator.translate(units, to: target)
+        return (try await translator.translate(units, to: target), "local")
     }
 
     // MARK: Toolbar & Visibility Sync
@@ -505,6 +627,7 @@ final class LiveTranslationCoordinator {
             targetLanguageID: targetID,
             targetLanguageTitle: targetTitle,
             appearsInRecordings: settings.liveTranslationAppearsInRecordings,
+            canCopy: lastSnapshot != nil,
             availableLanguages: availableLanguages
         )
     }

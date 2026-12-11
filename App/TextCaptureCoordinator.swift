@@ -70,6 +70,7 @@ final class TextCaptureCoordinator {
     /// The cloud model Translate Area translates with while Settings › Text › Cloud translation chose one that is set
     /// up, and how; nil for this Mac. Asked at each translation.
     var cloudTranslation: (() -> (model: CloudModel, translate: Translator.Cloud)?)?
+    var liveTranslationIsActive: (() -> Bool)?
     /// How long Capture Text waits for the cloud model before it copies this Mac's reading instead.
     nonisolated static let cloudWait: Duration = .seconds(60)
     /// The cloud model's reading Capture Text waits for, cancelled when another Capture Text starts.
@@ -152,21 +153,23 @@ final class TextCaptureCoordinator {
     }
 
     func scheduleTranslatorRelease() {
-        guard !lensOpen, panel == nil, extraPanels.isEmpty else { return }
+        guard !usesTranslator else { return }
         translatorRelease?.cancel()
         translatorRelease = Task { [weak self] in
             do { try await Task.sleep(for: Self.translatorIdleTimeout) } catch { return }
-            guard let self, !self.lensOpen, self.panel == nil, self.extraPanels.isEmpty else { return }
+            guard let self, !self.usesTranslator else { return }
             self.translatorRelease = nil
             await self.translator.releaseSessions()
         }
     }
 
+    private var usesTranslator: Bool { lensOpen || panel != nil || !extraPanels.isEmpty || liveTranslationIsActive?() == true }
+
     /// Releases idle on-device Translation sessions immediately (e.g. on system sleep, memory pressure, or quit).
     func releaseIdleModels(force: Bool = false) {
         translatorRelease?.cancel()
         translatorRelease = nil
-        guard force || (!lensOpen && panel == nil && extraPanels.isEmpty) else { return }
+        guard force || !usesTranslator else { return }
         Task { [translator] in
             await translator.releaseSessions()
         }

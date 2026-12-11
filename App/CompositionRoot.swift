@@ -60,6 +60,7 @@ final class CompositionRoot {
         coordinator.cloud = { [weak self] in self?.panelCloud() }
         coordinator.captureTextCloud = { [weak self] in self?.captureTextCloud() }
         coordinator.cloudTranslation = { [weak self] in self?.cloudTranslation() }
+        coordinator.liveTranslationIsActive = { [weak self] in self?.isLiveTranslationActive == true }
         coordinator.onPinImage = { [weak self] image, scale in
             self?.pins.pin(image, scale: scale, origin: .clipboard)
         }
@@ -73,7 +74,11 @@ final class CompositionRoot {
             settings: settings, displays: displays, capturer: capturer, overlay: overlay, translator: textCapture.translator
         )
         coordinator.cloudTranslation = { [weak self] in self?.cloudTranslation() }
-        coordinator.onStateChange = { [weak self] in self?.statusItem?.refreshOpenLauncher() }
+        coordinator.onStateChange = { [weak self] in
+            guard let self else { return }
+            if isLiveTranslationActive { textCapture.cancelTranslatorRelease() } else { textCapture.scheduleTranslatorRelease() }
+            statusItem?.refreshOpenLauncher()
+        }
         coordinator.onRecordingVisibilityChanged = { [weak self] in
             guard let self else { return }
             Task { await self.recordings.includeWindowsShownSince() }
@@ -912,6 +917,7 @@ final class CompositionRoot {
         quickAccess.finishTrashingNow()
         pins.finishKeeping()
         if guidesStorage?.isActive == true { guidesStorage?.stop() }
+        liveTranslationStorage?.stop()
         textReader.stop()
         textCapture.releaseIdleModels(force: true)
         TextReaderTool.terminateAllActiveProcesses()

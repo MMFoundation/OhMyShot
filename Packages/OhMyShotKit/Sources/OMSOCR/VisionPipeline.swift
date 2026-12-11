@@ -94,6 +94,10 @@ public struct VisionPipeline: OCREngine {
         }
     }
 
+    func screenLines(in image: CGImage) async throws -> [OCRLine] {
+        try await withTimeout(options.overallTimeout) { try await ReadingOrder.sorted(readImage(image)) }
+    }
+
     /// The lines of a photograph of a page read again on the picture put straight, in the picture's own pixels, or nil
     /// when it needs no straightening or reads no better for it. A page in view whole, seen at an angle, is squared up
     /// (`Straightening.squaring`); one turned in the picture, by its lines' angle (`PageSlant`), turned upright. Vision is
