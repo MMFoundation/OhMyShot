@@ -276,7 +276,11 @@ extension SettingsTab {
                     String(localized: "Beside original text", bundle: .module),
                     String(localized: "Show live translations in recordings", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_LIVE_TRANSLATE", defaultValue: "live translation, real-time, manga, Japanese, Chinese, overlay, stream, recording, speech bubble", bundle: .module)),
-                SettingsSearchRow(String(localized: "Cloud translation", bundle: .module), terms: ["DeepL"], keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_TRANSLATION", defaultValue: "machine translation, model translation, translate with a model, cloud translate", bundle: .module)),
+                SettingsSearchRow(String(localized: "Cloud translation", bundle: .module), terms: [
+                    String(localized: "Translation Services", bundle: .module),
+                    "DeepL",
+                    "Lara Translate",
+                ], keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_TRANSLATION", defaultValue: "machine translation, model translation, translate with a model, cloud translate", bundle: .module)),
                 SettingsSearchRow(String(localized: "Model packs", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_MODEL_PACKS", defaultValue: "download, model, formula, LaTeX, math, table, VLM, PaddleOCR", bundle: .module)),
                 SettingsSearchRow(String(localized: "Download mirror", bundle: .module), terms: [
                     String(localized: "Default (Hugging Face)", bundle: .module),
@@ -291,6 +295,11 @@ extension SettingsTab {
                     String(localized: "API key", bundle: .module),
                     String(localized: "Base URL", bundle: .module),
                     String(localized: "Model", bundle: .module),
+                    String(localized: "Cloud AI", bundle: .module),
+                    String(localized: "Local AI", bundle: .module),
+                    "LM Studio",
+                    "Jan",
+                    "Osaurus",
                 ], keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_READING", defaultValue: "AI, LLM, OpenAI, cloud OCR, GPT, Gemini, Claude, Ollama, Qwen, local model", bundle: .module)),
             ]
         case .tools:

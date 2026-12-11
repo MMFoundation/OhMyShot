@@ -198,6 +198,10 @@ public final class CloudReader: Sendable {
     private static let fallbackModels: Set<String> = ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]
     static let fallbackBeta = "server-side-fallback-2026-07-01"
 
+    /// The Gemini API's host. Its models think before every answer and can't be told not to; a low reasoning effort
+    /// keeps a reading or a translation quick, as a low effort does Anthropic's.
+    private static let geminiHost = "generativelanguage.googleapis.com"
+
     /// What a request carries to the model, in order.
     enum Part {
         case text(String)
@@ -250,6 +254,9 @@ public final class CloudReader: Sendable {
             if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             // No length limit and no temperature: services name the first differently and some models refuse the second.
             body = ["model": identifier, "stream": true, "messages": [["role": "user", "content": content]]]
+            if endpoint.host()?.lowercased() == geminiHost {
+                body["reasoning_effort"] = "low"
+            }
         case .anthropic:
             if let key, !key.isEmpty { request.setValue(key, forHTTPHeaderField: "x-api-key") }
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")

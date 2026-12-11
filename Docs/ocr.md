@@ -321,13 +321,17 @@ On the ten real screenshots (2000–4112 px wide; Chinese pages translated into 
 
 ### Translation with a cloud model (#101, 2026-12-08)
 
-Settings › Text › Cloud translation chooses DeepL, or one of the models set up under Cloud reading (below), to translate
-with in place of the system's models. It is Off until one is chosen. DeepL, which only translates, is set up there
-rather than under Cloud reading: its key is typed under the menu and kept in the Keychain once Test has checked it with
-DeepL's `/v2/usage`, which counts no characters; a Free key (ending in `:fx`) goes to the Free API's address, any other
-to the Pro API's. After DeepL, the menu lists the model kept for each service, in the service menu's order, that has an
-address, a model's name, and a key where it needs one (with none, a line under the menu says where to set one up, unless
-DeepL is chosen); which saved models have a key is kept beside them
+Settings › Text › Cloud translation chooses a translation service, DeepL or Lara Translate (#120, 2026-12-11), or one of
+the models set up under Cloud reading (below), to translate with in place of the system's models. It is Off until one is
+chosen. DeepL and Lara Translate, which only translate (`CloudModel.Preset.onlyTranslates`), are set up there rather
+than under Cloud reading: a key is typed under the menu and kept in the Keychain once Test has checked it with the
+service, at DeepL's `/v2/usage`, which counts no characters, or Lara's `/v2/auth`, which translates nothing; a DeepL
+Free key (ending in `:fx`) goes to the Free API's address, any other to the Pro API's. The menu heads them Translation
+Services, then lists every service Cloud reading offers, in its order, under Cloud AI or Local AI by its address
+(`CloudModel.isLocal`: this Mac or the local network, where the text stays off the internet; Other only once it has an
+address), by its name and its model's once it has an address, a model's name, and a key where it needs one, else by its
+name alone. A service chosen before it is set up is kept (`CloudModelStore.prepare(_:)`), so that Cloud reading sets up
+that same model, and a line under the menu says to set it up there; which saved models have a key is kept beside them
 (`cloudModelsWithKey`, noted as a key is looked up, stored, or removed), so the menu is drawn without asking the
 Keychain. The choice is the model's id and the origin it had when it was chosen (`SettingsStore.translationModel`,
 `CloudModel.Choice`), and `CloudModelStore.model(chosen:)` finds it only while that model is still set up at that
@@ -359,6 +363,18 @@ order; an answer with another count is `.unexpectedAnswer`, and one whose transl
 A request goes once, as to any other service: a used-up quota (456) is `CloudReadingError.rateLimited`, as too many
 requests (429) are, and an error logs DeepL's `X-Trace-ID` beside it, which names the request in DeepL's logs for a
 support ticket.
+
+Lara Translate takes them without a prompt too (`LaraTranslation.swift`, as Lara's own libraries ask it, checked
+2026-12-11). Its access key is an ID and a secret, kept as one Keychain item (`LaraAccessKey`, as JSON). A translation
+first trades the key for a token at `/v2/auth`: the ID in the body, signed with the secret, an HMAC-SHA256 in Base64
+(`Authorization: Lara:…`) of the method, the path, the body's MD5 in Base64 (`Content-MD5`), its type, and the date
+(`X-Lara-Date`), a line each, so the secret never leaves this Mac. Each batch then goes to `/v2/translate` with the
+token as `Authorization: Bearer`, `X-No-Trace: true` (Lara's Incognito Mode: neither the texts nor their translations
+are kept), the texts as `q`, `target` (the target as it is stored, but zh-CN and zh-TW for Chinese, which Lara names by
+region), and `content_type: text/plain`, its source detected. The answer streams a line of JSON at a time, the last one
+whole: the translations in the texts' order under `data` (`content` before its second version) beside a `status`, or
+alone; a last line whose status is an error is Lara's error. A payment due (402) is `CloudReadingError.rateLimited`,
+as DeepL's used-up quota is.
 
 When the model can't translate (any error but a cancellation), this Mac translates instead and says so, as a cloud
 reading that fails leaves this Mac's: Translate Area's lens shows "Couldn’t translate with Claude · Return opens a
@@ -1644,7 +1660,7 @@ then kept, so the interface doesn't ask the Keychain again (a development build'
 each rebuild).
 
 **Two protocols.** OpenAI's Chat Completions (`Authorization: Bearer`, an `image_url` part with a data URL per piece),
-which OpenAI, Alibaba Cloud's Qwen, Ollama, LM Studio, and most others accept; and Anthropic's Messages
+which OpenAI, Google's Gemini, Alibaba Cloud's Qwen, Ollama, LM Studio, and most others accept; and Anthropic's Messages
 (`x-api-key`, `anthropic-version: 2023-06-01`, a base64 `image` block per piece). Both stream (`"stream": true`), so
 no request sits silent for minutes and the panel counts the characters as they come; each `data:` line is one event's
 JSON, and event names, comments, and blank lines are skipped (`CloudAnswer`). The address carries its version, and only
@@ -1658,14 +1674,15 @@ JSON, and event names, comments, and blank lines are skipped (`CloudAnswer`). Th
   measured for reading). On Anthropic's own API, Claude Fable 5.1, Opus 5.5, Opus 5, and Sonnet 5.5 get
   `"fallbacks": "default"` with `anthropic-beta: server-side-fallback-2026-07-01`: a declined reading is read again by
   another model; the switch comes as a `fallback` block, whose `to.model` the status line then names. Other models
-  (Haiku 5.5 takes no fallback) and other addresses (proxies) get neither.
+  (Haiku 5.5 takes no fallback) and other addresses (proxies) get neither. Chat Completions at the Gemini API's address
+  gets `"reasoning_effort": "low"`: its models think before every answer and can't be told not to (not measured).
 - **What the answer is read for.** The text only: `delta.content` (not `reasoning_content`), `text_delta` (not thinking
   or its signature). `finish_reason: "length"` and `stop_reason: "max_tokens"` mark the reading incomplete (the panel
   shows a warning); `content_filter` and `refusal` are a refusal; an `error` event or chunk mid-stream is the service's
   error. A fence the model put around all of its answer is taken off.
-- **Errors** say what to fix: 401/403 the key, 404 the address or model, 429 too many requests or the account's limit,
-  503/529 busy (worth trying again), anything else with the service's own message (`{"error": {"message"}}`, or
-  Ollama's `{"error": "…"}`); a lost connection names the host.
+- **Errors** say what to fix: 401/403 the key, 404 the address or model, 429 too many requests or the account's limit
+  (as are 402, a payment due, and DeepL's 456), 503/529 busy (worth trying again), anything else with the service's
+  own message (`{"error": {"message"}}`, or Ollama's `{"error": "…"}`); a lost connection names the host.
 
 **The instruction** (after the pictures, which Anthropic's documentation says read best first): transcribe all the
 text in reading order, exactly as written, keeping language, spelling, punctuation, and line breaks; no translating,
@@ -1700,7 +1717,11 @@ when the answer holds the number and the app's name.
 `https://dashscope.aliyuncs.com/compatible-mode/v1`, `qwen3-vl-plus` from its vision page; other regions and the newer
 workspace addresses are typed in), and Ollama (`http://localhost:11434/v1`). GLM (`https://open.bigmodel.cn/api/paas/v4`)
 and OpenRouter work as Other; no official page named a GLM model that reads pictures, and DeepSeek's only vision model
-was reported by others, so neither is a preset.
+was reported by others, so neither is a preset. Added 2026-12-11 (#120): Gemini (the Gemini API's OpenAI compatibility,
+`https://generativelanguage.googleapis.com/v1beta/openai`, which takes a Gemini API key as its bearer token,
+`gemini-4-hydrogen`), and three more servers on this Mac, Jan and Osaurus (both `http://127.0.0.1:1337/v1`) and LM Studio
+(`http://localhost:1234/v1`), with no model filled in and a key optional. Settings lists the services in the cloud under
+Cloud AI and the servers on this Mac under Local AI (`Preset.isLocal`), Other after both.
 
 **Checked:** unit tests for the addresses, the pieces, both requests, both streams (cut at any byte, thinking in
 between, a fallback, a refusal, a length stop, an error mid-stream), errors, the store (one model, keys never in the

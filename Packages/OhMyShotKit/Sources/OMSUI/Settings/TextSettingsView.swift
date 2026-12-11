@@ -155,10 +155,11 @@ struct TextSettingsView: View {
     }
 }
 
-/// Settings › Text › Cloud translation: DeepL, or one of the models set up under Cloud reading, to translate with in
-/// place of this Mac (Docs/ocr.md › Translation with a cloud model). Off until one is chosen; with no model set up
-/// under Cloud reading, it says where to set one up. DeepL's key is entered here and kept once Test has checked it with
-/// DeepL, as Cloud reading keeps a key once its Test has read with it.
+/// Settings › Text › Cloud translation: a translation service (DeepL, Lara Translate), or a model under Cloud AI or Local
+/// AI, to translate with in place of this Mac (Docs/ocr.md › Translation with a cloud model). Off until one is chosen.
+/// DeepL's and Lara Translate's keys are entered here and kept once Test has checked them with the service, as Cloud
+/// reading keeps a key once its Test has read with it; a model is set up under Cloud reading, which one chosen here
+/// before then says.
 private struct CloudTranslationSetting: View {
     @Bindable var settings: SettingsStore
     let store: CloudModelStore
@@ -167,42 +168,34 @@ private struct CloudTranslationSetting: View {
     @State private var testTask: Task<Void, Never>?
     @State private var confirmingClearKey = false
 
-    /// What the menu offers.
-    private enum Choice: Hashable {
-        case off
-        case deepL
-        case model(UUID)
-    }
-
     /// Its part of its group's help, which the Image line breaks row holds.
     static var help: HelpTopic {
-        HelpTopic(String(localized: "Cloud translation", bundle: .module), Text("Translates with DeepL, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the service can’t translate, this Mac translates and says why.", bundle: .module))
+        HelpTopic(String(localized: "Cloud translation", bundle: .module), Text("Translates with DeepL or Lara Translate, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. A model under Local AI runs on this Mac or your local network, and the text goes no further. When the service can’t translate, this Mac translates and says why.", bundle: .module))
     }
 
     var body: some View {
-        // DeepL, set up here, has its own item; the rest are Cloud reading's.
-        let models = store.configuredModels.filter { $0.preset != .deepL }
+        let choice = self.choice
         VStack(alignment: .leading, spacing: 6) {
             Picker(selection: Binding(get: { choice }, set: choose)) {
-                Text("Off", bundle: .module).tag(Choice.off)
-                Divider()
-                Text(verbatim: CloudModel.Preset.deepL.title).tag(Choice.deepL)
-                if !models.isEmpty { Divider() }
-                ForEach(models) { model in
-                    Text(verbatim: "\(model.displayName) · \(model.model)").tag(Choice.model(model.id))
-                }
+                CloudTranslationMenu(store: store)
             } label: {
                 Text("Cloud translation", bundle: .module)
             }
             .labelsHidden()
             .fixedSize()
-            if choice == .deepL {
+            switch choice {
+            case .service(.deepL):
                 deepLKey
-            } else if models.isEmpty {
-                Text("Set up a model under Cloud reading to add it to this menu.", bundle: .module)
+            case .service(.lara):
+                LaraKeySetting(store: store)
+            case .service(let preset) where store.model(chosen: settings.translationModel) == nil:
+                Text("To translate with \(store.savedModel(preset)?.displayName ?? preset.title), set it up under Cloud reading. It keeps translating here after Cloud reading is switched to another service or turned off.", bundle: .module)
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: 340, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+            case .off, .service:
+                EmptyView()
             }
         }
         .confirmationDialog(
@@ -226,25 +219,26 @@ private struct CloudTranslationSetting: View {
         }
     }
 
-    /// The menu's item for the choice kept in Settings: Off for one whose model is gone, or no longer at the origin it
-    /// was chosen at, as translating treats it. DeepL stays chosen without its key, so that the key can be entered.
-    private var choice: Choice {
-        guard let chosen = settings.translationModel else { return .off }
-        if chosen.id == store.deepLModel?.id { return .deepL }
-        return store.model(chosen: chosen).map { .model($0.id) } ?? .off
+    /// The menu's item for the choice kept in Settings: the service of the model it names, or Off for one whose model is
+    /// gone, or no longer at the origin it was chosen at, as translating treats it. A service stays chosen before it is
+    /// set up (DeepL and Lara Translate without their keys, a model not yet set up under Cloud reading), so that it can
+    /// be; DeepL's address follows its key's kind, and its Test chooses it again there.
+    private var choice: CloudTranslationChoice {
+        guard let chosen = settings.translationModel,
+              let preset = CloudModel.Preset.allCases.first(where: { store.savedModel($0)?.id == chosen.id })
+        else { return .off }
+        return preset == .deepL || store.savedModel(preset)?.origin == chosen.origin ? .service(preset) : .off
     }
 
-    private func choose(_ choice: Choice) {
+    private func choose(_ choice: CloudTranslationChoice) {
         guard choice != self.choice else { return }
         cancelTest()
         key = ""
         switch choice {
         case .off:
             settings.translationModel = nil
-        case .deepL:
-            settings.translationModel = CloudModel.Choice(store.prepareDeepL())
-        case .model(let id):
-            settings.translationModel = store.configuredModels.first { $0.id == id }.flatMap { CloudModel.Choice($0) }
+        case .service(let preset):
+            settings.translationModel = CloudModel.Choice(store.prepare(preset))
         }
     }
 

@@ -6,7 +6,8 @@ import Observation
 ///
 /// One active model at a time: choosing a service in Settings › Text switches to it while preserving each service's
 /// saved configuration and Keychain key, and choosing Off disables cloud reading without discarding saved keys. Any
-/// saved model set up with its key can translate text too (`configuredModels`, Settings › Text › Cloud translation).
+/// saved model set up with its key can translate text too (`configuredModels`, Settings › Text › Cloud translation),
+/// as can the services that only translate, DeepL and Lara Translate, set up there.
 @MainActor
 @Observable
 public final class CloudModelStore {
@@ -120,10 +121,10 @@ public final class CloudModelStore {
     }
 
     /// The models set up here that text can be translated with (Settings › Text › Cloud translation), one for each
-    /// service in the order the service menu lists them, then DeepL: the one cloud reading uses, and the one kept for
-    /// each service switched away from, each with an address, a model's name, and a key where it needs one. The
-    /// Keychain isn't asked: a key is known to be there from when it was last looked up or stored here, and one deleted
-    /// from the Keychain since says so when the model is asked (`CloudReadingError.keyMissing`).
+    /// service in the order the service menu lists them, then DeepL and Lara Translate: the one cloud reading uses, and
+    /// the one kept for each service switched away from, each with an address, a model's name, and a key where it needs
+    /// one. The Keychain isn't asked: a key is known to be there from when it was last looked up or stored here, and one
+    /// deleted from the Keychain since says so when the model is asked (`CloudReadingError.keyMissing`).
     public var configuredModels: [CloudModel] {
         CloudModel.Preset.allCases.compactMap { savedModels[$0.rawValue] }.filter { $0.issue(hasKey: keyed.contains($0.id)) == nil }
     }
@@ -137,11 +138,48 @@ public final class CloudModelStore {
 
     /// DeepL, kept from now on, so that it can be chosen before its key is saved.
     public func prepareDeepL() -> CloudModel {
-        if let model = deepLModel { return model }
-        let model = CloudModel.Preset.deepL.makeModel()
-        savedModels[CloudModel.Preset.deepL.rawValue] = model
+        prepare(.deepL)
+    }
+
+    /// The model kept for `preset`'s service: the one cloud reading uses, one switched away from, or one chosen in
+    /// Cloud translation; nil for a service never chosen.
+    public func savedModel(_ preset: CloudModel.Preset) -> CloudModel? {
+        savedModels[preset.rawValue]
+    }
+
+    /// Whether `model`'s key is in the Keychain, as last looked up, stored, or removed here.
+    public func hasSavedKey(_ model: CloudModel) -> Bool {
+        keyed.contains(model.id)
+    }
+
+    /// The model kept for `preset`'s service, kept from now on (filled in as the service starts when there was none),
+    /// so that it can be chosen in Cloud translation before it is set up.
+    public func prepare(_ preset: CloudModel.Preset) -> CloudModel {
+        if let model = savedModels[preset.rawValue] { return model }
+        let model = preset.makeModel()
+        savedModels[preset.rawValue] = model
         persist()
         return model
+    }
+
+    /// Stores `key` for the model kept for `preset`'s service, replacing the one there: what Settings' Test keeps for a
+    /// service set up under Cloud translation (Lara Translate) once the service has taken it. Empty keeps the one there.
+    /// - Throws: `SecretStoreError` if the Keychain refuses.
+    public func setKey(_ key: String, for preset: CloudModel.Preset) throws {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = prepare(preset)
+        guard let field = Self.keyField(for: model), !key.isEmpty else { return }
+        try secrets.setSecret(key, field: field, of: model.id)
+        if self.model?.id == model.id { hasKey = true }
+        note(hasKey: true, for: model)
+    }
+
+    /// Removes the key of the model kept for `preset`'s service from the Keychain.
+    public func clearKey(for preset: CloudModel.Preset) {
+        guard let model = savedModels[preset.rawValue], let field = Self.keyField(for: model) else { return }
+        secrets.removeSecret(field, of: model.id)
+        if self.model?.id == model.id { hasKey = false }
+        note(hasKey: false, for: model)
     }
 
     /// DeepL as it would be with `key`, at that kind of key's address (`Preset.deepLAddress(forKey:)`): what Settings'

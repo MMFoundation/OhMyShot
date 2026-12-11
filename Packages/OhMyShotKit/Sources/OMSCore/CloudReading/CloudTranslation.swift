@@ -218,6 +218,8 @@ public extension CloudReader {
         let characters = batches.joined().reduce(0) { $0 + $1.text.count }
         Log.cloud.notice("Cloud translation at \(host, privacy: .private) with \(model.model, privacy: .public) into \(target, privacy: .public) started: \(texts.count, privacy: .public) texts, \(characters, privacy: .public) characters, \(batches.count, privacy: .public) requests")
         do {
+            // Lara Translate's access key is traded for a token once, which each request carries in the key's place.
+            let key = model.preset == .lara ? try await laraToken(for: model, endpoint: endpoint, key: key) : key
             let translations = try await withThrowingTaskGroup(of: [Int: String].self) { group in
                 var waiting = batches[...]
                 for _ in 0..<min(CloudTranslation.concurrentRequests, waiting.count) {
@@ -240,13 +242,17 @@ public extension CloudReader {
         }
     }
 
-    /// One request's translations.
+    /// One request's translations. `key` is the service's, or for Lara Translate the token it was traded for.
     private func translate(
         _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, key: String?
     ) async throws -> [Int: String] {
         if model.preset == .deepL {
             guard let key else { throw CloudReadingError.keyMissing }
             return try await deepLTranslate(batch, into: target, with: model, endpoint: endpoint, key: key)
+        }
+        if model.preset == .lara {
+            guard let key else { throw CloudReadingError.keyMissing }
+            return try await laraTranslate(batch, into: target, with: model, endpoint: endpoint, token: key)
         }
         let request = try Self.request(for: model, endpoint: endpoint, key: key, parts: [.text(CloudTranslation.prompt(for: batch, into: target))])
         let answer = try await streamedAnswer(to: request, from: model, progress: nil)

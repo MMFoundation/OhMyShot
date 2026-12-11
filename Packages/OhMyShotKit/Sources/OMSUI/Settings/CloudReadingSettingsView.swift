@@ -3,8 +3,9 @@ import OMSCore
 import SwiftUI
 
 /// Settings › Text › Cloud reading: the service whose model reads pictures this Mac reads poorly, set up in place
-/// (model, address, key), where it reads by itself, and a Test. Switching services or turning Off preserves each
-/// service's Keychain key; Clear removes the active service's saved key explicitly.
+/// (model, address, key), where it reads by itself, and a Test. The menu lists the services in the cloud and the
+/// servers on this Mac under headings of their own. Switching services or turning Off preserves each service's Keychain
+/// key; Clear removes the active service's saved key explicitly.
 struct CloudReadingRow: View {
     let store: CloudModelStore
     /// Its group's help, when it heads the group (without model packs to show before it).
@@ -31,14 +32,33 @@ struct CloudReadingRow: View {
     /// The fields' width, so they end at one edge.
     private static let fieldWidth: CGFloat = 250
 
+    /// The services the menu lists under a heading, those in the cloud or the servers on this Mac, in their order; Other,
+    /// which can be either, comes after both.
+    static func services(local: Bool) -> [CloudModel.Preset] {
+        CloudModel.Preset.allCases.filter { !$0.onlyTranslates && $0 != .other && $0.isLocal == local }
+    }
+
     var body: some View {
         SettingsRow(String(localized: "Cloud reading", bundle: .module), help: help) {
             VStack(alignment: .leading, spacing: 10) {
                 Picker(selection: Binding(get: { store.model?.preset ?? (store.model == nil ? nil : .other) }, set: choose)) {
                     Text("Off", bundle: .module).tag(CloudModel.Preset?.none)
-                    Divider()
-                    ForEach(CloudModel.Preset.allCases.filter { $0 != .deepL }) { preset in
-                        Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
+                    Section {
+                        ForEach(Self.services(local: false)) { preset in
+                            Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
+                        }
+                    } header: {
+                        Text("Cloud AI", bundle: .module)
+                    }
+                    Section {
+                        ForEach(Self.services(local: true)) { preset in
+                            Text(verbatim: preset.title).tag(CloudModel.Preset?.some(preset))
+                        }
+                    } header: {
+                        Text("Local AI", bundle: .module)
+                    }
+                    Section {
+                        Text(verbatim: CloudModel.Preset.other.title).tag(CloudModel.Preset?.some(.other))
                     }
                 } label: {
                     Text("Cloud reading", bundle: .module)

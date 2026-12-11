@@ -131,6 +131,29 @@ struct CloudModelTests {
         #expect(CloudReader.instruction(pieces: 1, joinsLines: true).contains("Join the lines of each paragraph"))
         #expect(!CloudReader.instruction(pieces: 1).contains("Join the lines"))
     }
+
+    @Test func theNewServicesAreFilledInAndToldApartByWhereTheyRun() {
+        let gemini = CloudModel.Preset.gemini.makeModel()
+        #expect(gemini.kind == .openAICompatible && gemini.needsKey)
+        #expect(gemini.endpoint?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        #expect(gemini.model == "gemini-4-hydrogen")
+        #expect(CloudModel.Preset.lmStudio.makeModel().endpoint?.absoluteString == "http://localhost:1234/v1/chat/completions")
+        #expect(CloudModel.Preset.jan.makeModel().endpoint?.absoluteString == "http://127.0.0.1:1337/v1/chat/completions")
+        #expect(CloudModel.Preset.osaurus.makeModel().endpoint?.absoluteString == "http://127.0.0.1:1337/v1/chat/completions")
+        // The servers on this Mac take no key, only their model's name.
+        #expect(CloudModel.Preset.allCases.filter(\.isLocal) == [.jan, .lmStudio, .ollama, .osaurus])
+        for preset in CloudModel.Preset.allCases where preset.isLocal {
+            var model = preset.makeModel()
+            #expect(!model.needsKey && model.issue(hasKey: false) != nil)
+            model.model = "qwen3"
+            #expect(model.issue(hasKey: false) == nil)
+        }
+        // DeepL and Lara Translate only translate, each at its own protocol's address.
+        #expect(CloudModel.Preset.allCases.filter(\.onlyTranslates) == [.deepL, .lara])
+        let lara = CloudModel.Preset.lara.makeModel()
+        #expect(lara.endpoint?.absoluteString == "https://api.laratranslate.com/v2/translate")
+        #expect(lara.needsKey && lara.issue(hasKey: true) == nil)
+    }
 }
 
 struct CloudPictureTests {
@@ -366,6 +389,7 @@ struct CloudAnswerTests {
         #expect(CloudReadingError.from(status: 401, body: Data(#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.utf8)) == .keyRejected("invalid x-api-key"))
         #expect(CloudReadingError.from(status: 404, body: Data(#"{"error":"model \"llava\" not found"}"#.utf8)) == .notFound(#"model "llava" not found"#))
         #expect(CloudReadingError.from(status: 429, body: Data()) == .rateLimited(nil))
+        #expect(CloudReadingError.from(status: 402, body: Data(#"{"error":{"message":"Quota exceeded"}}"#.utf8)) == .rateLimited("Quota exceeded"))
         #expect(CloudReadingError.from(status: 529, body: Data()) == .overloaded(nil))
         #expect(CloudReadingError.from(status: 400, body: Data("<html>bad</html>".utf8)) == .service(status: 400, message: nil))
         #expect(CloudReadingError.from(status: 500, body: Data("upstream timed out".utf8)) == .service(status: 500, message: "upstream timed out"))
@@ -475,6 +499,16 @@ struct CloudReaderTests {
         // A service on this Mac with no key gets no Authorization header.
         let local = CloudModel(kind: .openAICompatible, name: "Ollama", address: "http://localhost:11434/v1", model: "llava")
         #expect(try CloudReader.request(for: local, endpoint: local.endpoint!, key: nil, pieces: pieces).value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func geminiIsAskedToThinkLittleAndNoOtherServiceIs() throws {
+        let piece = CloudPicture.Piece(data: Data([1]), mediaType: "image/png", width: 1, height: 1)
+        let gemini = CloudModel.Preset.gemini.makeModel()
+        let request = try CloudReader.request(for: gemini, endpoint: gemini.endpoint!, key: "gemini-key", pieces: [piece])
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer gemini-key")
+        #expect(try json(request.httpBody!)["reasoning_effort"] as? String == "low")
+        let openAI = CloudModel(kind: .openAICompatible, name: "OpenAI", address: "https://api.openai.com/v1", model: "gpt-5")
+        #expect(try json(CloudReader.request(for: openAI, endpoint: openAI.endpoint!, key: "k", pieces: [piece]).httpBody!)["reasoning_effort"] == nil)
     }
 
     @Test func errorsAndAMissingKeyAreSaid() async throws {

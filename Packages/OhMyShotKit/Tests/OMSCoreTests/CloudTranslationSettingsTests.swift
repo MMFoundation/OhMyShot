@@ -129,4 +129,62 @@ struct CloudTranslationSettingsTests {
         #expect(store.model(chosen: choice) == nil)
         #expect(store.configuredModels.isEmpty)
     }
+
+    @Test func laraIsSetUpApartFromCloudReadingWithItsAccessKey() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let secrets = InMemorySecretStore()
+        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        store.choose(.anthropic)
+        let reading = try #require(store.model)
+
+        // Chosen before its key is kept, Lara is kept too, but translates nothing yet.
+        let lara = store.prepare(.lara)
+        #expect(store.prepare(.lara) == lara)
+        #expect(store.savedModel(.lara) == lara)
+        #expect(!store.hasSavedKey(lara))
+        #expect(store.model(chosen: CloudModel.Choice(lara)) == nil)
+
+        // Its key, an ID and a secret, is one Keychain item; cloud reading stays as it was, and spaces keep the key.
+        let key = LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored
+        try store.setKey(key, for: .lara)
+        try store.setKey("  ", for: .lara)
+        let field = try #require(CloudModelStore.keyField(for: lara))
+        #expect(secrets.secret(field, of: lara.id) == key)
+        #expect(store.hasSavedKey(lara))
+        #expect(store.model == reading && !store.hasKey)
+        #expect(store.configuredModels == [lara])
+        #expect(store.model(chosen: CloudModel.Choice(lara)) == lara)
+
+        // It is kept across a relaunch, until Clear removes its key.
+        let relaunched = CloudModelStore(defaults: defaults, secrets: secrets)
+        #expect(relaunched.model(chosen: CloudModel.Choice(lara)) == lara)
+        relaunched.clearKey(for: .lara)
+        #expect(!relaunched.hasSavedKey(lara))
+        #expect(relaunched.configuredModels.isEmpty)
+        #expect(secrets.secret(field, of: lara.id) == nil)
+    }
+
+    @Test func aModelChosenBeforeItIsSetUpIsFoundOnceItIs() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CloudModelStore(defaults: defaults, secrets: InMemorySecretStore())
+
+        // LM Studio, chosen for translating before Cloud reading set it up: kept, but not found yet.
+        let choice = try #require(CloudModel.Choice(store.prepare(.lmStudio)))
+        #expect(store.model == nil)
+        #expect(store.model(chosen: choice) == nil)
+
+        // Set up under Cloud reading, it is the model chosen, and it goes on translating once Cloud reading is off.
+        store.choose(.lmStudio)
+        var lmStudio = try #require(store.model)
+        #expect(lmStudio.id == choice.id)
+        lmStudio.model = "qwen3-8b"
+        store.update(lmStudio)
+        #expect(store.model(chosen: choice) == lmStudio)
+        store.choose(nil)
+        #expect(store.model(chosen: choice) == lmStudio)
+    }
 }
