@@ -729,8 +729,10 @@ final class CompositionRoot {
         recordings.onSaved = { [weak self] id, destination, isCurrent in
             self?.quickAccess.markSaved(id, at: destination, byCard: false, isCurrent: isCurrent)
         }
-        recordings.shortcutKeys = { [weak self] in
-            self?.hotkeys.keys(for: .recordScreen)
+        // Record Screen stops sound alone too, so it is told when Record Audio has no keys.
+        recordings.shortcutKeys = { [weak self] output in
+            guard let self else { return nil }
+            return output == .audio ? hotkeys.keys(for: .recordAudio) ?? hotkeys.keys(for: .recordScreen) : hotkeys.keys(for: .recordScreen)
         }
     }
 

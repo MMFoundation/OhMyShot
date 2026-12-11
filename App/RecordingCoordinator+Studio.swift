@@ -90,8 +90,9 @@ extension RecordingCoordinator {
     }
 
     /// Opens a kept recording in the recording window: to play, trim, leave the sound out, make smaller, or
-    /// make a GIF of; a GIF only plays.
+    /// make a GIF of; a GIF only plays. Sound alone has nothing to show: it plays in QuickTime Player.
     func open(_ entry: HistoryItem) {
+        if entry.media == .audio { return play(soundAt: history.fileURL(for: entry)) }
         if let window = windows[entry.id] { return window.show() }
         if let window = studioWindows[entry.id] { return window.show() }
         if preparingStudio.contains(entry.id) { return }
@@ -100,6 +101,23 @@ extension RecordingCoordinator {
             return
         }
         makeWindow(for: entry).show()
+    }
+
+    /// Plays a recording of sound alone in QuickTime Player, asked for by name as the recording window asks for it: the
+    /// app that opens M4As, often Music, would take it into its library.
+    private func play(soundAt url: URL) {
+        Task {
+            do {
+                if let player = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.QuickTimePlayerX") {
+                    _ = try await NSWorkspace.shared.open([url], withApplicationAt: player, configuration: NSWorkspace.OpenConfiguration())
+                } else if !NSWorkspace.shared.open(url) {
+                    NSSound.beep()
+                }
+            } catch {
+                Log.recording.error("Playing a recording of sound failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
+                NSSound.beep()
+            }
+        }
     }
 
     /// Opens an external video or animated GIF directly in standalone video-player mode without copying it into

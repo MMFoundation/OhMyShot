@@ -536,6 +536,12 @@ public final class SettingsStore {
         didSet { defaults.set(recordingMicrophoneID, forKey: Key.recordingMicrophoneID) }
     }
 
+    /// Whether the voice is isolated in the microphone of a recording once it is recorded, its background noise taken
+    /// away (`VoiceIsolation`). Off: it changes the voice too, and finishing takes longer.
+    public var recordingIsolatesVoice: Bool {
+        didSet { defaults.set(recordingIsolatesVoice, forKey: Key.recordingIsolatesVoice) }
+    }
+
     /// Whether the small bar with the time, Pause, Restart, Delete, and Stop shows by what is recorded.
     public var recordingShowsControls: Bool {
         didSet { defaults.set(recordingShowsControls, forKey: Key.recordingShowsControls) }
@@ -580,7 +586,8 @@ public final class SettingsStore {
     /// Studio, which leaves the pointer and the camera out for Studio to draw, is never followed by another by mistake.
     public var recordingOutput: RecordingOutput {
         didSet {
-            if recordingOutput == .studio {
+            // Sound alone is Record Audio's, never the bar's.
+            if recordingOutput == .studio || recordingOutput == .audio {
                 recordingOutput = oldValue
             } else {
                 defaults.set(recordingOutput.rawValue, forKey: Key.recordingOutput)
@@ -1010,6 +1017,7 @@ public final class SettingsStore {
             .recordingSystemAudio: false,
             .recordingMicrophone: false,
             .recordingMicrophoneID: Default.recordingMicrophoneID,
+            .recordingIsolatesVoice: false,
             .recordingShowsControls: true,
             .recordingCamera: false,
             .recordingCameraID: Default.recordingCameraID,
@@ -1111,6 +1119,7 @@ public final class SettingsStore {
         recordingSystemAudio = defaults.bool(forKey: Key.recordingSystemAudio)
         recordingMicrophone = defaults.bool(forKey: Key.recordingMicrophone)
         recordingMicrophoneID = defaults.string(forKey: Key.recordingMicrophoneID) ?? Default.recordingMicrophoneID
+        recordingIsolatesVoice = defaults.bool(forKey: Key.recordingIsolatesVoice)
         recordingShowsControls = defaults.bool(forKey: Key.recordingShowsControls)
         recordingCamera = defaults.bool(forKey: Key.recordingCamera)
         recordingCameraID = defaults.string(forKey: Key.recordingCameraID) ?? Default.recordingCameraID
@@ -1123,7 +1132,7 @@ public final class SettingsStore {
         recordingKeystrokeMode = defaults.string(forKey: Key.recordingKeystrokeMode).flatMap(KeystrokeMode.init(rawValue:)) ?? Default.recordingKeystrokeMode
         recordingKeepsKeysForStudio = defaults.bool(forKey: Key.recordingKeepsKeysForStudio)
         // Studio, kept before it was left out, opens as Video.
-        recordingOutput = defaults.string(forKey: Key.recordingOutput).flatMap(RecordingOutput.init(rawValue:)).flatMap { $0 == .studio ? nil : $0 } ?? Default.recordingOutput
+        recordingOutput = defaults.string(forKey: Key.recordingOutput).flatMap(RecordingOutput.init(rawValue:)).flatMap { $0 == .studio || $0 == .audio ? nil : $0 } ?? Default.recordingOutput
         let gifFrameRate = defaults.integer(forKey: Key.recordingGIFFrameRate)
         recordingGIFFrameRate = Self.recordingGIFFrameRates.contains(gifFrameRate) ? gifFrameRate : Default.recordingGIFFrameRate
         recordingClickToZoom = defaults.bool(forKey: Key.recordingClickToZoom)
@@ -1339,6 +1348,7 @@ public final class SettingsStore {
         recordingSystemAudio = fresh.recordingSystemAudio
         recordingMicrophone = fresh.recordingMicrophone
         recordingMicrophoneID = fresh.recordingMicrophoneID
+        recordingIsolatesVoice = fresh.recordingIsolatesVoice
         recordingShowsControls = fresh.recordingShowsControls
         recordingShowsKeystrokes = fresh.recordingShowsKeystrokes
         recordingKeystrokeMode = fresh.recordingKeystrokeMode
@@ -1503,6 +1513,7 @@ public final class SettingsStore {
         case recordingSystemAudio
         case recordingMicrophone
         case recordingMicrophoneID
+        case recordingIsolatesVoice
         case recordingShowsControls
         case recordingCamera
         case recordingCameraID

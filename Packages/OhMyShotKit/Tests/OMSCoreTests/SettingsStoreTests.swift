@@ -88,6 +88,34 @@ struct SettingsStoreTests {
         #expect(SettingsStore(defaults: defaults).recordingOutput == .video)
     }
 
+    /// Sound alone is Record Audio's: the bar never opens on it, whatever was kept.
+    @Test func soundAloneIsNeverKeptAsTheBarsChoice() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.recordingOutput = .gif
+        settings.recordingOutput = .audio
+        #expect(settings.recordingOutput == .gif)
+        #expect(SettingsStore(defaults: defaults).recordingOutput == .gif)
+        defaults.set(RecordingOutput.audio.rawValue, forKey: "recordingOutput")
+        #expect(SettingsStore(defaults: defaults).recordingOutput == .video)
+    }
+
+    /// Voice Isolation changes how a voice sounds: off until it is turned on, and kept once it is.
+    @Test func voiceIsolationIsOffUntilTurnedOn() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        #expect(!settings.recordingIsolatesVoice)
+        settings.recordingIsolatesVoice = true
+        #expect(SettingsStore(defaults: defaults).recordingIsolatesVoice)
+        settings.resetToDefaults()
+        #expect(!settings.recordingIsolatesVoice)
+        #expect(!SettingsStore(defaults: defaults).recordingIsolatesVoice)
+    }
+
     @Test func watermarkStyleFileCounterAndExtendedPreferencesPersistAndClamp() throws {
         let suite = "OMSCoreTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

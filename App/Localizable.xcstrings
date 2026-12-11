@@ -6170,6 +6170,74 @@
         }
       }
     },
+    "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings › Privacy & Security › Microphone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El acceso al micrófono está desactivado, así que no hay sonido que grabar. Activa OhMyShot en Ajustes del Sistema › Privacidad y seguridad › Micrófono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accès au micro est désactivé : il n’y a aucun son à enregistrer. Activez OhMyShot dans Réglages Système › Confidentialité et sécurité › Micro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクへのアクセスがオフのため、収録する音がありません。「システム設定」›「プライバシーとセキュリティ」›「マイク」でOhMyShotをオンにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风访问权限已关闭，没有可录制的声音。请在“系统设置 › 隐私与安全性 › 麦克风”中打开 OhMyShot。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風取用權限已關閉，沒有可錄製的聲音。請在「系統設定」›「隱私權與安全性」›「麥克風」中開啟 OhMyShot。"
+          }
+        }
+      }
+    },
+    "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings, Privacy and Security, Microphone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El acceso al micrófono está desactivado, así que no hay sonido que grabar. Activa OhMyShot en Ajustes del Sistema, Privacidad y seguridad, Micrófono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accès au micro est désactivé : il n’y a aucun son à enregistrer. Activez OhMyShot dans Réglages Système, Confidentialité et sécurité, Micro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクへのアクセスがオフのため、収録する音がありません。システム設定の、プライバシーとセキュリティ、マイクで、OhMyShotをオンにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风访问权限已关闭，没有可录制的声音。请在系统设置的隐私与安全性中，打开麦克风下的 OhMyShot。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風取用權限已關閉，沒有可錄製的聲音。請在「系統設定」、「隱私權與安全性」、「麥克風」中開啟 OhMyShot。"
+          }
+        }
+      }
+    },
     "Microphone muted" : {
       "localizations" : {
         "es" : {
@@ -8653,6 +8721,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "辨識${image}中的公式"
+          }
+        }
+      }
+    },
+    "Record Audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar audio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrer l’audio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オーディオを収録"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制音频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄製音訊"
           }
         }
       }
@@ -13176,6 +13278,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請稍後再試。"
+          }
+        }
+      }
+    },
+    "Turn on Computer Audio or a microphone on the recording bar to record audio." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa Audio del ordenador o un micrófono en la barra de grabación para grabar audio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez Audio de l’ordinateur ou un micro dans la barre d’enregistrement pour enregistrer l’audio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オーディオを収録するには、収録バーで「コンピュータのオーディオ」かマイクをオンにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要录制音频，请在录制栏中打开“电脑音频”或麦克风。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要錄製音訊，請在工具列上開啟「電腦音訊」或麥克風。"
           }
         }
       }

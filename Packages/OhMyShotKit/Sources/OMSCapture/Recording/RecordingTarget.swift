@@ -11,9 +11,10 @@ public enum RecordingTarget: Equatable, Sendable {
     case display
 }
 
-/// What the recording bar sets before a recording starts; remembered between recordings.
+/// What the recording bar sets before a recording starts; remembered between recordings. Record Audio takes the sound
+/// chosen here too.
 public struct RecordingChoices: Equatable, Sendable {
-    /// A movie or a GIF.
+    /// A movie or a GIF (or sound alone, for Record Audio).
     public var output: RecordingOutput
     /// What the Mac plays; never in a GIF.
     public var systemAudio: Bool
@@ -74,7 +75,7 @@ public struct RecordingChoices: Equatable, Sendable {
 
     /// Whether cursor-camera effects (click-to-zoom or follow-mouse) apply to this recording.
     public var usesCursorCamera: Bool {
-        output != .gif && (clickToZoom || followMouse)
+        output != .gif && output.recordsScreen && (clickToZoom || followMouse)
     }
 
     /// Target file size in decimal bytes, or `0` when disabled.

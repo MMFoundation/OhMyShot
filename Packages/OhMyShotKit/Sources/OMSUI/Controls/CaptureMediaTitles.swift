@@ -3,7 +3,8 @@ import OMSCore
 
 /// What opening a capture in its window is called and draws, on a Quick Access card and in History alike: a
 /// picture is marked up in the editor, a movie trimmed and made smaller in the recording window (or filmed again
-/// in Studio when it has a Studio project), and a GIF, which that window only plays, is played.
+/// in Studio when it has a Studio project), and a GIF, which that window only plays, is played; so is sound alone,
+/// in QuickTime Player.
 extension CaptureMedia {
     /// As a button names it.
     var openTitle: String {
@@ -15,7 +16,7 @@ extension CaptureMedia {
         switch self {
         case .screenshot: String(localized: "Annotate", bundle: .module)
         case .movie: isStudio ? String(localized: "Edit in Studio", bundle: .module) : String(localized: "Edit", bundle: .module)
-        case .gif: String(localized: "Play", bundle: .module)
+        case .gif, .audio: String(localized: "Play", bundle: .module)
         }
     }
 
@@ -29,7 +30,7 @@ extension CaptureMedia {
         switch self {
         case .screenshot: String(localized: "Annotate…", bundle: .module)
         case .movie: isStudio ? String(localized: "Edit in Studio…", bundle: .module) : String(localized: "Edit…", bundle: .module)
-        case .gif: String(localized: "Play", bundle: .module)
+        case .gif, .audio: String(localized: "Play", bundle: .module)
         }
     }
 
@@ -42,7 +43,7 @@ extension CaptureMedia {
         switch self {
         case .screenshot: "pencil.and.scribble"
         case .movie: isStudio ? "wand.and.sparkles" : "timeline.selection"
-        case .gif: "play"
+        case .gif, .audio: "play"
         }
     }
 

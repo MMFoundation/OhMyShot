@@ -164,6 +164,9 @@ extension CompositionRoot {
         case .recordScreen:
             captures.cancelSelfTimer()
             recordings.recordScreen()
+        case .recordAudio:
+            captures.cancelSelfTimer()
+            recordings.recordAudio()
         case .toggleReplay:
             replay?.toggleEnabled()
         case .scrollingCapture:
@@ -321,7 +324,7 @@ extension CompositionRoot {
     /// and menu item clear.
     private func recordUse(of feature: String, from source: UsageTelemetry.Source) {
         let stops = switch feature {
-        case "recordScreen": recordings.isRecording || recordings.isCountingDown
+        case "recordScreen", "recordAudio": recordings.isRecording || recordings.isCountingDown
         case "selfTimer": captures.isSelfTimerRunning
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive

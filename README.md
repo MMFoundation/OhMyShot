@@ -136,7 +136,8 @@
     <td width="50%" valign="top">
       <h3>🎬 Recording and Studio</h3>
       Screen, window, or area to MP4 or GIF (with frame-rate and size presets), with system audio, live microphone meter
-      and mute, camera (with background blur or removal), clicks, and keys. Studio edits recordings with timeline audio
+      and mute, camera (with background blur or removal), clicks, and keys. Record Audio keeps the sound alone as an M4A, and
+      Voice Isolation can take the background noise out of the microphone. Studio edits recordings with timeline audio
       waveforms, master fades, non-destructive crop, draggable speed stretches (0.5×–4×) and cuts, cursor-following or
       fixed zooms, and portable <code>.omsstudio</code> project packages. On macOS 27, with Replay on, the last 15
       seconds can be saved at any time.

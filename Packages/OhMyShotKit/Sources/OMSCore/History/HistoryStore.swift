@@ -815,8 +815,16 @@ public final class HistoryStore: Sendable {
         ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased())
     }
 
-    /// Whether a history file is a recording, kept as a movie or a GIF, by its extension.
+    /// The extensions of sound kept as a recording: Record Audio's M4A.
+    public static let audioExtensions: Set<String> = ["m4a"]
+
+    /// Whether a history file is sound alone, by its extension.
+    public static func isAudio(_ url: URL) -> Bool {
+        audioExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// Whether a history file is a recording, kept as a movie, a GIF, or sound alone, by its extension.
     public static func isRecording(_ url: URL) -> Bool {
-        isMovie(url) || url.pathExtension.lowercased() == "gif"
+        isMovie(url) || isAudio(url) || url.pathExtension.lowercased() == "gif"
     }
 }

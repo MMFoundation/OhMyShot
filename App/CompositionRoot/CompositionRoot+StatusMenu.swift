@@ -79,6 +79,17 @@ extension CompositionRoot {
             ) { [weak self] in
                 self?.handle(.recordScreen, from: .menu)
             },
+            // Sound alone, as the recording bar chose it. While anything records, Record Screen above stops it.
+            .init(
+                title: String(localized: "Record Audio"),
+                systemImage: "waveform",
+                shortcut: .recordAudio,
+                isHidden: { [weak self] in
+                    self?.recordings.isRecording == true || self?.recordings.isCountingDown == true
+                }
+            ) { [weak self] in
+                self?.handle(.recordAudio, from: .menu)
+            },
             // While a Studio movie is exported after its window closed, it can be stopped from here.
             .init(
                 title: String(localized: "Cancel Studio Export"),

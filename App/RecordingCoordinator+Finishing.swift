@@ -252,8 +252,9 @@ extension RecordingCoordinator {
     ) async -> KeepOutcome {
         let probe = LatencyProbe("recording.keep")
         let output = draft.info?.output ?? .video
-        let destination = draft.movieURL.deletingPathExtension().appendingPathExtension(output == .gif ? "gif" : "mp4")
+        let destination = draft.movieURL.deletingPathExtension().appendingPathExtension(output == .gif ? "gif" : output == .audio ? "m4a" : "mp4")
         do {
+            let draft = await isolateVoiceIfWanted(in: draft)
             let file = try await makeFile(of: draft, as: output, at: destination)
             let targetBytes = plan?.choices.targetSizeBytes ?? 0
             let sizeReport = targetBytes > 0
@@ -739,6 +740,9 @@ extension RecordingCoordinator {
         case .video, .studio:
             let movie = try await RecordingFinisher.finish(draft.movieURL, to: destination)
             return KeptFile(url: movie.url, pixelWidth: movie.pixelWidth, pixelHeight: movie.pixelHeight, duration: movie.duration, byteCount: movie.byteCount)
+        case .audio:
+            let sound = try await RecordingFinisher.finishSound(draft.movieURL, to: destination)
+            return KeptFile(url: sound.url, pixelWidth: 0, pixelHeight: 0, duration: sound.duration, byteCount: sound.byteCount)
         case .gif:
             VoiceOver.announce(String(localized: "Making the GIF."))
             // As large as things were on screen: half the pixels of a Retina recording.
@@ -750,6 +754,28 @@ extension RecordingCoordinator {
             probe.end()
             Log.recording.notice("Made a GIF of \(gif.frameCount, privacy: .public) frames at \(options.framesPerSecond, privacy: .public) fps")
             return KeptFile(url: gif.url, pixelWidth: gif.pixelWidth, pixelHeight: gif.pixelHeight, duration: gif.duration, byteCount: gif.byteCount)
+        }
+    }
+
+    /// Isolates the voice in the draft's microphone when it began with Voice Isolation on, and notes that it has, so it is
+    /// never done twice. When it can't be, the draft is kept as it was recorded, its microphone untouched.
+    private func isolateVoiceIfWanted(in draft: RecordingDrafts.Draft) async -> RecordingDrafts.Draft {
+        guard var info = draft.info, info.isolatesVoice == true else { return draft }
+        let probe = LatencyProbe("recording.voice")
+        do {
+            let isolated = try await VoiceIsolation.isolate(movieAt: draft.movieURL, using: draft.voiceURL)
+            probe.end()
+            Log.recording.notice("Voice isolation \(isolated ? "cleaned the microphone" : "found no microphone", privacy: .public)")
+        } catch {
+            try? FileManager.default.removeItem(at: draft.voiceURL)
+            Log.recording.error("Voice isolation failed; keeping the microphone as recorded: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .public)")
+        }
+        info.isolatesVoice = nil
+        do {
+            return try drafts.record(info, for: draft)
+        } catch {
+            Log.recording.error("Noting the voice isolated on draft \(draft.id.uuidString, privacy: .public) failed: \(Log.kind(of: error), privacy: .public)")
+            return draft
         }
     }
 

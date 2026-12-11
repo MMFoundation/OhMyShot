@@ -43,10 +43,13 @@ public struct RecordingDrafts: Sendable {
         public var keptHistoryID: UUID?
         /// Fingerprint of the History movie at the time `keptHistoryID` was recorded.
         public var keptMovie: KeptMovie?
+        /// Whether the voice is still to be isolated in the microphone's track (`VoiceIsolation`) before the recording
+        /// is kept: Voice Isolation was on when it began. Nil once it has been, or when it wasn't wanted.
+        public var isolatesVoice: Bool?
 
         public init(
             startedAt: Date, appName: String?, output: RecordingOutput = .video,
-            pixelsPerPoint: Double? = nil, keptHistoryID: UUID? = nil, keptMovie: KeptMovie? = nil
+            pixelsPerPoint: Double? = nil, keptHistoryID: UUID? = nil, keptMovie: KeptMovie? = nil, isolatesVoice: Bool? = nil
         ) {
             self.startedAt = startedAt
             self.appName = appName
@@ -54,6 +57,7 @@ public struct RecordingDrafts: Sendable {
             self.pixelsPerPoint = pixelsPerPoint
             self.keptHistoryID = keptHistoryID
             self.keptMovie = keptMovie
+            self.isolatesVoice = isolatesVoice
         }
     }
 
@@ -90,6 +94,11 @@ public struct RecordingDrafts: Sendable {
         /// Where a Studio recording's telemetry checkpoint is written beside it.
         public var telemetryURL: URL {
             movieURL.deletingPathExtension().appendingPathExtension("telemetry.json")
+        }
+
+        /// Where the movie is written again with the voice isolated, before it takes the movie's place.
+        public var voiceURL: URL {
+            movieURL.deletingPathExtension().appendingPathExtension("voice.mov")
         }
     }
 
@@ -180,11 +189,28 @@ public struct RecordingDrafts: Sendable {
         return Draft(id: draft.id, movieURL: draft.movieURL, info: info)
     }
 
+    /// Notes `info` as what is known about `draft` now, as the draft it returns has it.
+    public func record(_ info: Info, for draft: Draft) throws -> Draft {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder.drafts.encode(info).write(to: infoURL(for: draft.id), options: .atomic)
+        return Draft(id: draft.id, movieURL: draft.movieURL, info: info)
+    }
+
     /// Whether `url` holds a video track with positive duration that AVFoundation can open for reading.
     public static func hasReadableVideo(at url: URL) async -> Bool {
+        await hasReadableTrack(of: .video, at: url)
+    }
+
+    /// Whether `url` holds an audio track with positive duration that AVFoundation can open for reading: a recording of
+    /// sound alone has no other.
+    public static func hasReadableAudio(at url: URL) async -> Bool {
+        await hasReadableTrack(of: .audio, at: url)
+    }
+
+    private static func hasReadableTrack(of type: AVMediaType, at url: URL) async -> Bool {
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return false }
         let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+        guard let track = try? await asset.loadTracks(withMediaType: type).first,
               let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0
         else { return false }
         guard let reader = try? AVAssetReader(asset: asset) else { return false }
@@ -197,13 +223,18 @@ public struct RecordingDrafts: Sendable {
     }
 
     /// Removes `draft` only when it is not a partial Studio draft linked to a History entry, its movie file
-    /// still sits on disk older than `unreadableDraftRetention`, and that movie is verified unreadable.
+    /// still sits on disk older than `unreadableDraftRetention`, and that movie is verified unreadable: its picture, or
+    /// for sound alone, its sound.
     @discardableResult
     public func pruneIfExpiredAndUnreadable(
         _ draft: Draft,
         now: Date = .now,
-        isReadable: (URL) async -> Bool = Self.hasReadableVideo(at:)
+        isReadable: ((URL) async -> Bool)? = nil
     ) async -> Bool {
+        let sound = draft.info?.output == .audio
+        let isReadable: (URL) async -> Bool = isReadable ?? { url in
+            sound ? await Self.hasReadableAudio(at: url) : await Self.hasReadableVideo(at: url)
+        }
         if draft.info?.keptHistoryID != nil { return false }
         if let latest = FileManager.default.contents(atPath: infoURL(for: draft.id).path(percentEncoded: false))
             .flatMap({ try? JSONDecoder.records.decode(Info.self, from: $0) }),
@@ -223,6 +254,7 @@ public struct RecordingDrafts: Sendable {
     public func remove(_ draft: Draft) {
         try? FileManager.default.removeItem(at: draft.movieURL)
         try? FileManager.default.removeItem(at: draft.cameraURL)
+        try? FileManager.default.removeItem(at: draft.voiceURL)
         try? FileManager.default.removeItem(at: draft.telemetryURL)
         try? FileManager.default.removeItem(at: infoURL(for: draft.id))
     }
@@ -256,6 +288,8 @@ public struct RecordingDrafts: Sendable {
                 idString = String(name.dropLast(".telemetry.json".count))
             } else if name.hasSuffix(".camera.mov") {
                 idString = String(name.dropLast(".camera.mov".count))
+            } else if name.hasSuffix(".voice.mov") {
+                idString = String(name.dropLast(".voice.mov".count))
             } else {
                 continue
             }
