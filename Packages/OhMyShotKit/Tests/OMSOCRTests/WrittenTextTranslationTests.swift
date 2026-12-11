@@ -94,8 +94,10 @@ struct WrittenTextTranslationTests {
     @Test func withACloudModelTheLanguageThePersonChoseCountsToo() async throws {
         let translator = Translator(host: nil, ownsSessions: false) { _, _ in .installed }
         let sent = Mutex<[[Int: String]]>([])
-        let cloud: Translator.Cloud = { texts, _ in
+        let sources = Mutex<[String?]>([])
+        let cloud: Translator.Cloud = { texts, source, _ in
             sent.withLock { $0.append(texts) }
+            sources.withLock { $0.append(source) }
             return texts.mapValues { "〔\($0)〕" }
         }
         let pain = try await translator.translate(TranslationUnits.lines(of: "Pain"), to: hans, from: english, preferred: [english, hans], with: cloud)
@@ -107,5 +109,8 @@ struct WrittenTextTranslationTests {
         )
         #expect(same.inTarget == [0])
         #expect(sent.withLock { $0 } == [[0: "Pain"]])
+        // The model is told the language the person chose, and otherwise tells it itself.
+        _ = try await translator.translate(TranslationUnits.lines(of: "Pain"), to: hans, preferred: [english, hans], with: cloud)
+        #expect(sources.withLock { $0 } == ["en", nil])
     }
 }

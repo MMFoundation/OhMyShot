@@ -35,7 +35,7 @@ struct TranslatorCloudTests {
             TranslationUnit(lines: [4], text: "Open the settings to change how it looks.", box: .zero),
         ]
         let asked = Asked()
-        let outcome = try await Translator().translate(units, to: hans, preferred: preferred) { texts, target in
+        let outcome = try await Translator().translate(units, to: hans, preferred: preferred) { texts, _, target in
             asked.ask(texts, target)
             // One left out, and one never asked for.
             return [0: "快速访问让每张截图都近在咫尺。", 3: "截图会一直留在这台 Mac 上。", 9: "别的"]
@@ -62,7 +62,7 @@ struct TranslatorCloudTests {
             TranslationUnit(lines: [2], text: "Open the settings to change how it looks.", box: .zero),
         ]
         let asked = Asked()
-        let outcome = try await Translator().translate(units, to: english, preferred: preferred) { texts, target in
+        let outcome = try await Translator().translate(units, to: english, preferred: preferred) { texts, _, target in
             asked.ask(texts, target)
             return [0: "Hello", 1: "Plan"]
         }
@@ -74,7 +74,7 @@ struct TranslatorCloudTests {
 
         let label = [TranslationUnit(lines: [0], text: "设置", box: .zero)]
         let none = Asked()
-        let chinese = try await Translator().translate(label, to: hans, preferred: preferred) { texts, target in
+        let chinese = try await Translator().translate(label, to: hans, preferred: preferred) { texts, _, target in
             none.ask(texts, target)
             return [:]
         }
@@ -85,7 +85,7 @@ struct TranslatorCloudTests {
     @Test func theAutomaticTargetIsChosenAsOnThisMac() async throws {
         let units = [TranslationUnit(lines: [0], text: "Quick Access keeps every capture one click away.", box: .zero)]
         let asked = Asked()
-        let outcome = try await Translator().translate(units, to: nil, preferred: preferred) { texts, target in
+        let outcome = try await Translator().translate(units, to: nil, preferred: preferred) { texts, _, target in
             asked.ask(texts, target)
             return [0: "快速访问让每张截图都近在咫尺。"]
         }
@@ -96,7 +96,7 @@ struct TranslatorCloudTests {
 
     @Test func aFormulaTheModelChangedIsPutBackAndChineseIsTidied() async throws {
         let units = [TranslationUnit(lines: [0], text: #"The loss $L(\theta)$ falls as the model learns."#, box: .zero, hasMath: true)]
-        let outcome = try await Translator().translate(units, to: hans, preferred: preferred) { _, _ in
+        let outcome = try await Translator().translate(units, to: hans, preferred: preferred) { _, _, _ in
             [0: #"随着模型学习， 损失 $L(\theta )$ 下降。"#]
         }
         #expect(outcome.translations[0] == #"随着模型学习，损失 $L(\theta)$ 下降。"#)
@@ -106,11 +106,11 @@ struct TranslatorCloudTests {
         struct Refused: Error {}
         let units = [TranslationUnit(lines: [0], text: "Open the settings to change how it looks.", box: .zero)]
         await #expect(throws: Refused.self) {
-            try await Translator().translate(units, to: hans, preferred: preferred) { _, _ in throw Refused() }
+            try await Translator().translate(units, to: hans, preferred: preferred) { _, _, _ in throw Refused() }
         }
         let chinese = [TranslationUnit(lines: [0], text: "截图完成后，卡片会出现在屏幕左下角。", box: .zero)]
         let asked = Asked()
-        let outcome = try await Translator().translate(chinese, to: hans, preferred: preferred) { texts, target in
+        let outcome = try await Translator().translate(chinese, to: hans, preferred: preferred) { texts, _, target in
             asked.ask(texts, target)
             return [:]
         }

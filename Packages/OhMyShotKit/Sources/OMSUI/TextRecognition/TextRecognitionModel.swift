@@ -1129,7 +1129,7 @@ final class TextRecognitionModel {
     /// The cloud model what was read is translated with (`translationCloudModel`), and how.
     private var translationCloud: (model: CloudModel, translate: Translator.Cloud)? {
         guard let model = translationCloudModel, let translate = cloudSetup?.translate else { return nil }
-        return (model, { texts, target in try await translate(texts, target, model) })
+        return (model, { texts, source, target in try await translate(texts, source, target, model) })
     }
 
     /// Whether the translation shown no longer answers what is asked: there is none, it failed or the cloud model

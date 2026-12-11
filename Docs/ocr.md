@@ -343,9 +343,12 @@ in it already (read as it with confidence or by their Chinese, Japanese, or Kore
 a part in it), and sends every other unit, whatever its language, so nothing needs a download. A word or two in Latin
 letters read as the target only by a guess goes too ("Bonjour" takes English, the page's or the first preferred
 language that writes its letters, `Translator.languages`): the model tells, and one it gives back as it was is in the
-target; one it translates is named by Natural Language's likeliest reading after the target. Only text goes, never the
+target; one it translates is named by Natural Language's likeliest reading after the target. With `from`, the language
+the person said the text is in (the Translation Card's first menu), every unit is taken as in it, and the service is told
+so (`Translator.Cloud`'s `source`); without, it tells each text's language itself. Only text goes, never the
 picture. `CloudReader.translate` (`CloudTranslation.swift`) sends the texts as a JSON array of `{"i": index, "text": …}`
-after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), up to 40 texts or about 2,000 characters to
+after an instruction naming the target ("Chinese, Simplified (zh-Hans)"), and the source when the person said it ("from
+French (fr)"), up to 40 texts or about 2,000 characters to
 a request, three requests at a time, through what reading uses (the address, the key's header, the model's name, the
 timeouts, redirects kept to the origin, the `.cloudReading` lease, the streamed answer, the errors); the text goes to
 Chat Completions as a plain string, which models that read no pictures take too. The answer is read wherever the
@@ -358,7 +361,8 @@ stays as read. An answer with no translation in it is `CloudReadingError.noTrans
 
 DeepL takes the same batches without a prompt (`DeepLTranslation.swift`): the texts go as `text` to `/v2/translate`
 with `target_lang` (the target as it is stored, but EN-US for English and PT-BR for Portuguese, which DeepL translates
-into only by variant) and `preserve_formatting`, its source detected, and the translations come back in the texts'
+into only by variant) and `preserve_formatting`, its source detected unless the person said it, when it goes as
+`source_lang` by its base code alone (EN, ZH, PT), the only form DeepL takes for a source, and the translations come back in the texts'
 order; an answer with another count is `.unexpectedAnswer`, and one whose translations are all empty `.noTranslation`.
 A request goes once, as to any other service: a used-up quota (456) is `CloudReadingError.rateLimited`, as too many
 requests (429) are, and an error logs DeepL's `X-Trace-ID` beside it, which names the request in DeepL's logs for a
@@ -371,7 +375,8 @@ first trades the key for a token at `/v2/auth`: the ID in the body, signed with 
 (`X-Lara-Date`), a line each, so the secret never leaves this Mac. Each batch then goes to `/v2/translate` with the
 token as `Authorization: Bearer`, `X-No-Trace: true` (Lara's Incognito Mode: neither the texts nor their translations
 are kept), the texts as `q`, `target` (the target as it is stored, but zh-CN and zh-TW for Chinese, which Lara names by
-region), and `content_type: text/plain`, its source detected. The answer streams a line of JSON at a time, the last one
+region), and `content_type: text/plain`, its source detected unless the person said it, when it goes as `source`, named
+as a target is. The answer streams a line of JSON at a time, the last one
 whole: the translations in the texts' order under `data` (`content` before its second version) beside a `status`, or
 alone; a last line whose status is an error is Lara's error. A payment due (402) is `CloudReadingError.rateLimited`,
 as DeepL's used-up quota is.

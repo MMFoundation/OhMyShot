@@ -28,10 +28,10 @@ public actor Translator {
         public var unsupported: [Locale.Language] = []
     }
 
-    /// Translates texts, each known by its index, into the language an identifier names as `identifier(of:)` gives it
-    /// ("zh-Hans"), with a cloud model the app sets up (`CloudReader.translate`): the translations by index, an index
-    /// left out for a text the model didn't translate.
-    public typealias Cloud = @Sendable (_ texts: [Int: String], _ target: String) async throws -> [Int: String]
+    /// Translates texts, each known by its index, from the language `source` names, nil for the model to tell each text's,
+    /// into the one `target` names, both as `identifier(of:)` gives them ("zh-Hans"), with a cloud model the app sets up
+    /// (`CloudReader.translate`): the translations by index, an index left out for a text the model didn't translate.
+    public typealias Cloud = @Sendable (_ texts: [Int: String], _ source: String?, _ target: String) async throws -> [Int: String]
 
     /// Where the system's sessions come from on macOS 15, which hands one only to a SwiftUI view that asks for it
     /// (`translationTask`): the app keeps such views out of sight (`SystemTranslationHost`). macOS 26 and later let a
@@ -212,7 +212,8 @@ public actor Translator {
     /// chosen the same way, and every unit that is not skipped and not surely in it already goes, in whatever language
     /// it is, whether the system translates that language or not, so nothing needs a download. A word or two read as the
     /// target only by a guess goes too, for the model to tell (`isSurely`); given back as it was, it is in the target.
-    /// A unit the model leaves out stays as read. `language`: the language the text is in, when the person said.
+    /// A unit the model leaves out stays as read. `language`: the language the text is in, when the person said; the
+    /// model is told so, and otherwise tells each text's itself.
     /// - Throws: What `cloud` throws. The system's models don't stand in here: whoever asked says why and translates
     ///   with them (`translate(_:to:from:preferred:)`), as a cloud reading that fails leaves this Mac's.
     public func translate(
@@ -237,7 +238,7 @@ public actor Translator {
             if !Self.isSame(source, target) { sources[index] = source }
         }
         guard !texts.isEmpty else { return outcome }
-        let translated = try await cloud(texts, Self.identifier(of: target))
+        let translated = try await cloud(texts, language.map(Self.identifier(of:)), Self.identifier(of: target))
         for index in texts.keys.sorted() {
             guard let translation = translated[index] else { continue }
             Self.take(translation, of: units[index], at: index, from: sources[index], into: &outcome)

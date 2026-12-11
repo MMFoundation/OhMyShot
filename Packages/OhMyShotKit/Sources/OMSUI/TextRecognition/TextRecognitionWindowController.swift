@@ -92,14 +92,14 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
         public let store: CloudModelStore
         /// Reads a picture with a model, telling how many characters have come so far.
         public let read: @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading
-        /// Translates texts by index with a model, into a language as translation targets are kept ("zh-Hans")
-        /// (`CloudReader.translate`); nil where text is translated on this Mac only.
-        public let translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])?
+        /// Translates texts by index with a model, from a language, nil for the model to tell each text's, into one, as
+        /// translation targets are kept ("zh-Hans") (`CloudReader.translate`); nil where text is translated on this Mac only.
+        public let translate: (@Sendable (_ texts: [Int: String], _ source: String?, _ target: String, CloudModel) async throws -> [Int: String])?
 
         public init(
             store: CloudModelStore,
             read: @escaping @Sendable (CGImage, CloudModel, _ progress: @escaping @Sendable (Int) -> Void) async throws -> CloudReading,
-            translate: (@Sendable (_ texts: [Int: String], _ target: String, CloudModel) async throws -> [Int: String])? = nil
+            translate: (@Sendable (_ texts: [Int: String], _ source: String?, _ target: String, CloudModel) async throws -> [Int: String])? = nil
         ) {
             self.store = store
             self.read = read

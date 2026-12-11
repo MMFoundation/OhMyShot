@@ -82,15 +82,16 @@ extension CloudReader {
     ///   give one translation for each text, `.noTranslation` for one whose translations are all empty, or what
     ///   URLSession throws.
     func laraTranslate(
-        _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, token: String
+        _ batch: [(index: Int, text: String)], from source: String?, into target: String, with model: CloudModel, endpoint: URL, token: String
     ) async throws -> [Int: String] {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("true", forHTTPHeaderField: "X-No-Trace")
-        // No source language: Lara detects it. The texts are plain text, so one that looks like markup stays as read.
-        let body: [String: Any] = ["q": batch.map(\.text), "target": Self.laraTarget(target), "content_type": "text/plain"]
+        // With no source language, Lara detects it. The texts are plain text, so one that looks like markup stays as read.
+        var body: [String: Any] = ["q": batch.map(\.text), "target": Self.laraLanguage(target), "content_type": "text/plain"]
+        if let source { body["source"] = Self.laraLanguage(source) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
         let texts = try Self.laraTranslations(in: try await laraAnswer(to: request, origin: model.origin))
         guard texts.count == batch.count else { throw CloudReadingError.unexpectedAnswer }
@@ -126,13 +127,13 @@ extension CloudReader {
         }
     }
 
-    /// The language Lara is asked for by `target`, as translation targets are stored ("ja", "zh-Hans"): the same, which
-    /// Lara takes as the language's main locale, but for Chinese, which Lara names by region.
-    static func laraTarget(_ target: String) -> String {
-        switch target {
+    /// A language as Lara names it, a target or a source, by `language` as translation languages are stored ("ja",
+    /// "zh-Hans"): the same, which Lara takes as the language's main locale, but for Chinese, which Lara names by region.
+    static func laraLanguage(_ language: String) -> String {
+        switch language {
         case "zh-Hans": "zh-CN"
         case "zh-Hant": "zh-TW"
-        default: target
+        default: language
         }
     }
 
