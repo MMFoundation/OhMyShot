@@ -30,7 +30,7 @@ final class TextCaptureCoordinator {
         return VisionPipeline(options: options)
     }
     /// Shared by the panel and Translate Area: a language pair's first translation loads its model.
-    let translator = Translator()
+    let translator = Translator(host: SystemTranslationHost.shared.sessionHost)
     let highlight = TextSelectionHighlight()
     private let lens = TranslationLens()
     /// What a shortcut that can't run says by the pointer.

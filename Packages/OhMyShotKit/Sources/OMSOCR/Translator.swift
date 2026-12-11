@@ -10,7 +10,8 @@ import NaturalLanguage
 /// between, are converted character by character (ICU's Hans–Hant transform).
 ///
 /// An actor, because sessions are not safe to share and each language pair's first session loads a
-/// model (about 0.8 s, measured): sessions are kept per pair for the life of the translator.
+/// model (about 0.8 s, measured): sessions are kept per pair for the life of the translator. macOS 15 hands a
+/// session only to a SwiftUI view that asks for one (`translationTask`), so there the translator's `host` holds them.
 public actor Translator {
     public struct Outcome: Sendable, Equatable {
         /// The language translated into: the one asked for, or the one chosen for the page.
@@ -32,7 +33,37 @@ public actor Translator {
     /// left out for a text the model didn't translate.
     public typealias Cloud = @Sendable (_ texts: [Int: String], _ target: String) async throws -> [Int: String]
 
+    /// Where the system's sessions come from on macOS 15, which hands one only to a SwiftUI view that asks for it
+    /// (`translationTask`): the app keeps such views out of sight (`SystemTranslationHost`). macOS 26 and later let a
+    /// translator make its own (`TranslationSession(installedSource:target:)`), and a host is never asked there.
+    public struct SessionHost: Sendable {
+        /// Translates texts, each known by its identifier, from one language into another, both installed: the
+        /// translations by identifier, an identifier left out for a text the system gave nothing back for.
+        public var translate: @Sendable (_ texts: [(id: String, text: String)], _ source: Locale.Language, _ target: Locale.Language) async throws -> [String: String]
+        /// Lets go of the sessions, and with them the system's loaded models.
+        public var release: @Sendable () async -> Void
+
+        public init(
+            translate: @escaping @Sendable (_ texts: [(id: String, text: String)], _ source: Locale.Language, _ target: Locale.Language) async throws -> [String: String],
+            release: @escaping @Sendable () async -> Void
+        ) {
+            self.translate = translate
+            self.release = release
+        }
+    }
+
+    /// The system's models can't be reached: on macOS 15 a session needs a host to hold it, and there was none, or it
+    /// was never handed one.
+    public struct SessionUnavailable: Error {
+        public init() {}
+    }
+
     private var sessions: [String: TranslationSession] = [:]
+    private let host: SessionHost?
+    /// Whether the translator makes its own sessions, as it can on macOS 26 and later; else `host` holds them.
+    private let ownsSessions: Bool
+    /// Whether the system translates one language into another here: installed, a download away, or not at all.
+    private let status: @Sendable (_ source: Locale.Language, _ target: Locale.Language) async -> LanguageAvailability.Status
 
     /// The text of `units` one to a line, translated where `outcome` translated it, as read elsewhere,
     /// with the ranges that were translated (UTF-16), so they can be marked as in the target language.
@@ -50,7 +81,25 @@ public actor Translator {
         return (output as String, translated)
     }
 
-    public init() {}
+    /// `host`: where the system's sessions come from on macOS 15 (`SessionHost`); without one, text in a language
+    /// already installed can't be translated there, and the translation fails with `SessionUnavailable`.
+    public init(host: SessionHost? = nil) {
+        let ownsSessions = if #available(macOS 26, *) { true } else { false }
+        self.init(host: host, ownsSessions: ownsSessions) { source, target in
+            await LanguageAvailability().status(from: source, to: target)
+        }
+    }
+
+    /// A translator that asks `status` whether each language translates, and makes its own sessions only when
+    /// `ownsSessions`: so the way macOS 15 goes can be taken on any Mac.
+    init(
+        host: SessionHost?, ownsSessions: Bool,
+        status: @escaping @Sendable (_ source: Locale.Language, _ target: Locale.Language) async -> LanguageAvailability.Status
+    ) {
+        self.host = host
+        self.ownsSessions = ownsSessions
+        self.status = status
+    }
 
     public func automaticTarget(for units: [TranslationUnit], preferred: [Locale.Language] = Translator.preferredLanguages()) -> Locale.Language {
         let texts = units.filter { $0.skip == nil }.map(\.text)
@@ -90,11 +139,10 @@ public actor Translator {
                 groups[source, default: []].append(index)
             }
         }
-        let availability = LanguageAvailability()
         var scraps: [Locale.Language] = []
         for source in order {
             guard let indices = groups[source] else { continue }
-            let status = await availability.status(from: source, to: target)
+            let status = await status(source, target)
             // A scrap in a language not downloaded (a misread icon, a status bar) is left as read rather
             // than worth a download: only a line's worth of text read with confidence asks for one.
             if status == .supported, indices.filter(confident.contains).reduce(0, { $0 + Self.weight(units[$1].text) }) < 16 {
@@ -103,28 +151,21 @@ public actor Translator {
             }
             switch status {
             case .installed:
-                guard #available(macOS 26, *) else {
-                    outcome.unsupported.append(source)
-                    continue
-                }
-                let session = session(from: source, to: target)
                 let (batches, singles) = Self.batches(of: indices, in: units)
-                var requests = singles.map { TranslationSession.Request(sourceText: units[$0].text, clientIdentifier: "u\($0)") }
-                requests += batches.indices.map { batch in
-                    TranslationSession.Request(sourceText: batches[batch].map { units[$0].text }.joined(separator: " | "), clientIdentifier: "b\(batch)")
-                }
+                var texts = singles.map { (id: "u\($0)", text: units[$0].text) }
+                texts += batches.indices.map { batch in (id: "b\(batch)", text: batches[batch].map { units[$0].text }.joined(separator: " | ")) }
                 func finished(_ translation: String, of index: Int) -> String {
                     Self.finished(translation, of: units[index], into: target)
                 }
                 var unsplit: [Int] = []
-                for response in try await session.translations(from: requests) {
-                    guard let identifier = response.clientIdentifier, let number = Int(identifier.dropFirst()) else { continue }
+                for (identifier, translation) in try await translations(of: texts, from: source, to: target) {
+                    guard let number = Int(identifier.dropFirst()) else { continue }
                     if identifier.hasPrefix("u") {
-                        outcome.translations[number] = finished(response.targetText, of: number)
+                        outcome.translations[number] = finished(translation, of: number)
                         continue
                     }
                     let members = batches[number]
-                    let pieces = response.targetText.split(separator: "|", omittingEmptySubsequences: false)
+                    let pieces = translation.split(separator: "|", omittingEmptySubsequences: false)
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                     guard pieces.count == members.count, !pieces.contains(where: \.isEmpty) else {
                         unsplit += members
@@ -134,10 +175,10 @@ public actor Translator {
                 }
                 // A batch that came back with its pieces merged or split: one by one after all.
                 if !unsplit.isEmpty {
-                    let retries = unsplit.map { TranslationSession.Request(sourceText: units[$0].text, clientIdentifier: String($0)) }
-                    for response in try await session.translations(from: retries) {
-                        guard let identifier = response.clientIdentifier, let index = Int(identifier) else { continue }
-                        outcome.translations[index] = finished(response.targetText, of: index)
+                    let retries = unsplit.sorted().map { (id: String($0), text: units[$0].text) }
+                    for (identifier, translation) in try await translations(of: retries, from: source, to: target) {
+                        guard let index = Int(identifier) else { continue }
+                        outcome.translations[index] = finished(translation, of: index)
                     }
                 }
                 outcome.sources.append(source)
@@ -236,8 +277,32 @@ public actor Translator {
     }
 
     /// Lets go of the sessions, and with them the system's loaded models, when no translation is near.
-    public func releaseSessions() {
+    public func releaseSessions() async {
         sessions = [:]
+        await host?.release()
+    }
+
+    /// The system's translations of `texts`, each known by its identifier, from `source` into `target`, both installed:
+    /// with a session of the translator's own on macOS 26 and later, else with one its host holds.
+    private func translations(
+        of texts: [(id: String, text: String)], from source: Locale.Language, to target: Locale.Language
+    ) async throws -> [String: String] {
+        if ownsSessions, #available(macOS 26, *) {
+            return try await Self.translations(of: texts, with: session(from: source, to: target))
+        }
+        guard let host else { throw SessionUnavailable() }
+        return try await host.translate(texts, source, target)
+    }
+
+    /// `session`'s translations of `texts`, each known by its identifier: an identifier left out for a text the system
+    /// gave nothing back for.
+    public static func translations(of texts: [(id: String, text: String)], with session: TranslationSession) async throws -> [String: String] {
+        let requests = texts.map { TranslationSession.Request(sourceText: $0.text, clientIdentifier: $0.id) }
+        var translated: [String: String] = [:]
+        for response in try await session.translations(from: requests) {
+            if let identifier = response.clientIdentifier { translated[identifier] = response.targetText }
+        }
+        return translated
     }
 
     @available(macOS 26, *)
