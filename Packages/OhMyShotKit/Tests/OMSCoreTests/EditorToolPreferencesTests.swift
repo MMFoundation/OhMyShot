@@ -3,7 +3,7 @@ import Testing
 @testable import OMSCore
 
 /// Settings › Capture › Mark Up as it is kept: the tool in-place Mark Up starts with, whether tools stay in hand, and
-/// the tool last picked up in place.
+/// the tool last in hand in place.
 @MainActor
 struct EditorToolPreferencesTests {
     private func defaults() throws -> (UserDefaults, String) {
@@ -37,7 +37,7 @@ struct EditorToolPreferencesTests {
         #expect(EditorToolPreferences(defaults: defaults).inPlaceOpeningTool == .lastUsed)
     }
 
-    /// Last tool used is the one last picked up in place, and Select before there is one.
+    /// Last tool used is the one last in hand in place, and Select before there is one.
     @Test func lastToolUsedStartsWithTheToolLastPickedUp() throws {
         let (defaults, suite) = try defaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -46,7 +46,7 @@ struct EditorToolPreferencesTests {
         #expect(preferences.inPlaceStartingTool == .select)
         preferences.lastInPlaceTool = .text
         #expect(preferences.inPlaceStartingTool == .text)
-        // A tool chosen comes first, whatever was picked up last.
+        // A tool chosen comes first, whatever was in hand last.
         preferences.inPlaceOpeningTool = .tool(.magnifier)
         #expect(preferences.inPlaceStartingTool == .magnifier)
     }
@@ -74,7 +74,7 @@ struct EditorToolPreferencesTests {
         #expect(offered.first == .select)
     }
 
-    /// Reset puts both choices back and leaves the tool last picked up, which the app keeps rather than chooses.
+    /// Reset puts both choices back and leaves the tool last in hand, which the app keeps rather than chooses.
     @Test func restoringTheDefaultsLeavesTheToolLastPickedUp() throws {
         let (defaults, suite) = try defaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -91,7 +91,7 @@ struct EditorToolPreferencesTests {
         #expect(reopened.lastInPlaceTool == .arrow)
     }
 
-    /// A choice changing is announced once; the tool last picked up, or a choice set to what it was, is not.
+    /// A choice changing is announced once; the tool last in hand, or a choice set to what it was, is not.
     @Test func everyChangeOfAChoiceIsAnnounced() throws {
         let (defaults, suite) = try defaults()
         defer { defaults.removePersistentDomain(forName: suite) }

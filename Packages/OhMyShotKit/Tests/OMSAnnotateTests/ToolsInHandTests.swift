@@ -201,11 +201,12 @@ struct ToolsInHandTests {
         #expect(try chip(.arrow, in: kept.toolbar).accessibilityValue() as? String == "Locked")
     }
 
-    /// Last tool used is the one last picked up in place; putting it down or choosing Select picks up none.
-    @Test func lastToolUsedIsTheOneLastPickedUpInPlace() throws {
+    /// Last tool used is the one last in hand in place, picked up or started with; putting it down or choosing Select is
+    /// none.
+    @Test func lastToolUsedIsTheOneLastInHandInPlace() throws {
         let preferences = self.preferences(startingWith: .lastUsed)
         let first = try annotator(preferences)
-        #expect(first.session.tool == .select)
+        #expect(first.session.tool == .select && preferences.lastInPlaceTool == nil)
         try chip(.pen, in: first.toolbar).performClick(nil)
         #expect(first.session.tool == .pen && preferences.lastInPlaceTool == .pen)
         first.session.tool = .highlightBox
@@ -215,6 +216,12 @@ struct ToolsInHandTests {
 
         let next = try annotator(preferences)
         #expect(next.session.tool == .highlightBox && next.toolbar.selectedTool == .highlightBox)
+        // The tool Mark Up starts with is in hand, though no chip picked it up: it is the last one used after.
+        preferences.inPlaceOpeningTool = .tool(.pen)
+        _ = try annotator(preferences)
+        #expect(preferences.lastInPlaceTool == .pen)
+        preferences.inPlaceOpeningTool = .lastUsed
+        #expect(try annotator(preferences).session.tool == .pen)
         // Only the tools in place offers: none of the editor's, and nothing that isn't a tool.
         #expect(InPlaceAnnotationView.startingTool(self.preferences(startingWith: .tool(.crop))) == .select)
         #expect(InPlaceAnnotationView.startingTool(self.preferences(startingWith: .tool(.copy))) == .select)

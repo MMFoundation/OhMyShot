@@ -139,6 +139,7 @@ public final class InPlaceAnnotationView: NSView {
         }
         session.observe { [weak self] event in self?.sessionChanged(event) }
         toolbar.select(session.tool == .select ? nil : session.tool, locked: session.isToolLocked)
+        rememberToolInHand()
         capsule.refresh(from: session, canvas: canvas)
         layoutSelection()
         setAccessibilityElement(true)
@@ -153,7 +154,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     /// The tool Mark Up starts with, as Settings › Capture › Mark Up chooses: Select unless another is chosen, or the
-    /// last one picked up in place; one it doesn't offer is Select.
+    /// last one in hand in place; one it doesn't offer is Select.
     static func startingTool(_ preferences: EditorToolPreferences) -> AnnotationTool {
         preferences.inPlaceStartingTool.tool.flatMap { $0.isOfferedInPlace ? $0 : nil } ?? .select
     }
@@ -364,8 +365,7 @@ public final class InPlaceAnnotationView: NSView {
             refreshCapsule()
         case .tool:
             toolbar.select(session.tool == .select ? nil : session.tool, locked: session.isToolLocked)
-            // The tool picked up, which Mark Up can start with next time; putting one down picks up none.
-            if session.tool != .select { session.toolPreferences.lastInPlaceTool = session.tool.shortcut }
+            rememberToolInHand()
             refreshCapsule()
             window?.invalidateCursorRects(for: self)
         case .history:
@@ -375,6 +375,13 @@ public final class InPlaceAnnotationView: NSView {
         case .textLines:
             if session.tool == .highlighter { refreshCapsule() }
         }
+    }
+
+    /// The tool in hand, the one Mark Up started with or one picked up since, which Last tool used starts with next time;
+    /// Select, as one is put down, is none.
+    private func rememberToolInHand() {
+        guard session.tool != .select else { return }
+        session.toolPreferences.lastInPlaceTool = session.tool.shortcut
     }
 
     private func undoChanged() {

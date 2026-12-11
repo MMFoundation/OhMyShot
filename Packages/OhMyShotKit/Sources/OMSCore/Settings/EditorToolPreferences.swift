@@ -3,7 +3,7 @@ import Observation
 
 /// How the annotation editor's tools are picked up and put down, as Settings › Capture › Mark Up has it: the tool
 /// in-place Mark Up starts with, and whether a tool stays in hand after a mark, in place and in the editor's window. Kept
-/// in the user defaults, with the tool last picked up in place, which Mark Up can start with.
+/// in the user defaults, with the tool last in hand in place, which Mark Up can start with.
 @MainActor
 @Observable
 public final class EditorToolPreferences {
@@ -12,9 +12,9 @@ public final class EditorToolPreferences {
     /// Posted after a choice changes, for the sessions and views that follow it without observing it.
     public static let didChange = Notification.Name("OhMyShot.EditorToolPreferencesDidChange")
 
-    /// What in-place Mark Up starts with: one of the tools it offers, Select among them, or the one last picked up there.
+    /// What in-place Mark Up starts with: one of the tools it offers, Select among them, or the one last in hand there.
     public enum OpeningTool: Hashable, Sendable {
-        /// The tool last picked up in place; Select until one has been.
+        /// The tool last in hand in place; Select until there has been one.
         case lastUsed
         case tool(EditorShortcut)
 
@@ -73,8 +73,8 @@ public final class EditorToolPreferences {
         }
     }
 
-    /// The tool last picked up in place, which Mark Up starts with when the last one used is chosen. Kept, not chosen:
-    /// Restore Defaults leaves it.
+    /// The tool last in hand in place, the one Mark Up started with or one picked up since, which Mark Up starts with
+    /// when the last one used is chosen. Kept, not chosen: Restore Defaults leaves it.
     public var lastInPlaceTool: EditorShortcut? {
         didSet {
             guard lastInPlaceTool != oldValue else { return }
@@ -82,7 +82,7 @@ public final class EditorToolPreferences {
         }
     }
 
-    /// The tool in-place Mark Up starts with now: the one chosen, or the one last picked up in place.
+    /// The tool in-place Mark Up starts with now: the one chosen, or the one last in hand in place.
     public var inPlaceStartingTool: EditorShortcut {
         switch inPlaceOpeningTool {
         case .tool(let tool): tool

@@ -51719,36 +51719,36 @@
         }
       }
     },
-    "The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last picked up in Mark Up. The editor’s window always opens with the tool you last used in it." : {
+    "The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last used in Mark Up. The editor’s window always opens with the tool you last used in it." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La herramienta seleccionada cuando Marcar empieza en un área elegida, desde Anotar área o Todo en uno. Con Seleccionar, hasta que eliges una herramienta, arrastrar dentro del área la mueve y sus bordes la redimensionan. “Última herramienta usada” empieza con la última herramienta que elegiste en Marcar. La ventana del editor siempre se abre con la última herramienta que usaste en ella."
+            "value" : "La herramienta seleccionada cuando Marcar empieza en un área elegida, desde Anotar área o Todo en uno. Con Seleccionar, hasta que eliges una herramienta, arrastrar dentro del área la mueve y sus bordes la redimensionan. “Última herramienta usada” empieza con la última herramienta que usaste en Marcar. La ventana del editor siempre se abre con la última herramienta que usaste en ella."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L’outil en main quand Annoter démarre sur une zone choisie, depuis Annoter une zone ou Tout-en-un. Avec Sélectionner, jusqu’à ce que vous preniez un outil, faire glisser dans la zone la déplace et ses bords la redimensionnent. Avec Dernier outil utilisé, Annoter démarre avec le dernier outil que vous y avez pris. La fenêtre de l’éditeur s’ouvre toujours avec le dernier outil que vous y avez utilisé."
+            "value" : "L’outil en main quand Annoter démarre sur une zone choisie, depuis Annoter une zone ou Tout-en-un. Avec Sélectionner, jusqu’à ce que vous preniez un outil, faire glisser dans la zone la déplace et ses bords la redimensionnent. Avec Dernier outil utilisé, Annoter démarre avec le dernier outil que vous y avez utilisé. La fenêtre de l’éditeur s’ouvre toujours avec le dernier outil que vous y avez utilisé."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選んだ範囲でマークアップを始めるとき（「範囲に注釈を付ける」やオールインワンから）に選択されているツールです。「選択」では、ツールを選ぶまで、範囲の内側をドラッグすると範囲が移動し、端をドラッグするとサイズが変わります。「最後に使ったツール」では、マークアップで最後に選んだツールで始まります。エディタウインドウは常に、そこで最後に使ったツールで開きます。"
+            "value" : "選んだ範囲でマークアップを始めるとき（「範囲に注釈を付ける」やオールインワンから）に選択されているツールです。「選択」では、ツールを選ぶまで、範囲の内側をドラッグすると範囲が移動し、端をドラッグするとサイズが変わります。「最後に使ったツール」では、マークアップで最後に使ったツールで始まります。エディタウインドウは常に、そこで最後に使ったツールで開きます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从“标注区域”或“多合一”对所选区域开始原地标注时选中的工具。选择“选择”时，在选用工具之前，在区域内拖移会移动区域，拖移边缘会调整其大小。“上次使用的工具”会以你上次在原地标注中选用的工具开始。编辑器窗口总是以你上次在其中使用的工具打开。"
+            "value" : "从“标注区域”或“多合一”对所选区域开始原地标注时选中的工具。选择“选择”时，在选用工具之前，在区域内拖移会移动区域，拖移边缘会调整其大小。“上次使用的工具”会以你上次在原地标注中使用的工具开始。编辑器窗口总是以你上次在其中使用的工具打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從「標註區域」或「多合一」對所選區域開始原地標註時選取的工具。選擇「選取」時，在選用工具之前，在區域內拖移會移動區域，拖移邊緣會調整其大小。「上次使用的工具」會以你上次在原地標註中選用的工具開始。編輯器視窗總是以你上次在其中使用的工具打開。"
+            "value" : "從「標註區域」或「多合一」對所選區域開始原地標註時選取的工具。選擇「選取」時，在選用工具之前，在區域內拖移會移動區域，拖移邊緣會調整其大小。「上次使用的工具」會以你上次在原地標註中使用的工具開始。編輯器視窗總是以你上次在其中使用的工具打開。"
           }
         }
       }

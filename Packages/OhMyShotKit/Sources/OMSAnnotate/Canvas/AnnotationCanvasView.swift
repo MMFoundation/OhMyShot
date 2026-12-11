@@ -1519,7 +1519,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         keyboardPlacement = nil
         // A press ends the wheel's gesture on a counter: notches after it are a new undo step.
         endCounterWheel()
-        let finishedText = editing != nil && endEditing()
+        let finishedText = endEditing()
         window?.makeFirstResponder(self)
         let location = convert(event.locationInWindow, from: nil)
         if isPickingColor {
@@ -2702,7 +2702,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
 
     /// Finishes editing text: an empty text mark goes away, and a new one leaves no undo step. Text that
     /// was written puts the Text tool down unless it is kept in hand; either way the click that ended it starts no
-    /// other (`mouseDown`). Returns whether text was written.
+    /// other (`mouseDown`). Returns whether text was written: false when none was being edited.
     @discardableResult
     func endEditing() -> Bool {
         guard let editing else { return false }

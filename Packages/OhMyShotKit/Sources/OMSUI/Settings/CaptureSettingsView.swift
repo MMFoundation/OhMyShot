@@ -152,7 +152,7 @@ struct CaptureSettingsView: View {
             SettingsDivider()
 
             SettingsRow(String(localized: "Mark Up", bundle: .module), help: [
-                HelpTopic(String(localized: "Start with", bundle: .module), Text("The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last picked up in Mark Up. The editor’s window always opens with the tool you last used in it.", bundle: .module)),
+                HelpTopic(String(localized: "Start with", bundle: .module), Text("The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last used in Mark Up. The editor’s window always opens with the tool you last used in it.", bundle: .module)),
                 HelpTopic(String(localized: "Keep tools in hand", bundle: .module), Text("Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, and Magnifier stay in hand after each mark, as Pen, Highlighter, Counter, and Redact always do, in place and in the editor’s window; a ring around the button shows it, as after a double-click. Press Escape or choose another tool to put one down; click its button to put it down after one more mark. The click that finishes a text starts no other; the next click does. When this is off, they are put down after one mark unless you double-click them.", bundle: .module)),
             ]) {
                 VStack(alignment: .leading, spacing: 6) {
