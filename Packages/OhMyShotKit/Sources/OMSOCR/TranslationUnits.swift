@@ -96,6 +96,28 @@ public enum TranslationUnits {
         return units
     }
 
+    /// Units for text written out rather than read from a picture, as the Translation Card's holds it: one for each line
+    /// with anything on it, a drawn bullet (`Bullets.drawnMark`) taken off a list item as `group` takes a read one off.
+    /// A unit's `lines` holds the index of its line in `text`, blank lines counted, so `Translator.text(of:lines:_:)`
+    /// puts each translation back on its own line.
+    public static func lines(of text: String) -> [TranslationUnit] {
+        let bullet = Bullets.drawnMark.trimmingCharacters(in: .whitespaces)
+        var units: [TranslationUnit] = []
+        for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            let bulleted = text.hasPrefix(bullet)
+            if bulleted { text = text.dropFirst(bullet.count).trimmingCharacters(in: .whitespaces) }
+            guard !text.isEmpty else { continue }
+            units.append(TranslationUnit(lines: [index], text: text, box: .zero, bulleted: bulleted))
+        }
+        return units
+    }
+
+    /// The text of `units` one to a line, each list item behind its drawn bullet: what was read, written out.
+    public static func text(of units: [TranslationUnit]) -> String {
+        units.map { ($0.bulleted ? Bullets.drawnMark : "") + $0.text }.joined(separator: "\n")
+    }
+
     private static func makeHorizontalUnit(
         _ indices: [Int], lines: [OCRLine], inCode: [Bool], technical: Bool
     ) -> TranslationUnit {

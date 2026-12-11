@@ -155,6 +155,9 @@ extension CompositionRoot {
         case .liveTranslate:
             captures.cancelSelfTimer()
             liveTranslation.toggle()
+        case .translateText:
+            captures.cancelSelfTimer()
+            textCapture.translateText()
         case .pickColor:
             captures.cancelSelfTimer()
             colorPicker.pickColor()
@@ -571,7 +574,7 @@ extension CompositionRoot {
         switch shortcut {
         case .captureArea, .allInOne, .annotateArea, .pinArea, .captureAreaAndCopy, .captureAreaAndSave,
              .captureAreaAndAnnotate, .captureAreaAndUpload, .captureWindow, .selfTimer,
-             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate,
+             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate, .translateText,
              .pickColor, .measure, .recordScreen, .scrollingCapture:
             true
         default:

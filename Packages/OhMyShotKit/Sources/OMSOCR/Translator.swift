@@ -81,6 +81,17 @@ public actor Translator {
         return (output as String, translated)
     }
 
+    /// `text`, each line `units` were made of (`TranslationUnits.lines(of:)`) translated where `outcome` translated it,
+    /// every other line, blank ones too, as it was.
+    public nonisolated static func text(of text: String, lines units: [TranslationUnit], _ outcome: Outcome) -> String {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        for (index, unit) in units.enumerated() {
+            guard let translation = outcome.translations[index], let line = unit.lines.first, lines.indices.contains(line) else { continue }
+            lines[line] = (unit.bulleted ? Bullets.drawnMark : "") + translation
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// `host`: where the system's sessions come from on macOS 15 (`SessionHost`); without one, text in a language
     /// already installed can't be translated there, and the translation fails with `SessionUnavailable`.
     public init(host: SessionHost? = nil) {
@@ -115,12 +126,14 @@ public actor Translator {
 
     /// Translates every unit that is not skipped into `target`, or, when it is nil, into the first of
     /// `preferred` that most of the text is not already in: with English and Chinese preferred, an
-    /// English page is translated into Chinese and a Chinese one into English.
+    /// English page is translated into Chinese and a Chinese one into English. `language`: the language the text is
+    /// in, when the person said; else each unit's is detected.
     public func translate(
-        _ units: [TranslationUnit], to target: Locale.Language?, preferred: [Locale.Language] = Translator.preferredLanguages()
+        _ units: [TranslationUnit], to target: Locale.Language?, from language: Locale.Language? = nil,
+        preferred: [Locale.Language] = Translator.preferredLanguages()
     ) async throws -> Outcome {
         let candidates = units.indices.filter { units[$0].skip == nil }
-        let readings = Self.languages(of: candidates.map { units[$0].text }, preferred: preferred)
+        let readings = Self.readings(of: candidates.map { units[$0].text }, in: language, preferred: preferred)
         let detected = readings.enumerated().map { (index: candidates[$0], language: $1.language) }
         let confident = Set(readings.indices.filter { readings[$0].confident }.map { candidates[$0] })
         let target = target ?? Self.automaticTarget(for: detected.map { (units[$0.index].text, $0.language) }, preferred: preferred)
@@ -195,19 +208,19 @@ public actor Translator {
         return outcome
     }
 
-    /// Translates as `translate(_:to:preferred:)` does, with `cloud` in place of the system's models: the target is
+    /// Translates as `translate(_:to:from:preferred:)` does, with `cloud` in place of the system's models: the target is
     /// chosen the same way, and every unit that is not skipped and not surely in it already goes, in whatever language
     /// it is, whether the system translates that language or not, so nothing needs a download. A word or two read as the
     /// target only by a guess goes too, for the model to tell (`isSurely`); given back as it was, it is in the target.
-    /// A unit the model leaves out stays as read.
+    /// A unit the model leaves out stays as read. `language`: the language the text is in, when the person said.
     /// - Throws: What `cloud` throws. The system's models don't stand in here: whoever asked says why and translates
-    ///   with them (`translate(_:to:preferred:)`), as a cloud reading that fails leaves this Mac's.
+    ///   with them (`translate(_:to:from:preferred:)`), as a cloud reading that fails leaves this Mac's.
     public func translate(
-        _ units: [TranslationUnit], to target: Locale.Language?, preferred: [Locale.Language] = Translator.preferredLanguages(),
-        with cloud: Cloud
+        _ units: [TranslationUnit], to target: Locale.Language?, from language: Locale.Language? = nil,
+        preferred: [Locale.Language] = Translator.preferredLanguages(), with cloud: Cloud
     ) async throws -> Outcome {
         let candidates = units.indices.filter { units[$0].skip == nil }
-        let readings = Self.languages(of: candidates.map { units[$0].text }, preferred: preferred)
+        let readings = Self.readings(of: candidates.map { units[$0].text }, in: language, preferred: preferred)
         let target = target ?? Self.automaticTarget(for: zip(candidates, readings).map { (units[$0].text, $1.language) }, preferred: preferred)
         var outcome = Outcome(target: target)
         var texts: [Int: String] = [:]
@@ -519,6 +532,15 @@ public actor Translator {
             if total == 0 || Double(already) < Double(total) * 0.5 { return language }
         }
         return preferred.first ?? Locale.Language(languageCode: .english)
+    }
+
+    /// The language of each of `texts`: `language` for all of them, as sure as can be, when the person said which;
+    /// else as `languages(of:preferred:)` detects it.
+    static func readings(
+        of texts: [String], in language: Locale.Language?, preferred: [Locale.Language]
+    ) -> [(language: Locale.Language?, confident: Bool)] {
+        guard let language else { return languages(of: texts, preferred: preferred) }
+        return texts.map { _ in (language, true) }
     }
 
     /// The language of each text, as the page has it, and whether it was read with confidence.

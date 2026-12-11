@@ -1,0 +1,90 @@
+import CoreGraphics
+import Foundation
+import Synchronization
+import Testing
+@preconcurrency import Translation
+@testable import OMSOCR
+
+/// Text written out rather than read from a picture, as the Translation Card holds it: translated line by line, in the
+/// language the person said it is in when they did.
+struct WrittenTextTranslationTests {
+    private let english = Locale.Language(identifier: "en")
+    private let hans = Locale.Language(identifier: "zh-Hans")
+
+    @Test func eachLineWithAnythingOnItIsAUnitAndComesBackInItsPlace() {
+        let text = "Open\n\n\(Bullets.drawnMark)Free\n  Settings  "
+        let units = TranslationUnits.lines(of: text)
+        #expect(units.map(\.text) == ["Open", "Free", "Settings"])
+        #expect(units.map(\.lines) == [[0], [2], [3]])
+        #expect(units.map(\.bulleted) == [false, true, false])
+        var outcome = Translator.Outcome(target: hans)
+        outcome.translations = [0: "打开", 1: "免费"]
+        #expect(Translator.text(of: text, lines: units, outcome) == "打开\n\n\(Bullets.drawnMark)免费\n  Settings  ")
+    }
+
+    @Test func readTextIsWrittenOutAUnitToALine() {
+        let units = [
+            TranslationUnit(lines: [0], text: "Release Notes", box: .zero),
+            TranslationUnit(lines: [1, 2], text: "Fixes a crash when the window closes.", box: .zero),
+            TranslationUnit(lines: [3], text: "Faster export", box: .zero, bulleted: true),
+        ]
+        let text = TranslationUnits.text(of: units)
+        #expect(text == "Release Notes\nFixes a crash when the window closes.\n\(Bullets.drawnMark)Faster export")
+        #expect(TranslationUnits.lines(of: text).map(\.text) == units.map(\.text))
+        #expect(TranslationUnits.lines(of: text).map(\.bulleted) == [false, false, true])
+    }
+
+    /// Records what the host is asked to translate from.
+    private final class Host: Sendable {
+        let sources = Mutex<[Locale.Language]>([])
+
+        var sessionHost: Translator.SessionHost {
+            Translator.SessionHost(
+                translate: { [self] texts, source, _ in
+                    sources.withLock { $0.append(source) }
+                    return Dictionary(uniqueKeysWithValues: texts.map { ($0.id, "〔\($0.text)〕") })
+                },
+                release: {}
+            )
+        }
+    }
+
+    @Test func aLanguageThePersonChoseIsTranslatedFromAsItIs() async throws {
+        let host = Host()
+        let translator = Translator(host: host.sessionHost, ownsSessions: false) { _, _ in .installed }
+        // "Pain" reads as French on its own; the person said it is English.
+        let units = TranslationUnits.lines(of: "Pain")
+        let outcome = try await translator.translate(units, to: hans, from: english, preferred: [english, hans])
+        #expect(outcome.sources == [english])
+        #expect(outcome.translations == [0: "〔Pain〕"])
+        #expect(host.sources.withLock { $0 } == [english])
+    }
+
+    @Test func textSaidToBeInTheTargetIsLeftAsItIs() async throws {
+        let host = Host()
+        let translator = Translator(host: host.sessionHost, ownsSessions: false) { _, _ in .installed }
+        let units = TranslationUnits.lines(of: "Developer tools")
+        let outcome = try await translator.translate(units, to: hans, from: hans, preferred: [english, hans])
+        #expect(outcome.inTarget == [0])
+        #expect(outcome.translations.isEmpty)
+        #expect(host.sources.withLock { $0.isEmpty })
+    }
+
+    @Test func withACloudModelTheLanguageThePersonChoseCountsToo() async throws {
+        let translator = Translator(host: nil, ownsSessions: false) { _, _ in .installed }
+        let sent = Mutex<[[Int: String]]>([])
+        let cloud: Translator.Cloud = { texts, _ in
+            sent.withLock { $0.append(texts) }
+            return texts.mapValues { "〔\($0)〕" }
+        }
+        let pain = try await translator.translate(TranslationUnits.lines(of: "Pain"), to: hans, from: english, preferred: [english, hans], with: cloud)
+        #expect(pain.sources == [english])
+        #expect(pain.translations == [0: "〔Pain〕"])
+        // Said to be in the target already, nothing goes.
+        let same = try await translator.translate(
+            TranslationUnits.lines(of: "Developer tools"), to: hans, from: hans, preferred: [english, hans], with: cloud
+        )
+        #expect(same.inTarget == [0])
+        #expect(sent.withLock { $0 } == [[0: "Pain"]])
+    }
+}

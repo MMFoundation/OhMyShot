@@ -97,6 +97,7 @@ extension CompositionRoot {
                 self?.handle(.captureFormula, from: .menu)
             },
             .init(title: String(localized: "Translate Area"), systemImage: "translate", shortcut: .translateArea) { [weak self] in self?.handle(.translateArea, from: .menu) },
+            .init(title: String(localized: "Translate Text"), systemImage: "text.bubble", shortcut: .translateText) { [weak self] in self?.handle(.translateText, from: .menu) },
             .init(
                 title: String(localized: "Live Translate"),
                 systemImage: "captions.bubble",

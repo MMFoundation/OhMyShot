@@ -49,6 +49,8 @@ public enum CaptureShortcut: String, CaseIterable, Sendable {
     case translateArea
     /// Continuously watch and translate text on the live screen.
     case liveTranslate
+    /// Drag over text and its translation opens in a small card beside the pointer.
+    case translateText
     /// Take a color off the frozen screen.
     case pickColor
     /// Measure the frozen screen.
@@ -131,6 +133,7 @@ public enum CaptureShortcut: String, CaseIterable, Sendable {
         case .captureFormula: String(localized: "Capture Formula", bundle: .module)
         case .translateArea: String(localized: "Translate Area", bundle: .module)
         case .liveTranslate: String(localized: "Live Translate", bundle: .module)
+        case .translateText: String(localized: "Translate Text", bundle: .module)
         case .pickColor: String(localized: "Pick Color", bundle: .module)
         case .measure: String(localized: "Measure", bundle: .module)
         case .drawOnScreen: String(localized: "Draw on Screen", bundle: .module)
@@ -524,7 +527,7 @@ public final class HotkeyCenter {
         case .saveReplay: profile == .development ? KeyboardShortcuts.Shortcut(.minus, modifiers: modifiers) : nil
         case .scrollingCapture: profile == .development ? KeyboardShortcuts.Shortcut(.equal, modifiers: modifiers) : nil
         case .captureWindow, .capturePreviousArea, .selfTimer, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload,
-             .captureFullscreenAndUpload, .captureTextJoined, .captureTextInWindow, .captureFormula, .liveTranslate, .openHistory, .copyLatestCapture, .annotateLatestCapture,
+             .captureFullscreenAndUpload, .captureTextJoined, .captureTextInWindow, .captureFormula, .liveTranslate, .translateText, .openHistory, .copyLatestCapture, .annotateLatestCapture,
              .openFromClipboard, .recognizeClipboard, .controlQuickAccess, .drawOnScreen, .screenGuides, .pinFromClipboard, .togglePins, .toggleDesktopIcons,
              .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .toggleReplayOverlay, .restoreRecentlyClosed: nil
         }
