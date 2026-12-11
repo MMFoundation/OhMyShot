@@ -729,11 +729,14 @@ final class CompositionRoot {
         recordings.onSaved = { [weak self] id, destination, isCurrent in
             self?.quickAccess.markSaved(id, at: destination, byCard: false, isCurrent: isCurrent)
         }
-        // Record Screen stops sound alone too, so it is told when Record Audio has no keys.
-        recordings.shortcutKeys = { [weak self] output in
-            guard let self else { return nil }
-            return output == .audio ? hotkeys.keys(for: .recordAudio) ?? hotkeys.keys(for: .recordScreen) : hotkeys.keys(for: .recordScreen)
-        }
+        recordings.shortcutKeys = { [weak self] output in self?.stopKeys(for: output) }
+    }
+
+    /// The keys VoiceOver tells for stopping a recording: Record Audio's for sound alone, else, or while it has none,
+    /// Record Screen's, which stops sound alone too.
+    private func stopKeys(for output: RecordingOutput) -> String? {
+        let audioKeys = output == .audio ? hotkeys.keys(for: .recordAudio) : nil
+        return audioKeys ?? hotkeys.keys(for: .recordScreen)
     }
 
     private func wireCaptureTools() {

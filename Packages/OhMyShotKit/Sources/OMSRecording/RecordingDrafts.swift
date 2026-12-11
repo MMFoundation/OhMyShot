@@ -283,20 +283,20 @@ public struct RecordingDrafts: Sendable {
         }
         let keptIDs = Set(drafts.map(\.id))
         for name in names {
-            let idString: String
-            if name.hasSuffix(".telemetry.json") {
-                idString = String(name.dropLast(".telemetry.json".count))
-            } else if name.hasSuffix(".camera.mov") {
-                idString = String(name.dropLast(".camera.mov".count))
-            } else if name.hasSuffix(".voice.mov") {
-                idString = String(name.dropLast(".voice.mov".count))
-            } else {
-                continue
-            }
-            guard let id = UUID(uuidString: idString), !excluding.contains(id), !keptIDs.contains(id) else { continue }
+            guard let id = Self.owner(ofFileBesideAMovie: name), !excluding.contains(id), !keptIDs.contains(id) else { continue }
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
         return drafts.sorted { ($0.info?.startedAt ?? .distantPast) < ($1.info?.startedAt ?? .distantPast) }
+    }
+
+    /// What a draft keeps beside its movie: the pointer's telemetry, the camera's movie, and the movie written again with
+    /// the voice isolated.
+    private static let besideAMovie = [".telemetry.json", ".camera.mov", ".voice.mov"]
+
+    /// The draft a file kept beside its movie belongs to, by the file's name; nil for any other file.
+    static func owner(ofFileBesideAMovie name: String) -> UUID? {
+        guard let suffix = besideAMovie.first(where: { name.hasSuffix($0) }) else { return nil }
+        return UUID(uuidString: String(name.dropLast(suffix.count)))
     }
 
     private func infoURL(for id: UUID) -> URL {

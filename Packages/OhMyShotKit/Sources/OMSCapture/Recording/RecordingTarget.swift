@@ -92,4 +92,9 @@ public struct RecordingChoices: Equatable, Sendable {
     public var recordsMicrophone: Bool {
         microphone && output.hasAudio
     }
+
+    /// Whether anything is left to record: the screen, or for sound alone, a sound.
+    public var recordsAnything: Bool {
+        output.recordsScreen || recordsSystemAudio || recordsMicrophone
+    }
 }

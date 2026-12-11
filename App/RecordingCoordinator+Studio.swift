@@ -89,10 +89,15 @@ extension RecordingCoordinator {
         if !openCaptureIDs.contains(id) { windowClosed?(id) }
     }
 
-    /// Opens a kept recording in the recording window: to play, trim, leave the sound out, make smaller, or
-    /// make a GIF of; a GIF only plays. Sound alone has nothing to show: it plays in QuickTime Player.
+    /// Opens a kept recording: sound alone, which has nothing to show, in QuickTime Player; any other in its window.
     func open(_ entry: HistoryItem) {
-        if entry.media == .audio { return play(soundAt: history.fileURL(for: entry)) }
+        guard entry.media != .audio else { return play(soundAt: history.fileURL(for: entry)) }
+        openInWindow(entry)
+    }
+
+    /// Opens a kept recording in the recording window: to play, trim, leave the sound out, make smaller, or
+    /// make a GIF of; a GIF only plays.
+    private func openInWindow(_ entry: HistoryItem) {
         if let window = windows[entry.id] { return window.show() }
         if let window = studioWindows[entry.id] { return window.show() }
         if preparingStudio.contains(entry.id) { return }

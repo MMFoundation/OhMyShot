@@ -335,7 +335,7 @@ final class RecordingCoordinator {
                 Log.recording.notice("Recording without the microphone: access is off")
                 microphoneDenied = true
                 plan.choices.microphone = false
-                if plan.choices.output.recordsScreen || plan.choices.recordsSystemAudio {
+                if plan.choices.recordsAnything {
                     VoiceOver.announce(String(localized: "Microphone access is off in System Settings. Recording without it."))
                 }
             }
@@ -346,18 +346,7 @@ final class RecordingCoordinator {
                 plan.choices.showsKeystrokes = false
             }
             guard case .countingDown = phase else { return }
-            // Sound alone whose only sound is the microphone, refused: nothing is left to record.
-            guard plan.choices.output.recordsScreen || plan.choices.recordsSystemAudio || plan.choices.recordsMicrophone else {
-                phase = .idle
-                showStatusAfterRecording()
-                NSSound.beep()
-                VoiceOver.announce(String(localized: "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings, Privacy and Security, Microphone."))
-                notice.show(
-                    String(localized: "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings › Privacy & Security › Microphone."),
-                    near: NSEvent.mouseLocation
-                )
-                return
-            }
+            guard plan.choices.recordsAnything else { return refuseSoundWithoutMicrophone() }
             phase = .countingDown(plan)
             // Restarting brings the camera back; choosing on the bar showed it already.
             showCamera(for: plan)
@@ -375,6 +364,19 @@ final class RecordingCoordinator {
                 Task { await self?.start(plan) }
             }
         }
+    }
+
+    /// Sound alone whose only sound was the microphone, refused once its access turned out to be off: nothing is left to
+    /// record.
+    private func refuseSoundWithoutMicrophone() {
+        phase = .idle
+        showStatusAfterRecording()
+        NSSound.beep()
+        VoiceOver.announce(String(localized: "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings, Privacy and Security, Microphone."))
+        notice.show(
+            String(localized: "Microphone access is off, so there is no sound to record. Turn on OhMyShot in System Settings › Privacy & Security › Microphone."),
+            near: NSEvent.mouseLocation
+        )
     }
 
     func cancelCountdown() {

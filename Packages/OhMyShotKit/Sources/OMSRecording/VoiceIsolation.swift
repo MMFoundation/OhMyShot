@@ -37,81 +37,126 @@ public enum VoiceIsolation {
         channels.lastIndex(of: 1)
     }
 
+    /// What became of a movie's microphone.
+    public enum Outcome: Equatable, Sendable {
+        /// Its voice was isolated now.
+        case isolated
+        /// It was isolated before: a draft left by a crash after that, which is never isolated twice.
+        case alreadyIsolated
+        /// The movie has no microphone.
+        case noMicrophone
+    }
+
+    /// What a movie written with its voice isolated carries: the movie and the mark take the old movie's place at once,
+    /// so a draft recovered after a crash at any point is isolated once.
+    static let isolatedMark = AVMetadataIdentifier(rawValue: "mdta/com.ohmyshot.voice-isolated")
+
     /// Isolates the voice in the microphone's track of the movie at `url`, the movie written while recording, keeping its
     /// other tracks as they were, in their order. The movie is written again at `scratch` and put in place of the old one
-    /// once whole; on failure `url` is left as it was. Returns false, changing nothing, when the movie has no microphone.
+    /// once whole; on failure `url` is left as it was, and it is left as it is when it has no microphone or was isolated.
     @concurrent
-    public static func isolate(movieAt url: URL, using scratch: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Bool {
+    public static func isolate(movieAt url: URL, using scratch: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Outcome {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        guard let microphoneIndex = microphoneIndex(ofTracksWithChannels: try await channels(of: audioTracks)) else { return .noMicrophone }
+        guard !(await isMarkedIsolated(asset)) else { return .alreadyIsolated }
+        guard isAvailable else { throw IsolationError.unavailable }
+        try? FileManager.default.removeItem(at: scratch)
+        do {
+            try await rewrite(asset, isolating: microphoneIndex, of: audioTracks, at: scratch, progress: progress)
+        } catch {
+            try? FileManager.default.removeItem(at: scratch)
+            throw error
+        }
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: scratch)
+        progress?(1)
+        return .isolated
+    }
+
+    /// Whether the movie of `asset` was written with its voice isolated.
+    static func isMarkedIsolated(_ asset: AVURLAsset) async -> Bool {
+        guard let metadata = try? await asset.load(.metadata) else { return false }
+        return !AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: isolatedMark).isEmpty
+    }
+
+    /// How many channels each of `tracks` has, in order; 0 for one that doesn't say.
+    private static func channels(of tracks: [AVAssetTrack]) async throws -> [Int] {
         var channels: [Int] = []
-        for track in audioTracks {
+        for track in tracks {
             let description = try await track.load(.formatDescriptions).first
             channels.append(Int(description.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame } ?? 0))
         }
-        guard let microphoneIndex = microphoneIndex(ofTracksWithChannels: channels) else { return false }
-        guard isAvailable else { throw IsolationError.unavailable }
-        let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        let duration = try await asset.load(.duration)
+        return channels
+    }
 
+    /// Writes the movie of `asset` again at `scratch`, marked, with the voice isolated in its audio track at
+    /// `microphoneIndex`.
+    private static func rewrite(
+        _ asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], at scratch: URL,
+        progress: (@Sendable (Double) -> Void)?
+    ) async throws {
+        let duration = try await asset.load(.duration)
         let reader = try AVAssetReader(asset: asset)
-        try? FileManager.default.removeItem(at: scratch)
         let writer = try AVAssetWriter(outputURL: scratch, fileType: .mov)
+        let mark = AVMutableMetadataItem()
+        mark.identifier = isolatedMark
+        mark.value = "1" as NSString
+        writer.metadata = [mark]
+        let (pumps, isolated) = try await pumps(
+            of: asset, isolating: microphoneIndex, of: audioTracks, from: reader, to: writer, duration: duration, progress: progress
+        )
+        guard reader.startReading() else { throw IsolationError.readingFailed(String(describing: reader.error)) }
+        guard writer.startWriting() else { throw IsolationError.writingFailed(String(describing: writer.error)) }
+        writer.startSession(atSourceTime: .zero)
+        do {
+            try await run(pumps, reading: reader, isolated: isolated)
+        } catch {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw error
+        }
+        writer.endSession(atSourceTime: duration)
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw IsolationError.writingFailed(String(describing: writer.error)) }
+    }
+
+    /// A pump for each of the movie's tracks, in its order: its pictures and its other sounds copied as they were, its
+    /// microphone's voice isolated; and the stream isolating it, which says whether it could.
+    private static func pumps(
+        of asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], from reader: AVAssetReader,
+        to writer: AVAssetWriter, duration: CMTime, progress: (@Sendable (Double) -> Void)?
+    ) async throws -> ([Pump], IsolatedStream?) {
         var pumps: [Pump] = []
-        for track in videoTracks {
+        for track in try await asset.loadTracks(withMediaType: .video) {
             pumps.append(try await copying(track, from: reader, to: writer))
         }
         var isolated: IsolatedStream?
         for (index, track) in audioTracks.enumerated() {
-            if index == microphoneIndex {
-                let (pump, stream) = try isolating(track, from: reader, to: writer, duration: duration, progress: progress)
-                pumps.append(pump)
-                isolated = stream
-            } else {
+            guard index == microphoneIndex else {
                 pumps.append(try await copying(track, from: reader, to: writer))
+                continue
             }
+            let (pump, stream) = try isolating(track, from: reader, to: writer, duration: duration, progress: progress)
+            pumps.append(pump)
+            isolated = stream
         }
+        return (pumps, isolated)
+    }
 
-        guard reader.startReading() else { throw IsolationError.readingFailed(String(describing: reader.error)) }
-        guard writer.startWriting() else { throw IsolationError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: .zero)
-        // All at once: the writer interleaves the tracks and waits for whichever is behind.
-        let running = pumps
+    /// Runs `pumps` all at once, as the writer interleaves the tracks and waits for whichever is behind. Throws when
+    /// cancelled, when reading failed, or when the effect failed part of the way, which left the rest of the voice out.
+    private static func run(_ pumps: [Pump], reading reader: AVAssetReader, isolated: IsolatedStream?) async throws {
         await withTaskCancellationHandler {
             await withTaskGroup(of: Void.self) { group in
-                for pump in running { group.addTask { await pump.run() } }
+                for pump in pumps { group.addTask { await pump.run() } }
             }
         } onCancel: {
-            running.forEach { $0.cancel() }
+            pumps.forEach { $0.cancel() }
         }
-        if Task.isCancelled {
-            reader.cancelReading()
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: scratch)
-            throw CancellationError()
-        }
-        guard reader.status != .failed else {
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: scratch)
-            throw IsolationError.readingFailed(String(describing: reader.error))
-        }
-        // An effect that failed part of the way left the rest of the voice out: the movie stays as it was recorded.
-        if let failure = isolated?.problem {
-            reader.cancelReading()
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: scratch)
-            throw IsolationError.renderingFailed(failure)
-        }
-        writer.endSession(atSourceTime: duration)
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            try? FileManager.default.removeItem(at: scratch)
-            throw IsolationError.writingFailed(String(describing: writer.error))
-        }
-        _ = try FileManager.default.replaceItemAt(url, withItemAt: scratch)
-        progress?(1)
-        return true
+        try Task.checkCancellation()
+        guard reader.status != .failed else { throw IsolationError.readingFailed(String(describing: reader.error)) }
+        if let problem = isolated?.problem { throw IsolationError.renderingFailed(problem) }
     }
 
     /// A pump copying `track` as it was encoded.

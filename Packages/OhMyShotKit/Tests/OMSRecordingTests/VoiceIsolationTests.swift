@@ -185,7 +185,7 @@ struct VoiceIsolationTests {
         let durationBefore = try await AVURLAsset(url: url).load(.duration)
 
         let progress = ProgressLog()
-        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) { progress.add($0) })
+        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) { progress.add($0) } == .isolated)
         #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
         #expect(progress.values.last == 1)
 
@@ -232,8 +232,23 @@ struct VoiceIsolationTests {
         }
         try await writer.finish(at: TestMedia.time(1))
         let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        #expect(!(try await VoiceIsolation.isolate(movieAt: url, using: scratch)))
+        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) == .noMicrophone)
         #expect(try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == modified)
+        #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
+    }
+
+    /// A draft left by a crash after its voice was isolated, before that was noted, is not isolated again: the movie
+    /// carries the mark it was written with.
+    @Test(.enabled(if: VoiceIsolation.isAvailable)) func aMovieIsIsolatedOnce() async throws {
+        let (url, _) = try await Self.recordedMovie(seconds: 1)
+        let scratch = url.deletingPathExtension().appendingPathExtension("voice.mov")
+        defer { [url, scratch].forEach { try? FileManager.default.removeItem(at: $0) } }
+        #expect(!(await VoiceIsolation.isMarkedIsolated(AVURLAsset(url: url))))
+        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) == .isolated)
+        #expect(await VoiceIsolation.isMarkedIsolated(AVURLAsset(url: url)))
+        let isolated = try Data(contentsOf: url)
+        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) == .alreadyIsolated)
+        #expect(try Data(contentsOf: url) == isolated)
         #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
     }
 }

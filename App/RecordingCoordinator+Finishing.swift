@@ -757,15 +757,16 @@ extension RecordingCoordinator {
         }
     }
 
-    /// Isolates the voice in the draft's microphone when it began with Voice Isolation on, and notes that it has, so it is
-    /// never done twice. When it can't be, the draft is kept as it was recorded, its microphone untouched.
+    /// Isolates the voice in the draft's microphone when it began with Voice Isolation on, and notes that it has. A movie
+    /// isolated before a crash, before that was noted, carries a mark that keeps it from being isolated again. When it
+    /// can't be, the draft is kept as it was recorded, its microphone untouched.
     private func isolateVoiceIfWanted(in draft: RecordingDrafts.Draft) async -> RecordingDrafts.Draft {
         guard var info = draft.info, info.isolatesVoice == true else { return draft }
         let probe = LatencyProbe("recording.voice")
         do {
-            let isolated = try await VoiceIsolation.isolate(movieAt: draft.movieURL, using: draft.voiceURL)
+            let outcome = try await VoiceIsolation.isolate(movieAt: draft.movieURL, using: draft.voiceURL)
             probe.end()
-            Log.recording.notice("Voice isolation \(isolated ? "cleaned the microphone" : "found no microphone", privacy: .public)")
+            Log.recording.notice("Voice isolation: \(String(describing: outcome), privacy: .public)")
         } catch {
             try? FileManager.default.removeItem(at: draft.voiceURL)
             Log.recording.error("Voice isolation failed; keeping the microphone as recorded: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .public)")
