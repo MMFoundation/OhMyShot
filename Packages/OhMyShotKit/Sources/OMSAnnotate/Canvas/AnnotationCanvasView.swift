@@ -51,6 +51,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     /// Chooses the pointer for a point in this view ahead of the canvas, for a host whose own controls
     /// reach over it (the in-place selection's edges); nil leaves it to the canvas.
     public var cursorOverride: ((CGPoint) -> NSCursor?)?
+    /// The keys that pick tools and do the editing actions, as Settings › Shortcuts has them.
+    var shortcuts: EditorShortcuts = .shared
     public var onCopy: (() -> Void)?
     /// Return with nothing of its own to do (no crop or background to finish, no text mark to open): the editor copies
     /// and closes, as Return copies and finishes in place. Not called in place, where the toolbar has Return.
@@ -2297,6 +2299,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             return true
         }
         if handleCommandKey(event, flags: flags, isCanvas: isCanvas) { return true }
+        if handleShortcutEquivalent(event, isCanvas: isCanvas) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
