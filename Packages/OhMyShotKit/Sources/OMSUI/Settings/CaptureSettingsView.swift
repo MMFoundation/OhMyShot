@@ -68,15 +68,21 @@ struct CaptureSettingsView: View {
             }
             if let allInOneToolbar {
                 SettingsRow(String(localized: "All-In-One", bundle: .module), help: [
+                    HelpTopic(String(localized: "Go straight to Mark Up", bundle: .module), Text("In All-In-One, a window you click or an area you drag opens in Mark Up right away, as it would with Mark Up chosen, without framing it first. Windows chosen with Shift are marked up together with the one you click. An area All-In-One brings back, with L or because it remembers it, is still framed, and with All-In-One captures a window in one click on, a click still captures the window. Without it, what you choose is framed so you can choose what to do with it.", bundle: .module)),
                     HelpTopic(String(localized: "Customize Toolbar…", bundle: .module), Text("Choose the buttons on All-In-One’s two bars, and their order: the modes at the foot of the screen before an area is chosen, and the buttons under the area. Copy & Close, left out until you choose it, copies the capture and ends there, without a Quick Access card. A button left out keeps its key.", bundle: .module)),
                 ]) {
-                    Button {
-                        customizesToolbar = true
-                    } label: {
-                        Text("Customize Toolbar…", bundle: .module)
-                    }
-                    .sheet(isPresented: $customizesToolbar) {
-                        AllInOneToolbarSheet(settings: settings, choices: allInOneToolbar())
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(isOn: $settings.allInOneMarksUpChosenArea) {
+                            Text("Go straight to Mark Up", bundle: .module)
+                        }
+                        Button {
+                            customizesToolbar = true
+                        } label: {
+                            Text("Customize Toolbar…", bundle: .module)
+                        }
+                        .sheet(isPresented: $customizesToolbar) {
+                            AllInOneToolbarSheet(settings: settings, choices: allInOneToolbar())
+                        }
                     }
                 }
             }

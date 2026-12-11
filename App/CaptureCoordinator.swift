@@ -294,7 +294,8 @@ final class CaptureCoordinator {
                 windowSnapshots: .init(shadow: effective.windowShadow, showsCursor: effective.showsPointer),
                 selfTimerDelay: effective.selfTimerDelay,
                 toolbar: settings.allInOneToolbar, modes: settings.allInOneModes,
-                capturesClickedWindow: settings.allInOneCapturesClickedWindow
+                capturesClickedWindow: settings.allInOneCapturesClickedWindow,
+                marksUpChosenArea: settings.allInOneMarksUpChosenArea
             ),
             overrides: sessionOverrides(for: captureOptions)
         )

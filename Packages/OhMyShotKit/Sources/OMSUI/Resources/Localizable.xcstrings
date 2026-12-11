@@ -21681,6 +21681,40 @@
         }
       }
     },
+    "Go straight to Mark Up" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir directamente a Marcar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer directement à Annoter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択後すぐにマークアップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接进入原地标注"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接進入原地標註"
+          }
+        }
+      }
+    },
     "Got It" : {
       "localizations" : {
         "en" : {
@@ -23391,6 +23425,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已輸入「%@」"
+          }
+        }
+      }
+    },
+    "In All-In-One, a window you click or an area you drag opens in Mark Up right away, as it would with Mark Up chosen, without framing it first. Windows chosen with Shift are marked up together with the one you click. An area All-In-One brings back, with L or because it remembers it, is still framed, and with All-In-One captures a window in one click on, a click still captures the window. Without it, what you choose is framed so you can choose what to do with it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Todo en uno, la ventana en la que haces clic o el área que arrastras se abre al instante en Marcar, como si hubieras elegido Marcar, sin enmarcarla antes. Las ventanas elegidas con Mayúsculas se marcan junto con la que pulses. Un área que Todo en uno recupera, con L o porque la recuerda, se sigue enmarcando, y con «Todo en uno captura una ventana con un clic» activado, un clic sigue capturando la ventana. Sin esto, lo que eliges se enmarca para que elijas qué hacer con ello."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans Tout-en-un, la fenêtre sur laquelle vous cliquez ou la zone que vous faites glisser s’ouvre aussitôt dans Annoter, comme si vous aviez choisi Annoter, sans être encadrée d’abord. Les fenêtres choisies avec Maj sont annotées avec celle sur laquelle vous cliquez. Une zone que Tout-en-un rappelle, avec L ou parce qu’il la mémorise, reste encadrée, et avec « Tout-en-un capture une fenêtre en un clic » activé, un clic capture toujours la fenêtre. Sans cela, ce que vous choisissez est encadré pour que vous choisissiez quoi en faire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オールインワンでは、クリックしたウインドウやドラッグした範囲が、枠で囲まれずにすぐにマークアップで開きます。先にマークアップを選んだときと同じです。Shift キーで選択したウインドウは、クリックしたウインドウと一緒にマークアップされます。L キーで呼び戻した範囲や記憶された範囲は、これまでどおり枠で表示されます。「オールインワンでクリックしたウインドウをすぐにキャプチャ」がオンのときは、クリックしたウインドウはキャプチャされます。オフのときは、選んだものが枠で囲まれ、どうするかを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在多合一中，你点按的窗口或拖移选择的区域会立即进入原地标注，如同先选择了“原地标注”，不会先框出。按住 Shift 选中的窗口会与你点按的窗口一起标注。多合一找回的区域（按 L 找回或因记住而框出的区域）仍会先框出；若同时打开了“多合一点按一下即截取窗口”，点按窗口仍会截取它。不勾选时，选中的内容会被框出，以便你选择如何处理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「多合一」中，你按一下的視窗或拖移選取的區域會立即進入原地標註，如同先選擇了「原地標註」，不會先框出。按住 Shift 選取的視窗會與你按一下的視窗一起標註。「多合一」找回的區域（按 L 找回或因記住而框出的區域）仍會先框出；若同時開啟了「『多合一』按一下即擷取視窗」，按一下視窗仍會擷取它。不勾選時，選取的內容會被框出，讓你選擇要如何處理。"
           }
         }
       }

@@ -192,11 +192,14 @@ public final class OverlayController {
         public var modes: ItemLayout
         /// A click on a window in Auto captures it at once, as Capture on the bar would, instead of framing it.
         public var capturesClickedWindow: Bool
+        /// What a click on a window or a drag chooses with nothing chosen first is marked up in place at once, as Mark Up
+        /// would, instead of framed with the bar; a window `capturesClickedWindow` captures is captured still.
+        public var marksUpChosenArea: Bool
 
         public init(
             offersUpload: Bool = false, showsCopy: Bool = true, windowSnapshots: WindowSnapshotOptions? = nil,
             selfTimerDelay: Int = 5, toolbar: ItemLayout = ItemLayout(), modes: ItemLayout = ItemLayout(),
-            capturesClickedWindow: Bool = false
+            capturesClickedWindow: Bool = false, marksUpChosenArea: Bool = false
         ) {
             self.offersUpload = offersUpload
             self.showsCopy = showsCopy
@@ -205,6 +208,7 @@ public final class OverlayController {
             self.toolbar = toolbar
             self.modes = modes
             self.capturesClickedWindow = capturesClickedWindow
+            self.marksUpChosenArea = marksUpChosenArea
         }
     }
 
@@ -999,6 +1003,7 @@ public final class OverlayController {
         case .text: String(localized: "Drag over text to copy it, or press Space to choose a window.", bundle: .module)
         case .annotate: String(localized: "Drag over an area to mark it up, or press Space to choose a window.", bundle: .module)
         case .screenshot where isAllInOne && allInOneAreaOnly: String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)
+        case .screenshot where marksUpChosenAreas: marksUpAnnouncement
         case .screenshot where isAllInOne: String(localized: "All-In-One. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         case .screenshot: String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module)
         case .color: String(localized: "Click or press Return to copy the color under the crosshair. The arrow keys move it a pixel.", bundle: .module)
@@ -3530,8 +3535,17 @@ extension OverlayController: OverlayViewDelegate {
         case .selfTimer?: String(localized: "Self-Timer. Choose an area or window to capture after the countdown.", bundle: .module)
         case .scroll?: String(localized: "Scrolling capture. Drag over the part that scrolls.", bundle: .module)
         case .record?: String(localized: "Record. Drag over an area to record it.", bundle: .module)
+        case nil where marksUpChosenAreas: marksUpAnnouncement
         case .screenshot?, .copyAndClose?, .color?, nil: String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         }
+    }
+
+    /// What VoiceOver says of All-In-One with nothing chosen while Settings have what is chosen marked up at once; a
+    /// window clicked is captured still where Settings capture it in one click.
+    private var marksUpAnnouncement: String {
+        capturesClickedWindows
+            ? String(localized: "All-In-One. Click a window to capture it, or drag over an area to mark it up in place.", bundle: .module)
+            : String(localized: "All-In-One. Click a window or drag over an area to mark it up in place.", bundle: .module)
     }
 
     func overlayViewDidRequestMeasure(_ view: OverlayView) {

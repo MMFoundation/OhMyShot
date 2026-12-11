@@ -173,6 +173,12 @@ struct SettingsSearchTests {
         #expect(SettingsTab.capture.row(matching: "reorder") == "All-In-One")
     }
 
+    /// Go straight to Mark Up is found in All-In-One's row.
+    @Test func goingStraightToMarkUpIsFound() {
+        #expect(SettingsTab.capture.row(matching: "Go straight to Mark Up") == "All-In-One")
+        #expect(SettingsTab.found("straight to Mark Up").first?.tab == .capture)
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

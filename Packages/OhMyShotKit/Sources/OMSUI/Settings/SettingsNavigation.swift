@@ -80,6 +80,7 @@ extension SettingsTab {
                     String(localized: "Hide desktop icons while capturing", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "cursor, mouse, aspect ratio, ratio, scan code, desktop icons", bundle: .module)),
                 SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
+                    String(localized: "Go straight to Mark Up", bundle: .module),
                     String(localized: "Customize Toolbar…", bundle: .module),
                     String(localized: "All-In-One Toolbar", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close", bundle: .module)),
