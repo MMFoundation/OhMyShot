@@ -308,4 +308,27 @@ struct TranslationDownloadRequestTests {
         #expect(told == ["fr false", "de true"])
         #expect(model.download == nil)
     }
+
+    @Test func theSameLanguagesAskedForAgainAreToldByTheSessionAlreadyPreparingThem() throws {
+        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
+        defer { model.unload() }
+        let french = Locale.Language(identifier: "fr")
+        let hans = Locale.Language(identifier: "zh-Hans")
+        var told: [String] = []
+        model.requestDownload(french, into: hans) { told.append("card \($0)") }
+        let preparing = model.downloadRequestID
+        let configuration = model.download
+        // Asked again, from the card and from the window's own button, before the first is in.
+        model.requestDownload(french, into: hans) { told.append("card again \($0)") }
+        model.requestDownload(french, into: hans)
+        #expect(model.downloadRequestID == preparing)
+        #expect(model.download == configuration)
+        #expect(told.isEmpty)
+        model.prepared(preparing, succeeded: true)
+        #expect(told == ["card true", "card again true"])
+        #expect(model.download == nil)
+    }
 }
