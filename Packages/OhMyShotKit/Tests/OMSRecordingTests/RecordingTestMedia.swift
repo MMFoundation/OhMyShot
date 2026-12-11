@@ -125,6 +125,16 @@ enum TestMedia {
         await writer.appendFrame(sample)
     }
 
+    /// Appends sound to `track` once the encoder would take it, so none is dropped for coming faster than a stream's.
+    static func append(_ sample: sending CMSampleBuffer, to track: RecordingWriter.Track, of writer: RecordingWriter) async throws {
+        var waited = 0
+        while !(await writer.isReady(for: track)), waited < 2_000 {
+            try await Task.sleep(for: .milliseconds(1))
+            waited += 1
+        }
+        await writer.appendAudio(sample, to: track)
+    }
+
     /// The movie's duration and each track's time range, in seconds.
     static func timing(of url: URL) async throws -> (duration: Double, video: ClosedRange<Double>, audio: [ClosedRange<Double>]) {
         let asset = AVURLAsset(url: url)

@@ -8,9 +8,10 @@ import OMSPixels
 /// loading the full image.
 extension HistoryStore {
     /// A thumbnail at most `maxPixels` on its long side, decoded without loading the full image; for a
-    /// recording, its first frame.
+    /// recording, its first frame, or for sound alone, its loudness along its length.
     @concurrent
     public static func thumbnail(of url: URL, maxPixels: Int) async -> CGImage? {
+        if isAudio(url) { return await AudioWaveform.picture(of: url, maxPixels: maxPixels) }
         if isMovie(url) {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
@@ -48,7 +49,7 @@ extension HistoryStore {
     /// The same, from a capture's file; a movie's first frame as `thumbnail(of:maxPixels:)` makes it.
     @concurrent
     public static func cardThumbnail(of url: URL, maxPixels: Int) async -> CGImage? {
-        if isMovie(url) { return await thumbnail(of: url, maxPixels: maxPixels) }
+        if isMovie(url) || isAudio(url) { return await thumbnail(of: url, maxPixels: maxPixels) }
         // The PNGs the app writes are read row by row, for what ImageIO leaves in the heap (see PNGThumbnail).
         if let data = try? Data(contentsOf: url, options: .alwaysMapped), let thumbnail = PNGThumbnail.make(from: data, maxPixels: maxPixels, part: CardPicture.shownRect) {
             return thumbnail

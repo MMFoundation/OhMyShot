@@ -50,8 +50,9 @@ final class StudioMCPBridge: StudioMCPHost {
         let openIDs = Set(recordings.studioWindows.keys)
         var results: [StudioMCPProjectSummary] = []
         for entry in history.items() where entry.kind == .recording {
-            let isGIF = CaptureMedia(recordingAt: history.fileURL(for: entry)) == .gif
-            if isGIF { continue }
+            // Studio films movies again: a GIF and sound alone have nothing for it.
+            let media = CaptureMedia(recordingAt: history.fileURL(for: entry))
+            if media == .gif || media == .audio { continue }
             results.append(StudioMCPProjectSummary(
                 id: entry.id.uuidString,
                 title: (entry.fileName as NSString).deletingPathExtension,

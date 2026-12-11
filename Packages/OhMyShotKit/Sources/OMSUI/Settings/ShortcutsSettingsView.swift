@@ -521,7 +521,7 @@ extension CaptureShortcut {
         case .captureArea, .annotateArea, .pinArea, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload, .captureFullscreen,
              .captureFullscreenAndUpload, .captureWindow, .capturePreviousArea, .allInOne, .selfTimer, .scrollingCapture:
             0
-        case .recordScreen, .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .saveReplay, .toggleReplayOverlay:
+        case .recordScreen, .recordAudio, .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .saveReplay, .toggleReplayOverlay:
             1
         case .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate, .translateText:
             2

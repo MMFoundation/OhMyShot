@@ -809,7 +809,7 @@ private struct OverflowCaptureRow: View {
 
     @ViewBuilder private var detail: some View {
         if item.kind == .recording, let title = CaptureCardView.durationTitle(for: item) {
-            Label { Text(verbatim: title) } icon: { Image(systemName: "play.fill").imageScale(.small) }
+            Label { Text(verbatim: title) } icon: { Image(systemName: item.media == .audio ? "waveform" : "play.fill").imageScale(.small) }
                 .labelStyle(.titleAndIcon)
         } else {
             Text(verbatim: "\(item.pixelWidth) × \(item.pixelHeight)")

@@ -63,22 +63,8 @@ extension CompositionRoot {
             ) { [weak self] in
                 self?.scrolling.cancel()
             },
-            .init(
-                title: String(localized: "Record Screen"),
-                systemImage: "record.circle",
-                shortcut: .recordScreen,
-                currentTitle: { [weak self] in
-                    guard let self else { return String(localized: "Record Screen") }
-                    if recordings.isRecording { return String(localized: "Stop Recording") }
-                    if recordings.isCountingDown { return String(localized: "Cancel Recording") }
-                    return String(localized: "Record Screen")
-                },
-                isActiveStatus: { [weak self] in
-                    self?.recordings.isRecording == true || self?.recordings.isCountingDown == true
-                }
-            ) { [weak self] in
-                self?.handle(.recordScreen, from: .menu)
-            },
+            recordScreenEntry(),
+            recordAudioEntry(),
             // While a Studio movie is exported after its window closed, it can be stopped from here.
             .init(
                 title: String(localized: "Cancel Studio Export"),
@@ -318,6 +304,36 @@ extension CompositionRoot {
                 }
             }
         }
+    }
+
+    /// Record Screen, which reads Stop Recording while anything records and Cancel Recording while it counts down.
+    private func recordScreenEntry() -> StatusItemController.Entry {
+        .init(
+            title: String(localized: "Record Screen"),
+            systemImage: "record.circle",
+            shortcut: .recordScreen,
+            currentTitle: { [weak self] in
+                guard let self else { return String(localized: "Record Screen") }
+                if recordings.isRecording { return String(localized: "Stop Recording") }
+                if recordings.isCountingDown { return String(localized: "Cancel Recording") }
+                return String(localized: "Record Screen")
+            },
+            isActiveStatus: { [weak self] in
+                self?.recordings.isRecording == true || self?.recordings.isCountingDown == true
+            }
+        ) { [weak self] in
+            self?.handle(.recordScreen, from: .menu)
+        }
+    }
+
+    /// Record Audio: sound alone, as the recording bar chose it. Hidden while anything records, which Record Screen stops.
+    private func recordAudioEntry() -> StatusItemController.Entry {
+        .init(
+            title: String(localized: "Record Audio"),
+            systemImage: "waveform",
+            shortcut: .recordAudio,
+            isHidden: { [weak self] in self?.recordings.isRecording == true || self?.recordings.isCountingDown == true }
+        ) { [weak self] in self?.handle(.recordAudio, from: .menu) }
     }
 
     /// Measure, which reads Clear Pinned Measurements, and clears them, while its shortcut would.

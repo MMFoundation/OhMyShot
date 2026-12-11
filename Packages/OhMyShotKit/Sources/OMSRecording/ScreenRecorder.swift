@@ -11,7 +11,7 @@ import ScreenCaptureKit
 /// What is recorded comes ready-made as a content filter (the app's composition root knows the displays,
 /// the windows to leave out, and the ones to keep in); this only runs the stream. Frames arrive only when
 /// something on screen changed, in 4:2:0 or, for native click circles, BGRA, on one serial queue
-/// that the writer runs on as well.
+/// that the writer runs on as well. Sound alone is recorded by the same stream, its pictures thrown away.
 @MainActor
 public final class ScreenRecorder {
     /// What to record and how.
@@ -53,11 +53,14 @@ public final class ScreenRecorder {
 
     private enum Target {
         case request(Request)
-        case headless(format: RecordingFormat, audio: RecordingAudio)
+        /// Sound alone, from a stream of `filter`, which takes pictures whatever it is asked for.
+        case sound(filter: SCContentFilter, audio: RecordingAudio)
+        case headless(format: RecordingFormat?, audio: RecordingAudio)
 
-        var format: RecordingFormat {
+        var format: RecordingFormat? {
             switch self {
             case .request(let request): request.format
+            case .sound: nil
             case .headless(let format, _): format
             }
         }
@@ -65,6 +68,7 @@ public final class ScreenRecorder {
         var audio: RecordingAudio {
             switch self {
             case .request(let request): request.audio
+            case .sound(_, let audio): audio
             case .headless(_, let audio): audio
             }
         }
@@ -111,10 +115,19 @@ public final class ScreenRecorder {
         output = StreamOutput(writer: writer, blocksWindowFrames: request.usesDisplayBoundWindowFilter)
     }
 
-    init(movieURL: URL, format: RecordingFormat, audio: RecordingAudio) throws {
+    /// Records sound alone, what the Mac plays, a microphone, or both, into a movie without a picture at `movieURL`.
+    /// A stream needs something on screen to take: `filter`, whose pictures are taken as small and as seldom as a stream
+    /// takes them, and thrown away.
+    public init(soundOf audio: RecordingAudio, filter: SCContentFilter, movieURL: URL) throws {
+        self.target = .sound(filter: filter, audio: audio)
+        writer = try RecordingWriter(url: movieURL, format: nil, audio: audio, queue: queue)
+        output = StreamOutput(writer: writer, takesFrames: false)
+    }
+
+    init(movieURL: URL, format: RecordingFormat?, audio: RecordingAudio) throws {
         self.target = .headless(format: format, audio: audio)
         writer = try RecordingWriter(url: movieURL, format: format, audio: audio, queue: queue)
-        output = StreamOutput(writer: writer)
+        output = StreamOutput(writer: writer, takesFrames: format != nil)
     }
 
     isolated deinit { stopWindowTracking() }
@@ -164,14 +177,38 @@ public final class ScreenRecorder {
         return configuration
     }
 
+    /// The stream's settings for sound alone: its sound as a recording's, and pictures as small and as seldom as a
+    /// stream takes them, which are thrown away.
+    static func soundConfiguration(for audio: RecordingAudio) -> SCStreamConfiguration {
+        let configuration = SCStreamConfiguration()
+        configuration.width = 2
+        configuration.height = 2
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        configuration.queueDepth = 3
+        configuration.showsCursor = false
+        configuration.capturesAudio = audio.system
+        configuration.excludesCurrentProcessAudio = true
+        configuration.sampleRate = RecordingAudio.sampleRate
+        configuration.channelCount = 2
+        configuration.captureMicrophone = audio.microphone != nil
+        configuration.microphoneCaptureDeviceID = audio.microphone?.deviceID
+        configuration.streamName = "OhMyShot Audio Recording"
+        return configuration
+    }
+
     /// Starts recording. Throws when the stream cannot start; nothing is left behind then.
     public func start() async throws {
-        let request = self.request
+        let (filter, configuration, audio): (SCContentFilter, SCStreamConfiguration, RecordingAudio) = switch target {
+        case .request(let request): (request.filter, Self.configuration(for: request), request.audio)
+        case .sound(let filter, let audio): (filter, Self.soundConfiguration(for: audio), audio)
+        case .headless: preconditionFailure("ScreenRecorder was created without a stream to start")
+        }
         try await start { delegate in
-            let stream = SCStream(filter: request.filter, configuration: Self.configuration(for: request), delegate: delegate)
+            let stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
+            // Sound alone takes the pictures too, into an output that drops them, else the stream logs each one it drops.
             try stream.addStreamOutput(self.output, type: .screen, sampleHandlerQueue: self.queue)
-            if request.audio.system { try stream.addStreamOutput(self.output, type: .audio, sampleHandlerQueue: self.queue) }
-            if request.audio.microphone != nil { try stream.addStreamOutput(self.output, type: .microphone, sampleHandlerQueue: self.queue) }
+            if audio.system { try stream.addStreamOutput(self.output, type: .audio, sampleHandlerQueue: self.queue) }
+            if audio.microphone != nil { try stream.addStreamOutput(self.output, type: .microphone, sampleHandlerQueue: self.queue) }
             try await stream.startCapture()
             self.stream = stream
         }
@@ -204,8 +241,13 @@ public final class ScreenRecorder {
         startedAt = .now
         output.watchAudio(microphone: target.audio.microphone != nil, systemAudio: target.audio.system, from: Self.hostTime().seconds)
         leases = [ActiveResources.shared.acquire(.captureStream), ActiveResources.shared.acquire(.activity)]
-        activity = ProcessInfo.processInfo.beginActivity(options: Self.activityOptions, reason: "Recording the screen")
-        Log.recording.notice("Recording \(self.target.format.width, privacy: .public)x\(self.target.format.height, privacy: .public) \(self.target.format.codec.rawValue, privacy: .public) at \(self.target.format.framesPerSecond, privacy: .public) fps")
+        // Sound alone keeps the display awake too: the stream it is recorded through is of the display.
+        activity = ProcessInfo.processInfo.beginActivity(options: Self.activityOptions, reason: target.format == nil ? "Recording sound" : "Recording the screen")
+        if let format = target.format {
+            Log.recording.notice("Recording \(format.width, privacy: .public)x\(format.height, privacy: .public) \(format.codec.rawValue, privacy: .public) at \(format.framesPerSecond, privacy: .public) fps")
+        } else {
+            Log.recording.notice("Recording sound alone: system audio \(self.target.audio.system, privacy: .public), microphone \(self.target.audio.microphone != nil, privacy: .public)")
+        }
     }
 
     /// How long the recording has run, pauses left out.
@@ -518,6 +560,8 @@ public final class ScreenRecorder {
 
 private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let writer: RecordingWriter
+    /// False for sound alone, whose pictures are thrown away.
+    private let takesFrames: Bool
     /// Set before the stream starts; called on the stream's own thread.
     var onStop: (@Sendable (any Error) -> Void)?
     private let lock = NSLock()
@@ -532,8 +576,9 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var microphoneWatch: AudioWatch?
     private var systemAudioWatch: AudioWatch?
 
-    init(writer: RecordingWriter, blocksWindowFrames: Bool = false) {
+    init(writer: RecordingWriter, blocksWindowFrames: Bool = false, takesFrames: Bool = true) {
         self.writer = writer
+        self.takesFrames = takesFrames
         frames = WindowFrameBuffer(admission: blocksWindowFrames ? .blocked : .unrestricted)
     }
 
@@ -595,6 +640,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
         nonisolated(unsafe) let sample = sampleBuffer
         switch type {
         case .screen:
+            guard takesFrames else { return }
             receiveScreenFrame(sample)
         case .audio:
             let arrival = ScreenRecorder.hostTime().seconds

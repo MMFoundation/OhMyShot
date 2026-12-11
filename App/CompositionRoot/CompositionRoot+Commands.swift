@@ -149,9 +149,9 @@ extension CompositionRoot {
         case .measure:
             captures.cancelSelfTimer()
             measurer.measure()
-        case .recordScreen:
+        case .recordScreen, .recordAudio:
             captures.cancelSelfTimer()
-            recordings.recordScreen()
+            record(shortcut)
         case .toggleReplay:
             replay?.toggleEnabled()
         case .scrollingCapture:
@@ -330,7 +330,7 @@ extension CompositionRoot {
     /// and menu item clear.
     private func recordUse(of feature: String, from source: UsageTelemetry.Source) {
         let stops = switch feature {
-        case "recordScreen": recordings.isRecording || recordings.isCountingDown
+        case "recordScreen", "recordAudio": recordings.isRecording || recordings.isCountingDown
         case "selfTimer": captures.isSelfTimerRunning
         case "scrollingCapture": scrolling.isCapturing
         case "screenGuides": isGuidesActive
@@ -574,6 +574,11 @@ extension CompositionRoot {
 
     func clearActiveOverlayShortcut() {
         OverlayShortcutTracker.active[ObjectIdentifier(self)] = nil
+    }
+
+    /// Record Screen, or Record Audio for sound alone; either stops a recording that runs.
+    private func record(_ shortcut: CaptureShortcut) {
+        if shortcut == .recordAudio { recordings.recordAudio() } else { recordings.recordScreen() }
     }
 
     private static func opensOverlay(_ shortcut: CaptureShortcut) -> Bool {
