@@ -27,6 +27,10 @@ final class InPlaceToolbar: NSView {
     var shortcuts: EditorShortcuts = .shared {
         didSet { showKeys() }
     }
+    /// Whether Settings keep tools in hand, so that the tags offer no double-click to keep one.
+    var toolPreferences: EditorToolPreferences = .shared {
+        didSet { showKeys() }
+    }
 
     /// The rail's tools that in-place annotation offers, grouped and ordered as the editor's rail has them:
     /// pointing, drawing, words and numbers, hiding and showing. The picture's own group drops out.
@@ -45,6 +49,7 @@ final class InPlaceToolbar: NSView {
     private var isLocked = false
     private var displayOptions: NSObjectProtocol?
     private var shortcutsChange: NSObjectProtocol?
+    private var toolPreferencesChange: NSObjectProtocol?
 
     var hasSelectChip: Bool { toolChips[.select] != nil }
     /// The actions on the bar, in their order, for tests.
@@ -97,6 +102,9 @@ final class InPlaceToolbar: NSView {
         shortcutsChange = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.showKeys() }
         }
+        toolPreferencesChange = NotificationCenter.default.addObserver(forName: EditorToolPreferences.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showKeys() }
+        }
     }
 
     @available(*, unavailable)
@@ -107,6 +115,7 @@ final class InPlaceToolbar: NSView {
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         if let shortcutsChange { NotificationCenter.default.removeObserver(shortcutsChange) }
+        if let toolPreferencesChange { NotificationCenter.default.removeObserver(toolPreferencesChange) }
     }
 
     override var fittingSize: NSSize {
@@ -224,7 +233,9 @@ final class InPlaceToolbar: NSView {
 
     private func makeToolChip(_ tool: AnnotationTool) -> RailChip {
         let name = tool.name
-        let chip = makeChip(symbol: tool.symbol, name: name, help: tool.help(key: shortcuts.key(for: tool.shortcut)))
+        let chip = makeChip(
+            symbol: tool.symbol, name: name, help: tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
+        )
         chip.setButtonType(.onOff)
         if tool.isPutDownAfterMark {
             chip.onDoubleClick = { [weak self] in self?.onLockTool?(tool) }
@@ -259,7 +270,7 @@ final class InPlaceToolbar: NSView {
     /// Names in the chips' tags the keys that pick the tools and save now.
     private func showKeys() {
         for (tool, chip) in toolChips {
-            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
+            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
         }
         actionChips[.save]?.toolTip = Self.saveHelp(key: shortcuts.key(for: .save))
     }

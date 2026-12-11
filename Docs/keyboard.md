@@ -260,7 +260,8 @@ A right-click on the tool rail lists every tool with its key.
 
 A tool that is put down after one mark (Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, Magnifier)
 stays in hand after a double-click on its chip, which then carries a ring; its tooltip says so. A click on the chip,
-another tool, or Escape puts it down. The same holds in place.
+another tool, or Escape puts it down. The same holds in place. With Settings › Capture › Mark Up › Keep tools in hand
+on, each stays in hand, ring and all, as soon as it is picked up, and its tooltip leaves the double-click out.
 
 | Key | What it does |
 | --- | --- |

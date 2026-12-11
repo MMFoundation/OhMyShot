@@ -2,12 +2,14 @@ import Foundation
 import OMSCore
 import SwiftUI
 
-/// Settings › Capture: choosing what to capture, and how a window is taken.
+/// Settings › Capture: choosing what to capture, how a window is taken, and the tools Mark Up starts with and keeps.
 struct CaptureSettingsView: View {
     @Bindable var settings: SettingsStore
     /// All-In-One's modes and the buttons under its area, each in their own order, for Customize Toolbar…; nil leaves
     /// the row out.
     var allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil
+    /// The tool in-place Mark Up starts with, and whether tools stay in hand, in place and in the editor's window.
+    @Bindable var toolPreferences: EditorToolPreferences = .shared
     @State private var customizesToolbar = false
 
     var body: some View {
@@ -143,6 +145,36 @@ struct CaptureSettingsView: View {
                     .fixedSize()
                     Toggle(isOn: $settings.allInOneCapturesClickedWindow) {
                         Text("All-In-One captures a window in one click", bundle: .module)
+                    }
+                }
+            }
+
+            SettingsDivider()
+
+            SettingsRow(String(localized: "Mark Up", bundle: .module), help: [
+                HelpTopic(String(localized: "Start with", bundle: .module), Text("The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last picked up in Mark Up. The editor’s window always opens with the tool you last used in it.", bundle: .module)),
+                HelpTopic(String(localized: "Keep tools in hand", bundle: .module), Text("Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, and Magnifier stay in hand after each mark, as Pen, Highlighter, Counter, and Redact always do, in place and in the editor’s window; a ring around the button shows it, as after a double-click. Press Escape or choose another tool to put one down; click its button to put it down after one more mark. The click that finishes a text starts no other; the next click does. When this is off, they are put down after one mark unless you double-click them.", bundle: .module)),
+            ]) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Start with", bundle: .module)
+                        Picker(selection: $toolPreferences.inPlaceOpeningTool) {
+                            Text(verbatim: EditorShortcut.select.title).tag(EditorToolPreferences.OpeningTool.default)
+                            Text("Last tool used", bundle: .module).tag(EditorToolPreferences.OpeningTool.lastUsed)
+                            ForEach(EditorToolPreferences.OpeningTool.toolGroups.dropFirst(), id: \.self) { group in
+                                Divider()
+                                ForEach(group, id: \.self) { tool in
+                                    Text(verbatim: tool.title).tag(EditorToolPreferences.OpeningTool.tool(tool))
+                                }
+                            }
+                        } label: {
+                            Text("Start with", bundle: .module)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Toggle(isOn: $toolPreferences.keepsToolsInHand) {
+                        Text("Keep tools in hand", bundle: .module)
                     }
                 }
             }

@@ -5569,6 +5569,40 @@
         }
       }
     },
+    "Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, and Magnifier stay in hand after each mark, as Pen, Highlighter, Counter, and Redact always do, in place and in the editor’s window; a ring around the button shows it, as after a double-click. Press Escape or choose another tool to put one down; click its button to put it down after one more mark. The click that finishes a text starts no other; the next click does. When this is off, they are put down after one mark unless you double-click them." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flecha, Línea, Rectángulo, Elipse, Recuadro de resaltado, Texto, Foco y Lupa siguen seleccionadas después de cada marca, como siempre lo hacen Bolígrafo, Rotulador, Contador y Ocultar datos, en el sitio y en la ventana del editor; un anillo alrededor del botón lo indica, como tras un doble clic. Pulsa Escape o elige otra herramienta para deseleccionarla; haz clic en su botón para que se deseleccione después de una marca más. El clic que termina un texto no empieza otro; el siguiente clic sí. Si esta opción está desactivada, se deseleccionan después de una marca, salvo que hagas doble clic en ellas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flèche, Ligne, Rectangle, Ellipse, Cadre de surbrillance, Texte, Projecteur et Loupe restent en main après chaque marque, comme Stylo, Surligneur, Compteur et Masquer le font toujours, sur place et dans la fenêtre de l’éditeur ; un anneau autour du bouton l’indique, comme après un double-clic. Appuyez sur Échap ou choisissez un autre outil pour le reposer ; cliquez sur son bouton pour le reposer après une marque de plus. Le clic qui termine un texte n’en commence pas un autre ; le clic suivant, si. Lorsque cette option est désactivée, ils sont reposés après une marque, sauf si vous double-cliquez dessus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矢印、線、長方形、楕円、ハイライトボックス、テキスト、スポットライト、ルーペは、ペン、蛍光ペン、番号、墨消しと同じく、その場での注釈でもエディタウインドウでも、注釈を付けたあとも選択されたままになります。ダブルクリックしたときと同じく、ボタンの周りのリングで示されます。escキーを押すか別のツールを選ぶと選択が解除されます。ボタンをクリックすると、もう1つ注釈を付けたあとに解除されます。テキストの入力を終えるクリックでは新しいテキストは始まらず、次のクリックで始まります。オフのときは、ダブルクリックしない限り、注釈を1つ付けると選択が解除されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "箭头、直线、矩形、椭圆、高亮框、文字、聚光灯和放大镜在每次标注后保持选中，与画笔、荧光笔、编号和遮盖一样，原地标注和编辑器窗口中都是如此；按钮周围会显示圆环，与连按后相同。按下 Esc 键或选择其他工具可取消选中；点按其按钮，则会在再标注一次后取消选中。结束文字的那次点按不会开始另一段文字，下一次点按才会。关闭此选项时，这些工具标注一次后即取消选中，除非你连按它们。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "箭頭、線條、矩形、橢圓形、醒目標示框、文字、聚光燈和放大鏡在每次標註後保持選取，與筆、螢光筆、編號和遮蔽一樣，原地標註和編輯器視窗中都是如此；按鈕周圍會顯示圓環，與按兩下後相同。按 Esc 鍵或選擇其他工具可取消選取；按一下其按鈕，則會在再標註一次後取消選取。結束文字的那次按一下不會開始另一段文字，下一次按一下才會。關閉此選項時，這些工具標註一次後即取消選取，除非你按兩下它們。"
+          }
+        }
+      }
+    },
     "As captured" : {
       "localizations" : {
         "es" : {
@@ -25476,6 +25510,40 @@
         }
       }
     },
+    "Keep tools in hand" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener las herramientas seleccionadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garder les outils en main"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツールを選択したままにする"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持工具选中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持工具選取"
+          }
+        }
+      }
+    },
     "Keep up to %@. Nothing is saved until you ask." : {
       "localizations" : {
         "es" : {
@@ -26194,6 +26262,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上次檢查：%@"
+          }
+        }
+      }
+    },
+    "Last tool used" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Última herramienta usada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dernier outil utilisé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後に使ったツール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次使用的工具"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次使用的工具"
           }
         }
       }
@@ -27692,6 +27794,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "留白"
+          }
+        }
+      }
+    },
+    "Mark Up" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annoter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マークアップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註"
           }
         }
       }
@@ -42109,6 +42245,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_MARK_UP" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "annotate, annotation, default tool, first tool, starting tool, continuous, sticky tool, keep tool selected, lock tool, repeat"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "anotar, anotación, herramienta predeterminada, primera herramienta, herramienta inicial, continuo, herramienta fija, mantener herramienta seleccionada, bloquear herramienta, repetir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "annoter, annotation, outil par défaut, premier outil, outil de départ, continu, outil persistant, garder l’outil sélectionné, verrouiller l’outil, répéter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈, マークアップ, デフォルトのツール, 最初のツール, 開始時のツール, 連続, ツールを固定, ツールを選択したまま, ツールをロック, 繰り返し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注, 原地标注, 默认工具, 初始工具, 起始工具, 连续使用, 连续标注, 保持选中, 锁定工具, 重复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註, 原地標註, 預設工具, 初始工具, 起始工具, 連續使用, 連續標註, 保持選取, 鎖定工具, 重複"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_MEASUREMENT_SNAPPING" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -48996,6 +49173,40 @@
         }
       }
     },
+    "Start with" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar con"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commencer avec"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初のツール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起始工具"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起始工具"
+          }
+        }
+      }
+    },
     "Starting replay…" : {
       "localizations" : {
         "es" : {
@@ -51504,6 +51715,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法辨識其中的文字。"
+          }
+        }
+      }
+    },
+    "The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last picked up in Mark Up. The editor’s window always opens with the tool you last used in it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La herramienta seleccionada cuando Marcar empieza en un área elegida, desde Anotar área o Todo en uno. Con Seleccionar, hasta que eliges una herramienta, arrastrar dentro del área la mueve y sus bordes la redimensionan. “Última herramienta usada” empieza con la última herramienta que elegiste en Marcar. La ventana del editor siempre se abre con la última herramienta que usaste en ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’outil en main quand Annoter démarre sur une zone choisie, depuis Annoter une zone ou Tout-en-un. Avec Sélectionner, jusqu’à ce que vous preniez un outil, faire glisser dans la zone la déplace et ses bords la redimensionnent. Avec Dernier outil utilisé, Annoter démarre avec le dernier outil que vous y avez pris. La fenêtre de l’éditeur s’ouvre toujours avec le dernier outil que vous y avez utilisé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選んだ範囲でマークアップを始めるとき（「範囲に注釈を付ける」やオールインワンから）に選択されているツールです。「選択」では、ツールを選ぶまで、範囲の内側をドラッグすると範囲が移動し、端をドラッグするとサイズが変わります。「最後に使ったツール」では、マークアップで最後に選んだツールで始まります。エディタウインドウは常に、そこで最後に使ったツールで開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从“标注区域”或“多合一”对所选区域开始原地标注时选中的工具。选择“选择”时，在选用工具之前，在区域内拖移会移动区域，拖移边缘会调整其大小。“上次使用的工具”会以你上次在原地标注中选用的工具开始。编辑器窗口总是以你上次在其中使用的工具打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「標註區域」或「多合一」對所選區域開始原地標註時選取的工具。選擇「選取」時，在選用工具之前，在區域內拖移會移動區域，拖移邊緣會調整其大小。「上次使用的工具」會以你上次在原地標註中選用的工具開始。編輯器視窗總是以你上次在其中使用的工具打開。"
           }
         }
       }

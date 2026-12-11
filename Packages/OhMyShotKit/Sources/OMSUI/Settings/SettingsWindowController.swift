@@ -376,7 +376,10 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
                 showOnboarding: dependencies.showOnboarding,
                 retention: retention,
                 updates: dependencies.updates,
-                onReset: { dependencies.backgrounds.setAutomatic(nil) },
+                onReset: {
+                    dependencies.backgrounds.setAutomatic(nil)
+                    EditorToolPreferences.shared.restoreDefaults()
+                },
                 launcherTiles: dependencies.launcherTiles
             ))
         case .capture:

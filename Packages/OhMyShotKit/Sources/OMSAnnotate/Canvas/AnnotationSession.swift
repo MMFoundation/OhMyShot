@@ -73,7 +73,8 @@ public final class AnnotationSession {
     /// The shape the crop frame keeps while the crop tool is in hand.
     public private(set) var cropRatio: CropRatio = .free
     /// Whether a single-shot tool (`AnnotationTool.isPutDownAfterMark`) is locked in hand, so `putToolDown()`
-    /// keeps it active across consecutive marks. Switching to another tool clears it.
+    /// keeps it active across consecutive marks: by a double-click on its chip, or as it is picked up while Settings keep
+    /// tools in hand (`EditorToolPreferences.keepsToolsInHand`). Switching to another tool clears it, or takes Settings'.
     public var isToolLocked = false {
         didSet {
             guard isToolLocked != oldValue else { return }
@@ -89,7 +90,7 @@ public final class AnnotationSession {
         didSet {
             guard tool != oldValue else { return }
             isChangingTool = true
-            isToolLocked = false
+            isToolLocked = keepsToolsInHand && tool.isPutDownAfterMark
             isChangingTool = false
             // Cropping and the background are passing modes; the next capture opens with a drawing tool.
             if !tool.isPictureMode, remembersTool, !isPuttingToolDown { defaults.set(tool.rawValue, forKey: Self.toolKey) }
@@ -104,8 +105,13 @@ public final class AnnotationSession {
     /// The tool in hand before cropping or the background, to go back to when done.
     public private(set) var toolBeforeMode: AnnotationTool = .arrow
     /// Whether the tool in hand is the one the next editor opens with. In-place annotation starts with
-    /// no tool and keeps its choices to itself.
+    /// the tool Settings choose and keeps its choices to itself.
     @ObservationIgnored private let remembersTool: Bool
+    /// Settings' choices for picking tools up and putting them down, followed as they change.
+    @ObservationIgnored public let toolPreferences: EditorToolPreferences
+    /// Whether tools picked up stay in hand, as Settings last said: a change locks or unlocks the tool in hand once.
+    @ObservationIgnored private var keepsToolsInHand: Bool
+    @ObservationIgnored private var toolPreferencesChange: NSObjectProtocol?
     /// The selected marks, in the order they were selected.
     public private(set) var selection: [Annotation.ID] = []
     /// Whether the document changed since it was last kept, or was never kept: an editor on a picture in no file yet.
@@ -182,7 +188,11 @@ public final class AnnotationSession {
     ///   - tool: the tool to start with, which is then not remembered for the editor; nil starts with the
     ///     editor's last tool.
     ///   - defaults: where the editor remembers its tool, tool settings, background, and canvas lock.
-    public init(image: CGImage, scale: CGFloat, document: AnnotationDocument? = nil, tool startingTool: AnnotationTool? = nil, defaults: UserDefaults = .standard, isKept: Bool = true) {
+    ///   - toolPreferences: whether a tool put down after one mark stays in hand, as Settings choose.
+    public init(
+        image: CGImage, scale: CGFloat, document: AnnotationDocument? = nil, tool startingTool: AnnotationTool? = nil, defaults: UserDefaults = .standard,
+        isKept: Bool = true, toolPreferences: EditorToolPreferences = .shared
+    ) {
         base = image
         self.defaults = defaults
         locksCanvas = defaults.bool(forKey: Self.lockCanvasKey)
@@ -207,9 +217,27 @@ public final class AnnotationSession {
         remembersTool = startingTool == nil
         let stored = defaults.string(forKey: Self.toolKey).flatMap(AnnotationTool.init(rawValue:))
         tool = startingTool ?? stored.flatMap { $0.isPictureMode ? nil : $0 } ?? .arrow
+        self.toolPreferences = toolPreferences
+        keepsToolsInHand = toolPreferences.keepsToolsInHand
         settings = Self.loadSettings(from: defaults)
         lastBackdrop = defaults.data(forKey: Self.backdropKey).flatMap { try? JSONDecoder().decode(Backdrop.self, from: $0) } ?? Backdrop()
+        isToolLocked = keepsToolsInHand && tool.isPutDownAfterMark
         undoManager.levelsOfUndo = 100
+        toolPreferencesChange = NotificationCenter.default.addObserver(forName: EditorToolPreferences.didChange, object: toolPreferences, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.toolPreferencesChanged() }
+        }
+    }
+
+    isolated deinit {
+        if let toolPreferencesChange { NotificationCenter.default.removeObserver(toolPreferencesChange) }
+    }
+
+    /// Settings turned keeping tools in hand on or off: the tool in hand, when it is one put down after a mark, is
+    /// locked or unlocked as it would be picked up now. Another choice changing leaves a double-click's lock alone.
+    private func toolPreferencesChanged() {
+        guard toolPreferences.keepsToolsInHand != keepsToolsInHand else { return }
+        keepsToolsInHand = toolPreferences.keepsToolsInHand
+        if tool.isPutDownAfterMark { isToolLocked = keepsToolsInHand }
     }
 
     /// Calls `handler` after every change, for views that redraw on their own terms.
@@ -463,8 +491,8 @@ public final class AnnotationSession {
     }
 
     /// Puts down a tool that has made its mark (`AnnotationTool.isPutDownAfterMark`): Select takes over, so
-    /// the next press adjusts the marks rather than adding another. A tool locked in hand stays active.
-    /// The tool stays the one the next editor opens with.
+    /// the next press adjusts the marks rather than adding another. A tool locked in hand, by a double-click or by
+    /// Settings keeping tools in hand, stays active. The tool stays the one the next editor opens with.
     public func putToolDown() {
         guard tool.isPutDownAfterMark, !isToolLocked else { return }
         isPuttingToolDown = true

@@ -1519,9 +1519,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         keyboardPlacement = nil
         // A press ends the wheel's gesture on a counter: notches after it are a new undo step.
         endCounterWheel()
-        if editing != nil {
-            endEditing()
-        }
+        let finishedText = editing != nil && endEditing()
         window?.makeFirstResponder(self)
         let location = convert(event.locationInWindow, from: nil)
         if isPickingColor {
@@ -1677,7 +1675,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             session.updateLive(document)
             drag = .highlighting(id: item.id, points: [point], snapping: snapping)
         case .text:
-            placeText(at: point, settings: settings)
+            // The click that finished a text kept in hand starts no other; the next one does.
+            if !finishedText { placeText(at: point, settings: settings) }
         case .counter:
             placeCounter(at: point, settings: settings, selecting: false)
         default:
@@ -2702,9 +2701,11 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     /// Finishes editing text: an empty text mark goes away, and a new one leaves no undo step. Text that
-    /// was written puts the Text tool down, so the click that ended it does not start another.
-    func endEditing() {
-        guard let editing else { return }
+    /// was written puts the Text tool down unless it is kept in hand; either way the click that ended it starts no
+    /// other (`mouseDown`). Returns whether text was written.
+    @discardableResult
+    func endEditing() -> Bool {
+        guard let editing else { return false }
         syncEditingText()
         self.editing = nil
         editing.view.delegate = nil
@@ -2716,7 +2717,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         } else {
             string = ""
         }
-        if string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let written = !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !written {
             var document = session.document
             document.items.removeAll { $0.id == editing.id }
             session.updateLive(document, selecting: [])
@@ -2751,6 +2753,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         if window?.firstResponder == nil || window?.firstResponder === window {
             window?.makeFirstResponder(self)
         }
+        return written
     }
 
     /// Reflects a style change made while text is being edited.
