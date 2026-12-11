@@ -30,6 +30,13 @@ struct OverlayStraightToMarkUpTests: OverlayControllerTestSupport {
         controller.overlayView(view, didReleaseWith: modifiers)
     }
 
+    private func drag(_ view: OverlayView, on controller: OverlayController, from start: CGPoint, to end: CGPoint) {
+        controller.overlayView(view, didMovePointerTo: start)
+        controller.overlayView(view, didPressAt: start)
+        controller.overlayView(view, didDragTo: end, modifiers: [])
+        controller.overlayView(view, didReleaseWith: [])
+    }
+
     @Test(arguments: [false, true])
     func aClickedWindowIsFramedOrMarkedUpAtOnce(marksUp: Bool) throws {
         let controller = try makeController()
@@ -53,17 +60,20 @@ struct OverlayStraightToMarkUpTests: OverlayControllerTestSupport {
         #expect(annotated.first?.display == Self.displayA)
     }
 
-    @Test func aDraggedAreaIsMarkedUpAtOnce() throws {
+    /// One-click window capture or not: it takes only a window clicked.
+    @Test(arguments: [false, true])
+    func aDraggedAreaIsMarkedUpAtOnce(capturesClickedWindow: Bool) throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
-        let view = try begin(controller, annotated: { annotated.append($0) })
+        var outcome: OverlayController.Outcome?
+        let view = try begin(
+            controller, capturesClickedWindow: capturesClickedWindow, annotated: { annotated.append($0) }, outcome: { outcome = $0 }
+        )
 
-        controller.overlayView(view, didMovePointerTo: CGPoint(x: 100_200, y: 200))
-        controller.overlayView(view, didPressAt: CGPoint(x: 100_200, y: 200))
-        controller.overlayView(view, didDragTo: CGPoint(x: 100_400, y: 350), modifiers: [])
-        controller.overlayView(view, didReleaseWith: [])
+        drag(view, on: controller, from: CGPoint(x: 100_200, y: 200), to: CGPoint(x: 100_400, y: 350))
 
+        #expect(outcome == nil)
         #expect(controller.allInOneSetup == nil)
         #expect(annotated.map(\.area) == [CGRect(x: 100_200, y: 200, width: 200, height: 150)])
         #expect(controller.isActive)
@@ -100,59 +110,29 @@ struct OverlayStraightToMarkUpTests: OverlayControllerTestSupport {
         #expect(annotated.map(\.area) == [frame])
     }
 
-    @Test func oneClickWindowCaptureStillCapturesAClickedWindow() throws {
+    /// One-click window capture takes a window clicked as Capture would, and a mode chosen first (Text) takes it for
+    /// itself: neither marks it up.
+    @Test(arguments: [(true, nil), (false, .text)] as [(Bool, AllInOneChoice?)])
+    func aClickedWindowOneClickCaptureOrAModeTakesIsNotMarkedUp(capturesClickedWindow: Bool, mode: AllInOneChoice?) throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
         var outcome: OverlayController.Outcome?
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
         let view = try begin(
-            controller, capturesClickedWindow: true, windows: [target], annotated: { annotated.append($0) }, outcome: { outcome = $0 }
+            controller, capturesClickedWindow: capturesClickedWindow, windows: [target], annotated: { annotated.append($0) },
+            outcome: { outcome = $0 }
         )
+        if let mode { controller.overlayView(view, didChooseMode: mode) }
 
         click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
 
         #expect(annotated.isEmpty)
-        guard case .allInOneWindows(.screenshot(nil), let targets, let area, _, _) = outcome else {
-            Issue.record("Expected the clicked window, taken as Capture takes it")
+        guard case .allInOneWindows(let choice, let targets, let area, _, _) = outcome else {
+            Issue.record("Expected the clicked window, taken as Capture or the mode takes it")
             return
         }
-        #expect(targets == [target])
-        #expect(area == frame)
-    }
-
-    @Test func withOneClickWindowCaptureADraggedAreaIsStillMarkedUp() throws {
-        let controller = try makeController()
-        defer { controller.cancel() }
-        var annotated: [OverlayController.AnnotationRequest] = []
-        var outcome: OverlayController.Outcome?
-        let view = try begin(controller, capturesClickedWindow: true, annotated: { annotated.append($0) }, outcome: { outcome = $0 })
-
-        controller.overlayView(view, didMovePointerTo: CGPoint(x: 100_200, y: 200))
-        controller.overlayView(view, didPressAt: CGPoint(x: 100_200, y: 200))
-        controller.overlayView(view, didDragTo: CGPoint(x: 100_400, y: 350), modifiers: [])
-        controller.overlayView(view, didReleaseWith: [])
-
-        #expect(outcome == nil)
-        #expect(annotated.map(\.area) == [CGRect(x: 100_200, y: 200, width: 200, height: 150)])
-    }
-
-    @Test func aModeChosenFirstStillTakesTheClickedWindowForItself() throws {
-        let controller = try makeController()
-        defer { controller.cancel() }
-        var annotated: [OverlayController.AnnotationRequest] = []
-        var outcome: OverlayController.Outcome?
-        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        let view = try begin(controller, windows: [target], annotated: { annotated.append($0) }, outcome: { outcome = $0 })
-        controller.overlayView(view, didChooseMode: .text)
-
-        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
-
-        #expect(annotated.isEmpty)
-        guard case .allInOneWindows(.text, let targets, let area, _, _) = outcome else {
-            Issue.record("Expected the window's text")
-            return
-        }
+        #expect(choice == mode ?? .screenshot(nil))
         #expect(targets == [target])
         #expect(area == frame)
     }
