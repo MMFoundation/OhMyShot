@@ -522,7 +522,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         undoButton.frame = CGRect(x: ((bounds.width - undo.width) / 2).rounded(), y: top + notice.height + 8, width: undo.width, height: undo.height)
     }
 
-    /// A recording shows its length in the bottom-left corner, after a play mark, "Studio" for a Studio recording, or "GIF" for a GIF.
+    /// A recording shows its length in the bottom-left corner, after a play mark, "Studio" for a Studio recording, "GIF" for
+    /// a GIF, or a waveform for sound alone.
     private func updateDuration() {
         guard item.kind == .recording, let duration = item.duration else {
             durationBadge.isHidden = true
@@ -530,6 +531,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         }
         let isGIF = item.media == .gif
         durationBadge.isGIF = isGIF
+        durationBadge.isAudio = item.media == .audio
         durationBadge.isStudio = !isGIF && item.hasStudioProject
         durationBadge.text = Self.durationTitle(for: item) ?? Self.format(duration)
         durationBadge.isHidden = false
@@ -598,6 +600,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 ? String(localized: "Studio recording, \(item.duration.map(format) ?? ""), \(item.pixelWidth) by \(item.pixelHeight) pixels", bundle: .module)
                 : String(localized: "Recording, \(item.duration.map(format) ?? ""), \(item.pixelWidth) by \(item.pixelHeight) pixels", bundle: .module)
         case .gif: String(localized: "GIF, \(item.duration.map(format) ?? ""), \(item.pixelWidth) by \(item.pixelHeight) pixels", bundle: .module)
+        case .audio: String(localized: "Audio recording, \(item.duration.map(format) ?? "")", bundle: .module)
         }
     }
 
@@ -1527,8 +1530,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     }
 }
 
-/// A recording's length on its card: a play mark (or the word GIF, set in the text) and the time in the
-/// reading face, small, in a capsule of the reading capsule's materials.
+/// A recording's length on its card: a play mark (a waveform for sound alone, or the word GIF, set in the text) and the
+/// time in the reading face, small, in a capsule of the reading capsule's materials.
 private final class DurationBadge: NSView {
     private let mark = NSImageView()
     private let label = NSTextField(labelWithString: "")
@@ -1557,9 +1560,22 @@ private final class DurationBadge: NSView {
         }
     }
 
+    /// Sound alone has a waveform in place of the play triangle.
+    var isAudio = false {
+        didSet {
+            guard isAudio != oldValue else { return }
+            updateMark()
+        }
+    }
+
+    /// The mark's width, a wider glyph for Studio and for sound alone.
+    private var markWidth: CGFloat {
+        isStudio || isAudio ? 9 : 7
+    }
+
     /// Where the label begins: after the mark, or at the capsule's padding.
     private var labelX: CGFloat {
-        isGIF ? 7 : 7 + (isStudio ? 9 : 7) + 4
+        isGIF ? 7 : 7 + markWidth + 4
     }
 
     override init(frame frameRect: NSRect) {
@@ -1577,8 +1593,8 @@ private final class DurationBadge: NSView {
     }
 
     private func updateMark() {
-        let name = isStudio ? "wand.and.sparkles" : "play.fill"
-        let pointSize: CGFloat = isStudio ? 8.5 : 7
+        let name = isStudio ? "wand.and.sparkles" : isAudio ? "waveform" : "play.fill"
+        let pointSize: CGFloat = isStudio || isAudio ? 8.5 : 7
         mark.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: .bold))
         invalidateIntrinsicContentSize()
@@ -1599,8 +1615,7 @@ private final class DurationBadge: NSView {
     override func layout() {
         super.layout()
         let height = bounds.height
-        let markWidth: CGFloat = isStudio ? 9 : 7
-        let markHeight: CGFloat = isStudio ? 10 : 8
+        let markHeight: CGFloat = isStudio || isAudio ? 10 : 8
         mark.frame = CGRect(x: 7, y: (height - markHeight) / 2, width: markWidth, height: markHeight)
         let size = label.intrinsicContentSize
         label.frame = CGRect(x: labelX, y: ((height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)

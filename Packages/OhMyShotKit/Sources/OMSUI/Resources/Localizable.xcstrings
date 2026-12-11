@@ -5910,6 +5910,108 @@
         }
       }
     },
+    "Audio recording" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabación de audio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrement audio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄音"
+          }
+        }
+      }
+    },
+    "Audio recording from %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabación de audio de %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrement audio de %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の録音"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自 %@ 的录音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來自 %@ 的錄音"
+          }
+        }
+      }
+    },
+    "Audio recording, %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabación de audio, %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrement audio, %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音、%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录音，%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄音，%@"
+          }
+        }
+      }
+    },
     "Auto" : {
       "localizations" : {
         "es" : {
@@ -36801,6 +36903,74 @@
         }
       }
     },
+    "Record Audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar audio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrer l’audio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オーディオを収録"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制音频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄製音訊"
+          }
+        }
+      }
+    },
+    "Record Audio, in the menu bar menu or with its shortcut, records the computer audio and the microphone chosen on the bar, with nothing on screen, and keeps them as an M4A sound file. Its shortcut, or the time in the menu bar, stops it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar audio, en el menú de la barra de menús o con su atajo, graba el audio del ordenador y el micrófono elegidos en la barra, sin nada en pantalla, y los guarda en un archivo de sonido M4A. Su atajo, o el tiempo en la barra de menús, lo detiene."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrer l’audio, dans le menu de la barre des menus ou avec son raccourci, enregistre l’audio de l’ordinateur et le micro choisis dans la barre, sans rien à l’écran, et les garde dans un fichier son M4A. Son raccourci, ou la durée dans la barre des menus, l’arrête."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「オーディオを収録」は、メニューバーのメニューまたはショートカットから、バーで選択したコンピュータのオーディオとマイクを画面に何も表示せずに収録し、M4Aサウンドファイルとして保存します。ショートカットをもう一度押すか、メニューバーの時間をクリックすると停止します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“录制音频”可从菜单栏菜单或其快捷键启动，录制在录制栏中选择的电脑音频和麦克风，屏幕上不显示任何内容，并存为 M4A 声音文件。再次按下其快捷键或点按菜单栏中的时间即可停止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「錄製音訊」可從選單列選單或其快速鍵啟動，錄製在工具列上選擇的電腦音訊和麥克風，螢幕上不顯示任何內容，並儲存為 M4A 聲音檔案。再按一次其快速鍵或按一下選單列中的時間即可停止。"
+          }
+        }
+      }
+    },
     "Record Screen" : {
       "localizations" : {
         "es" : {
@@ -56611,6 +56781,40 @@
         }
       }
     },
+    "Voice Isolation" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aislamiento de voz"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isolement de la voix"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "声を分離"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音突显"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音隔離"
+          }
+        }
+      }
+    },
     "Volume" : {
       "localizations" : {
         "es" : {
@@ -57063,6 +57267,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新日誌…"
+          }
+        }
+      }
+    },
+    "When a recording stops, Apple’s voice isolation keeps your voice in the microphone and takes out the sounds around it, such as a fan, typing, or a room’s hum. It can change how your voice sounds. The computer audio is left as it was. Finishing a long recording takes a little longer." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando se detiene una grabación, el aislamiento de voz de Apple conserva tu voz en el micrófono y quita los sonidos de alrededor, como un ventilador, el tecleo o el zumbido de una sala. Puede cambiar cómo suena tu voz. El audio del ordenador se deja como estaba. Terminar una grabación larga tarda un poco más."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quand un enregistrement s’arrête, l’isolement de la voix d’Apple garde votre voix dans le micro et retire les sons autour, comme un ventilateur, la frappe au clavier ou le bourdonnement d’une pièce. Il peut changer le son de votre voix. L’audio de l’ordinateur reste tel quel. Terminer un long enregistrement prend un peu plus de temps."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収録を停止すると、Appleの「声を分離」がマイクの音からあなたの声を残し、ファンやタイピング、部屋のうなりなど周りの音を取り除きます。声の聞こえ方が変わることがあります。コンピュータのオーディオはそのまま残ります。長い収録は仕上げに少し時間がかかります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制停止时，Apple 的语音突显会保留麦克风中你的声音，并去除周围的声音，例如风扇声、打字声或房间里的嗡嗡声。它可能会改变你的声音听起来的样子。电脑音频保持原样。较长的录制需要稍长时间才能完成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄製停止時，Apple 的語音隔離會保留麥克風中你的聲音，並去除周圍的聲音，例如風扇聲、打字聲或房間裡的嗡嗡聲。它可能會改變你的聲音聽起來的樣子。電腦音訊會維持原樣。較長的錄製需要稍長的時間才能完成。"
           }
         }
       }

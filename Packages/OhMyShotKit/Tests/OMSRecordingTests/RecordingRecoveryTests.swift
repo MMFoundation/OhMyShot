@@ -65,6 +65,30 @@ struct RecordingRecoveryTests {
         #expect(try await TestMedia.frameCount(of: finished) >= 60)
     }
 
+    /// The movie written again with its voice isolated is no recording of its own: it stays beside its draft, and one a
+    /// crash left after its draft went is removed.
+    @Test func aVoiceScratchStaysWithItsDraftAndGoesWithoutIt() throws {
+        let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: drafts.directory) }
+        let draft = try drafts.create(.init(startedAt: .now, appName: nil, output: .audio, isolatesVoice: true))
+        try Data([0]).write(to: draft.movieURL)
+        try Data([0]).write(to: draft.voiceURL)
+        let stray = drafts.directory.appending(path: "\(UUID().uuidString).voice.mov")
+        try Data([0]).write(to: stray)
+
+        let found = drafts.leftovers()
+        #expect(found.map(\.id) == [draft.id])
+        #expect(found.first?.info?.isolatesVoice == true)
+        #expect(draft.voiceURL.lastPathComponent == "\(draft.id.uuidString).voice.mov")
+        #expect(FileManager.default.fileExists(atPath: draft.voiceURL.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: stray.path(percentEncoded: false)))
+
+        drafts.remove(draft)
+        #expect(!FileManager.default.fileExists(atPath: draft.voiceURL.path(percentEncoded: false)))
+        #expect(RecordingDrafts.owner(ofFileBesideAMovie: "\(draft.id.uuidString).json") == nil)
+        #expect(RecordingDrafts.owner(ofFileBesideAMovie: "\(draft.id.uuidString).mov") == nil)
+    }
+
     @Test func telemetryCheckpointsStayWithTheirDraftAndAreRemovedTogether() throws {
         let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: drafts.directory) }

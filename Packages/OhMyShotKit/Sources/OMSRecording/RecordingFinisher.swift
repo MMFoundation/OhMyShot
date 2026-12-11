@@ -10,12 +10,14 @@ import Synchronization
 ///
 /// The video is copied as it was encoded, never encoded again, so finishing takes about as long as reading
 /// the file. Audio recorded in one track is copied too; the system's sound and the microphone, recorded in
-/// tracks of their own, are mixed into one, since most players play only a file's first audio track.
+/// tracks of their own, are mixed into one, since most players play only a file's first audio track. A recording
+/// of sound alone is kept the same way, as an M4A.
 public enum RecordingFinisher {
     public struct Movie: Equatable, Sendable {
         public let url: URL
         public let duration: TimeInterval
         /// The size it is shown at: a movie from a phone held upright is encoded on its side and turned as it plays.
+        /// None for sound alone.
         public let pixelWidth: Int
         public let pixelHeight: Int
         public let byteCount: Int
@@ -24,6 +26,7 @@ public enum RecordingFinisher {
 
     public enum FinishError: Error, Equatable {
         case noVideo
+        case noAudio
         case readingFailed(String)
         case writingFailed(String)
     }
@@ -138,6 +141,47 @@ public enum RecordingFinisher {
         )
     }
 
+    /// Writes the sound of the movie at `source`, a recording of sound alone, as an M4A at `destination` (replacing
+    /// anything there): one track, copied as it was encoded, or the system's sound and the microphone mixed into one,
+    /// in stereo. `source` is left as it is.
+    @concurrent
+    public static func finishSound(_ source: URL, to destination: URL) async throws -> Movie {
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { throw FinishError.noAudio }
+        let duration = try await asset.load(.duration)
+        let reader = try AVAssetReader(asset: asset)
+        let output: AVAssetReaderOutput
+        var settings: [String: Any]?
+        var hint: CMFormatDescription?
+        if tracks.count == 1 {
+            let copy = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: nil)
+            copy.alwaysCopiesSampleData = false
+            hint = try await tracks[0].load(.formatDescriptions).first
+            output = copy
+        } else {
+            output = mixedOutput(of: tracks, mix: nil)
+            settings = RecordingAudio.settings(channels: 2)
+        }
+        reader.add(output)
+
+        try? FileManager.default.removeItem(at: destination)
+        let writer = try AVAssetWriter(outputURL: destination, fileType: .m4a)
+        writer.shouldOptimizeForNetworkUse = true
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings, sourceFormatHint: hint)
+        try add(input, to: writer)
+
+        try Task.checkCancellation()
+        guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
+        guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
+        writer.startSession(atSourceTime: .zero)
+        return try await write(
+            video: nil, audio: Pump(output: output, input: input, label: "sound"), from: reader, with: writer, endingAt: duration,
+            to: destination, pixelWidth: 0, pixelHeight: 0
+        )
+    }
+
     /// The container a movie written at `destination` takes: a QuickTime movie for .mov, which holds whatever a movie
     /// opened from Finder was encoded with, such as ProRes; an MP4 for anything else.
     static func fileType(for destination: URL) -> AVFileType {
@@ -190,16 +234,16 @@ public enum RecordingFinisher {
 
     /// Runs the pumps, ends the movie `end` into it, and says what was written at `destination`, the writer's file.
     static func write(
-        video: any MediaPump, audio: (any MediaPump)?, from reader: AVAssetReader, with writer: AVAssetWriter, startingAt start: CMTime = .zero, endingAt end: CMTime, to destination: URL,
+        video: (any MediaPump)?, audio: (any MediaPump)?, from reader: AVAssetReader, with writer: AVAssetWriter, startingAt start: CMTime = .zero, endingAt end: CMTime, to destination: URL,
         pixelWidth: Int, pixelHeight: Int, progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Movie {
         // Both at once: the writer interleaves the tracks and waits for whichever is behind.
         await withTaskCancellationHandler {
-            async let videoPumped: Void = video.run()
+            async let videoPumped: Void = video?.run() ?? ()
             async let audioPumped: Void = audio?.run() ?? ()
             _ = await (videoPumped, audioPumped)
         } onCancel: {
-            video.cancel()
+            video?.cancel()
             audio?.cancel()
         }
 

@@ -67,6 +67,8 @@ public enum CaptureShortcut: String, CaseIterable, Sendable {
     case toggleDesktopIcons
     /// Choose an area, a window, or a display, and record it; pressed again while recording, stops.
     case recordScreen
+    /// Record the sound chosen on the recording bar, with nothing on screen; pressed again while recording, stops.
+    case recordAudio
     /// Pauses or resumes the recording currently in progress.
     case pauseRecording
     /// Mutes or unmutes the microphone during an active recording.
@@ -142,6 +144,7 @@ public enum CaptureShortcut: String, CaseIterable, Sendable {
         case .togglePins: String(localized: "Hide or Show Pins", bundle: .module)
         case .toggleDesktopIcons: String(localized: "Hide or Show Desktop Icons", bundle: .module)
         case .recordScreen: String(localized: "Record Screen", bundle: .module)
+        case .recordAudio: String(localized: "Record Audio", bundle: .module)
         case .pauseRecording: String(localized: "Pause or Resume Recording", bundle: .module)
         case .toggleRecordingMicrophone: String(localized: "Mute or Unmute Microphone", bundle: .module)
         case .toggleReplay: String(localized: "Toggle Instant Replay", bundle: .module)
@@ -529,7 +532,7 @@ public final class HotkeyCenter {
         case .captureWindow, .capturePreviousArea, .selfTimer, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload,
              .captureFullscreenAndUpload, .captureTextJoined, .captureTextInWindow, .captureFormula, .liveTranslate, .translateText, .openHistory, .copyLatestCapture, .annotateLatestCapture,
              .openFromClipboard, .recognizeClipboard, .controlQuickAccess, .drawOnScreen, .screenGuides, .pinFromClipboard, .togglePins, .toggleDesktopIcons,
-             .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .toggleReplayOverlay, .restoreRecentlyClosed: nil
+             .recordAudio, .pauseRecording, .toggleRecordingMicrophone, .toggleReplay, .toggleReplayOverlay, .restoreRecentlyClosed: nil
         }
     }
 }

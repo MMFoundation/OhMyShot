@@ -142,7 +142,7 @@ final class RecordingBar: NSView {
         // Built with room, so no chip's size breaks before the bar is first placed (`rearrange`).
         stack.makeRoom()
         if !compact {
-            for output in RecordingOutput.allCases { stack.addArrangedSubview(makeOutput(output)) }
+            for output in RecordingOutput.barChoices { stack.addArrangedSubview(makeOutput(output)) }
             addDivider()
         }
         for toggle in Toggle.allCases {
@@ -259,7 +259,7 @@ final class RecordingBar: NSView {
         updateResolutionChip()
         updateTargetSizeChip()
         optionsButton?.title = switch choices.output {
-        case .video: String(localized: "Options", bundle: .module)
+        case .video, .audio: String(localized: "Options", bundle: .module)
         case .gif: String(localized: "GIF", bundle: .module)
         case .studio: String(localized: "Studio", bundle: .module)
         }
@@ -386,7 +386,7 @@ final class RecordingBar: NSView {
 
     private func makeOutput(_ output: RecordingOutput) -> BarButton {
         let (symbol, title, help): (String, String, String) = switch output {
-        case .video:
+        case .video, .audio:
             ("video", String(localized: "Video", bundle: .module), String(localized: "Keep the recording as an MP4 movie", bundle: .module))
         case .gif:
             ("photo.stack", String(localized: "GIF", bundle: .module), String(localized: "Keep the recording as an animated GIF, without sound", bundle: .module))
@@ -583,9 +583,9 @@ final class RecordingBar: NSView {
     @objc private func showOptions(_ sender: NSButton) {
         let menu = NSMenu()
         menu.addItem(.sectionHeader(title: String(localized: "Format", bundle: .module)))
-        for (index, output) in RecordingOutput.allCases.enumerated() {
+        for (index, output) in RecordingOutput.barChoices.enumerated() {
             let title = switch output {
-            case .video: String(localized: "Video", bundle: .module)
+            case .video, .audio: String(localized: "Video", bundle: .module)
             case .gif: String(localized: "GIF", bundle: .module)
             case .studio: String(localized: "Studio", bundle: .module)
             }
@@ -924,8 +924,8 @@ final class RecordingBar: NSView {
     }
 
     @objc private func optionFormat(_ item: NSMenuItem) {
-        guard RecordingOutput.allCases.indices.contains(item.tag) else { return }
-        onOutput?(RecordingOutput.allCases[item.tag])
+        guard RecordingOutput.barChoices.indices.contains(item.tag) else { return }
+        onOutput?(RecordingOutput.barChoices[item.tag])
     }
 
     @objc private func optionToggle(_ item: NSMenuItem) {

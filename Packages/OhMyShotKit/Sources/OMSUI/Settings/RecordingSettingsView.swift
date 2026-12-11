@@ -60,6 +60,8 @@ struct RecordingSettingsView: View {
                 HelpTopic(String(localized: "Hide", bundle: .module), Text("Recordings of an area or a display leave out the menu bar or the Dock, with the wallpaper in their place. They stay on your screen, and a window’s recording never has them.", bundle: .module)),
                 HelpTopic(String(localized: "Recorded area", bundle: .module), Text("How an area you record shows on screen, from the countdown to the end: a white outline, the rest of the display dimmed, or a red frame just outside it. None of it is in the recording. A window or a whole display is not marked.", bundle: .module)),
                 HelpTopic(String(localized: "Audio", bundle: .module), Text("Video or GIF, computer audio, the microphone, clicks, and keystrokes are chosen on the bar under what you are about to record.", bundle: .module)),
+                HelpTopic(String(localized: "Record Audio", bundle: .module), Text("Record Audio, in the menu bar menu or with its shortcut, records the computer audio and the microphone chosen on the bar, with nothing on screen, and keeps them as an M4A sound file. Its shortcut, or the time in the menu bar, stops it.", bundle: .module)),
+                HelpTopic(String(localized: "Voice Isolation", bundle: .module), Text("When a recording stops, Apple’s voice isolation keeps your voice in the microphone and takes out the sounds around it, such as a fan, typing, or a room’s hum. It can change how your voice sounds. The computer audio is left as it was. Finishing a long recording takes a little longer.", bundle: .module)),
             ]) {
                 Picker(selection: $settings.recordingCountdown) {
                     ForEach(SettingsStore.recordingCountdowns, id: \.self) { seconds in
@@ -107,8 +109,13 @@ struct RecordingSettingsView: View {
                 .fixedSize()
             }
             SettingsRow(String(localized: "Audio", bundle: .module)) {
-                Text("Chosen on the bar before you record.", bundle: .module)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Chosen on the bar before you record.", bundle: .module)
+                        .foregroundStyle(.secondary)
+                    Toggle(isOn: $settings.recordingIsolatesVoice) {
+                        Text("Voice Isolation", bundle: .module)
+                    }
+                }
             }
 
             SettingsDivider()
