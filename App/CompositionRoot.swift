@@ -107,11 +107,11 @@ final class CompositionRoot {
             if let stub = DebugCloudDemo.stub(for: model) { return try await stub(progress) }
             #endif
             return try await reader.read(image, with: model, progress: progress)
-        }, translate: { texts, target, model in
+        }, translate: { texts, source, target, model in
             #if DEBUG
             if let stub = DebugCloudDemo.translationStub(for: model) { return try await stub(texts, target) }
             #endif
-            return try await reader.translate(texts, into: target, with: model)
+            return try await reader.translate(texts, from: source, into: target, with: model)
         })
     }
 
@@ -121,11 +121,11 @@ final class CompositionRoot {
         let store = shownCloudModels
         guard let model = store.model(chosen: settings.translationModel) else { return nil }
         let reader = CloudReader(secrets: store.secrets)
-        return (model, { texts, target in
+        return (model, { texts, source, target in
             #if DEBUG
             if let stub = DebugCloudDemo.translationStub(for: model) { return try await stub(texts, target) }
             #endif
-            return try await reader.translate(texts, into: target, with: model)
+            return try await reader.translate(texts, from: source, into: target, with: model)
         })
     }
 

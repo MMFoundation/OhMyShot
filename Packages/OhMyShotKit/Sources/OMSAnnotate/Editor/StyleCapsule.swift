@@ -31,7 +31,7 @@ final class StyleCapsule: NSView {
     var onBackdropPresets: ((NSView) -> Void)?
     /// A shape was chosen for the crop frame.
     var onCropRatio: ((CropRatio) -> Void)?
-    /// Toggles sampling a color directly from the canvas picture (shortcut I).
+    /// Toggles sampling a color directly from the canvas picture (its key I, until Settings › Shortcuts changes it).
     var onPickCanvasColor: (() -> Void)?
     /// Whether the canvas color eyedropper is currently active.
     private var isPickingCanvasColor = false
@@ -39,6 +39,10 @@ final class StyleCapsule: NSView {
     var savedColors = SavedColors.shared
     /// Colors kept or let go of in any capsule, once this one is bound to a canvas.
     private var savedColorsObserver: NSObjectProtocol?
+    /// The keys the chips' tags name, as Settings › Shortcuts has them.
+    var shortcuts: EditorShortcuts = .shared
+    /// The editor's keys changed in Settings, once this capsule is bound to a canvas.
+    private var shortcutsObserver: NSObjectProtocol?
 
     static let height: CGFloat = 38
     private static let inset: CGFloat = 4
@@ -135,6 +139,7 @@ final class StyleCapsule: NSView {
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         if let savedColorsObserver { NotificationCenter.default.removeObserver(savedColorsObserver) }
+        if let shortcutsObserver { NotificationCenter.default.removeObserver(shortcutsObserver) }
         if let colorDragMonitor { NSEvent.removeMonitor(colorDragMonitor) }
         if let colorPanelCloseObserver { NotificationCenter.default.removeObserver(colorPanelCloseObserver) }
         releaseColorPanel()
@@ -290,8 +295,9 @@ final class StyleCapsule: NSView {
     /// Wires the controls both hosts share to `session` and `canvas`: a style change restyles the selected
     /// marks, or the tool's next mark, and the text being typed; Delete, Redact All, Try Again, and the
     /// eyedropper act on them. `refresh` is the host's own way of showing the capsule again where it goes,
-    /// called when the eyedropper is picked up or put down, and when a color is kept or let go of in any
-    /// capsule, so colors kept in one editor show in every other.
+    /// called when the eyedropper is picked up or put down, when a color is kept or let go of in any
+    /// capsule, so colors kept in one editor show in every other, and when Settings change the keys the
+    /// chips' tags name.
     func bind(to session: AnnotationSession, canvas: AnnotationCanvasView, refresh: @escaping @MainActor () -> Void) {
         var ownsLiveChange = false
         onBeginLiveChange = { [weak session] in
@@ -327,6 +333,10 @@ final class StyleCapsule: NSView {
         canvas.onColorPickerChange = { refresh() }
         if let savedColorsObserver { NotificationCenter.default.removeObserver(savedColorsObserver) }
         savedColorsObserver = NotificationCenter.default.addObserver(forName: SavedColors.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { refresh() }
+        }
+        if let shortcutsObserver { NotificationCenter.default.removeObserver(shortcutsObserver) }
+        shortcutsObserver = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { refresh() }
         }
     }
@@ -434,7 +444,7 @@ final class StyleCapsule: NSView {
         }
         var ownChips = keptChips + [customColorChip()] + saveColorChip()
         if onPickCanvasColor != nil {
-            let label = String(localized: "Pick Color from Canvas (I)", bundle: .module)
+            let label = Self.pickColorName(key: shortcuts.key(for: .pickColor))
             let eyedropper = symbolChip("eyedropper", name: label, selected: isPickingCanvasColor) { [weak self] in
                 self?.onPickCanvasColor?()
             }
@@ -609,6 +619,26 @@ final class StyleCapsule: NSView {
         key.map { "\(name) (\($0))" } ?? name
     }
 
+    /// The eyedropper's name, with the key that picks it up now.
+    static func pickColorName(key: EditorKey?) -> String {
+        key.map { String(localized: "Pick Color from Canvas (\($0.displayString))", bundle: .module) }
+            ?? String(localized: "Pick Color from Canvas", bundle: .module)
+    }
+
+    /// What the size chips' tags say of the keys that step the size now; nil with neither.
+    static func sizeKeys(smaller: EditorKey?, larger: EditorKey?) -> String? {
+        switch (smaller, larger) {
+        case let (smaller?, larger?):
+            String(localized: "\(smaller.displayString) and \(larger.displayString) go a size down or up.", bundle: .module)
+        case let (smaller?, nil):
+            String(localized: "\(smaller.displayString) goes a size down.", bundle: .module)
+        case let (nil, larger?):
+            String(localized: "\(larger.displayString) goes a size up.", bundle: .module)
+        case (nil, nil):
+            nil
+        }
+    }
+
     /// Whether the color in use is none of the inks nor a kept one: it has the Other Color chip, and can be kept.
     private var usesUnsavedColor: Bool {
         !inks.contains(settings.color.withAlpha(1)) && !savedColors.contains(settings.color)
@@ -685,7 +715,7 @@ final class StyleCapsule: NSView {
 
     private func sizeChips() -> [NSView] {
         guard sized else { return [] }
-        let keys = String(localized: "[ and ] go a size down or up.", bundle: .module)
+        let keys = Self.sizeKeys(smaller: shortcuts.key(for: .smaller), larger: shortcuts.key(for: .larger)).map { "\n" + $0 } ?? ""
         if isMixedSelection {
             let supportsLineWidth = mixedCapabilities?.lineWidth ?? selectedKinds.contains {
                 switch $0 {
@@ -703,7 +733,7 @@ final class StyleCapsule: NSView {
                 }
                 chip.isSelected = selected
                 chip.setAccessibilityLabel(String(localized: "\(Int(width)) points", bundle: .module))
-                chip.toolTip = String(localized: "\(Int(width)) pt", bundle: .module) + "\n" + keys
+                chip.toolTip = String(localized: "\(Int(width)) pt", bundle: .module) + keys
                 return chip
             }
         }
@@ -719,7 +749,7 @@ final class StyleCapsule: NSView {
                 }
                 chip.isSelected = selected
                 chip.setAccessibilityLabel(String(localized: "\(Int(size)) points", bundle: .module))
-                chip.toolTip = String(localized: "\(Int(size)) pt", bundle: .module) + "\n" + keys
+                chip.toolTip = String(localized: "\(Int(size)) pt", bundle: .module) + keys
                 return chip
             }
         case .redact, .spotlight, .magnifier, .highlightBox, .crop, .select, .background:
@@ -739,7 +769,7 @@ final class StyleCapsule: NSView {
                     ? String(localized: "\(Int(width)) pt, for strokes drawn freely (hold Command). Over text, a highlight is as tall as the letters.", bundle: .module)
                     : String(localized: "\(Int(width)) pt", bundle: .module)
                 if kind == .highlighter { chip.setAccessibilityHelp(size) }
-                chip.toolTip = size + "\n" + keys
+                chip.toolTip = size + keys
                 return chip
             }
         }
@@ -1050,7 +1080,7 @@ final class StyleCapsule: NSView {
             })
         }
         if onPickCanvasColor != nil {
-            let label = String(localized: "Pick Color from Canvas (I)", bundle: .module)
+            let label = Self.pickColorName(key: shortcuts.key(for: .pickColor))
             fills.append(symbolChip("eyedropper", name: label, selected: state.isPickingColor) { [weak self] in
                 self?.onPickCanvasColor?()
             })

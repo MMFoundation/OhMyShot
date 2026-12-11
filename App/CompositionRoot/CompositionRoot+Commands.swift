@@ -137,21 +137,9 @@ extension CompositionRoot {
             captures.selfTimer()
         case .capturePreviousArea:
             captures.capturePreviousArea()
-        case .captureText:
+        case .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .translateText:
             captures.cancelSelfTimer()
-            textCapture.captureText(joinLines: !settings.textRecognitionKeepsLineBreaks)
-        case .captureTextJoined:
-            captures.cancelSelfTimer()
-            textCapture.captureText(joinLines: true)
-        case .captureTextInWindow:
-            captures.cancelSelfTimer()
-            textCapture.captureText(joinLines: !settings.textRecognitionKeepsLineBreaks, opensInWindow: true)
-        case .captureFormula:
-            captures.cancelSelfTimer()
-            textCapture.captureFormula()
-        case .translateArea:
-            captures.cancelSelfTimer()
-            textCapture.translateArea()
+            startTextCapture(shortcut)
         case .liveTranslate:
             captures.cancelSelfTimer()
             liveTranslation.toggle()
@@ -173,6 +161,27 @@ extension CompositionRoot {
             scrolling.begin()
         default:
             Log.hotkeys.notice("Not available yet: \(shortcut.rawValue, privacy: .public)")
+        }
+    }
+
+    /// Starts what a Text shortcut that reads an area or a window does: Capture Text, Capture Formula, Translate Area,
+    /// or Translate Text.
+    private func startTextCapture(_ shortcut: CaptureShortcut) {
+        switch shortcut {
+        case .captureText:
+            textCapture.captureText(joinLines: !settings.textRecognitionKeepsLineBreaks)
+        case .captureTextJoined:
+            textCapture.captureText(joinLines: true)
+        case .captureTextInWindow:
+            textCapture.captureText(joinLines: !settings.textRecognitionKeepsLineBreaks, opensInWindow: true)
+        case .captureFormula:
+            textCapture.captureFormula()
+        case .translateArea:
+            textCapture.translateArea()
+        case .translateText:
+            textCapture.translateText()
+        default:
+            break
         }
     }
 
@@ -574,7 +583,7 @@ extension CompositionRoot {
         switch shortcut {
         case .captureArea, .allInOne, .annotateArea, .pinArea, .captureAreaAndCopy, .captureAreaAndSave,
              .captureAreaAndAnnotate, .captureAreaAndUpload, .captureWindow, .selfTimer,
-             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate,
+             .captureText, .captureTextJoined, .captureTextInWindow, .captureFormula, .translateArea, .liveTranslate, .translateText,
              .pickColor, .measure, .recordScreen, .scrollingCapture:
             true
         default:

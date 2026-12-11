@@ -35,11 +35,13 @@ enum CloudTranslation {
         return batches
     }
 
-    /// What the model is asked, the language by its English name and its identifier: "Chinese, Simplified (zh-Hans)".
-    static func instruction(into target: String) -> String {
-        let name = Locale(identifier: "en").localizedString(forIdentifier: target).map { "\($0) (\(target))" } ?? target
+    /// What the model is asked, each language by its English name and its identifier: "Chinese, Simplified (zh-Hans)".
+    /// `source`: the language the texts are in, when it is known; else the model tells each text's.
+    static func instruction(from source: String? = nil, into target: String) -> String {
+        let name = Self.name(of: target)
+        let from = source.map { " from \(Self.name(of: $0))" } ?? ""
         return [
-            "Translate each text in the JSON array below into \(name). The texts were read, in reading order, from one screenshot: an app's window, a web page, or a document.",
+            "Translate each text in the JSON array below\(from) into \(name). The texts were read, in reading order, from one screenshot: an app's window, a web page, or a document.",
             "Answer with only a JSON array, with no Markdown fence and nothing before or after it: one object for each text, in the same order, {\"i\": its i, \"text\": its translation}.",
             "Translate each text on its own, using the others only as context. Don’t merge, split, or leave out texts, and don’t explain or add anything.",
             "Keep numbers, names of products and people, code, commands, file names, URLs, email addresses, and LaTeX between $ signs exactly as written, and keep each text's line breaks.",
@@ -47,11 +49,17 @@ enum CloudTranslation {
         ].joined(separator: "\n")
     }
 
+    /// A language as the instruction names it: "Chinese, Simplified (zh-Hans)", or its identifier alone when it has no
+    /// English name.
+    private static func name(of identifier: String) -> String {
+        Locale(identifier: "en").localizedString(forIdentifier: identifier).map { "\($0) (\(identifier))" } ?? identifier
+    }
+
     /// The request's one text: the instruction, then the texts as a JSON array of `{"i": index, "text": text}`.
-    static func prompt(for batch: [(index: Int, text: String)], into target: String) throws -> String {
+    static func prompt(for batch: [(index: Int, text: String)], from source: String? = nil, into target: String) throws -> String {
         let items = batch.map { ["i": $0.index, "text": $0.text] as [String: Any] }
         let data = try JSONSerialization.data(withJSONObject: items, options: [.sortedKeys, .withoutEscapingSlashes])
-        return instruction(into: target) + "\n\n" + String(decoding: data, as: UTF8.self)
+        return instruction(from: source, into: target) + "\n\n" + String(decoding: data, as: UTF8.self)
     }
 
     /// The translations an answer holds for `batch`, by index. The array is found wherever the answer put it: in a
@@ -199,8 +207,10 @@ enum CloudTranslation {
 
 public extension CloudReader {
     /// Translates `texts`, each known by its index (a unit's, for a picture's text), into the language `target` names
-    /// as translation targets are stored ("zh-Hans", "ja"), with `model`. A long list goes as several requests, a few at
-    /// a time (`CloudTranslation.batches`); cancelling the task that awaits this stops them all.
+    /// as translation targets are stored ("zh-Hans", "ja"), with `model`. `source`: the language the texts are in, named
+    /// the same way, when the person said; nil leaves it to the service or model to tell each text's. A long list goes
+    /// as several requests, a few at a time (`CloudTranslation.batches`); cancelling the task that awaits this stops
+    /// them all.
     ///
     /// - Returns: The translations by index. An index the model left out, or answered with no text for, is missing, and
     ///   whoever shows the translation leaves that text as read, as it does one this Mac couldn't translate.
@@ -208,7 +218,7 @@ public extension CloudReader {
     ///   `.translationRefused` for a refusal), or `CancellationError` when the calling task is cancelled. One request
     ///   failing fails them all.
     @concurrent
-    func translate(_ texts: [Int: String], into target: String, with model: CloudModel) async throws -> [Int: String] {
+    func translate(_ texts: [Int: String], from source: String? = nil, into target: String, with model: CloudModel) async throws -> [Int: String] {
         let (endpoint, host, key) = try connection(for: model)
         let batches = CloudTranslation.batches(of: texts)
         guard !batches.isEmpty else { return [:] }
@@ -216,7 +226,7 @@ public extension CloudReader {
 
         let started = ContinuousClock.now
         let characters = batches.joined().reduce(0) { $0 + $1.text.count }
-        Log.cloud.notice("Cloud translation at \(host, privacy: .private) with \(model.model, privacy: .public) into \(target, privacy: .public) started: \(texts.count, privacy: .public) texts, \(characters, privacy: .public) characters, \(batches.count, privacy: .public) requests")
+        Log.cloud.notice("Cloud translation at \(host, privacy: .private) with \(model.model, privacy: .public) from \(source ?? "each text's language", privacy: .public) into \(target, privacy: .public) started: \(texts.count, privacy: .public) texts, \(characters, privacy: .public) characters, \(batches.count, privacy: .public) requests")
         do {
             // Lara Translate's access key is traded for a token once, which each request carries in the key's place.
             let key = model.preset == .lara ? try await laraToken(for: model, endpoint: endpoint, key: key) : key
@@ -224,13 +234,13 @@ public extension CloudReader {
                 var waiting = batches[...]
                 for _ in 0..<min(CloudTranslation.concurrentRequests, waiting.count) {
                     let batch = waiting.removeFirst()
-                    group.addTask { try await self.translate(batch, into: target, with: model, endpoint: endpoint, key: key) }
+                    group.addTask { try await self.translate(batch, from: source, into: target, with: model, endpoint: endpoint, key: key) }
                 }
                 var translations: [Int: String] = [:]
                 while let found = try await group.next() {
                     translations.merge(found) { first, _ in first }
                     if let batch = waiting.popFirst() {
-                        group.addTask { try await self.translate(batch, into: target, with: model, endpoint: endpoint, key: key) }
+                        group.addTask { try await self.translate(batch, from: source, into: target, with: model, endpoint: endpoint, key: key) }
                     }
                 }
                 return translations
@@ -244,23 +254,24 @@ public extension CloudReader {
 
     /// One request's translations. `key` is the service's, or for Lara Translate the token it was traded for.
     private func translate(
-        _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, key: String?
+        _ batch: [(index: Int, text: String)], from source: String?, into target: String, with model: CloudModel, endpoint: URL, key: String?
     ) async throws -> [Int: String] {
         guard let preset = model.preset, preset.onlyTranslates else {
-            return try await modelTranslate(batch, into: target, with: model, endpoint: endpoint, key: key)
+            return try await modelTranslate(batch, from: source, into: target, with: model, endpoint: endpoint, key: key)
         }
         guard let key else { throw CloudReadingError.keyMissing }
         if preset == .lara {
-            return try await laraTranslate(batch, into: target, with: model, endpoint: endpoint, token: key)
+            return try await laraTranslate(batch, from: source, into: target, with: model, endpoint: endpoint, token: key)
         }
-        return try await deepLTranslate(batch, into: target, with: model, endpoint: endpoint, key: key)
+        return try await deepLTranslate(batch, from: source, into: target, with: model, endpoint: endpoint, key: key)
     }
 
-    /// One request's translations from a model, asked with the texts by index (`CloudTranslation.prompt(for:into:)`).
+    /// One request's translations from a model, asked with the texts by index (`CloudTranslation.prompt(for:from:into:)`).
     private func modelTranslate(
-        _ batch: [(index: Int, text: String)], into target: String, with model: CloudModel, endpoint: URL, key: String?
+        _ batch: [(index: Int, text: String)], from source: String?, into target: String, with model: CloudModel, endpoint: URL, key: String?
     ) async throws -> [Int: String] {
-        let request = try Self.request(for: model, endpoint: endpoint, key: key, parts: [.text(CloudTranslation.prompt(for: batch, into: target))])
+        let prompt = try CloudTranslation.prompt(for: batch, from: source, into: target)
+        let request = try Self.request(for: model, endpoint: endpoint, key: key, parts: [.text(prompt)])
         let answer = try await streamedAnswer(to: request, from: model, progress: nil)
         do {
             try answer.checkAnswered()

@@ -197,6 +197,9 @@ final class TextRecognitionModel {
     private(set) var targets: [Locale.Language] = []
     /// A language to download: the view hands it to the system, which asks the person first.
     var download: TranslationSession.Configuration?
+    /// The download asked for last, known apart from any asked for before it, and whoever asked for it from outside the
+    /// window, to be told whether its languages came in.
+    @ObservationIgnored private var downloadRequest: (id: UUID, finished: [(Bool) -> Void])?
 
     /// How many formulas and tables the packs found and are reading, once they said; nil when none are being read.
     private(set) var beingRead: TextRecognitionWindowController.Elements.Counts?
@@ -680,6 +683,7 @@ final class TextRecognitionModel {
         translationFailed = false
         cloudTranslation = nil
         download = nil
+        finishDownload(false)
         lines = []
         translationLines = []
         deviceFailure = nil
@@ -1126,7 +1130,7 @@ final class TextRecognitionModel {
     /// The cloud model what was read is translated with (`translationCloudModel`), and how.
     private var translationCloud: (model: CloudModel, translate: Translator.Cloud)? {
         guard let model = translationCloudModel, let translate = cloudSetup?.translate else { return nil }
-        return (model, { texts, target in try await translate(texts, target, model) })
+        return (model, { texts, source, target in try await translate(texts, source, target, model) })
     }
 
     /// Whether the translation shown no longer answers what is asked: there is none, it failed or the cloud model
@@ -1157,6 +1161,7 @@ final class TextRecognitionModel {
             // A download asked for and not finished is dropped with the view that hands it to the
             // system, so turning translation on again never brings back the system's sheet unasked.
             download = nil
+            finishDownload(false)
             if isTranslating {
                 translationTask?.cancel()
                 isTranslating = false
@@ -1268,22 +1273,53 @@ final class TextRecognitionModel {
         }
     }
 
-    /// Asks the system to download `language` for the current target. It shows its own sheet first.
-    func requestDownload(_ language: Locale.Language) {
-        download = TranslationSession.Configuration(source: language, target: translation?.outcome.target)
+    /// Asks the system to download `language` for `target`, the current target when nil. It shows its own sheet first.
+    /// `finished`: told whether the languages came in; a download of other languages asked for over it, or the download
+    /// dropped, didn't. The same languages asked for again while they download stay one download, which the view doesn't
+    /// start again: the session already preparing them tells everyone who asked.
+    func requestDownload(_ language: Locale.Language, into target: Locale.Language? = nil, then finished: ((Bool) -> Void)? = nil) {
+        let configuration = TranslationSession.Configuration(source: language, target: target ?? translation?.outcome.target)
+        let finished = finished.map { [$0] } ?? []
+        if let request = downloadRequest, download == configuration {
+            downloadRequest = (request.id, request.finished + finished)
+            return
+        }
+        finishDownload(false)
+        downloadRequest = (UUID(), finished)
+        download = configuration
     }
+
+    /// The download asked for last, as a session preparing one tells it apart from a download asked for over it.
+    var downloadRequestID: UUID? { downloadRequest?.id }
 
     /// The session the system made for a download: once the language is in, translates again. Declined
     /// or failed, the Download button stays.
     func prepare(_ session: TranslationSession) async {
+        let request = downloadRequestID
         do {
             try await session.prepareTranslation()
-            download = nil
-            translate()
+            prepared(request, succeeded: true)
         } catch {
             Log.capture.notice("Language download not completed: \(String(describing: error), privacy: .public)")
-            download = nil
+            prepared(request, succeeded: false)
         }
+    }
+
+    /// The download `request` came in, or didn't. Only the download asked for last is let go, whoever asked for it told,
+    /// and, once in, the text translated again: one asked for over `request` while the system prepared it is left to its
+    /// own session.
+    func prepared(_ request: UUID?, succeeded: Bool) {
+        guard request == downloadRequestID else { return }
+        download = nil
+        finishDownload(succeeded)
+        if succeeded { translate() }
+    }
+
+    /// Tells whoever asked for the download asked for last whether its languages came in, once, and lets it go.
+    private func finishDownload(_ succeeded: Bool) {
+        let finished = downloadRequest?.finished ?? []
+        downloadRequest = nil
+        for tell in finished { tell(succeeded) }
     }
 
     /// "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.

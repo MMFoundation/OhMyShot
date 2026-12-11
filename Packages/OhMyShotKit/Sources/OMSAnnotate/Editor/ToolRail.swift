@@ -15,6 +15,10 @@ final class ToolRail: NSView {
     var keyedColors: (() -> [RGBA])?
     /// The canvas the menu's mark and style items go to, which is no responder of the rail's own when a chip has the keys.
     weak var markTarget: AnyObject?
+    /// The keys the chips' tags and the menu name, as Settings › Shortcuts has them.
+    var shortcuts: EditorShortcuts = .shared {
+        didSet { showKeys() }
+    }
 
     static let width: CGFloat = 42
     private static let inset: CGFloat = 6
@@ -36,6 +40,7 @@ final class ToolRail: NSView {
     private var selected: AnnotationTool = .arrow
     private var isLocked = false
     private var displayOptions: NSObjectProtocol?
+    private var shortcutsChange: NSObjectProtocol?
 
     init() {
         super.init(frame: .zero)
@@ -75,6 +80,9 @@ final class ToolRail: NSView {
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(String(localized: "Tools", bundle: .module))
         applyAppearance()
+        shortcutsChange = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showKeys() }
+        }
     }
 
     /// Glass, or a solid capsule with Reduce Transparency; swapped when the setting changes.
@@ -93,6 +101,7 @@ final class ToolRail: NSView {
 
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
+        if let shortcutsChange { NotificationCenter.default.removeObserver(shortcutsChange) }
     }
 
     override func viewDidMoveToWindow() {
@@ -191,7 +200,7 @@ final class ToolRail: NSView {
         chip.wantsLayer = true
         chip.layer?.cornerRadius = Self.chip / 2
         chip.setButtonType(.onOff)
-        chip.toolTip = tool.help
+        chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
         // The rail stands at the canvas's left edge: each tag stands to its right, over the canvas.
         chip.hoverTagEdge = .maxX
         chip.setAccessibilityLabel(name)
@@ -202,6 +211,13 @@ final class ToolRail: NSView {
         return chip
     }
 
+    /// Names each chip's tool and the key that picks it now in the chip's tag.
+    private func showKeys() {
+        for (tool, chip) in chips {
+            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut))
+        }
+    }
+
     /// Every tool with its key, which the rail's chips show only in their hover tags: there is no menu bar to list them.
     /// After them, the keys for marks and their style, sent to the canvas, which says when each applies.
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -209,8 +225,9 @@ final class ToolRail: NSView {
         for (index, group) in Self.groups.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
             for tool in group {
-                let item = NSMenuItem(title: tool.name, action: #selector(chosenFromMenu(_:)), keyEquivalent: String(tool.key))
-                item.keyEquivalentModifierMask = []
+                let key = shortcuts.key(for: tool.shortcut)
+                let item = NSMenuItem(title: tool.name, action: #selector(chosenFromMenu(_:)), keyEquivalent: key?.character ?? "")
+                item.keyEquivalentModifierMask = key?.modifiers ?? []
                 item.image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil)
                 item.state = tool == selected ? .on : .off
                 item.representedObject = tool.rawValue
@@ -239,8 +256,9 @@ final class ToolRail: NSView {
             item.submenu = submenu
             menu.addItem(item)
         }
-        menu.addItem(key(String(localized: "Smaller", bundle: .module), #selector(AnnotationCanvasView.makeSmaller(_:)), "["))
-        menu.addItem(key(String(localized: "Larger", bundle: .module), #selector(AnnotationCanvasView.makeLarger(_:)), "]"))
+        let smaller = shortcuts.key(for: .smaller), larger = shortcuts.key(for: .larger)
+        menu.addItem(key(String(localized: "Smaller", bundle: .module), #selector(AnnotationCanvasView.makeSmaller(_:)), smaller?.character ?? "", smaller?.modifiers ?? []))
+        menu.addItem(key(String(localized: "Larger", bundle: .module), #selector(AnnotationCanvasView.makeLarger(_:)), larger?.character ?? "", larger?.modifiers ?? []))
         return menu
     }
 

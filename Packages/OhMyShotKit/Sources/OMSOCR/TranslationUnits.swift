@@ -96,6 +96,72 @@ public enum TranslationUnits {
         return units
     }
 
+    /// Units for text written out rather than read from a picture, as the Translation Card's holds it: one for each line
+    /// with anything on it, a drawn bullet (`Bullets.drawnMark`) taken off a list item as `group` takes a read one off.
+    /// A unit's `lines` holds the index of its line in `text`, blank lines counted, so `Translator.text(of:lines:_:)`
+    /// puts each translation back on its own line.
+    ///
+    /// A line still as one of `read` has it, `read` being the units the text was written out from (`text(of:)`), is told
+    /// as it was read: whether it stays as written, and its formulas. Vertical text and a table's row don't stay, which
+    /// only the picture keeps them from. Any other line is told as `group` tells a reading, from the text alone: a line
+    /// of code, or a listing's, figures, a link alone, a formula set apart (`$$…$$`). A line's formulas (`$…$`, but no
+    /// prices, `writtenMath`) come back in its translation as written.
+    public static func lines(of text: String, read: [TranslationUnit] = []) -> [TranslationUnit] {
+        let bullet = Bullets.drawnMark.trimmingCharacters(in: .whitespaces)
+        let asRead = Dictionary(read.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        var written: [(index: Int, line: OCRLine, bulleted: Bool)] = []
+        for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            let bulleted = text.hasPrefix(bullet)
+            if bulleted { text = text.dropFirst(bullet.count).trimmingCharacters(in: .whitespaces) }
+            guard !text.isEmpty else { continue }
+            let math: OCRLine.Math? = if let unit = asRead[text] {
+                unit.skip == .formula ? .display : unit.hasMath ? .inline : nil
+            } else {
+                writtenMath(in: text)
+            }
+            written.append((index, OCRLine(text: text, box: .zero, confidence: 1, math: math), bulleted))
+        }
+        let lines = written.map(\.line)
+        let technical = isTechnical(lines.map(\.text))
+        let inCode = codeLines(lines, carries: lines.map { _ in false })
+        return written.indices.map { position in
+            let (index, line, bulleted) = written[position]
+            let skip: TranslationUnit.Skip?
+            if let unit = asRead[line.text] {
+                skip = unit.skip == .vertical || unit.skip == .table ? nil : unit.skip
+            } else {
+                let prose = line.math == nil ? line.text : line.text.replacing(TextAssembler.mathSpan, with: " ")
+                skip = Self.skip(prose, members: [line], isCode: inCode[position], technical: technical)
+            }
+            return TranslationUnit(lines: [index], text: line.text, box: .zero, skip: skip, hasMath: line.math != nil, bulleted: bulleted)
+        }
+    }
+
+    /// The formulas written-out `text` holds, as `FormulaMerge` writes them: the whole of it one set apart (`$$…$$`),
+    /// or some within it (`$…$`).
+    static func writtenMath(in text: String) -> OCRLine.Math? {
+        let formulas = text.matches(of: TextAssembler.mathSpan).map(\.range).filter { isFormula($0, in: text) }
+        guard let formula = formulas.first else { return nil }
+        return formulas.count == 1 && formula == text.startIndex..<text.endIndex && text.hasPrefix("$$") ? .display : .inline
+    }
+
+    /// Whether what stands between dollar signs at `range` in `text` is a formula rather than prices, which read as one
+    /// between their signs ("$5 per month or $50"). Told as Pandoc tells them: one set apart (`$$…$$`) is; else no space
+    /// stands just inside either sign, and no figure just after the second.
+    private static func isFormula(_ range: Range<String.Index>, in text: String) -> Bool {
+        let span = text[range]
+        if span.hasPrefix("$$") { return true }
+        let inside = span.dropFirst().dropLast()
+        guard let first = inside.first, let last = inside.last, !first.isWhitespace, !last.isWhitespace else { return false }
+        return range.upperBound == text.endIndex || !text[range.upperBound].isWholeNumber
+    }
+
+    /// The text of `units` one to a line, each list item behind its drawn bullet: what was read, written out.
+    public static func text(of units: [TranslationUnit]) -> String {
+        units.map { ($0.bulleted ? Bullets.drawnMark : "") + $0.text }.joined(separator: "\n")
+    }
+
     private static func makeHorizontalUnit(
         _ indices: [Int], lines: [OCRLine], inCode: [Bool], technical: Bool
     ) -> TranslationUnit {
