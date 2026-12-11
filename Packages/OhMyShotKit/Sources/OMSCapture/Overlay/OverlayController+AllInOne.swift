@@ -126,6 +126,7 @@ extension OverlayController {
                 windowID: scrollingWindowID ?? (targets.count == 1 ? targets[0].id : nil),
                 targets: targets
             )
+        case nil where marksUpChosenAreas: startAllInOneAnnotation(on: display, area: rect)
         case nil: startAllInOneSetup(on: display, area: rect, targets: targets)
         }
     }
