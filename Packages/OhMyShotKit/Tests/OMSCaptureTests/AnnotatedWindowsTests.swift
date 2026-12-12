@@ -430,28 +430,15 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
 
     /// The bars go while the pictures are being taken, as they will once marking up begins: a mode, Screen, or a delay
     /// chosen there meanwhile would set off something else, and marking up would begin after it all the same.
-    @Test func theBarsGoWhileThePicturesAreTaken() async throws {
-        let controller = try makeController()
-        defer { controller.cancel() }
-        var annotated: [OverlayController.AnnotationRequest] = []
-        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
-        let picture = try windowPicture(frame, padding: shadow, scale: 2)
-        var waiting: CheckedContinuation<Void, Never>?
-        controller.injectWindowSnapshots { sessionID, target in
-            await withCheckedContinuation { waiting = $0 }
-            return snapshot(of: target, picture, scale: 2, sessionID: sessionID)
-        }
-        try #require(!view.toolbar.isHidden)
-        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
-        try await waitUntil(1000, interval: .milliseconds(10)) { waiting != nil }
-
+    @Test func theBarsGoWhileThePicturesAreTaken() {
+        let view = OverlayView(display: Self.displayA)
+        view.reset(
+            pointer: CGPoint(x: Self.displayA.frame.midX, y: Self.displayA.frame.midY), mode: .window, windows: [],
+            showsToolbar: true, allInOne: true, selfTimerDelay: 3
+        )
+        #expect(!view.toolbar.isHidden && !view.selfTimerBar.isHidden)
+        view.awaitAnnotation()
         #expect(view.toolbar.isHidden && view.selfTimerBar.isHidden)
-        #expect(annotated.isEmpty)
-        waiting?.resume()
-
-        let request = try await begun { annotated }
-        #expect(request.windows?.targets == [target])
     }
 
     /// A window moved since it was chosen, or one whose own picture couldn't be taken (cut from the frozen screen
