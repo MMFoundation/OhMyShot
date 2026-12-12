@@ -98,7 +98,7 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     }
 
     /// Return records; Tab types the size and the arrows move it while what is chosen is an area.
-    override var shortcutRows: [ShortcutPanel.Row] {
+    override var frameShortcutRows: [ShortcutPanel.Row] {
         [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Start recording", bundle: .module))]
             + fitShortcut + (adjustableArea != nil ? sizeShortcut : []) + moveShortcut + closingShortcuts
     }

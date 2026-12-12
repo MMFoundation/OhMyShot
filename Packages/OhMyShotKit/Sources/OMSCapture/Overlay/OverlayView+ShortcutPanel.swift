@@ -18,6 +18,8 @@ protocol ShortcutListing: AnyObject {
     var shortcutRows: [ShortcutPanel.Row] { get }
     /// What the panel keeps off where a corner allows, in the overlay's points.
     var shortcutObstacles: [CGRect] { get }
+    /// Tells the overlay the frame's keys, or where it stands, changed.
+    func shortcutsChanged()
 }
 
 /// The caps of the keys the shortcut panel lists: a letter as its key shows it, a symbol where the Mac's menus have one

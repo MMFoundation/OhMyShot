@@ -1506,8 +1506,9 @@ final class OverlayView: NSView {
     private func updatePointer(_ point: CGPoint?) {
         let hadPointer = pointer != nil
         pointer = point
-        // The panel goes where the pointer is, and keeps out of its way and the magnifier's.
-        defer { placeShortcuts() }
+        // The panel goes where the pointer is, and keeps out of its way and the magnifier's; C takes a color only with
+        // the pointer here, so its coming and going changes the keys too.
+        defer { hadPointer == (point != nil) ? placeShortcuts() : refreshShortcuts() }
         updateHintPill()
         let pointerLayers: [CALayer] = [crosshair, crosshairOutline, loupeShadow, loupe, loupeRim, loupePill.layer]
         if let point, wantsSystemCursor(at: global(point)) {

@@ -86,6 +86,16 @@ struct ShortcutPanelOverlayTests {
         view.debugShortcuts.map(\.key)
     }
 
+    /// The display's frame, held still: a clear picture as large as its pixels.
+    private static func frame() throws -> CapturedFrame {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: Int(display.pixelSize.width), height: Int(display.pixelSize.height), bitsPerComponent: 8,
+            bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
+    }
+
     /// Each purpose lists its own keys before an area is chosen, as its key handling answers them: Space where it
     /// chooses a window, Tab where it does something, W, L, and the letters only where they work; ? and Escape last.
     @Test func eachPurposeListsItsOwnKeys() {
@@ -202,12 +212,7 @@ struct ShortcutPanelOverlayTests {
     /// Measure's reading at the foot of the display says the tolerance alone while the panel lists the keys, and Tab,
     /// ⌘C, and T as well while it doesn't.
     @Test func measuresReadingLeavesTheKeysToThePanel() throws {
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try #require(CGContext(
-            data: nil, width: 1600, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let frame = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.display.id, frame: Self.display.frame)
+        let frame = try Self.frame()
         let listed = overlay(.measure).view
         listed.show(frame, frozen: true)
         #expect(listed.measure?.debugToleranceReading == "Tolerance: Medium")
@@ -308,6 +313,46 @@ struct ShortcutPanelOverlayTests {
         sizing.frame = allInOne.bounds
         allInOne.addSubview(sizing)
         #expect(keys(allInOne) == ["↩", "Tab", "←↑↓→", "?", "Esc"])
+    }
+
+    /// While a size is typed, the field has Return, Tab, and Escape: the panel lists what they do there, and the frame's
+    /// keys again as the field lets them go.
+    @Test func aSizeBeingTypedListsTheFieldsKeys() throws {
+        let view = overlay(.screenshot).view
+        let window = NSWindow(contentRect: Self.display.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.enterAnnotation()
+        let setup = AllInOneSetupView(display: Self.display, area: CGRect(x: 100, y: 120, width: 300, height: 200), offersUpload: false)
+        setup.frame = view.bounds
+        view.addSubview(setup)
+        window.makeFirstResponder(setup)
+        let frameKeys = keys(view)
+        #expect(frameKeys.first == "↩" && frameKeys.last == "Esc")
+
+        setup.keyDown(with: try key(48, "\t"))
+        #expect(keys(view) == ["↩", "Tab", "Esc"])
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        #expect(keys(view) == ["↩", "Esc"])
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(keys(view) == frameKeys && !(window.firstResponder is NSText))
+
+        setup.keyDown(with: try key(48, "\t"))
+        try #require(window.firstResponder as? NSTextView).doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(keys(view) == frameKeys && !(window.firstResponder is NSText))
+    }
+
+    /// C takes a color only with the pointer on the display and its frame in: the panel lists it as the pointer arrives.
+    @Test func thePointersArrivalListsTheColorKey() throws {
+        let view = overlay(.screenshot, pointer: CGPoint(x: -400, y: 300)).view
+        view.show(try Self.frame(), frozen: true)
+        #expect(!keys(view).contains("C"))
+        view.movePointer(to: Self.middle)
+        #expect(keys(view).contains("C") && view.showsShortcuts)
+        view.movePointer(to: CGPoint(x: 2000, y: 300))
+        #expect(!keys(view).contains("C") && !view.showsShortcuts)
     }
 
     /// A way to take All-In-One's area that the bar leaves out is listed with the key its frame answers.

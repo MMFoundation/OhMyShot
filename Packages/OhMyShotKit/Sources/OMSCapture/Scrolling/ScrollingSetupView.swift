@@ -62,7 +62,7 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
     }
 
     /// Return starts; Tab types the size, and the arrows move the area.
-    override var shortcutRows: [ShortcutPanel.Row] {
+    override var frameShortcutRows: [ShortcutPanel.Row] {
         [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Start capture", bundle: .module))]
             + fitShortcut + sizeShortcut + moveShortcut + closingShortcuts
     }

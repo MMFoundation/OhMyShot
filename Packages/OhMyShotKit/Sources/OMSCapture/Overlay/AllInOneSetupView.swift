@@ -200,7 +200,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     /// Return's way to take the area first, then what changes it: B where it fits, Tab's size; in All-In-One, Space and
     /// W for a window, F for the whole screen, and Delete for a new area; the arrows, and the ways Customize Toolbar…
     /// leaves off the bar, which keep their keys. The chips on the bar name theirs in their tags.
-    override var shortcutRows: [ShortcutPanel.Row] {
+    override var frameShortcutRows: [ShortcutPanel.Row] {
         var rows = [ShortcutPanel.Row(key: KeyCap.returnKey, label: bar.primaryActionTitle)] + fitShortcut + sizeShortcut
         if kind == .allInOne {
             rows += [
@@ -729,7 +729,10 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
         for fill in [widthFill, heightFill] { layer?.addSublayer(fill) }
         for field in [width, height] {
             field.delegate = self
-            field.onStateChange = { [weak self] in self?.applyAppearance() }
+            field.onStateChange = { [weak self] in
+                self?.applyAppearance()
+                self?.typingChanged()
+            }
             addSubview(field)
         }
         // Each number in the middle of its capsule: hugging the "×" left it at one end of the capsule behind it.
@@ -924,8 +927,24 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSControl else { return }
+        (field as? AreaSizeField)?.isTypedIn = false
         commit(field)
         applyAppearance()
+        typingChanged()
+    }
+
+    /// The field the frame's shortcut panel last heard was typed in.
+    private var listedField: AreaSizeField?
+
+    /// Tells the frame the fields are in that typing started or stopped: a field typed in answers Return, Tab, and
+    /// Escape itself, and the overlay's shortcut panel lists what they do there meanwhile.
+    private func typingChanged() {
+        let typedIn = [width, height].first(where: \.isTypedIn)
+        guard typedIn !== listedField else { return }
+        listedField = typedIn
+        var view = superview
+        while let current = view, !(current is ShortcutListing) { view = current.superview }
+        (view as? ShortcutListing)?.shortcutsChanged()
     }
 
     /// Sets the side typed in `field`, when it changed; then both fields show the size the area took, which a display
@@ -942,6 +961,9 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
 /// One side of the area's size, in the reading's face; its capsule behind it is the fields' to draw.
 final class AreaSizeField: NSTextField {
     var isEditing: Bool { currentEditor() != nil }
+    /// Typed in: from taking the keys until `AreaSizeFields` hears its editing end, a moment before its editor lets
+    /// them go.
+    var isTypedIn = false
     private(set) var isHovered = false
     /// Hovered, or typed in, or not any more.
     var onStateChange: (() -> Void)?
@@ -988,7 +1010,10 @@ final class AreaSizeField: NSTextField {
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { onStateChange?() }
+        if became {
+            isTypedIn = true
+            onStateChange?()
+        }
         return became
     }
 }

@@ -122,9 +122,33 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     // MARK: The shortcut panel
 
-    /// The keys the frame answers now, a few words each, for the overlay's shortcut panel: each setup lists its own, as
-    /// its VoiceOver help says them and its `keyDown` answers them.
-    var shortcutRows: [ShortcutPanel.Row] { [] }
+    /// The keys the frame answers now, a few words each, for the overlay's shortcut panel: a size field's while one is
+    /// typed in, which has Return, Tab, and Escape then; else the frame's own (`frameShortcutRows`).
+    var shortcutRows: [ShortcutPanel.Row] {
+        typedSizeField.map(Self.sizeFieldShortcuts) ?? frameShortcutRows
+    }
+
+    /// The keys the frame itself answers: each setup lists its own, as its VoiceOver help says them and its `keyDown`
+    /// answers them.
+    var frameShortcutRows: [ShortcutPanel.Row] { [] }
+
+    /// The size field typed in, while one of this frame's is: the field editor has the keys for it. A field whose editing
+    /// is ending is no longer typed in (`AreaSizeField.isTypedIn`), though the editor has not let the keys go yet.
+    private var typedSizeField: AreaSizeField? {
+        guard let field = (window?.firstResponder as? NSText)?.delegate as? AreaSizeField, field.isTypedIn,
+              field.isDescendant(of: self) else { return nil }
+        return field
+    }
+
+    /// A size field's keys, as `AreaSizeFields` answers them: Return sets the size, Tab goes on from the width to the
+    /// height, and Escape puts the size back.
+    private static func sizeFieldShortcuts(_ field: AreaSizeField) -> [ShortcutPanel.Row] {
+        var rows = [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Set the size", bundle: .module))]
+        if field.nextKeyView is AreaSizeField {
+            rows.append(ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Type the height", bundle: .module)))
+        }
+        return rows + [ShortcutPanel.Row(key: KeyCap.escape, label: String(localized: "Put the size back", bundle: .module))]
+    }
 
     /// The frame and its bar while it shows, in the overlay's points, which the panel keeps off where a corner allows.
     var shortcutObstacles: [CGRect] {
