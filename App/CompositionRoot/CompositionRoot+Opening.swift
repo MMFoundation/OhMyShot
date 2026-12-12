@@ -198,6 +198,11 @@ extension CompositionRoot {
         ImageLoader.load(contentsOf: url, fallbackScale: fallbackScale)
     }
 
+    /// The same for picture data, such as the clipboard's: WeChat's is a whole photo as uncompressed TIFF.
+    @concurrent nonisolated static func loadImage(_ data: Data, fallbackScale: CGFloat = 1) async -> ImageLoader.Loaded? {
+        ImageLoader.load(data: data, fallbackScale: fallbackScale)
+    }
+
     /// Opens a capture in the annotation editor; `displayID` is the screen it came from, for its scale.
     func annotate(_ entry: HistoryItem, displayID: CGDirectDisplayID?) {
         let layout = displays.layout

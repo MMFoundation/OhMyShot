@@ -41,37 +41,30 @@ struct TextRecognitionView: View {
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        let model = model
-        if let fileProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
-            fileProvider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL? = if let data = item as? Data {
-                    URL(dataRepresentation: data, relativeTo: nil)
-                } else if let direct = item as? URL {
-                    direct
-                } else if let nsurl = item as? NSURL {
-                    nsurl as URL
-                } else {
-                    nil
-                }
-                Task { @MainActor in
-                    guard let url else { model.fail(.unreadableFile); return }
-                    _ = model.openDroppedFile(at: url)
-                }
-            }
-            return true
+        let file = providers.first { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let picture = providers.first { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        guard file != nil || picture != nil else {
+            model.fail(.unreadableFile)
+            return false
         }
-        if let imageProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
-            let source = String(localized: "Dropped Image", bundle: .module)
-            imageProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                Task { @MainActor in
-                    guard let data else { model.fail(.unreadableFile); return }
-                    model.openDroppedImageData(data, source: source)
-                }
+        Task { await openDropped(file: file, picture: picture) }
+        return true
+    }
+
+    /// Opens a dropped file, or else the picture dropped as data. The data wins over a picture file that can't be read
+    /// without asking, such as one in another app's container, unless it is the file's icon, as on the clipboard
+    /// (`PasteboardImage.readAll`).
+    private func openDropped(file: NSItemProvider?, picture: NSItemProvider?) async {
+        if let file {
+            guard let url = try? await file.fileURL() else { return model.fail(.unreadableFile) }
+            let dataBeside = picture.map { !$0.hasItemConformingToTypeIdentifier(UTType.icns.identifier) } ?? false
+            guard dataBeside, ImageLoader.canLoad(url), !PasteboardImage.canReadWithoutAsking(url) else {
+                _ = model.openDroppedFile(at: url)
+                return
             }
-            return true
         }
-        model.fail(.unreadableFile)
-        return false
+        guard let data = await picture?.pictureData() else { return model.fail(.unreadableFile) }
+        model.openDroppedImageData(data, source: String(localized: "Dropped Image", bundle: .module))
     }
 
     /// The text side's controls, together over it: what to show, how lines break (text only), Translate

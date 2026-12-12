@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// An image on a pasteboard: the clipboard, or something being dragged.
 public enum PasteboardImage {
-    public enum Content: Sendable {
+    public enum Content: Equatable, Sendable {
         case file(URL)
         case data(Data)
     }
@@ -14,6 +14,12 @@ public enum PasteboardImage {
     private static let preferredDataTypes: [NSPasteboard.PasteboardType] = [
         .png, .tiff, NSPasteboard.PasteboardType(UTType.jpeg.identifier), NSPasteboard.PasteboardType(UTType.heic.identifier),
     ]
+
+    /// A file's icon, which Finder puts beside a file it copies (and TIFF made of it).
+    private static let iconType = NSPasteboard.PasteboardType(UTType.icns.identifier)
+
+    /// The folders in a `Library` that hold apps' containers.
+    private static let containerFolders: Set<String> = ["Containers", "Group Containers"]
 
     /// Whether the pasteboard may hold an image, judged by its types alone: reading the types never asks
     /// for clipboard access, reading the contents may.
@@ -29,13 +35,47 @@ public enum PasteboardImage {
         return dataType(in: pasteboard.types ?? []) != nil
     }
 
-    /// The image on the pasteboard. A file wins over image data: Finder puts a copied file's icon beside
-    /// its URL as TIFF, and the icon is not what the person meant.
+    /// The image on the pasteboard: the first of `readAll`'s.
     public static func read(_ pasteboard: NSPasteboard) -> Content? {
+        readAll(pasteboard).first
+    }
+
+    /// The images on the pasteboard, for taking in several at once. Picture files win over image data: Finder copies a
+    /// file with its icon beside it, as ICNS and as TIFF, and the icon is not what the person meant, so data beside an
+    /// icon is never taken (and a copied file that is no picture gives nothing, its icon least of all). Other image data
+    /// wins over picture files that can't be read without asking (`canReadWithoutAsking`): WeChat copies a picture as a
+    /// file in its own container, which macOS keeps from other apps, with the picture itself beside it as TIFF. Picture
+    /// files with nothing to fall back on are given all the same, so whatever then fails to read one can say which.
+    public static func readAll(_ pasteboard: NSPasteboard) -> [Content] {
         let urls = fileURLs(on: pasteboard)
-        guard urls.isEmpty else { return urls.first(where: ImageLoader.canLoad).map(Content.file) }
-        guard let type = dataType(in: pasteboard.types ?? []), let data = pasteboard.data(forType: type) else { return nil }
-        return .data(data)
+        let types = pasteboard.types ?? []
+        guard !urls.isEmpty else {
+            return dataType(in: types).flatMap(pasteboard.data(forType:)).map { [.data($0)] } ?? []
+        }
+        let pictures = urls.filter(ImageLoader.canLoad)
+        guard !pictures.isEmpty, !types.contains(iconType), let type = dataType(in: types) else { return pictures.map(Content.file) }
+        let readable = pictures.filter(canReadWithoutAsking)
+        guard readable.isEmpty else { return readable.map(Content.file) }
+        return pasteboard.data(forType: type).map { [.data($0)] } ?? pictures.map(Content.file)
+    }
+
+    /// Whether a picture file can be read without asking the person, judged by where it is and by its permissions, never
+    /// by opening it, so it is quick and safe on the main actor. One in an app's container can't: macOS asks whether
+    /// OhMyShot may have another app's data, again at every launch, holding up the thread that tried until the person
+    /// answers, and refuses when told no. Elsewhere the file's permissions decide, as access(2) reads them: it doesn't
+    /// consult macOS's privacy protections, so it never brings up their prompt either. A file in Desktop, Documents, or
+    /// Downloads before OhMyShot may read there counts as readable, and reading it asks then, as it always has.
+    public static func canReadWithoutAsking(_ url: URL) -> Bool {
+        !isInAppContainer(url) && FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false))
+    }
+
+    /// Whether a file is in an app's container (`Library/Containers/<app>` or `Library/Group Containers/<group>`), told
+    /// from its path alone: looking at the file there is what makes macOS ask.
+    static func isInAppContainer(_ url: URL) -> Bool {
+        let components = url.pathComponents
+        return components.indices.dropLast(3).contains { index in
+            components[index] == "Library" && containerFolders.contains(components[index + 1])
+        }
     }
 
     private static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {

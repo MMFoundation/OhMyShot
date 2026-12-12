@@ -25,22 +25,29 @@ struct IncomingPicture {
         .urlReadingContentsConformToTypes: [UTType.image.identifier],
     ]
 
-    /// The pictures a pasteboard offers, kept in the picture store: image files, or else image data.
+    /// The pictures a pasteboard offers, kept in the picture store: image files, or else image data, chosen as the
+    /// clipboard's picture is everywhere (`PasteboardImage.readAll`), so the picture WeChat copies beside a file in its
+    /// container comes in without the file being touched.
     static func keep(from pasteboard: NSPasteboard, in store: PictureStore = .shared) -> [IncomingPicture] {
-        var names: [String] = []
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: imageFileOptions) as? [URL] ?? []
-        for url in urls {
-            if let name = try? store.add(url, prefix: PictureStore.importedPrefix) { names.append(name) }
-        }
-        if names.isEmpty, let data = pasteboard.data(forType: .png) {
-            if let name = try? store.add(data, fileExtension: "png", prefix: PictureStore.importedPrefix) { names.append(name) }
-        } else if names.isEmpty, let data = pasteboard.data(forType: .tiff),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-            // Kept as PNG: pasteboard TIFF is uncompressed.
-            if let name = try? store.add(image, prefix: PictureStore.importedPrefix) { names.append(name) }
+        let names = PasteboardImage.readAll(pasteboard).compactMap { content -> String? in
+            switch content {
+            case .file(let url): try? store.add(url, prefix: PictureStore.importedPrefix)
+            case .data(let data): keep(data, in: store)
+            }
         }
         return describe(names, in: store)
+    }
+
+    /// Image data kept as it came, but for TIFF, which pasteboards hold uncompressed: kept as PNG.
+    private static func keep(_ data: Data, in store: PictureStore) -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) })
+        else { return nil }
+        guard type.conforms(to: .tiff) else {
+            return try? store.add(data, fileExtension: type.preferredFilenameExtension ?? "png", prefix: PictureStore.importedPrefix)
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return try? store.add(image, prefix: PictureStore.importedPrefix)
     }
 
     /// Picture files, kept in the picture store.

@@ -532,8 +532,10 @@ extension CompositionRoot {
         case .data(let data):
             // As a file opened with Open With is: at the resolution it says, else one pixel per point. It is named as a
             // capture is, from the file name pattern.
-            guard let loaded = ImageLoader.load(data: data) else { return NSSound.beep() }
-            Task { await annotate(loaded, name: nil) }
+            Task {
+                guard let loaded = await Self.loadImage(data) else { return NSSound.beep() }
+                await annotate(loaded, name: nil)
+            }
         case nil:
             Log.automation.notice("Open from Clipboard: no picture on the clipboard")
             NSSound.beep()
