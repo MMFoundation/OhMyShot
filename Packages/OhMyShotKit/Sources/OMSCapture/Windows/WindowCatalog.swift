@@ -7,7 +7,7 @@ import ScreenCaptureKit
 nonisolated public struct WindowTarget: Equatable, Sendable {
     public let id: CGWindowID
     /// The window's frame in AppKit's global space.
-    public let frame: CGRect
+    public private(set) var frame: CGRect
     public let ownerName: String
     public let title: String?
     /// The process that owns the window, which window mode asks for the parts of it (`ElementChain`); nil when not
@@ -29,6 +29,14 @@ nonisolated public struct WindowTarget: Equatable, Sendable {
     /// and a helper's elevated window are often clear but for a little, and a padded menu's bounds also hold its
     /// shadow, so taking the pointer across their bounds first would highlight them only to let them go a moment later.
     var waitsForPixels: Bool { isElevatedDisplayCovering || isElevatedHelperSurface || hasPaddedPopupBounds }
+
+    /// The same window at `frame`, the bounds its pixels show (a menu's without the shadow its padding holds), still the
+    /// kind of window the catalog found it to be.
+    func with(frame: CGRect) -> WindowTarget {
+        var target = self
+        target.frame = frame
+        return target
+    }
 
     public init(id: CGWindowID, frame: CGRect, ownerName: String, title: String?, pid: pid_t? = nil) {
         self.id = id
@@ -298,7 +306,7 @@ public enum WindowCatalog {
                 frame.insetBy(dx: -1, dy: -1).contains($0.frame)
             }
             target.isElevatedHelperSurface = WindowCatalog.isElevatedHelperSurface(
-                layer: layer, isRegularApplication: policy == .regular, ownerName: ownerName, isPopup: popup
+                layer: layer, policy: policy, ownerName: ownerName, isPopup: popup
             )
             return target
         }
@@ -385,9 +393,9 @@ public enum WindowCatalog {
     /// the top of the display, a shelf, a HUD), so it waits for its pixels before it takes the pointer; what it does
     /// draw is selectable once they are read.
     nonisolated static func isElevatedHelperSurface(
-        layer: Int, isRegularApplication: Bool, ownerName: String, isPopup: Bool
+        layer: Int, policy: NSApplication.ActivationPolicy, ownerName: String, isPopup: Bool
     ) -> Bool {
-        layer > 0 && !isPopup && !isRegularApplication && !isQuickLookOwner(ownerName)
+        layer > 0 && !isPopup && policy != .regular && !isQuickLookOwner(ownerName)
     }
 
     nonisolated private static func isAccessoryPanelLevel(_ layer: Int) -> Bool {

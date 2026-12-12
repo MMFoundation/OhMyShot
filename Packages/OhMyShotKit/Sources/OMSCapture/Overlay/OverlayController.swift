@@ -1342,15 +1342,7 @@ public final class OverlayController {
     private func resolvedWindowTarget(_ target: WindowTarget) -> WindowTarget {
         guard target.hasPaddedPopupBounds, let snapshot = pregrabbedWindow(for: target),
               snapshot.frame.frame != snapshot.target.frame else { return target }
-        var tight = WindowTarget(id: target.id, frame: snapshot.frame.frame, ownerName: target.ownerName,
-                                 title: target.title, pid: target.pid)
-        tight.isPopupMenu = target.isPopupMenu
-        tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
-        tight.isFocusSensitive = target.isFocusSensitive
-        tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
-        tight.isElevatedHelperSurface = target.isElevatedHelperSurface
-        tight.globalAlpha = target.globalAlpha
-        return tight
+        return target.with(frame: snapshot.frame.frame)
     }
 
     private static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
@@ -2655,20 +2647,7 @@ extension OverlayController {
         let selectionOrder = Dictionary(
             uniqueKeysWithValues: allInOneCaptureWindows.enumerated().map { ($1.id, $0) }
         )
-        allInOneCaptureWindows = snapshots.map { snapshot in
-            let original = snapshot.target
-            var target = WindowTarget(
-                id: original.id, frame: snapshot.frame.frame, ownerName: original.ownerName,
-                title: original.title, pid: original.pid
-            )
-            target.isPopupMenu = original.isPopupMenu
-            target.hasPaddedPopupBounds = original.hasPaddedPopupBounds
-            target.isFocusSensitive = original.isFocusSensitive
-            target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
-            target.isElevatedHelperSurface = original.isElevatedHelperSurface
-            target.globalAlpha = original.globalAlpha
-            return target
-        }.sorted {
+        allInOneCaptureWindows = snapshots.map { $0.target.with(frame: $0.frame.frame) }.sorted {
             (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)
         }
         if !setup.updateConfirmedWindowGeometry(frames, outputPixelSize: outputPixelSize) {
