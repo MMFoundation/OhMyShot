@@ -117,6 +117,29 @@ struct InPlaceAnnotationTests {
         #expect(result.capture.width == 300 && result.capture.height == 200)
     }
 
+    /// Whether the selection is still the area it was chosen as, which a window marked up in place is kept as only while
+    /// it is: marks drawn leave it so, moving or resizing it does not, and putting it back makes it so again.
+    @Test func theResultSaysWhetherTheSelectionIsStillAsChosen() throws {
+        let annotator = view()
+        var document = annotator.session.document
+        let chosen = document.canvas
+        document.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
+        annotator.session.commit(document, actionName: "Add")
+        #expect(try #require(annotator.result()).isAsChosen)
+
+        document.canvas = chosen.offsetBy(dx: 1, dy: 0)
+        annotator.session.commit(document, actionName: "Move Selection")
+        #expect(try #require(annotator.result()).isAsChosen == false)
+        document.canvas = chosen.insetBy(dx: 0, dy: 2)
+        annotator.session.commit(document, actionName: "Resize Selection")
+        #expect(try #require(annotator.result()).isAsChosen == false)
+
+        annotator.session.undo()
+        annotator.session.undo()
+        #expect(annotator.session.document.canvas == chosen)
+        #expect(try #require(annotator.result()).isAsChosen)
+    }
+
     @Test func picturesModesAreNotOfferedInPlace() throws {
         let annotator = view()
         #expect(!AnnotationCanvasView.inPlaceTools.contains(.crop) && !AnnotationCanvasView.inPlaceTools.contains(.background))

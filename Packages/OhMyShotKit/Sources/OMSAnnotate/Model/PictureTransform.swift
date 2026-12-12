@@ -186,6 +186,28 @@ nonisolated extension AnnotationDocument {
         }
         return rect
     }
+
+    /// The marks, drawn over this document's canvas, on a larger picture of `pixelSize` at `scale` pixels per point
+    /// that shows the canvas with its top-left corner at `origin` (its pixels, y down): each where it was over what it
+    /// marks, and as large, point for point, as it was drawn. Only the marks go, onto a picture with nothing else on it:
+    /// in-place annotation's windows, taken on their own, with the area marked up on them.
+    public func placed(onto pixelSize: CGSize, scale: CGFloat, at origin: CGPoint) -> AnnotationDocument {
+        var placed = AnnotationDocument(pixelSize: pixelSize, scale: scale)
+        let box = canvas.standardized
+        let factor = placed.scale / self.scale
+        if factor == 1 {
+            let delta = CGSize(width: origin.x - box.minX, height: origin.y - box.minY)
+            placed.items = items.map { $0.translated(by: delta) }
+        } else {
+            // A sharper picture: the marks grow with it, as resizing carries them, and its scale keeps their point sizes.
+            let mapping = PictureMapping(
+                affine: CGAffineTransform(a: factor, b: 0, c: 0, d: factor, tx: origin.x - box.minX * factor, ty: origin.y - box.minY * factor),
+                operation: .resize(to: CGSize(width: box.width * factor, height: box.height * factor)), lengthFactor: factor
+            )
+            placed.items = items.map { $0.mapped(by: mapping, scale: self.scale) }
+        }
+        return placed
+    }
 }
 
 /// Where each point of the picture goes: an axis-aligned map, a turn, a flip, or a scale.
