@@ -198,6 +198,22 @@ nonisolated struct WindowPicture: Sendable {
         return image.cropping(to: shown) ?? image
     }
 
+    /// A window taken without its shadow, anchored at the top-left corner of a larger `image`, cut to the window's own
+    /// `size` in pixels there, clear parts and all, as macOS 26's screenshot gives it: cut to what it shows instead, a
+    /// window that draws only a little of itself (a notch app's notch at the top of its strip) would lose its place in
+    /// it. When anything shows beyond that corner, the window is not where it was looked for, and is `trimmed`.
+    @concurrent static func cornered(_ image: CGImage, size: CGSize) async -> CGImage {
+        guard size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1,
+              let shown = AlphaPlane(image)?.threshold(at: 1) else { return await trimmed(image) }
+        let corner = CGRect(
+            x: 0, y: 0, width: min(size.width.rounded(.up), CGFloat(image.width)),
+            height: min(size.height.rounded(.up), CGFloat(image.height))
+        )
+        guard let bounds = shown.bounds else { return image.cropping(to: corner) ?? image }
+        guard corner.insetBy(dx: -1, dy: -1).contains(bounds) else { return await trimmed(image) }
+        return image.cropping(to: corner.union(bounds)) ?? image
+    }
+
     private func replacingColors(with backdrop: CGImage, at placed: CGRect, mask: CGImage, canvas: CGRect) -> Self {
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,

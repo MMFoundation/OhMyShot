@@ -349,12 +349,16 @@ public final class OverlayController {
     private var displayFrameArrived = false
     private var frameLeases: [CGDirectDisplayID: ActiveResources.Lease] = [:]
     private var windowLease: ActiveResources.Lease?
-    private var windows: [WindowTarget] = []
+    private var windows: [WindowTarget] = [] {
+        didSet { prefetchWindowPixels(windows) }
+    }
     /// Windows locked with Shift-click across all displays during a multi-window selection session.
     private var selectedWindows: [WindowTarget] = []
     /// The windows All-In-One highlights under the pointer, front to back, OhMyShot's own left out: read off the main
     /// thread once the overlay has input, so neither its panels nor its frozen frame wait for the window list.
-    private(set) var hoverWindows: [WindowTarget] = []
+    private(set) var hoverWindows: [WindowTarget] = [] {
+        didSet { prefetchWindowPixels(hoverWindows) }
+    }
     private var hoverCatalogRequested = false
     private var hoverCatalogRequestID = UUID()
     /// The window highlighted under the pointer while All-In-One has nothing chosen and no button is down.
@@ -665,6 +669,15 @@ public final class OverlayController {
         }
     }
 
+    /// Starts reading the pixels of the windows just listed that wait for them before they take the pointer (a notch
+    /// app's strip, an overlay over a display, a padded menu), nearest the pointer first, so what they draw is highlighted
+    /// when the pointer reaches it. Not before the overlay has input: by then the menus and panels grabbed before it
+    /// took the keyboard are in, and their pixels are read from those grabs rather than captured again.
+    private func prefetchWindowPixels(_ targets: [WindowTarget]) {
+        guard hasInput, !targets.isEmpty else { return }
+        pointerHitTester?.prefetch(targets, near: pointer ?? NSEvent.mouseLocation)
+    }
+
     private func configureWindowSnapshots(in layout: DisplayLayout) {
         guard let snapshotOptions = windowSnapshotOptions else { return }
         let sessionID = UUID()
@@ -953,6 +966,7 @@ public final class OverlayController {
     }
 
     private func completeInputHandoff(pointer: CGPoint) {
+        prefetchWindowPixels(hoverWindows + windows)
         // All-In-One highlights the window under the pointer until something is chosen; an area given to `begin` is chosen now.
         if chosenAhead == nil {
             loadHoverWindows(prefetchingOn: currentLayout.display(at: pointer), near: pointer)
@@ -1136,6 +1150,18 @@ public final class OverlayController {
         transientWindowSnapshots[snapshot.target.id] = snapshot
     }
 
+    /// Hit tests the pointer against windows' pixels from `capture`, as a session with its panels on screen does.
+    func injectPointerHitTesting(capture: @escaping @MainActor (UUID, WindowTarget) async throws -> WindowSnapshot) {
+        pointerHitTester?.close()
+        let sessionID = UUID()
+        let store = WindowSnapshotStore(sessionID: sessionID, scheduler: pointerSnapshotScheduler) { target in
+            try await capture(sessionID, target)
+        }
+        pointerHitTester = WindowPointerHitTester(store: store, layout: currentLayout) { [weak self] in
+            self?.refreshPointerHit()
+        }
+    }
+
     /// The frame with its bar the overlay hosts now, when it is a `Setup`: one at a time, and gone once it is taken
     /// down (a frame that hands over to the next) or the overlay is cleared.
     private func hostedSetup<Setup: NSView>() -> Setup? {
@@ -1316,14 +1342,7 @@ public final class OverlayController {
     private func resolvedWindowTarget(_ target: WindowTarget) -> WindowTarget {
         guard target.hasPaddedPopupBounds, let snapshot = pregrabbedWindow(for: target),
               snapshot.frame.frame != snapshot.target.frame else { return target }
-        var tight = WindowTarget(id: target.id, frame: snapshot.frame.frame, ownerName: target.ownerName,
-                                 title: target.title, pid: target.pid)
-        tight.isPopupMenu = target.isPopupMenu
-        tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
-        tight.isFocusSensitive = target.isFocusSensitive
-        tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
-        tight.globalAlpha = target.globalAlpha
-        return tight
+        return target.with(frame: snapshot.frame.frame)
     }
 
     private static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
@@ -2628,19 +2647,7 @@ extension OverlayController {
         let selectionOrder = Dictionary(
             uniqueKeysWithValues: allInOneCaptureWindows.enumerated().map { ($1.id, $0) }
         )
-        allInOneCaptureWindows = snapshots.map { snapshot in
-            let original = snapshot.target
-            var target = WindowTarget(
-                id: original.id, frame: snapshot.frame.frame, ownerName: original.ownerName,
-                title: original.title, pid: original.pid
-            )
-            target.isPopupMenu = original.isPopupMenu
-            target.hasPaddedPopupBounds = original.hasPaddedPopupBounds
-            target.isFocusSensitive = original.isFocusSensitive
-            target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
-            target.globalAlpha = original.globalAlpha
-            return target
-        }.sorted {
+        allInOneCaptureWindows = snapshots.map { $0.target.with(frame: $0.frame.frame) }.sorted {
             (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)
         }
         if !setup.updateConfirmedWindowGeometry(frames, outputPixelSize: outputPixelSize) {

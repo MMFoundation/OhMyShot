@@ -90,6 +90,38 @@ struct WindowCatalogTests {
         #expect(!WindowCatalog.isSelectableWindow(info: list[0], isRegularApplication: true, isOwnApplication: false))
     }
 
+    /// Helpers' elevated windows wait for their pixels before they take the pointer (#137), as a notch app's strip across
+    /// the top of the display (NotchNook's; at `.mainMenu + 3`, where most notch apps put theirs) and Droppy's shelf (at
+    /// 100) are mostly clear; their menus and menu-bar popovers, Quick Look's previews, and every window of an app in the
+    /// Dock take it at once, as before.
+    @Test func helperWindowsAboveTheNormalLevelWaitForTheirPixels() {
+        let display = DisplayInfo(
+            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            pixelSize: CGSize(width: 3840, height: 2160), backingScale: 2, maximumPotentialEDR: 1
+        )
+        let layout = DisplayLayout(displays: [display])
+        let floating = Int(CGWindowLevelForKey(.floatingWindow))
+        let list = [
+            windowInfo(id: 1, pid: 10, layer: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3, ownerName: "NotchNook",
+                       frame: CGRect(x: 0, y: 0, width: 1920, height: 249)),
+            windowInfo(id: 2, pid: 11, layer: 100, ownerName: "Droppy", frame: CGRect(x: 427, y: 0, width: 1066, height: 432)),
+            windowInfo(id: 3, pid: 12, layer: floating, ownerName: "Timer", frame: CGRect(x: 1500, y: 600, width: 300, height: 120)),
+            windowInfo(id: 4, pid: 12, layer: Int(CGWindowLevelForKey(.statusWindow)), ownerName: "Timer",
+                       frame: CGRect(x: 1400, y: 30, width: 300, height: 400)),
+            windowInfo(id: 5, pid: 13, layer: Int(CGWindowLevelForKey(.popUpMenuWindow)), ownerName: "Menu Helper",
+                       frame: CGRect(x: 800, y: 30, width: 220, height: 160)),
+            windowInfo(id: 6, pid: 14, layer: floating, ownerName: "QuickLookUIService",
+                       frame: CGRect(x: 600, y: 300, width: 600, height: 500)),
+            windowInfo(id: 7, pid: 15, layer: floating, ownerName: "Pixelmator", frame: CGRect(x: 100, y: 500, width: 200, height: 300)),
+            windowInfo(id: 8, pid: 15, layer: 0, ownerName: "Pixelmator", frame: CGRect(x: 100, y: 300, width: 1200, height: 700)),
+            windowInfo(id: 9, pid: 12, layer: 0, ownerName: "Timer", frame: CGRect(x: 300, y: 200, width: 500, height: 400)),
+        ]
+        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 1) { $0 == 15 ? .regular : .accessory }
+        #expect(scene.targets.map(\.id) == [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        #expect(scene.targets.map(\.isElevatedHelperSurface) == [true, true, true, false, false, false, false, false, false])
+        #expect(scene.targets.map(\.waitsForPixels) == [true, true, true, false, true, false, false, false, false])
+    }
+
     @Test func frozenFallbackRequiresTheWholeWindowAndAnUnobscuredScene() {
         let left = DisplayInfo(
             id: 1, name: "Left", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
