@@ -15,6 +15,8 @@ nonisolated public struct WindowTarget: Equatable, Sendable {
     public let pid: pid_t?
     // Elevated display-sized surfaces need pixel evidence before they intercept a pointer.
     var isElevatedDisplayCovering = false
+    /// An elevated window the catalog takes only as a visible helper window (`WindowCatalog.isElevatedHelperSurface`).
+    var isElevatedHelperSurface = false
     var isPopupMenu = false
     var hasPaddedPopupBounds = false
     var isFocusSensitive = false
@@ -22,6 +24,11 @@ nonisolated public struct WindowTarget: Equatable, Sendable {
 
     public var isOnScreenPopup: Bool { isPopupMenu }
     public var isFocusSensitiveWindow: Bool { isFocusSensitive }
+
+    /// Whether the pointer goes past this window until its pixels show it drawn there. A surface over a whole display
+    /// and a helper's elevated window are often clear but for a little, and a padded menu's bounds also hold its
+    /// shadow, so taking the pointer across their bounds first would highlight them only to let them go a moment later.
+    var waitsForPixels: Bool { isElevatedDisplayCovering || isElevatedHelperSurface || hasPaddedPopupBounds }
 
     public init(id: CGWindowID, frame: CGRect, ownerName: String, title: String?, pid: pid_t? = nil) {
         self.id = id
@@ -290,6 +297,9 @@ public enum WindowCatalog {
             target.isElevatedDisplayCovering = layer > 0 && layout.displays.contains {
                 frame.insetBy(dx: -1, dy: -1).contains($0.frame)
             }
+            target.isElevatedHelperSurface = WindowCatalog.isElevatedHelperSurface(
+                layer: layer, isRegularApplication: policy == .regular, ownerName: ownerName, isPopup: popup
+            )
             return target
         }
 
@@ -367,6 +377,17 @@ public enum WindowCatalog {
               (info[kCGWindowAlpha as String] as? CGFloat ?? 1) > 0.01,
               (bounds["Width"] ?? 0) >= 80, (bounds["Height"] ?? 0) >= 56 else { return false }
         return isAccessoryPanelLevel(layer)
+    }
+
+    /// Whether an eligible window is in the catalog only as a visible helper window: above the normal level, from an
+    /// app with no Dock icon (Quick Look's previews aside, which are trusted as an app's windows are), and no menu or
+    /// menu-bar popover. Such a window is often a clear surface with little drawn on it (a notch app's strip across
+    /// the top of the display, a shelf, a HUD), so it waits for its pixels before it takes the pointer; what it does
+    /// draw is selectable once they are read.
+    nonisolated static func isElevatedHelperSurface(
+        layer: Int, isRegularApplication: Bool, ownerName: String, isPopup: Bool
+    ) -> Bool {
+        layer > 0 && !isPopup && !isRegularApplication && !isQuickLookOwner(ownerName)
     }
 
     nonisolated private static func isAccessoryPanelLevel(_ layer: Int) -> Bool {

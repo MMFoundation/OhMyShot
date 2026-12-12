@@ -69,6 +69,107 @@ struct WindowPointerHitTesterTests {
         #expect(captured == [1, 2])
     }
 
+    /// NotchNook's window (#137): an accessory app's strip across the top of the display, above the menu bar.
+    private func notchStrip(id: CGWindowID, at frame: CGRect) -> WindowTarget {
+        var strip = WindowTarget(id: id, frame: frame, ownerName: "NotchNook", title: nil, pid: 10)
+        strip.isElevatedHelperSurface = true
+        return strip
+    }
+
+    /// The strip's pixels: clear but for the notch it draws, 80 × 12 at the top middle.
+    private var notch: CGImage {
+        image(width: 400, height: 40) { x, y in (160..<240).contains(x) && y < 12 ? 255 : 0 }
+    }
+
+    private func notchStore(session: UUID, capturing captured: @escaping @MainActor (CGWindowID) -> Void) -> WindowSnapshotStore {
+        let notch = notch
+        return WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
+            captured(target.id)
+            guard target.ownerName == "NotchNook" else { throw Failure.captureUnavailable }
+            return WindowSnapshot(
+                sessionID: session, target: target,
+                frame: CapturedFrame(image: notch, hdrImage: nil, displayID: 1, frame: target.frame),
+                pictureFrame: target.frame, pixelsPerPoint: 1, capturedAt: Date()
+            )
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func helperStripWaitsForItsPixelsAndThenTakesOnlyWhatItDraws() async {
+        let display = DisplayInfo(
+            id: 1, name: "Display", frame: CGRect(x: 0, y: 0, width: 400, height: 300),
+            pixelSize: CGSize(width: 400, height: 300), backingScale: 1, maximumPotentialEDR: 1
+        )
+        let strip = notchStrip(id: 1, at: CGRect(x: 0, y: 260, width: 400, height: 40))
+        let finder = WindowTarget(id: 2, frame: CGRect(x: 20, y: 40, width: 200, height: 240), ownerName: "Finder", title: nil, pid: 11)
+        let (updates, resolved) = AsyncStream<Void>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        var captured: [CGWindowID] = []
+        let store = notchStore(session: UUID()) { captured.append($0) }
+        let tester = WindowPointerHitTester(store: store, layout: DisplayLayout(displays: [display])) { resolved.yield(()) }
+        defer { tester.close() }
+        func highlighted(at point: CGPoint) -> WindowTarget? {
+            OverlayController.hoveredWindow(at: point, in: [strip, finder], on: display, hits: tester.hits)?.window
+        }
+        let overFinder = CGPoint(x: 100, y: 270)
+        let overDesktop = CGPoint(x: 320, y: 270)
+        let onNotch = CGPoint(x: 200, y: 294)
+
+        // Until the strip's pixels are read, the pointer reaches what is beneath it, even where the notch is drawn.
+        #expect(highlighted(at: overFinder) == finder)
+        #expect(highlighted(at: overDesktop) == nil)
+        #expect(highlighted(at: onNotch) == nil)
+        await iterator.next()
+        #expect(captured.first == strip.id)
+        #expect(highlighted(at: onNotch) == strip)
+        #expect(highlighted(at: overFinder) == finder)
+        #expect(highlighted(at: overDesktop) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func prefetchReadsTheWindowsThatWaitNearestThePointerFirst() async {
+        let near = notchStrip(id: 1, at: CGRect(x: 0, y: 260, width: 400, height: 40))
+        let far = notchStrip(id: 2, at: CGRect(x: 400, y: 260, width: 400, height: 40))
+        let finder = WindowTarget(id: 3, frame: CGRect(x: 20, y: 40, width: 200, height: 200), ownerName: "Finder", title: nil, pid: 11)
+        let (updates, resolved) = AsyncStream<Void>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        var captured: [CGWindowID] = []
+        let tester = WindowPointerHitTester(store: notchStore(session: UUID()) { captured.append($0) }) { resolved.yield(()) }
+        defer { tester.close() }
+
+        tester.prefetch([finder, far, near], near: CGPoint(x: 100, y: 100))
+        await iterator.next()
+        await iterator.next()
+        // Only the strips are read, the nearer one first; a window that takes the pointer at once waits for the pointer.
+        #expect(captured == [near.id, far.id])
+        #expect(tester.hits(near, at: CGPoint(x: 200, y: 294)))
+        #expect(tester.hits(far, at: CGPoint(x: 600, y: 294)))
+        #expect(!tester.hits(far, at: CGPoint(x: 500, y: 270)))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theWindowUnderThePointerIsReadBeforeTheNextOneQueued() async {
+        let near = notchStrip(id: 1, at: CGRect(x: 0, y: 260, width: 400, height: 40))
+        let far = notchStrip(id: 2, at: CGRect(x: 400, y: 260, width: 400, height: 40))
+        let finder = WindowTarget(id: 3, frame: CGRect(x: 20, y: 40, width: 200, height: 200), ownerName: "Finder", title: nil, pid: 11)
+        let pointer = CGPoint(x: 100, y: 100)
+        let (updates, resolved) = AsyncStream<Void>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        var captured: [CGWindowID] = []
+        // As the overlay does, every window read refreshes the hover, which asks about the window under the pointer.
+        var refreshHover: () -> Void = {}
+        let tester = WindowPointerHitTester(store: notchStore(session: UUID()) { captured.append($0) }) {
+            refreshHover()
+            resolved.yield(())
+        }
+        defer { tester.close() }
+        refreshHover = { [weak tester] in _ = tester?.hits(finder, at: pointer) }
+
+        tester.prefetch([far, near], near: pointer)
+        for _ in 0..<3 { await iterator.next() }
+        #expect(captured == [near.id, finder.id, far.id])
+    }
+
     @Test(arguments: [UInt8(0), 64, 255])
     func ordinaryOverlappingWindowsAndMenuBarPopoverRespectAlpha(_ alpha: UInt8) async {
         let frame = CGRect(x: 20, y: 500, width: 64, height: 32)
