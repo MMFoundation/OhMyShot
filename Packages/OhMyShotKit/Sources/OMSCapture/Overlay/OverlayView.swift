@@ -680,13 +680,15 @@ final class OverlayView: NSView {
     }
 
     /// Holds the display for in-place annotation about to begin (while the windows it marks up are taken): it shows
-    /// what it shows, but no selection is begun or changed meanwhile, and Escape cancels, as it will once marking up
-    /// has begun.
+    /// what it shows, but no selection is begun or changed meanwhile, the bars go as they will then, and Escape
+    /// cancels, as it will once marking up has begun.
     func awaitAnnotation() {
         isAnnotating = true
         awaitsAnnotation = true
         putKeysAway()
         refreshShortcuts()
+        toolbar.isHidden = true
+        selfTimerBar.isHidden = true
     }
 
     /// A secondary display shows only the portion of the confirmed window within its panel.
