@@ -98,6 +98,9 @@ public final class OverlayController {
         public let showEdgeLoupe: (CGPoint?) -> Void
         /// Finds the codes in the selection, for chips over them.
         public let codes: CodeFinder?
+        /// The windows the area was chosen as, their pictures being taken to keep the marks on while the area stays as
+        /// they framed it; nil for an area dragged out or brought back, or in a session that takes no window pictures.
+        public let windows: AnnotatedWindows?
     }
 
     /// Capture Area changed between choosing an area and pointing at windows (Space, or the bar's Area and Window),
@@ -130,7 +133,8 @@ public final class OverlayController {
         /// than captured as the mouse goes up; its bar and letter keys also offer text, scrolling, and recording. A
         /// screenshot's alone: with any other purpose `begin` lets it go.
         public var allInOne: AllInOneOptions?
-        /// Capture Window keeps the preview pixels through confirmation.
+        /// Capture Window keeps the preview pixels through confirmation; Annotate Area takes the windows chosen to mark up
+        /// in place this way, to keep the marks on their own picture.
         public var windowSelectionSnapshots: WindowSnapshotOptions?
         /// A scrolling capture starts as soon as its area is chosen, without the scrolling bar (the URL API's
         /// `start=true`).
@@ -404,8 +408,12 @@ public final class OverlayController {
     /// This app's windows are no window to scroll: a scrolling capture's stream never sees them, and Auto-scroll
     /// would scroll what is behind them.
     var windowsExcluded: pid_t? { purpose == .scroll ? getpid() : nil }
-    /// An area chosen for annotation before its display's frame arrived.
-    private var pendingAnnotation: (display: CGDirectDisplayID, area: CGRect)?
+    /// An area chosen for annotation before its display's frame arrived, and the windows it was chosen as.
+    private var pendingAnnotation: (display: CGDirectDisplayID, area: CGRect, windows: [WindowTarget])?
+    /// The pictures being taken of the windows an area to mark up in place was chosen as, which marking up waits for.
+    private var annotatedWindowPictures: Task<[WindowSnapshot]?, Never>?
+    /// How long marking up waits for those pictures before it marks up the area alone.
+    var annotatedWindowsDeadline: Duration = .seconds(1)
     /// The display in-place annotation was handed, once it was: a frame set up there with its bar is not annotation.
     private var annotatedDisplay: CGDirectDisplayID?
     /// The frame with its bar hosted over a display (`host`), while its view holds it.
@@ -1351,7 +1359,7 @@ public final class OverlayController {
         return target.with(frame: snapshot.frame.frame)
     }
 
-    private static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
+    static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
         abs(captured.minX - expected.minX) <= 1 && abs(captured.minY - expected.minY) <= 1
             && abs(captured.maxX - expected.maxX) <= 1 && abs(captured.maxY - expected.maxY) <= 1
     }
@@ -1976,7 +1984,7 @@ public final class OverlayController {
         findTextBlocks(in: frame, on: display, session: session)
         if let pending = pendingAnnotation, pending.display == display.id {
             pendingAnnotation = nil
-            startAnnotating(on: display.id, area: pending.area)
+            startAnnotating(on: display.id, area: pending.area, windows: pending.windows)
         }
     }
 
@@ -2280,24 +2288,62 @@ public final class OverlayController {
         startRecordingSetup(on: display, target: target)
     }
 
-    /// Hands the chosen area to in-place annotation, once its display's frozen frame is there.
-    func startAnnotating(on displayID: CGDirectDisplayID, area: CGRect) {
+    /// Hands the chosen area to in-place annotation, once its display's frozen frame is there. `windows` are those the
+    /// area was chosen as (a window clicked, or those chosen with Shift): marking up waits for their pictures, a moment at
+    /// most, and shows them where the windows lie, so the marks are drawn over the very pixels kept with them.
+    func startAnnotating(on displayID: CGDirectDisplayID, area: CGRect, windows: [WindowTarget] = []) {
         guard let entry = entries[displayID] else { return }
-        guard let frame = entry.view.frame(), let onAnnotate else {
-            pendingAnnotation = (displayID, area)
+        guard entry.view.frame() != nil, onAnnotate != nil else {
+            pendingAnnotation = (displayID, area, windows)
             return
         }
+        guard let pictures = takePictures(of: windows) else {
+            beginAnnotating(on: entry, area: area, windows: nil)
+            return
+        }
+        holdForAnnotation()
+        let session = self.session
+        let layout = currentLayout
+        let deadline = annotatedWindowsDeadline
+        Task { [weak self] in
+            let snapshots = await Self.value(of: pictures, within: deadline)
+            guard let self, isActive, self.session == session, annotatedWindowPictures == pictures else { return }
+            annotatedWindowPictures = nil
+            pictures.cancel()
+            let annotated = snapshots.flatMap { AnnotatedWindows(targets: windows, layout: layout, snapshots: $0) }
+            if annotated == nil {
+                Log.capture.notice("Windows marked up as their area: their pictures did not come in time, were cut from the screen, or show them moved")
+            }
+            beginAnnotating(on: entry, area: area, windows: annotated)
+        }
+    }
+
+    /// Holds every display while in-place annotation is about to begin on one: no selection is begun or changed
+    /// meanwhile, and Escape cancels, as it will once marking up has begun.
+    func holdForAnnotation() {
+        for entry in entries.values { entry.view.awaitAnnotation() }
+    }
+
+    /// Hands `area` on `entry`'s display to in-place annotation, over its frozen frame with the pictures of the
+    /// `windows` it was chosen as where they lie; without them, or where they cannot be drawn, the area is marked up alone.
+    private func beginAnnotating(on entry: Entry, area: CGRect, windows: AnnotatedWindows?) {
+        guard let frozen = entry.view.frame(), let onAnnotate else { return }
+        let shown = windows.flatMap { $0.shown(over: frozen) }
+        if let shown { entry.view.show(shown, frozen: true) }
         keepOnly(entry)
-        annotatedDisplay = displayID
+        annotatedDisplay = entry.view.display.id
         onAnnotate(AnnotationRequest(
-            host: entry.view, display: entry.view.display, area: area, frame: frame,
+            host: entry.view, display: entry.view.display, area: area, frame: shown ?? frozen,
             showEdgeLoupe: { [weak view = entry.view] point in view?.showEdgeLoupe(at: point) },
-            codes: codes
+            codes: codes, windows: shown == nil ? nil : windows
         ))
     }
 
     func end(_ outcome: Outcome, scrollingWindowID: CGWindowID? = nil) {
         guard isActive else { return }
+        // Pictures still being taken of windows to mark up are let go: marking up never began.
+        annotatedWindowPictures?.cancel()
+        annotatedWindowPictures = nil
         closeSessionResources()
         clearOverlayStateForEnd()
         dismissPanelsForEnd()
@@ -2857,6 +2903,62 @@ extension OverlayController {
                 onWindowSnapshotError?(area)
             }
         }
+    }
+
+    /// Begins taking the pictures of the windows an area to mark up in place was chosen as: as Capture takes them in this
+    /// session (its own pixels, which marking up then shows), or, where it has none, on their own as Capture Window takes
+    /// a window, with their shadows while Settings keep them and without the pointer, which is the overlay's now. Nil
+    /// without windows, or in a session that takes no window pictures.
+    func takePictures(of targets: [WindowTarget]) -> Task<[WindowSnapshot]?, Never>? {
+        annotatedWindowPictures?.cancel()
+        annotatedWindowPictures = nil
+        let settings = options.allInOne?.windowSnapshots ?? options.windowSelectionSnapshots
+        guard !targets.isEmpty, snapshotStore != nil || settings != nil else { return nil }
+        let ordered = orderedForComposition(targets)
+        let store = snapshotStore
+        // What a capture of them falls back on, read now: the session's own goes as it ends.
+        let pregrabs = ordered.reduce(into: [CGWindowID: WindowSnapshot]()) { $0[$1.id] = pregrabbedWindow(for: $1) }
+        let fallbacks = ordered.reduce(into: [CGWindowID: WindowSnapshot]()) { $0[$1.id] = frozenWindowSnapshot(for: $1) }
+        let layout = currentLayout
+        let capturer = self.capturer
+        let pictures = Task<[WindowSnapshot]?, Never> {
+            if let store, let snapshots = try? await Self.loadSetupSnapshots(ordered, store: store, cursorStore: nil, cursorTarget: nil) {
+                return snapshots
+            }
+            guard let settings, !Task.isCancelled else { return nil }
+            let sessionID = UUID()
+            let source = capturer.windowSnapshotSource(sessionID: sessionID, layout: layout, shadow: settings.shadow, showsCursor: false)
+            var snapshots: [WindowSnapshot] = []
+            for target in ordered {
+                guard let snapshot = try? await Self.captureSelectionSnapshot(
+                    target, sessionID: sessionID, native: { try await source.capture($0) },
+                    pregrab: { pregrabs[target.id] }, fallback: { fallbacks[target.id] }
+                ), !Task.isCancelled else { return nil }
+                snapshots.append(snapshot)
+            }
+            return snapshots
+        }
+        annotatedWindowPictures = pictures
+        return pictures
+    }
+
+    /// What `pictures` gives, or nil once `deadline` passes first: a capture can outlive its cancellation, and marking up
+    /// waits on it no longer.
+    static func value(of pictures: Task<[WindowSnapshot]?, Never>, within deadline: Duration) async -> [WindowSnapshot]? {
+        let (results, delivery) = AsyncStream<[WindowSnapshot]?>.makeStream()
+        let waiting = Task {
+            delivery.yield(await pictures.value)
+            delivery.finish()
+        }
+        let timing = Task {
+            try? await Task.sleep(for: deadline)
+            delivery.finish()
+        }
+        var iterator = results.makeAsyncIterator()
+        let snapshots = await iterator.next() ?? nil
+        waiting.cancel()
+        timing.cancel()
+        return snapshots
     }
 }
 

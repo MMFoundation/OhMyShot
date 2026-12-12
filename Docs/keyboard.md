@@ -230,6 +230,10 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 The tool keys, Command-C, and Command-S are the defaults: Settings › Shortcuts › Annotation Editor changes them
 here as in the editor (see below).
 
+A window chosen to mark up (Space or W, then a click, or Tab and Return; Shift-click for several) is kept as a capture
+of it is, its shadow and clear corners and all, unless the selection is moved or resized first: Return, Command-C,
+Command-S, Shift-Command-P, Shift-Command-U, and Command-E all take that picture.
+
 ## Annotation editor
 
 These are the defaults. In Settings › Shortcuts › Annotation Editor, the tools, Pick Color from Canvas, Smaller and

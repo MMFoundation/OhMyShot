@@ -19,6 +19,8 @@ public final class InPlaceAnnotationView: NSView {
         /// Where the selection ended up, after any moving or resizing, in points from the display's
         /// top-left corner.
         public let area: CGRect
+        /// Whether the selection is still the area it was chosen as: never moved or resized, or put back where it was.
+        public let isAsChosen: Bool
     }
 
     public struct Actions {
@@ -71,6 +73,8 @@ public final class InPlaceAnnotationView: NSView {
     private(set) var placementZone: PlacementZone?
     /// What the capsule was last shown for, so a new tool or selection fades it in.
     private var capsuleAnchor: String?
+    /// The selection as it was chosen, in pixels, to tell whether it is still there.
+    private let chosenCanvas: CGRect
 
     private enum Adjustment {
         case moving(start: CGPoint, original: CGRect)
@@ -96,6 +100,7 @@ public final class InPlaceAnnotationView: NSView {
     ) {
         var document = AnnotationDocument(pixelSize: CGSize(width: image.width, height: image.height), scale: scale)
         document.canvas = Self.pixels(selection, scale: scale, within: document.imageBounds)
+        chosenCanvas = document.canvas
         session = AnnotationSession(
             image: image, scale: scale, document: document, tool: Self.startingTool(toolPreferences), toolPreferences: toolPreferences
         )
@@ -526,7 +531,7 @@ public final class InPlaceAnnotationView: NSView {
         marks.items = document.items.map { $0.translated(by: CGSize(width: -pixels.minX, height: -pixels.minY)) }
         let scale = document.scale
         let area = CGRect(x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale)
-        return Result(capture: capture, document: marks, area: area)
+        return Result(capture: capture, document: marks, area: area, isAsChosen: document.canvas.standardized == chosenCanvas.standardized)
     }
 
     // MARK: Input

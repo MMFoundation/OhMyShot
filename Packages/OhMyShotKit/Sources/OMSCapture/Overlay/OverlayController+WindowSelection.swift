@@ -80,7 +80,7 @@ extension OverlayController {
                 setUpRecording(on: targetDisplay, target: .window(target))
             case .markUp:
                 guard let area = visibleArea(of: target.frame, on: targetDisplay) else { return }
-                startAllInOneAnnotation(on: targetDisplay, area: area)
+                startAllInOneAnnotation(on: targetDisplay, area: area, windows: [target])
             case .color:
                 turnToColor()
             case .selfTimer(let seconds):
@@ -98,7 +98,7 @@ extension OverlayController {
             startScrollingSetup(on: targetDisplay, area: target.frame, windowID: target.id)
         case .annotate:
             // A window is annotated where it is on the frozen screen.
-            annotateVisibleWindow(target.frame, on: targetDisplay)
+            annotateVisibleWindow(target.frame, on: targetDisplay, windows: [target])
         case .screenshot, .text, .color, .measure:
             end(.window(target, modifiers: modifiers))
         }
@@ -122,7 +122,7 @@ extension OverlayController {
             case .record: recordWindows(in: unionFrame, from: view.display, fallback: targetDisplay)
             case .markUp:
                 guard let area = visibleArea(of: unionFrame, on: targetDisplay) else { return }
-                startAllInOneAnnotation(on: targetDisplay, area: area)
+                startAllInOneAnnotation(on: targetDisplay, area: area, windows: targets)
             case .color:
                 turnToColor()
             case .selfTimer(let seconds):
@@ -134,7 +134,7 @@ extension OverlayController {
         }
         if purpose == .annotate {
             let targetDisplay = Self.displayForSetup(targets: targets, in: currentLayout) ?? view.display
-            annotateVisibleWindow(unionFrame, on: targetDisplay)
+            annotateVisibleWindow(unionFrame, on: targetDisplay, windows: targets)
             return
         }
         end(.windows(targets, modifiers: modifiers))
@@ -150,7 +150,7 @@ extension OverlayController {
             captureClickedWindows(targets, area: area, on: display, modifiers: modifiers)
         } else if marksUpChosenAreas {
             guard let visible = visibleArea(of: unionFrame, on: display) else { return }
-            startAllInOneAnnotation(on: display, area: visible)
+            startAllInOneAnnotation(on: display, area: visible, windows: targets)
         } else {
             startAllInOneSetup(on: display, area: area, targets: targets)
         }
@@ -162,9 +162,9 @@ extension OverlayController {
         endAllInOne(mode, area, on: display, windowID: windowID, targets: mode == .text ? targets : nil)
     }
 
-    private func annotateVisibleWindow(_ rect: CGRect, on display: DisplayInfo) {
+    private func annotateVisibleWindow(_ rect: CGRect, on display: DisplayInfo, windows: [WindowTarget]) {
         guard let area = visibleArea(of: rect, on: display) else { return }
-        startAnnotating(on: display.id, area: area)
+        startAnnotating(on: display.id, area: area, windows: windows)
     }
 
     private func recordWindows(in unionFrame: CGRect, from display: DisplayInfo, fallback: DisplayInfo) {

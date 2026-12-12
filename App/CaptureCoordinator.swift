@@ -383,7 +383,11 @@ final class CaptureCoordinator {
             }
             configureCaptureOverlay()
             overlayRequestID = followUp.requestID
-            overlay.begin(mode: .area, purpose: .annotate, options: .init(overrides: sessionOverrides(for: options))) { [weak self] outcome in
+            // A window chosen to mark up is kept on its own picture, with its shadow while Settings keep it.
+            let sessionOptions = OverlayController.SessionOptions(
+                windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: false), overrides: sessionOverrides(for: options)
+            )
+            overlay.begin(mode: .area, purpose: .annotate, options: sessionOptions) { [weak self] outcome in
                 desktopHide?.release()
                 guard let self else { return }
                 if overlayRequestID == followUp.requestID { overlayRequestID = nil }
@@ -399,6 +403,8 @@ final class CaptureCoordinator {
         let copiesToClipboard: Bool
         let options: ResolvedCaptureOptions?
         let remembersAllInOneArea: Bool
+        /// The windows the area was chosen as, whose own picture is kept while the area is still theirs.
+        let windows: AnnotatedWindows?
 
         func capturedFrame(from result: InPlaceAnnotationView.Result) -> CapturedFrame {
             CapturedFrame(image: result.capture, hdrImage: nil, displayID: display.id, frame: CGRect(
@@ -416,6 +422,19 @@ final class CaptureCoordinator {
         case upload
     }
 
+    /// What finishing in-place annotation keeps: the area as it was frozen, with the marks on it; or, while the area is
+    /// still the windows it was chosen as, their own picture with the marks moved onto it, kept as a capture of them is
+    /// (on the background Settings choose for windows, named after the first, with no area for Restore to bring back).
+    private struct InPlaceKept {
+        let frame: CapturedFrame
+        let marks: AnnotationDocument
+        let appName: String?
+        let windowTitle: String?
+        var background: CaptureBackground = .automatic
+        var pixelsPerPoint: CGFloat?
+        var area: CGRect?
+    }
+
     private func annotateInPlace(
         _ request: OverlayController.AnnotationRequest, appName: String?, windowTitle: String?,
         copiesToClipboard: Bool, options: ResolvedCaptureOptions? = nil, remembersAllInOneArea: Bool = false
@@ -430,7 +449,8 @@ final class CaptureCoordinator {
         let scale = CGFloat(request.frame.image.width) / max(display.frame.width, 1)
         let context = InPlaceContext(
             display: display, appName: appName, windowTitle: windowTitle,
-            copiesToClipboard: copiesToClipboard, options: options, remembersAllInOneArea: remembersAllInOneArea
+            copiesToClipboard: copiesToClipboard, options: options, remembersAllInOneArea: remembersAllInOneArea,
+            windows: request.windows
         )
         let actions = makeInPlaceActions(context: context)
         let view = InPlaceAnnotationView(frame: request.frame.image, scale: scale, size: host.bounds.size, selection: area, actions: actions)
@@ -470,38 +490,65 @@ final class CaptureCoordinator {
         if context.remembersAllInOneArea { remember(captured.frame, on: context.display) }
         overlay.finishAnnotation()
         Task {
+            let kept = await keptInPlace(result, captured: captured, context: context)
             switch mode {
             case .copy:
                 await deliver(
-                    captured, appName: context.appName, windowTitle: context.windowTitle,
-                    copiesToClipboard: context.copiesToClipboard, marks: result.document, copy: .always, area: captured.frame,
-                    followUp: CaptureFollowUp(options: context.options)
+                    kept, copiesToClipboard: context.copiesToClipboard, copy: .always, followUp: CaptureFollowUp(options: context.options)
                 )
             case .save:
                 await deliver(
-                    captured, appName: context.appName, windowTitle: context.windowTitle,
-                    copiesToClipboard: context.copiesToClipboard, marks: result.document, savesCopy: true, area: captured.frame,
-                    followUp: CaptureFollowUp(options: context.options)
+                    kept, copiesToClipboard: context.copiesToClipboard, savesCopy: true, followUp: CaptureFollowUp(options: context.options)
                 )
             case .openInEditor:
-                await deliver(
-                    captured, appName: context.appName, windowTitle: context.windowTitle,
-                    marks: result.document, playsSound: false, area: captured.frame,
-                    followUp: CaptureFollowUp(action: .annotate, options: context.options)
-                )
+                await deliver(kept, playsSound: false, followUp: CaptureFollowUp(action: .annotate, options: context.options))
             case .pin:
-                await deliver(
-                    captured, appName: context.appName, windowTitle: context.windowTitle,
-                    marks: result.document, area: captured.frame, followUp: CaptureFollowUp(action: .pin, options: context.options)
-                )
+                await deliver(kept, followUp: CaptureFollowUp(action: .pin, options: context.options))
             case .upload:
                 await deliver(
-                    captured, appName: context.appName, windowTitle: context.windowTitle,
-                    copiesToClipboard: context.copiesToClipboard, marks: result.document, area: captured.frame,
-                    followUp: CaptureFollowUp(action: .upload, options: context.options)
+                    kept, copiesToClipboard: context.copiesToClipboard, followUp: CaptureFollowUp(action: .upload, options: context.options)
                 )
             }
         }
+    }
+
+    /// The marked area as it is kept: the windows it was chosen as, on their own picture, while it is still theirs and
+    /// their picture could be put together; else the area as it was marked up.
+    private func keptInPlace(_ result: InPlaceAnnotationView.Result, captured: CapturedFrame, context: InPlaceContext) async -> InPlaceKept {
+        let asArea = InPlaceKept(
+            frame: captured, marks: result.document, appName: context.appName, windowTitle: context.windowTitle, area: captured.frame
+        )
+        guard result.isAsChosen, let windows = context.windows else { return asArea }
+        guard let picture = await windows.picture() else {
+            Log.capture.notice("Marked-up windows kept as their area: their own picture could not be put together")
+            return asArea
+        }
+        let image = picture.frame.image
+        let marks = result.document.placed(
+            onto: CGSize(width: image.width, height: image.height), scale: picture.pixelsPerPoint,
+            at: picture.pixels(of: captured.frame).origin
+        )
+        let background = await windowBackground(
+            for: picture.frame, optionHeld: false, pixelsPerPoint: picture.pixelsPerPoint, pictureFrame: picture.pictureFrame,
+            options: context.options
+        )
+        let first = windows.targets.first
+        return InPlaceKept(
+            frame: picture.frame, marks: marks, appName: first?.ownerName, windowTitle: first?.title,
+            background: background, pixelsPerPoint: picture.pixelsPerPoint
+        )
+    }
+
+    /// What in-place annotation kept, kept as any capture is.
+    private func deliver(
+        _ kept: InPlaceKept, copiesToClipboard: Bool = true, copy: Copy = .asSet, savesCopy: Bool = false, playsSound: Bool = true,
+        followUp: CaptureFollowUp
+    ) async {
+        await deliver(
+            kept.frame, appName: kept.appName, windowTitle: kept.windowTitle, copiesToClipboard: copiesToClipboard,
+            marks: kept.marks, copy: copy, savesCopy: savesCopy, playsSound: playsSound, background: kept.background,
+            pixelsPerPoint: kept.pixelsPerPoint, area: kept.area, followUp: followUp
+        )
     }
 
     /// The displays changed: what is being chosen is cancelled, as the screen it was chosen on is not the one showing

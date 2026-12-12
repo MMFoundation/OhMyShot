@@ -186,6 +186,28 @@ nonisolated extension AnnotationDocument {
         }
         return rect
     }
+
+    /// The marks, drawn over this document's canvas, on a larger picture of `pixelSize` at `scale` pixels per point
+    /// that shows the canvas with its top-left corner at `origin` (its pixels, y down): each where it was over what it
+    /// marks, and as large, point for point, as it was drawn. Only the marks go, onto a picture with nothing else on it:
+    /// in-place annotation's windows, taken on their own, with the area marked up on them.
+    public func placed(onto pixelSize: CGSize, scale: CGFloat, at origin: CGPoint) -> AnnotationDocument {
+        var placed = AnnotationDocument(pixelSize: pixelSize, scale: scale)
+        let box = canvas.standardized
+        let factor = placed.scale / self.scale
+        if factor == 1 {
+            let delta = CGSize(width: origin.x - box.minX, height: origin.y - box.minY)
+            placed.items = items.map { $0.translated(by: delta) }
+        } else {
+            // A sharper picture: the marks grow with it, as resizing carries them, and its scale keeps their point sizes.
+            let mapping = PictureMapping(
+                affine: CGAffineTransform(a: factor, b: 0, c: 0, d: factor, tx: origin.x - box.minX * factor, ty: origin.y - box.minY * factor),
+                operation: .resize(to: CGSize(width: box.width * factor, height: box.height * factor)), lengthFactor: factor
+            )
+            placed.items = items.map { $0.mapped(by: mapping, scale: self.scale, lensScale: placed.scale) }
+        }
+        return placed
+    }
 }
 
 /// Where each point of the picture goes: an axis-aligned map, a turn, a flip, or a scale.
@@ -216,8 +238,9 @@ nonisolated struct PictureMapping {
 nonisolated extension Annotation {
     /// The mark carried with the picture it lies on. Text and counters stay upright, so a turn moves
     /// them to where their middles go without turning their letters; combined images turn with the
-    /// picture. `scale` is the document's scale before the operation.
-    func mapped(by mapping: PictureMapping, scale: CGFloat) -> Annotation {
+    /// picture. `scale` is the document's scale before the operation; `lensScale`, when given, is the one the
+    /// smallest lens is measured at instead: that of the picture the marks are placed onto.
+    func mapped(by mapping: PictureMapping, scale: CGFloat, lensScale: CGFloat? = nil) -> Annotation {
         var copy = self
         // A turned mark keeps its turn, its upright frame carried by the map, so a turn of the picture (which swaps the
         // frame's sides) turns it with the picture; a flip turns it the other way. A stretch of one side stretches the
@@ -301,7 +324,7 @@ nonisolated extension Annotation {
             // A circle still, over the same part of the picture, never smaller than the smallest usable lens.
             magnifier.source = mapping.point(magnifier.source)
             magnifier.center = mapping.point(magnifier.center)
-            magnifier.radius = max(magnifier.radius * mapping.lengthFactor, Magnifier.smallestRadius * scale)
+            magnifier.radius = max(magnifier.radius * mapping.lengthFactor, Magnifier.smallestRadius * (lensScale ?? scale))
             copy.shape = .magnifier(magnifier)
         }
         return copy
