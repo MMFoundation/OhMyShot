@@ -112,6 +112,19 @@ struct CaptureSettingsView: View {
                     }
                 }
             }
+            SettingsRow(String(localized: "Shortcut Hints", bundle: .module), help: [
+                HelpTopic(String(localized: "Shortcut Hints", bundle: .module), Text("A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone.", bundle: .module)),
+            ]) {
+                Picker(selection: $settings.shortcutHints) {
+                    ForEach(ShortcutHints.allCases, id: \.self) { hints in
+                        Text(verbatim: hints.title).tag(hints)
+                    }
+                } label: {
+                    Text("Shortcut Hints", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
             SettingsRow(String(localized: "Self-Timer", bundle: .module)) {
                 Picker(selection: $settings.selfTimerDelay) {
                     ForEach(SettingsStore.selfTimerDelays, id: \.self) { seconds in

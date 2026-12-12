@@ -61,6 +61,12 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
         start(autoScrolls: false)
     }
 
+    /// Return starts; Tab types the size, and the arrows move the area.
+    override var frameShortcutRows: [ShortcutPanel.Row] {
+        [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Start capture", bundle: .module))]
+            + fitShortcut + sizeShortcut + moveShortcut + closingShortcuts
+    }
+
     override func cursor(overBarAt point: CGPoint) -> NSCursor {
         bar.sizeFieldFrames.contains { convert($0, from: bar).insetBy(dx: -6, dy: -4).contains(point) } ? .iBeam : .arrow
     }

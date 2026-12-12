@@ -263,6 +263,13 @@ final class AllInOneBar: NSView {
         buttons[choice]?.toolTip
     }
 
+    /// All-In-One's modes Customize Toolbar… leaves off the bar, which keep their letters; none on Capture Area's bar,
+    /// which has no modes.
+    var modesLeftOut: [AllInOneModeItem] {
+        guard buttons[.auto]?.isHidden == false else { return [] }
+        return AllInOneModeItem.allCases.filter { buttons[$0.choice]?.isHidden == true }
+    }
+
     /// Automatic selection can highlight both its mode and the window under the pointer.
     func select(_ choice: Choice, highlightingWindow: Bool = false) {
         guard choice == .auto || choice == .area || choice == .window else { return }

@@ -277,6 +277,10 @@ public final class OverlayController {
     public var captureLoupeStyle: CaptureLoupeStyle = .magnified
     /// The actual-size lens's size.
     public var captureLoupeSize: CaptureLoupeSize = .small
+    /// When each display lists the keys that work right then in its shortcut panel (Settings › Capture › Shortcut
+    /// Hints): always, once ? is pressed, or never. None until whoever opens the overlay says, so a scripted session
+    /// shows only what it checks.
+    public var shortcutHints: ShortcutHints = .off
     /// What the ruler reads in. Tab switches it during a session, and `onMeasureUnitChange` hears it.
     public var measureUnit: MeasureUnit = .points
     public var onMeasureUnitChange: ((MeasureUnit) -> Void)?
@@ -611,7 +615,8 @@ public final class OverlayController {
                 allInOne: isAllInOne,
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
-                selfTimerDelay: currentSelfTimerDelay
+                selfTimerDelay: currentSelfTimerDelay,
+                shortcutHints: shortcutHints
             )
             entry.view.displayLayout = layout
             if !handoff.isEmpty { showPreservedTransientWindows(on: entry.view) }
@@ -833,7 +838,8 @@ public final class OverlayController {
                 allInOne: isAllInOne,
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
-                selfTimerDelay: currentSelfTimerDelay
+                selfTimerDelay: currentSelfTimerDelay,
+                shortcutHints: shortcutHints
             )
             entry.view.displayLayout = layout
         }
@@ -3852,11 +3858,21 @@ extension OverlayController: OverlayViewDelegate {
         updateHover(at: point)
     }
 
+    /// ? steps on from what it shows, as `OverlayView.toggleKeys` does on one display: where Settings show the shortcut
+    /// panel only when asked, the panel first, on every display so it follows the pointer; then the keys in full
+    /// sentences on the pointer's display, in its place. What ? showed goes with the next ?.
     func overlayViewDidToggleKeys(_ view: OverlayView) {
-        guard !overlayViewDidPutKeysAway(view) else { return }
-        let mouse = NSEvent.mouseLocation
-        let target = entries.values.first { $0.view.display.frame.contains(mouse) }?.view ?? view
-        target.showKeys(view.keyHelp)
+        let views = entries.values.map(\.view)
+        if views.contains(where: \.showsKeys) {
+            _ = overlayViewDidPutKeysAway(view)
+        } else if view.shortcutHints == .whenAsked, !views.contains(where: \.shortcutsRequested) {
+            for other in views { other.requestShortcuts(true) }
+        } else {
+            for other in views { other.requestShortcuts(false) }
+            let mouse = NSEvent.mouseLocation
+            let target = views.first { $0.display.frame.contains(mouse) } ?? view
+            target.showKeys(view.keyHelp)
+        }
     }
 
     func overlayViewDidPutKeysAway(_ view: OverlayView) -> Bool {
