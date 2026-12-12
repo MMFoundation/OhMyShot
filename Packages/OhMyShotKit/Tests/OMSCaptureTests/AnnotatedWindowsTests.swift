@@ -32,15 +32,30 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.displayA.id, frame: pictureFrame)
     }
 
-    private func snapshot(of target: WindowTarget, _ picture: CapturedFrame, scale: CGFloat, sessionID: UUID = UUID()) -> WindowSnapshot {
-        let window = CapturedFrame(image: picture.image, hdrImage: nil, displayID: picture.displayID, frame: target.frame)
+    /// `target`'s picture, of the window at `place` when it was taken (where it was chosen unless given), or cut from
+    /// the frozen screen as a window that could not be taken is.
+    private func snapshot(
+        of target: WindowTarget, _ picture: CapturedFrame, scale: CGFloat, sessionID: UUID = UUID(), at place: CGRect? = nil,
+        cut: Bool = false
+    ) -> WindowSnapshot {
+        let window = CapturedFrame(image: picture.image, hdrImage: nil, displayID: picture.displayID, frame: place ?? target.frame)
         return WindowSnapshot(
-            sessionID: sessionID, target: target, frame: window, pictureFrame: picture.frame, pixelsPerPoint: scale, capturedAt: Date()
+            sessionID: sessionID, target: target, frame: window, pictureFrame: picture.frame, pixelsPerPoint: scale, capturedAt: Date(),
+            isFrozenDisplayCrop: cut
         )
     }
 
-    private func windows(_ snapshots: [WindowSnapshot], targets: [WindowTarget]) -> AnnotatedWindows {
-        AnnotatedWindows(targets: targets, layout: Self.layout, snapshots: snapshots)
+    private func windows(_ snapshots: [WindowSnapshot], targets: [WindowTarget]) throws -> AnnotatedWindows {
+        try #require(AnnotatedWindows(targets: targets, layout: Self.layout, snapshots: snapshots))
+    }
+
+    /// A press or drag of the mouse at `point` (global points) over `view`, as the system hands it over.
+    private func mouse(_ type: NSEvent.EventType, at point: CGPoint, on view: OverlayView) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: point.x - view.display.frame.minX, y: point.y - view.display.frame.minY),
+            modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1
+        ))
     }
 
     /// The marking up begun, once the windows' pictures it waits for have come.
@@ -113,7 +128,8 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         let padding = withShadow ? shadow : NSEdgeInsets()
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: "Window")
         let picture = try windowPicture(frame, padding: padding, scale: scale)
-        let kept = try #require(await windows([snapshot(of: target, picture, scale: scale)], targets: [target]).picture())
+        let annotated = try windows([snapshot(of: target, picture, scale: scale)], targets: [target])
+        let kept = try #require(await annotated.picture())
 
         #expect(kept.frame.image === picture.image)
         #expect(kept.frame.frame == frame)
@@ -134,7 +150,8 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         let first = WindowTarget(id: 71, frame: frame, ownerName: "First", title: nil)
         let second = WindowTarget(id: 72, frame: frame.offsetBy(dx: 400, dy: 0), ownerName: "Second", title: nil)
         let snapshots = try [first, second].map { snapshot(of: $0, try windowPicture($0.frame, padding: shadow, scale: 2), scale: 2) }
-        let kept = try #require(await windows(snapshots, targets: [first, second]).picture())
+        let annotated = try windows(snapshots, targets: [first, second])
+        let kept = try #require(await annotated.picture())
 
         let union = first.frame.union(second.frame)
         #expect(kept.pictureFrame == CGRect(x: union.minX - 24, y: union.minY - 32, width: union.width + 48, height: union.height + 48))
@@ -147,9 +164,22 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         #expect(try pixel(kept.frame.image, 48 + 40, 32 + 40) == [0, 255, 0, 255])
     }
 
-    @Test func withoutTheirPicturesTheAreaIsKept() async {
+    /// Only the windows' own pictures, of them where they were chosen, are kept: a point either way is where the window
+    /// is, as the system rounds its frame; one moved or resized further, a picture cut from the frozen screen (its window
+    /// couldn't be taken), or none at all leaves the area to be marked up alone.
+    @Test func onlyTheWindowsOwnPicturesWhereTheyWereChosenAreKept() throws {
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        #expect(await windows([], targets: [target]).picture() == nil)
+        let picture = try windowPicture(frame, padding: shadow, scale: 2)
+        func kept(_ snapshots: [WindowSnapshot]) -> Bool {
+            AnnotatedWindows(targets: [target], layout: Self.layout, snapshots: snapshots) != nil
+        }
+
+        #expect(kept([snapshot(of: target, picture, scale: 2)]))
+        #expect(kept([snapshot(of: target, picture, scale: 2, at: frame.offsetBy(dx: 1, dy: -1))]))
+        #expect(!kept([snapshot(of: target, picture, scale: 2, at: frame.offsetBy(dx: 2, dy: 0))]))
+        #expect(!kept([snapshot(of: target, picture, scale: 2, at: frame.insetBy(dx: 0, dy: 5))]))
+        #expect(!kept([snapshot(of: target, picture, scale: 2, cut: true)]))
+        #expect(!kept([]))
     }
 
     // MARK: Which areas are windows
@@ -341,8 +371,38 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         #expect(try pixel(request.frame, at: CGPoint(x: frame.midX, y: frame.midY)) == [0, 0, 255, 255])
     }
 
-    /// Escape while the pictures are being taken marks nothing up, and lets them go.
-    @Test func escapeWhileThePicturesAreTakenMarksNothingUp() async throws {
+    /// Escape while the pictures are being taken marks nothing up, and lets them go: after a click that marks a window up
+    /// at once, and after Mark Up on the bar, whose frame has gone by then.
+    @Test(arguments: [false, true])
+    func escapeWhileThePicturesAreTakenMarksNothingUp(fromTheBar: Bool) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var annotated: [OverlayController.AnnotationRequest] = []
+        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
+        let view = try await beginAllInOne(controller, marksUp: !fromTheBar, windows: [target]) { annotated.append($0) }
+        let picture = try windowPicture(frame, padding: shadow, scale: 2)
+        var waiting: [CheckedContinuation<Void, Never>] = []
+        defer { waiting.forEach { $0.resume() } }
+        controller.injectWindowSnapshots { sessionID, target in
+            await withCheckedContinuation { waiting.append($0) }
+            return snapshot(of: target, picture, scale: 2, sessionID: sessionID)
+        }
+        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
+        if fromTheBar { _ = try #require(controller.allInOneSetup).debugAct("e") }
+        try await waitUntil(1000, interval: .milliseconds(10)) { !waiting.isEmpty }
+
+        view.keyDown(with: try key("\u{1b}", code: 53))
+        waiting.forEach { $0.resume() }
+        waiting = []
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(!controller.isActive)
+        #expect(annotated.isEmpty)
+    }
+
+    /// A drag begun while the pictures are being taken chooses nothing: the display is held for marking up, which then
+    /// begins on the window as it was chosen.
+    @Test func aDragWhileThePicturesAreTakenChoosesNothing() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
@@ -357,12 +417,42 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
         try await waitUntil(1000, interval: .milliseconds(10)) { waiting != nil }
 
-        controller.cancel()
-        waiting?.resume()
-        try await Task.sleep(for: .milliseconds(100))
-
+        view.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 100_500, y: 100), on: view))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 100_700, y: 300), on: view))
+        #expect(!view.isDraggingSelection)
         #expect(annotated.isEmpty)
-        #expect(!controller.isActive)
+        waiting?.resume()
+
+        let request = try await begun { annotated }
+        #expect(request.area == frame)
+        #expect(request.windows?.targets == [target])
+    }
+
+    /// A window moved since it was chosen, or one whose own picture couldn't be taken (cut from the frozen screen
+    /// instead), is marked up as its area, over the screen as it was: alone, or chosen with another window.
+    @Test(arguments: [(false, false), (true, false), (false, true)] as [(Bool, Bool)])
+    func windowsNotAsChosenAreMarkedUpAsTheirArea(together: Bool, cut: Bool) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var annotated: [OverlayController.AnnotationRequest] = []
+        let first = WindowTarget(id: 71, frame: frame, ownerName: "First", title: nil)
+        let second = WindowTarget(id: 72, frame: frame.offsetBy(dx: 300, dy: 0), ownerName: "Second", title: nil)
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [first, second]) { annotated.append($0) }
+        let pictures = try [first, second].map { try windowPicture($0.frame, padding: shadow, scale: 2) }
+        controller.injectWindowSnapshots { sessionID, target in
+            guard target.id == first.id else { return snapshot(of: target, pictures[1], scale: 2, sessionID: sessionID) }
+            // The first window has moved 20 pt to the right since the windows were listed, or couldn't be taken.
+            return snapshot(
+                of: target, pictures[0], scale: 2, sessionID: sessionID, at: cut ? nil : frame.offsetBy(dx: 20, dy: 0), cut: cut
+            )
+        }
+
+        if together { click(view, on: controller, at: CGPoint(x: second.frame.midX, y: second.frame.midY), modifiers: [.shift]) }
+        click(view, on: controller, at: CGPoint(x: first.frame.midX, y: first.frame.midY))
+
+        let request = try await begun { annotated }
+        #expect(request.windows == nil)
+        #expect(try pixel(request.frame, at: CGPoint(x: frame.midX, y: frame.midY)) == [0, 0, 255, 255])
     }
 
     /// Marking up begun anew while the pictures are being taken (another area chosen) is the one marked up: the pictures,

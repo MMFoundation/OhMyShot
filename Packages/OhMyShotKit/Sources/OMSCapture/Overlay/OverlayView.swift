@@ -74,6 +74,8 @@ final class OverlayView: NSView {
     private var isSimulated = false
     /// In-place annotation has the display: its interface takes the input and draws the selection.
     private(set) var isAnnotating = false
+    /// In-place annotation is about to begin: the display is held for it, taking no input but Escape, which cancels.
+    private(set) var awaitsAnnotation = false
     /// An All-In-One session: its modes on the bar, its letter keys.
     private(set) var isAllInOne = false
     /// Whether the selection's edges snap to text, which the help then says.
@@ -188,6 +190,7 @@ final class OverlayView: NSView {
         showsReading = false
         isSimulated = false
         isAnnotating = false
+        awaitsAnnotation = false
         isDraggingSelection = false
         capturedFrame = nil
         increasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -474,6 +477,7 @@ final class OverlayView: NSView {
         leaveElements()
         measure?.clear()
         isAnnotating = false
+        awaitsAnnotation = false
         isDraggingSelection = false
         selfTimerDelay = nil
         showsSelfTimerBar = false
@@ -630,6 +634,7 @@ final class OverlayView: NSView {
     /// crosshair, magnifier, and All-In-One bar go, since its interface draws its own.
     func enterAnnotation() {
         isAnnotating = true
+        awaitsAnnotation = false
         putKeysAway()
         toolbar.isHidden = true
         selfTimerBar.isHidden = true
@@ -639,6 +644,15 @@ final class OverlayView: NSView {
             }
             for badge in lockedBadges { badge.layer.isHidden = true }
         }
+    }
+
+    /// Holds the display for in-place annotation about to begin (while the windows it marks up are taken): it shows
+    /// what it shows, but no selection is begun or changed meanwhile, and Escape cancels, as it will once marking up
+    /// has begun.
+    func awaitAnnotation() {
+        isAnnotating = true
+        awaitsAnnotation = true
+        putKeysAway()
     }
 
     /// A secondary display shows only the portion of the confirmed window within its panel.
@@ -658,6 +672,7 @@ final class OverlayView: NSView {
     /// selection overlay, keeping its captured frame and frozen backdrop intact.
     func leaveAnnotation(mode: Mode, windows: [WindowTarget], showsToolbar: Bool, pointer globalPointer: CGPoint) {
         isAnnotating = false
+        awaitsAnnotation = false
         putKeysAway()
         for subview in subviews where subview !== toolbar && subview !== selfTimerBar {
             subview.removeFromSuperview()
@@ -1098,9 +1113,13 @@ final class OverlayView: NSView {
 
     override func keyDown(with event: NSEvent) {
         // In-place annotation answers its own keys; what it leaves reaches here and goes no further, so
-        // Space never switches to choosing a window under it.
+        // Space never switches to choosing a window under it. Until it has begun, Escape cancels here.
         guard !isAnnotating else {
-            super.keyDown(with: event)
+            if awaitsAnnotation, event.keyCode == 53 {
+                delegate?.overlayViewDidCancel(self)
+            } else {
+                super.keyDown(with: event)
+            }
             return
         }
         handleShortcut(event)

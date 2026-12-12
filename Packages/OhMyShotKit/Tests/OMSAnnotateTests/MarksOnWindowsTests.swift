@@ -108,4 +108,24 @@ struct MarksOnWindowsTests {
         // The mark reaching 20 px past the window's right edge.
         #expect(pixels[room.left + 510, room.top + 310] == (0, 0, 0, 255))
     }
+
+    /// A lens keeps its size in points on the windows' picture, whatever its scale: the smallest lens, drawn on a Retina
+    /// display and kept on a plainer picture, shrinks with it, rather than doubling to the smallest the Retina one takes.
+    @Test(arguments: [(2, 1), (1, 2), (2, 2)] as [(CGFloat, CGFloat)])
+    func aLensKeepsItsSizeInPointsOnThePicture(drawnAt: CGFloat, keptAt: CGFloat) throws {
+        let lens = Annotation(shape: .magnifier(Magnifier(
+            source: CGPoint(x: 40 * drawnAt, y: 40 * drawnAt), center: CGPoint(x: 120 * drawnAt, y: 60 * drawnAt),
+            radius: Magnifier.smallestRadius * drawnAt
+        )), style: Style())
+        let marks = AnnotationDocument(pixelSize: CGSize(width: 250 * drawnAt, height: 180 * drawnAt), scale: drawnAt, items: [lens])
+
+        let placed = marks.placed(onto: CGSize(width: 250 * keptAt, height: 180 * keptAt), scale: keptAt, at: .zero)
+
+        guard case .magnifier(let kept) = placed.items.first?.shape else {
+            Issue.record("Not a magnifier")
+            return
+        }
+        #expect(kept.radius == Magnifier.smallestRadius * keptAt)
+        #expect(kept.center == CGPoint(x: 120 * keptAt, y: 60 * keptAt))
+    }
 }

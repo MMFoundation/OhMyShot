@@ -145,7 +145,8 @@ extension OverlayController {
             return
         }
         // When running live (freezeScreen == false), capture a fresh display frame now so the frozen backdrop matches
-        // what is on screen at the moment Mark Up is chosen.
+        // what is on screen at the moment Mark Up is chosen; the overlay is held for it meanwhile.
+        holdForAnnotation()
         let currentSession = session
         let showsCursor = options.overrides.showsPointer ?? showsPointer
         Task { [weak self] in

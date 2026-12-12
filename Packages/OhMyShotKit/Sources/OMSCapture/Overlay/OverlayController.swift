@@ -1334,7 +1334,7 @@ public final class OverlayController {
         return tight
     }
 
-    private static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
+    static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
         abs(captured.minX - expected.minX) <= 1 && abs(captured.minY - expected.minY) <= 1
             && abs(captured.maxX - expected.maxX) <= 1 && abs(captured.maxY - expected.maxY) <= 1
     }
@@ -2276,6 +2276,7 @@ public final class OverlayController {
             beginAnnotating(on: entry, area: area, windows: nil)
             return
         }
+        holdForAnnotation()
         let session = self.session
         let layout = currentLayout
         let deadline = annotatedWindowsDeadline
@@ -2284,10 +2285,18 @@ public final class OverlayController {
             guard let self, isActive, self.session == session, annotatedWindowPictures == pictures else { return }
             annotatedWindowPictures = nil
             pictures.cancel()
-            beginAnnotating(on: entry, area: area, windows: snapshots.map {
-                AnnotatedWindows(targets: windows, layout: layout, snapshots: $0)
-            })
+            let annotated = snapshots.flatMap { AnnotatedWindows(targets: windows, layout: layout, snapshots: $0) }
+            if annotated == nil {
+                Log.capture.notice("Windows marked up as their area: their pictures did not come in time, were cut from the screen, or show them moved")
+            }
+            beginAnnotating(on: entry, area: area, windows: annotated)
         }
+    }
+
+    /// Holds every display while in-place annotation is about to begin on one: no selection is begun or changed
+    /// meanwhile, and Escape cancels, as it will once marking up has begun.
+    func holdForAnnotation() {
+        for entry in entries.values { entry.view.awaitAnnotation() }
     }
 
     /// Hands `area` on `entry`'s display to in-place annotation, over its frozen frame with the pictures of the

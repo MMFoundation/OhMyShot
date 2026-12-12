@@ -14,6 +14,22 @@ public struct AnnotatedWindows {
     /// Their pictures in drawing order, taken before marking up began.
     let snapshots: [WindowSnapshot]
 
+    /// The windows with their pictures, when each picture is its window's own, of the window where it was chosen. Nil
+    /// otherwise, and the area is marked up alone: a picture cut from the frozen screen (the window itself could not be
+    /// taken) has no clear corners or shadow of its own, and a window moved or resized since it was chosen no longer
+    /// lies under the area as its picture would put it.
+    init?(targets: [WindowTarget], layout: DisplayLayout, snapshots: [WindowSnapshot]) {
+        guard !snapshots.isEmpty, snapshots.allSatisfy({ snapshot in
+            !snapshot.isFrozenDisplayCrop && targets.contains { target in
+                target.id == snapshot.target.id
+                    && OverlayController.matchesWindowFrame(snapshot.selectionFrame(in: layout), target.frame)
+            }
+        }) else { return nil }
+        self.targets = targets
+        self.layout = layout
+        self.snapshots = snapshots
+    }
+
     /// `frame` (the display marked up on) with the windows' pictures over it, each within its window's frame (its
     /// shadow is on the screen already), so what the marks are drawn over is what is kept with them, even where a window
     /// changed after the screen was frozen or another lay over it. Nil when they cannot be drawn there.
