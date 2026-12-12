@@ -60,7 +60,11 @@ public final class ScreenCapturer {
                 content: filter.contentRect, pixelsPerPoint: CGFloat(filter.pointPixelScale)
             )
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-            return sourceRect == nil && size == nil ? await WindowPicture.trimmed(image) : image
+            guard sourceRect == nil, size == nil else { return image }
+            guard !shadow else { return await WindowPicture.trimmed(image) }
+            let scale = CGFloat(filter.pointPixelScale)
+            let window = CGSize(width: filter.contentRect.width * scale, height: filter.contentRect.height * scale)
+            return await WindowPicture.cornered(image, size: window)
         }
     }
 
@@ -500,8 +504,8 @@ public final class ScreenCapturer {
     /// stream's picture is 1920 × 1080 pixels unless told otherwise, with an independent window at its top-left corner,
     /// scaled down only when it does not fit, so the window would sit off to one side of a screen-sized picture. A
     /// display-bound window's part of the display (`sourceRect`) is asked for at its own pixels; an independent window
-    /// with `legacyWindowRoom` all round for its shadow, the room cut away once taken (`WindowPicture.trimmed`); a
-    /// `size` given is kept.
+    /// with `legacyWindowRoom` all round for its shadow, the room cut away once taken (`WindowPicture.trimmed`, or
+    /// without its shadow `WindowPicture.cornered`, which keeps its clear parts); a `size` given is kept.
     static func configureLegacyWindowShot(
         _ configuration: SCStreamConfiguration, shadow: Bool, sourceRect: CGRect?, size: CGSize?,
         content: CGRect, pixelsPerPoint: CGFloat

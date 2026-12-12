@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import OMSCore
 import ScreenCaptureKit
 import Testing
 @testable import OMSCapture
@@ -96,6 +97,53 @@ struct LegacyWindowShotTests {
         #expect(await WindowPicture.trimmed(opaque) === opaque)
         let empty = try #require(try Shot.context(CGSize(width: 64, height: 48)).makeImage())
         #expect(await WindowPicture.trimmed(empty) === empty)
+    }
+
+    /// Taken without its shadow, a window that draws only a little of itself keeps its clear parts, as macOS 26's
+    /// screenshot does, so what it draws stays in its place (#137): a notch app's 800 × 60 pt strip at 2×, clear but for
+    /// a 160 × 20 pt notch at its top middle, anchored at the top-left corner of the stream's picture.
+    @Test func aWindowTakenWithoutItsShadowKeepsItsClearPartsInPlace() async throws {
+        let size = ScreenCapturer.legacyShotSize(
+            content: CGRect(x: 0, y: 0, width: 800, height: 60), pixelsPerPoint: 2, room: ScreenCapturer.legacyWindowRoom
+        )
+        let context = try Shot.context(size)
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        // From the picture's top-left: 640 to 960 pixels across, the top 40 down.
+        context.fill(CGRect(x: 640, y: size.height - 40, width: 320, height: 40))
+        let canvas = try #require(context.makeImage())
+        let window = CGRect(x: 100, y: 540, width: 800, height: 60)
+
+        let strip = await WindowPicture.cornered(canvas, size: CGSize(width: 1600, height: 120))
+        #expect(strip.width == 1600 && strip.height == 120)
+        let picture = WallpaperCrop.pictureFrame(of: strip, window: window, pixelsPerPoint: 2)
+        #expect(picture == window)
+        let alpha = try #require(WindowAlphaMask(image: strip, frame: picture, scale: 2))
+        #expect(alpha.contains(CGPoint(x: 500, y: 590), in: picture))
+        #expect(!alpha.contains(CGPoint(x: 500, y: 560), in: picture))
+        // Cut to what it shows, the notch would be put in the middle of the window, over nothing it draws.
+        let trimmed = await WindowPicture.trimmed(canvas)
+        #expect(WallpaperCrop.pictureFrame(of: trimmed, window: window, pixelsPerPoint: 2) == CGRect(x: 420, y: 560, width: 160, height: 20))
+    }
+
+    /// A window that shows to its edges comes out as `trimmed` cuts it, at the corner or, where the stream put it
+    /// elsewhere, found as `trimmed` finds it; one clear all over is the corner, the window's size.
+    @Test(arguments: [CGPoint.zero, CGPoint(x: 501, y: 303)])
+    func aWindowThatShowsToItsEdgesIsCutAsTrimmedCutsIt(_ at: CGPoint) async throws {
+        let shot = Shot(window: CGSize(width: 600, height: 400), shadow: Margins(left: 0, top: 0, right: 0, bottom: 0), at: at)
+        let canvas = try shot.canvas(drawingShadow: false)
+        let cornered = await WindowPicture.cornered(canvas, size: shot.window)
+        let trimmed = await WindowPicture.trimmed(canvas)
+        #expect(cornered.width == trimmed.width && cornered.height == trimmed.height)
+        #expect(cornered.width == 600 && cornered.height == 400)
+        let bounds = CGRect(origin: .zero, size: shot.window)
+        let alpha = try #require(WindowAlphaMask(image: cornered, frame: bounds, scale: 1))
+        for point in [CGPoint(x: 1, y: 1), CGPoint(x: 300, y: 200), CGPoint(x: 599, y: 399), CGPoint(x: 1, y: 399), CGPoint(x: 599, y: 1)] {
+            #expect(alpha.contains(point, in: bounds))
+        }
+
+        let empty = try #require(try Shot.context(CGSize(width: 728, height: 528)).makeImage())
+        let clear = await WindowPicture.cornered(empty, size: shot.window)
+        #expect(clear.width == 600 && clear.height == 400)
     }
 
     nonisolated struct Margins: Sendable {
