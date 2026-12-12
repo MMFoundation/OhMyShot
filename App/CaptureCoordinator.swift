@@ -512,14 +512,14 @@ final class CaptureCoordinator {
     }
 
     /// The marked area as it is kept: the windows it was chosen as, on their own picture, while it is still theirs and
-    /// the picture was taken; else the area as it was frozen.
+    /// their picture could be put together; else the area as it was marked up.
     private func keptInPlace(_ result: InPlaceAnnotationView.Result, captured: CapturedFrame, context: InPlaceContext) async -> InPlaceKept {
         let asArea = InPlaceKept(
             frame: captured, marks: result.document, appName: context.appName, windowTitle: context.windowTitle, area: captured.frame
         )
         guard result.isAsChosen, let windows = context.windows else { return asArea }
         guard let picture = await windows.picture() else {
-            Log.capture.notice("Marked-up windows kept as their area: their own picture could not be taken")
+            Log.capture.notice("Marked-up windows kept as their area: their own picture could not be put together")
             return asArea
         }
         let image = picture.frame.image

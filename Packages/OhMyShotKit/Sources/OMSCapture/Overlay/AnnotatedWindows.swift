@@ -4,19 +4,35 @@ import OMSCore
 /// The windows an area marked up in place was chosen as: a window clicked, or highlighted and taken with Return, or the
 /// windows chosen together with Shift. While the area stays as they framed it, Mark Up keeps their own picture, as a
 /// capture of them takes it (their corners clear, with their shadows while Settings keep them), with the marks where
-/// they were drawn, rather than the area cut from the frozen screen with whatever lay behind their corners.
+/// they were drawn, rather than the area cut from the frozen screen with whatever lay behind their corners. Marking up
+/// shows that same picture where they lie, so the marks are drawn over the pixels kept with them.
 public struct AnnotatedWindows {
     /// The windows, the first chosen first: what is kept is named after it, as a capture of them is.
     public let targets: [WindowTarget]
     /// The displays as they were when the windows were chosen, which the pictures' places are read in.
     let layout: DisplayLayout
-    /// Their pictures in drawing order, taken from the moment Mark Up begins; nil when they could not be.
-    let snapshots: Task<[WindowSnapshot]?, Never>
+    /// Their pictures in drawing order, taken before marking up began.
+    let snapshots: [WindowSnapshot]
 
-    /// Their picture as a capture of them keeps it, once it is taken; nil when it could not be (a window closed, or the
-    /// pictures would not fit together in memory), and the area is kept as it was frozen instead.
+    /// `frame` (the display marked up on) with the windows' pictures over it, each within its window's frame (its
+    /// shadow is on the screen already), so what the marks are drawn over is what is kept with them, even where a window
+    /// changed after the screen was frozen or another lay over it. Nil when they cannot be drawn there.
+    func shown(over frame: CapturedFrame) -> CapturedFrame? {
+        frame.restoringTransientContent(from: snapshots.map { snapshot in
+            TransientCaptureSnapshot(
+                frame: CapturedFrame(
+                    image: snapshot.frame.image, hdrImage: snapshot.frame.hdrImage, displayID: snapshot.frame.displayID,
+                    frame: snapshot.selectionPictureFrame(in: layout)
+                ),
+                regions: [snapshot.selectionFrame(in: layout)], compositing: .over, windowID: snapshot.target.id
+            )
+        })
+    }
+
+    /// Their picture as a capture of them keeps it; nil when the pictures would not fit together in memory, and the
+    /// area is kept as it was marked up instead.
     public func picture() async -> Picture? {
-        guard let snapshots = await snapshots.value, !snapshots.isEmpty, WindowSnapshot.fitsCompositeCanvas(snapshots, in: layout),
+        guard !snapshots.isEmpty, WindowSnapshot.fitsCompositeCanvas(snapshots, in: layout),
               let composite = WindowSnapshot.composite(snapshots, in: layout) else { return nil }
         return Picture(
             frame: composite, pictureFrame: WindowSnapshot.outputPictureFrame(snapshots, in: layout),

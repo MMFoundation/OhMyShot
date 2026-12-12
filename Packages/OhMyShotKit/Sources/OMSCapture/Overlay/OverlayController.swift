@@ -402,8 +402,10 @@ public final class OverlayController {
     var windowsExcluded: pid_t? { purpose == .scroll ? getpid() : nil }
     /// An area chosen for annotation before its display's frame arrived, and the windows it was chosen as.
     private var pendingAnnotation: (display: CGDirectDisplayID, area: CGRect, windows: [WindowTarget])?
-    /// The pictures being taken of the windows an area marked up in place was chosen as: let go unless the marks are kept.
+    /// The pictures being taken of the windows an area to mark up in place was chosen as, which marking up waits for.
     private var annotatedWindowPictures: Task<[WindowSnapshot]?, Never>?
+    /// How long marking up waits for those pictures before it marks up the area alone.
+    var annotatedWindowsDeadline: Duration = .seconds(1)
     /// The display in-place annotation was handed, once it was: a frame set up there with its bar is not annotation.
     private var annotatedDisplay: CGDirectDisplayID?
     /// The frame with its bar hosted over a display (`host`), while its view holds it.
@@ -2262,29 +2264,51 @@ public final class OverlayController {
     }
 
     /// Hands the chosen area to in-place annotation, once its display's frozen frame is there. `windows` are those the
-    /// area was chosen as (a window clicked, or those chosen with Shift), whose pictures are taken from now on.
+    /// area was chosen as (a window clicked, or those chosen with Shift): marking up waits for their pictures, a moment at
+    /// most, and shows them where the windows lie, so the marks are drawn over the very pixels kept with them.
     func startAnnotating(on displayID: CGDirectDisplayID, area: CGRect, windows: [WindowTarget] = []) {
         guard let entry = entries[displayID] else { return }
-        guard let frame = entry.view.frame(), let onAnnotate else {
+        guard entry.view.frame() != nil, onAnnotate != nil else {
             pendingAnnotation = (displayID, area, windows)
             return
         }
+        guard let pictures = takePictures(of: windows) else {
+            beginAnnotating(on: entry, area: area, windows: nil)
+            return
+        }
+        let session = self.session
+        let layout = currentLayout
+        let deadline = annotatedWindowsDeadline
+        Task { [weak self] in
+            let snapshots = await Self.value(of: pictures, within: deadline)
+            guard let self, isActive, self.session == session, annotatedWindowPictures == pictures else { return }
+            annotatedWindowPictures = nil
+            pictures.cancel()
+            beginAnnotating(on: entry, area: area, windows: snapshots.map {
+                AnnotatedWindows(targets: windows, layout: layout, snapshots: $0)
+            })
+        }
+    }
+
+    /// Hands `area` on `entry`'s display to in-place annotation, over its frozen frame with the pictures of the
+    /// `windows` it was chosen as where they lie; without them, or where they cannot be drawn, the area is marked up alone.
+    private func beginAnnotating(on entry: Entry, area: CGRect, windows: AnnotatedWindows?) {
+        guard let frozen = entry.view.frame(), let onAnnotate else { return }
+        let shown = windows.flatMap { $0.shown(over: frozen) }
+        if let shown { entry.view.show(shown, frozen: true) }
         keepOnly(entry)
-        annotatedDisplay = displayID
+        annotatedDisplay = entry.view.display.id
         onAnnotate(AnnotationRequest(
-            host: entry.view, display: entry.view.display, area: area, frame: frame,
+            host: entry.view, display: entry.view.display, area: area, frame: shown ?? frozen,
             showEdgeLoupe: { [weak view = entry.view] point in view?.showEdgeLoupe(at: point) },
-            codes: codes, windows: annotatedWindows(windows)
+            codes: codes, windows: shown == nil ? nil : windows
         ))
     }
 
     func end(_ outcome: Outcome, scrollingWindowID: CGWindowID? = nil) {
         guard isActive else { return }
-        // The windows marked up in place are taken on only for marks being kept.
-        switch outcome {
-        case .annotated: break
-        default: annotatedWindowPictures?.cancel()
-        }
+        // Pictures still being taken of windows to mark up are let go: marking up never began.
+        annotatedWindowPictures?.cancel()
         annotatedWindowPictures = nil
         closeSessionResources()
         clearOverlayStateForEnd()
@@ -2859,12 +2883,11 @@ extension OverlayController {
         }
     }
 
-    /// The windows an area marked up in place was chosen as, their pictures taken from now on, while the marks are
-    /// drawn: as Capture takes them in this session, or, where the session has no window pixels or ends before they
-    /// come, on their own as Capture Window takes a window, with their shadows while Settings keep them. Never with the
-    /// pointer: where it is now is where they were chosen, under the overlay's own pointer, not where the frozen screen
-    /// marked up shows it. Nil without windows, or in a session that takes no window pictures.
-    func annotatedWindows(_ targets: [WindowTarget]) -> AnnotatedWindows? {
+    /// Begins taking the pictures of the windows an area to mark up in place was chosen as: as Capture takes them in this
+    /// session (its own pixels, which marking up then shows), or, where it has none, on their own as Capture Window takes
+    /// a window, with their shadows while Settings keep them and without the pointer, which is the overlay's now. Nil
+    /// without windows, or in a session that takes no window pictures.
+    func takePictures(of targets: [WindowTarget]) -> Task<[WindowSnapshot]?, Never>? {
         annotatedWindowPictures?.cancel()
         annotatedWindowPictures = nil
         let settings = options.allInOne?.windowSnapshots ?? options.windowSelectionSnapshots
@@ -2894,7 +2917,26 @@ extension OverlayController {
             return snapshots
         }
         annotatedWindowPictures = pictures
-        return AnnotatedWindows(targets: targets, layout: layout, snapshots: pictures)
+        return pictures
+    }
+
+    /// What `pictures` gives, or nil once `deadline` passes first: a capture can outlive its cancellation, and marking up
+    /// waits on it no longer.
+    static func value(of pictures: Task<[WindowSnapshot]?, Never>, within deadline: Duration) async -> [WindowSnapshot]? {
+        let (results, delivery) = AsyncStream<[WindowSnapshot]?>.makeStream()
+        let waiting = Task {
+            delivery.yield(await pictures.value)
+            delivery.finish()
+        }
+        let timing = Task {
+            try? await Task.sleep(for: deadline)
+            delivery.finish()
+        }
+        var iterator = results.makeAsyncIterator()
+        let snapshots = await iterator.next() ?? nil
+        waiting.cancel()
+        timing.cancel()
+        return snapshots
     }
 }
 

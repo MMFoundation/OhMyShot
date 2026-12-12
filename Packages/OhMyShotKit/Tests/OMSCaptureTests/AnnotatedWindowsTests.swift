@@ -6,8 +6,8 @@ import Testing
 
 #if DEBUG
 /// In-place Mark Up begun from windows (a window clicked or taken with Return, or windows chosen with Shift) is handed
-/// the windows with the area, their own picture taken from the moment it begins, so what is kept while the area is
-/// still theirs is their capture, the marks where the area lies in it.
+/// the windows with the area, their own picture taken before it begins and shown where they lie, so what is kept while
+/// the area is still theirs is their capture, the marks where the area lies in it, over the pixels they were drawn on.
 @MainActor
 struct AnnotatedWindowsTests: OverlayControllerTestSupport {
     private let frame = CGRect(x: 100_150, y: 220, width: 250, height: 180)
@@ -39,8 +39,22 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         )
     }
 
-    private func windows(_ snapshots: [WindowSnapshot]?, targets: [WindowTarget]) -> AnnotatedWindows {
-        AnnotatedWindows(targets: targets, layout: Self.layout, snapshots: Task { snapshots })
+    private func windows(_ snapshots: [WindowSnapshot], targets: [WindowTarget]) -> AnnotatedWindows {
+        AnnotatedWindows(targets: targets, layout: Self.layout, snapshots: snapshots)
+    }
+
+    /// The marking up begun, once the windows' pictures it waits for have come.
+    private func begun(
+        _ annotated: () -> [OverlayController.AnnotationRequest]
+    ) async throws -> OverlayController.AnnotationRequest {
+        try await waitUntil(1000, interval: .milliseconds(10)) { !annotated().isEmpty }
+        return try #require(annotated().first)
+    }
+
+    /// The pixel of `frame` at `point` (global points, y up).
+    private func pixel(_ frame: CapturedFrame, at point: CGPoint) throws -> [UInt8] {
+        let scale = frame.pixelsPerPoint
+        return try pixel(frame.image, Int((point.x - frame.frame.minX) * scale), Int((frame.frame.maxY - point.y) * scale))
     }
 
     /// The session's window pixels: each window's picture, from `pictures` by its id.
@@ -51,15 +65,22 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         }
     }
 
-    /// All-In-One over a screen held still, so marking up starts at once rather than once a frame has come.
+    /// All-In-One over a screen held still (blue), once the session's own frame has come, so marking up starts over it at
+    /// once rather than once a frame has come, and nothing comes after it.
     private func beginAllInOne(
         _ controller: OverlayController, marksUp: Bool, windows: [WindowTarget],
         annotated: @escaping (OverlayController.AnnotationRequest) -> Void
-    ) throws -> OverlayView {
+    ) async throws -> OverlayView {
         controller.freezesScreen = false
         controller.onAnnotate = annotated
+        let (frames, presented) = AsyncStream<CGDirectDisplayID>.makeStream()
+        controller.injectedFramePresented = { presented.yield($0) }
         controller.begin(options: .init(allInOne: .init(marksUpChosenArea: marksUp))) { _ in }
         controller.injectHoverWindows(windows)
+        // A whole run of tests holds the main actor long past the second marking up waits for the pictures.
+        controller.annotatedWindowsDeadline = .seconds(60)
+        for await display in frames where display == Self.displayA.id { break }
+        controller.injectedFramePresented = nil
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         view.show(try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1), frozen: true)
         return view
@@ -128,7 +149,6 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
 
     @Test func withoutTheirPicturesTheAreaIsKept() async {
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        #expect(await windows(nil, targets: [target]).picture() == nil)
         #expect(await windows([], targets: [target]).picture() == nil)
     }
 
@@ -141,13 +161,13 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: "Window")
-        let view = try beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
         let picture = try windowPicture(frame, padding: shadow, scale: 2)
         inject([target.id: picture], into: controller)
 
         click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
 
-        let request = try #require(annotated.first)
+        let request = try await begun { annotated }
         #expect(request.area == frame)
         let windows = try #require(request.windows)
         #expect(windows.targets == [target])
@@ -162,7 +182,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         var annotated: [OverlayController.AnnotationRequest] = []
         let first = WindowTarget(id: 71, frame: frame, ownerName: "First", title: nil)
         let second = WindowTarget(id: 72, frame: frame.offsetBy(dx: 300, dy: 0), ownerName: "Second", title: nil)
-        let view = try beginAllInOne(controller, marksUp: true, windows: [first, second]) { annotated.append($0) }
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [first, second]) { annotated.append($0) }
         inject([
             first.id: try windowPicture(first.frame, padding: shadow, scale: 2),
             second.id: try windowPicture(second.frame, padding: shadow, scale: 2),
@@ -171,7 +191,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         click(view, on: controller, at: CGPoint(x: first.frame.midX, y: first.frame.midY), modifiers: [.shift])
         click(view, on: controller, at: CGPoint(x: second.frame.midX, y: second.frame.midY))
 
-        let request = try #require(annotated.first)
+        let request = try await begun { annotated }
         let windows = try #require(request.windows)
         // The first chosen first: what is kept is named after it.
         #expect(windows.targets == [first, second])
@@ -180,12 +200,12 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         #expect(kept.pixels(of: request.area).origin == CGPoint(x: 48, y: 32))
     }
 
-    @Test func anAreaDraggedOutComesWithNoWindows() throws {
+    @Test func anAreaDraggedOutComesWithNoWindows() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        let view = try beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
         inject([target.id: try windowPicture(frame, padding: shadow, scale: 2)], into: controller)
 
         controller.overlayView(view, didMovePointerTo: CGPoint(x: 100_200, y: 200))
@@ -205,7 +225,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        let view = try beginAllInOne(controller, marksUp: false, windows: [target]) { annotated.append($0) }
+        let view = try await beginAllInOne(controller, marksUp: false, windows: [target]) { annotated.append($0) }
         inject([target.id: try windowPicture(frame, padding: shadow, scale: 2)], into: controller)
         click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
         let setup = try #require(controller.allInOneSetup)
@@ -213,7 +233,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
 
         _ = setup.debugAct("e")
 
-        let request = try #require(annotated.first)
+        let request = try await begun { annotated }
         if adjusted {
             #expect(request.windows == nil)
         } else {
@@ -234,6 +254,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         controller.begin(
             mode: .window, purpose: .annotate, options: .init(windowSelectionSnapshots: .init(shadow: true, showsCursor: false))
         ) { _ in }
+        controller.annotatedWindowsDeadline = .seconds(60)
         let picture = try windowPicture(frame, padding: shadow, scale: 2)
         inject([target.id: picture], into: controller)
         let view = try #require(controller.overlayView(for: Self.displayA.id))
@@ -241,7 +262,7 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
 
         controller.overlayView(view, didSelectWindow: target, modifiers: [])
 
-        let request = try #require(annotated.first)
+        let request = try await begun { annotated }
         #expect(request.area == frame)
         #expect(request.windows?.targets == [target])
         #expect(await request.windows?.picture()?.frame.image === picture.image)
@@ -266,14 +287,67 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         #expect(request.windows == nil)
     }
 
-    /// The pictures still being taken go on only for marks kept: thrown away (Escape, Cancel), they are let go.
-    @Test(arguments: [false, true])
-    func thePicturesGoOnOnlyForMarksKept(kept: Bool) async throws {
+    // MARK: What the marks are drawn over
+
+    /// The window's picture, taken at another moment than the screen was (a hover's, or after the screen was frozen),
+    /// is what marking up shows where the window lies: the marks are drawn over the pixels kept with them, never over a
+    /// screen the window has changed on since. Its clear corners show the screen behind, and past the window it is the
+    /// screen as it was.
+    @Test func markingUpShowsTheWindowsOwnPictureWhereItLies() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var annotated: [OverlayController.AnnotationRequest] = []
+        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: "Window")
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let picture = try windowPicture(frame, padding: shadow, scale: 2)
+        inject([target.id: picture], into: controller)
+
+        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
+
+        let request = try await begun { annotated }
+        let green: [UInt8] = [0, 255, 0, 255]
+        let screen: [UInt8] = [0, 0, 255, 255]
+        #expect(try pixel(request.frame, at: CGPoint(x: frame.midX, y: frame.midY)) == green)
+        #expect(try pixel(request.frame, at: CGPoint(x: frame.minX + 1, y: frame.maxY - 1)) == screen)
+        #expect(try pixel(request.frame, at: CGPoint(x: frame.minX - 10, y: frame.midY)) == screen)
+        // The overlay shows what the marks are drawn over, and the window's own picture is what is kept.
+        #expect(view.frame()?.image === request.frame.image)
+        #expect(await request.windows?.picture()?.frame.image === picture.image)
+    }
+
+    /// Marking up waits a moment at most for the pictures: past it, the area is marked up alone, over the screen as it
+    /// was, and kept as it is.
+    @Test func withoutThePicturesInTimeTheAreaIsMarkedUpAlone() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
         var annotated: [OverlayController.AnnotationRequest] = []
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
-        let view = try beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let picture = try windowPicture(frame, padding: shadow, scale: 2)
+        var waiting: CheckedContinuation<Void, Never>?
+        defer { waiting?.resume() }
+        controller.injectWindowSnapshots { sessionID, target in
+            await withCheckedContinuation { waiting = $0 }
+            return snapshot(of: target, picture, scale: 2, sessionID: sessionID)
+        }
+        controller.annotatedWindowsDeadline = .milliseconds(50)
+
+        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
+        #expect(annotated.isEmpty)
+
+        let request = try await begun { annotated }
+        #expect(request.area == frame)
+        #expect(request.windows == nil)
+        #expect(try pixel(request.frame, at: CGPoint(x: frame.midX, y: frame.midY)) == [0, 0, 255, 255])
+    }
+
+    /// Escape while the pictures are being taken marks nothing up, and lets them go.
+    @Test func escapeWhileThePicturesAreTakenMarksNothingUp() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var annotated: [OverlayController.AnnotationRequest] = []
+        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
         let picture = try windowPicture(frame, padding: shadow, scale: 2)
         var waiting: CheckedContinuation<Void, Never>?
         controller.injectWindowSnapshots { sessionID, target in
@@ -281,13 +355,40 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
             return snapshot(of: target, picture, scale: 2, sessionID: sessionID)
         }
         click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
-        let windows = try #require(annotated.first?.windows)
+        try await waitUntil(1000, interval: .milliseconds(10)) { waiting != nil }
 
-        if kept { controller.finishAnnotation() } else { controller.cancel() }
+        controller.cancel()
         waiting?.resume()
+        try await Task.sleep(for: .milliseconds(100))
 
-        #expect(windows.snapshots.isCancelled == !kept)
-        if !kept { #expect(await windows.picture() == nil) }
+        #expect(annotated.isEmpty)
+        #expect(!controller.isActive)
+    }
+
+    /// Marking up begun anew while the pictures are being taken (another area chosen) is the one marked up: the pictures,
+    /// once they come, begin nothing more.
+    @Test func markingUpBegunAnewWhileThePicturesAreTakenIsTheOneMarkedUp() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var annotated: [OverlayController.AnnotationRequest] = []
+        let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
+        let view = try await beginAllInOne(controller, marksUp: true, windows: [target]) { annotated.append($0) }
+        let picture = try windowPicture(frame, padding: shadow, scale: 2)
+        var waiting: CheckedContinuation<Void, Never>?
+        controller.injectWindowSnapshots { sessionID, target in
+            await withCheckedContinuation { waiting = $0 }
+            return snapshot(of: target, picture, scale: 2, sessionID: sessionID)
+        }
+        click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
+        try await waitUntil(1000, interval: .milliseconds(10)) { waiting != nil }
+
+        let area = CGRect(x: 100_500, y: 100, width: 200, height: 150)
+        controller.startAnnotating(on: Self.displayA.id, area: area)
+        waiting?.resume()
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(annotated.map(\.area) == [area])
+        #expect(annotated.first?.windows == nil)
     }
 }
 #endif
