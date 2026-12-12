@@ -195,7 +195,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
             Self.hiddenRowTitles(for: dependencies)
         }
         var panes: [SettingsTab: NSViewController] = [:]
-        let root = SettingsRootView(navigator: navigator) { tab in
+        let root = SettingsRootView(navigator: navigator, settings: dependencies.settings) { tab in
             if let pane = panes[tab] { return pane }
             let pane = Self.makeContent(for: tab, dependencies: dependencies, retention: retention, target: navigator.target)
             panes[tab] = pane
@@ -319,10 +319,17 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         }
     }
 
-    static func hiddenRowTitles(for dependencies: SettingsDependencies) -> Set<String> {
+    /// The titles of the rows the panes don't draw now, which a search doesn't find.
+    /// - Parameter glassIsAvailable: Whether this Mac draws Liquid Glass, without which General has no Appearance row.
+    static func hiddenRowTitles(
+        for dependencies: SettingsDependencies, glassIsAvailable: Bool = SettingsWindowGlass.isAvailable
+    ) -> Set<String> {
         var hidden = Set<String>()
         if dependencies.updates == nil {
             hidden.insert(String(localized: "Updates", bundle: .module))
+        }
+        if !glassIsAvailable {
+            hidden.insert(String(localized: "Appearance", bundle: .module))
         }
         if dependencies.uploadRecords.records.isEmpty {
             hidden.insert(String(localized: "Recent uploads", bundle: .module))

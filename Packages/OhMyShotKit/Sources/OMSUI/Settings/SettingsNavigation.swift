@@ -46,6 +46,9 @@ extension SettingsTab {
                     String(localized: "Compact List", bundle: .module),
                     String(localized: "Native Menu", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MENU_BAR", defaultValue: "status bar, menubar, tray, hide icon, tiles, list view, reorder, rearrange, declutter", bundle: .module)),
+                SettingsSearchRow(String(localized: "Appearance", bundle: .module), terms: [
+                    String(localized: "Liquid Glass background", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_APPEARANCE", defaultValue: "glass, translucent, transparent, transparency, see-through, blur, frosted, theme", bundle: .module)),
                 SettingsSearchRow(String(localized: "Sound", bundle: .module), terms: [
                     String(localized: "Play sounds", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_SOUND", defaultValue: "shutter sound, mute, silent", bundle: .module)),
@@ -610,9 +613,13 @@ final class SettingsNavigator {
 /// toolbar after the Back and Forward buttons, as in System Settings.
 struct SettingsRootView: View {
     @Bindable var navigator: SettingsNavigator
+    /// Whether the window is Liquid Glass (Settings › General › Appearance), which it follows as it changes.
+    let settings: SettingsStore
     /// The pane for a tab, made the first time it is asked for and the same one after.
     let pane: (SettingsTab) -> NSViewController
     @FocusState private var isSearching: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         NavigationSplitView {
@@ -662,6 +669,9 @@ struct SettingsRootView: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
+        .settingsWindowGlass(SettingsWindowGlass.isShown(
+            chosen: settings.settingsWindowUsesGlass, reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased
+        ))
         .frame(
             minWidth: settingsMinSize.width, maxWidth: settingsMaxSize.width,
             minHeight: settingsMinSize.height, maxHeight: settingsMaxSize.height
