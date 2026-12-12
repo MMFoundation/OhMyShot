@@ -42,6 +42,11 @@ final class MeasureOverlay {
         }
     }
 
+    /// The overlay's shortcut panel lists the keys, so the reading at the foot of the display says the tolerance alone.
+    var keysListed = false {
+        didSet { if keysListed != oldValue { withoutAnimation { drawTolerance() } } }
+    }
+
     /// Runs after every redraw, the lines' coming in included, for the overlay's crosshair.
     var onRedraw: (() -> Void)?
 
@@ -51,6 +56,9 @@ final class MeasureOverlay {
 
     /// Whether the lines from the pointer are up; they cross at the pointer, in place of the crosshair.
     var showsLines: Bool { drawing.showsLines }
+
+    /// What the reading at the foot of the display says while it shows, for tests.
+    var debugToleranceReading: String? { toleranceReading.layer.isHidden ? nil : toleranceReading.text }
 
     private let display: DisplayInfo
     private var frame: CapturedFrame?
@@ -439,7 +447,9 @@ final class MeasureOverlay {
             toleranceReading.layer.isHidden = true
             return
         }
-        toleranceReading.text = String(localized: "Tab Unit · ⌘C Copy · T Tolerance: \(tolerance.title)", bundle: .module)
+        toleranceReading.text = keysListed
+            ? String(localized: "Tolerance: \(tolerance.title)", bundle: .module)
+            : String(localized: "Tab Unit · ⌘C Copy · T Tolerance: \(tolerance.title)", bundle: .module)
         let readingSize = toleranceReading.layer.bounds.size
         toleranceReading.layer.frame.origin = clamped(CGPoint(x: (size.width - readingSize.width) / 2, y: 18), size: readingSize)
         toleranceReading.layer.isHidden = false

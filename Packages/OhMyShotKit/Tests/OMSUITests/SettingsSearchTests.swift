@@ -179,6 +179,16 @@ struct SettingsSearchTests {
         #expect(SettingsTab.found("straight to Mark Up").first?.tab == .capture)
     }
 
+    /// Shortcut Hints is found by its name and by what people call a list of keys.
+    @Test func shortcutHintsAreFound() {
+        #expect(SettingsTab.found("Shortcut Hints").first?.tab == .capture)
+        for query in ["Shortcut Hints", "cheat sheet", "key list", "question mark"] {
+            #expect(SettingsTab.capture.row(matching: query) == "Shortcut Hints", "\(query)")
+        }
+        // The Shortcuts pane, named by the search, still comes first.
+        #expect(SettingsTab.found("shortcut").first?.tab == .shortcuts)
+    }
+
     /// The tool Mark Up starts with and keeping tools in hand are found by their names and by what people call them.
     @Test func markUpsToolsAreFound() {
         #expect(SettingsTab.capture.row(matching: "Keep tools in hand") == "Mark Up")

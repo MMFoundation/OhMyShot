@@ -97,6 +97,12 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
         onChange?(target, choices)
     }
 
+    /// Return records; Tab types the size and the arrows move it while what is chosen is an area.
+    override var shortcutRows: [ShortcutPanel.Row] {
+        [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Start recording", bundle: .module))]
+            + fitShortcut + (adjustableArea != nil ? sizeShortcut : []) + moveShortcut + closingShortcuts
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         if !sizeCapsule.isHidden {
             let local = convert(point, from: superview)

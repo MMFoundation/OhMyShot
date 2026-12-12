@@ -364,6 +364,12 @@ public final class SettingsStore {
         didSet { defaults.set(captureLoupeSize.rawValue, forKey: Key.captureLoupeSize) }
     }
 
+    /// When the capture overlay lists the keys that work right then in a panel in a corner of the screen: always (the
+    /// default, so they are found without knowing ?), once ? is pressed, or never.
+    public var shortcutHints: ShortcutHints {
+        didSet { defaults.set(shortcutHints.rawValue, forKey: Key.shortcutHints) }
+    }
+
     /// The shape Shift keeps while an area is dragged out, as "16:9"; empty for a square.
     public var areaShape: String {
         didSet { defaults.set(areaShape, forKey: Key.areaShape) }
@@ -977,6 +983,7 @@ public final class SettingsStore {
             .screenshotShowsCursor: false,
             .captureLoupeStyle: Default.captureLoupeStyle.rawValue,
             .captureLoupeSize: Default.captureLoupeSize.rawValue,
+            .shortcutHints: Default.shortcutHints.rawValue,
             .areaShape: Default.areaShape,
             .snapSelectionToText: false,
             .showsCodesInSelection: true,
@@ -1087,6 +1094,7 @@ public final class SettingsStore {
         screenshotShowsCursor = defaults.bool(forKey: Key.screenshotShowsCursor)
         captureLoupeStyle = defaults.string(forKey: Key.captureLoupeStyle).flatMap(CaptureLoupeStyle.init(rawValue:)) ?? Default.captureLoupeStyle
         captureLoupeSize = defaults.string(forKey: Key.captureLoupeSize).flatMap(CaptureLoupeSize.init(rawValue:)) ?? Default.captureLoupeSize
+        shortcutHints = defaults.string(forKey: Key.shortcutHints).flatMap(ShortcutHints.init(rawValue:)) ?? Default.shortcutHints
         // Only a shape the picker lists is kept; anything else, a square included, is a square.
         let shape = defaults.string(forKey: Key.areaShape) ?? Default.areaShape
         areaShape = AspectRatio.presets.dropFirst().contains { $0.label == shape } ? shape : Default.areaShape
@@ -1321,6 +1329,7 @@ public final class SettingsStore {
         screenshotShowsCursor = fresh.screenshotShowsCursor
         captureLoupeStyle = fresh.captureLoupeStyle
         captureLoupeSize = fresh.captureLoupeSize
+        shortcutHints = fresh.shortcutHints
         areaShape = fresh.areaShape
         snapSelectionToText = fresh.snapSelectionToText
         showsCodesInSelection = fresh.showsCodesInSelection
@@ -1428,6 +1437,7 @@ public final class SettingsStore {
         static let liveTranslationPlacement = LiveTranslationPlacement.replace
         static let captureLoupeStyle = CaptureLoupeStyle.magnified
         static let captureLoupeSize = CaptureLoupeSize.small
+        static let shortcutHints = ShortcutHints.always
         /// A square.
         static let areaShape = ""
         static let selfTimerDelay = 5
@@ -1486,6 +1496,7 @@ public final class SettingsStore {
         case screenshotShowsCursor
         case captureLoupeStyle
         case captureLoupeSize
+        case shortcutHints
         case areaShape
         case snapSelectionToText
         case showsCodesInSelection

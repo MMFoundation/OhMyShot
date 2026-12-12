@@ -87,6 +87,11 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
                     String(localized: "Size", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
+                SettingsSearchRow(String(localized: "Shortcut Hints", bundle: .module), keywords: String(
+                    localized: "SEARCH_KEYWORDS_SHORTCUT_HINTS",
+                    defaultValue: "keys, keyboard, cheat sheet, key list, question mark, tips, overlay hints",
+                    bundle: .module
+                )),
                 SettingsSearchRow(String(localized: "Self-Timer", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_SELF_TIMER", defaultValue: "timer, delay, delayed capture, countdown, wait", bundle: .module)),
                 SettingsSearchRow(String(localized: "Windows", bundle: .module), terms: [
                     String(localized: "Include window shadow", bundle: .module),

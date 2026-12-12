@@ -1,8 +1,10 @@
 # Keyboard reference
 
 Every key OhMyShot answers once something of it is open. The shortcuts that start a capture are your own: set
-them in Settings › Shortcuts, where this page is linked at the foot. While you choose an area, press **?** to
-see the keys of what you are doing beside the screen's edge; Escape or any other key puts them away.
+them in Settings › Shortcuts, where this page is linked at the foot. While you choose an area, a small panel in a
+corner of the screen lists the keys that work at that moment, each with a few words (Settings › Capture › Shortcut
+Hints shows it always, when you press **?**, or never). Press **?** to see the keys of what you are doing in full
+sentences beside the screen's edge; Escape or any other key puts them away.
 
 Keys marked *held* do their work while held down, during a drag or as it ends.
 
@@ -23,7 +25,7 @@ choosing, Capture Text, Record Screen, and Scrolling Capture open the same overl
 | L | Brings back the last area taken since OhMyShot opened (Capture Area, Annotate Area, Record Screen, Scrolling Capture, All-In-One). |
 | C | Copies the color under the crosshair and ends the capture; Option-C opens the color card instead (Capture Area, Annotate Area, the Self-Timer). |
 | Delete | During a drag, starts the drag over. A right-click does the same. |
-| ? | Shows these keys, or puts them away. |
+| ? | Shows these keys in full sentences, or puts them away. With Shortcut Hints set to When ? Is Pressed, the first ? shows the shortcut panel. |
 | Escape | Cancels. |
 
 **Frame an area without dragging:** in Capture Text (also Capture Formula and Translate Area), Scrolling

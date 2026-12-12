@@ -17,9 +17,16 @@ extension OverlayView {
         handleCharacter(character, event: event)
     }
 
+    /// W opens the window chooser: in Capture Area's and Record Screen's overlays, All-In-One's too.
+    var opensWindowChooser: Bool { purpose == .screenshot || purpose == .record }
+
+    /// C takes the color under the crosshair: where the purpose picks it so, on the display the pointer is over, once its
+    /// frame is in.
+    var takesColorWithC: Bool { purpose.picksColorWithC && currentPointer != nil && frame() != nil }
+
     private func openWindowPicker(_ character: String?, event: NSEvent) -> Bool {
         guard character == "w", event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty,
-              !isDraggingSelection, purpose == .screenshot || purpose == .record else { return false }
+              !isDraggingSelection, opensWindowChooser else { return false }
         delegate?.overlayViewDidRequestWindowPicker(self)
         return true
     }
@@ -121,7 +128,7 @@ extension OverlayView {
         return true
     }
 
-    private var canCycleWindow: Bool { mode == .window && !windows.isEmpty }
+    var canCycleWindow: Bool { mode == .window && !windows.isEmpty }
 
     private func toggleRulerUnit() -> Bool {
         guard let measure else { return false }
@@ -161,7 +168,7 @@ extension OverlayView {
         guard !event.modifierFlags.contains(.command), mode == .area else { return super.keyDown(with: event) }
         if character == "l", !isDraggingSelection, purpose.recallsLastArea {
             delegate?.overlayViewDidRequestLastArea(self)
-        } else if character == "c", purpose.picksColorWithC, let pointer = currentPointer, frame() != nil {
+        } else if character == "c", takesColorWithC, let pointer = currentPointer {
             delegate?.overlayView(self, didPickColorAt: global(pointer), modifiers: event.modifierFlags.intersection(.option), keyboard: true)
         } else {
             super.keyDown(with: event)
