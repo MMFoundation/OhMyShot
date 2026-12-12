@@ -315,6 +315,17 @@ struct ShortcutPanelOverlayTests {
         #expect(keys(allInOne) == ["↩", "Tab", "←↑↓→", "?", "Esc"])
     }
 
+    /// While Mark Up waits for the pictures of the windows it marks up, the overlay answers only Escape, which cancels:
+    /// the panel goes then, as it does once marking up begins, rather than list keys that do nothing meanwhile.
+    @Test func thePanelGoesWhileMarkUpWaitsForItsWindows() throws {
+        let session = overlay(.annotate)
+        #expect(session.view.showsShortcuts)
+        session.view.awaitAnnotation()
+        #expect(keys(session.view).isEmpty && !session.view.showsShortcuts)
+        session.view.keyDown(with: try key(53, "\u{1b}"))
+        #expect(session.recorder.heard.last == "cancel" && session.passedOn.keys.isEmpty)
+    }
+
     /// While a size is typed, the field has Return, Tab, and Escape: the panel lists what they do there, and the frame's
     /// keys again as the field lets them go.
     @Test func aSizeBeingTypedListsTheFieldsKeys() throws {
