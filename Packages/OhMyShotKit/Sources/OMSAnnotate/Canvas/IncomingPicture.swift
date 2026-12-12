@@ -27,15 +27,24 @@ struct IncomingPicture {
 
     /// The pictures a pasteboard offers, kept in the picture store: image files, or else image data, chosen as the
     /// clipboard's picture is everywhere (`PasteboardImage.readAll`), so the picture WeChat copies beside a file in its
-    /// container comes in without the file being touched.
+    /// container comes in without the file being touched. When none of the files chosen can be kept after all (one an
+    /// app took away again since), the picture beside them comes in instead, unless it is a copied file's icon.
     static func keep(from pasteboard: NSPasteboard, in store: PictureStore = .shared) -> [IncomingPicture] {
-        let names = PasteboardImage.readAll(pasteboard).compactMap { content -> String? in
-            switch content {
-            case .file(let url): try? store.add(url, prefix: PictureStore.importedPrefix)
-            case .data(let data): keep(data, in: store)
-            }
+        let contents = PasteboardImage.readAll(pasteboard)
+        var names = contents.compactMap { keep($0, in: store) }
+        if names.isEmpty, case .file? = contents.first, let data = PasteboardImage.dataBeside(pasteboard) {
+            names = keep(data, in: store).map { [$0] } ?? []
         }
         return describe(names, in: store)
+    }
+
+    /// A picture file kept as it is, but for one without an extension, kept as the picture it holds is; or image data.
+    private static func keep(_ content: PasteboardImage.Content, in store: PictureStore) -> String? {
+        switch content {
+        case .file(let url) where url.pathExtension.isEmpty: (try? Data(contentsOf: url)).flatMap { keep($0, in: store) }
+        case .file(let url): try? store.add(url, prefix: PictureStore.importedPrefix)
+        case .data(let data): keep(data, in: store)
+        }
     }
 
     /// Image data kept as it came, but for TIFF, which pasteboards hold uncompressed: kept as PNG.

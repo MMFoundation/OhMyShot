@@ -528,7 +528,7 @@ extension CompositionRoot {
     private func annotateClipboard() {
         switch PasteboardImage.read(.general) {
         case .file(let url):
-            open([url])
+            Task { await annotateImage(at: url) }
         case .data(let data):
             // As a file opened with Open With is: at the resolution it says, else one pixel per point. It is named as a
             // capture is, from the file name pattern.

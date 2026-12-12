@@ -96,6 +96,28 @@ struct IncomingPictureTests {
         }
     }
 
+    /// A file without an extension that holds a picture comes in, kept as the picture it holds.
+    @Test func aFileWithoutAnExtensionThatHoldsAPictureComesIn() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try pictureFile("Picture")
+        try withCopied([file], tiff: encoded(width: 32, height: 32, as: .tiff)) { pasteboard in
+            let pictures = IncomingPicture.keep(from: pasteboard, in: store)
+            #expect(pictures.map(\.pixelSize) == [CGSize(width: 6, height: 4)])
+            #expect(pictures.first?.name.hasSuffix(".png") == true)
+        }
+    }
+
+    /// A picture file that can't be kept after all, as one an app took away again since it was chosen, gives way to the
+    /// picture beside it.
+    @Test func thePictureBesideAFileThatCantBeKeptComesIn() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Gone.png", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        try withCopied([file], tiff: encoded(width: 30, height: 20, as: .tiff)) { pasteboard in
+            #expect(IncomingPicture.keep(from: pasteboard, in: store).map(\.pixelSize) == [CGSize(width: 30, height: 20)])
+        }
+    }
+
     /// Picture data alone comes in, whatever its kind. TIFF, which pasteboards hold uncompressed (and make of any other
     /// picture data they are given), is never kept as TIFF.
     @Test func pictureDataAloneComesIn() throws {

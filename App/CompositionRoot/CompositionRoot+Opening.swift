@@ -133,7 +133,7 @@ extension CompositionRoot {
         chooser.orderFrontRegardless()
     }
 
-    private func annotateImage(at url: URL) async {
+    func annotateImage(at url: URL) async {
         if url.pathExtension.lowercased() == "gif", await Self.isAnimatedGIF(url) { return await openVideo(at: url) }
         guard let loaded = await Self.loadImage(url) else {
             Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to annotate it")

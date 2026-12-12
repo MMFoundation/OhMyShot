@@ -200,6 +200,53 @@ struct PasteboardImageTests {
         }
     }
 
+    /// A file without an extension is a picture when it holds one, told from its first bytes; one that holds none, or a
+    /// folder, gives nothing, and with Finder's icon beside it no icon either.
+    @Test func aFileWithoutAnExtensionIsAPictureWhenItHoldsOne() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = try pictureFile("Picture")
+        let notes = folder.appending(path: "Notes")
+        try Data("Not a picture".utf8).write(to: notes)
+        let album = folder.appending(path: "Album", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        let tiff = try encoded(width: 30, height: 20, as: .tiff)
+        let icon = try encoded(width: 32, height: 32, as: .icns)
+        for finderIcon in [nil, icon] {
+            try withPasteboard { pasteboard in
+                put([picture], tiff: tiff, icon: finderIcon, on: pasteboard)
+                #expect(PasteboardImage.readAll(pasteboard).map(fileName) == ["Picture"])
+            }
+            for other in [notes, album] {
+                try withPasteboard { pasteboard in
+                    put([other], tiff: tiff, icon: finderIcon, on: pasteboard)
+                    #expect(PasteboardImage.readAll(pasteboard).isEmpty)
+                }
+            }
+        }
+    }
+
+    /// A file without an extension that can't be looked at without asking, in an app's container or locked, is passed
+    /// over for the picture beside it, as a picture file is, though never for Finder's icon.
+    @Test func aFileWithoutAnExtensionThatCantBeLookedAtGivesThePictureBesideIt() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let contained = try pictureFile("Library/Containers/com.example.chat/Data/tmp/Picture")
+        let locked = try pictureFile("Locked")
+        let unlock = try lock(locked)
+        defer { unlock() }
+        let tiff = try encoded(width: 30, height: 20, as: .tiff)
+        let icon = try encoded(width: 32, height: 32, as: .icns)
+        for file in [contained, locked] {
+            try withPasteboard { pasteboard in
+                put([file], tiff: tiff, on: pasteboard)
+                #expect(PasteboardImage.readAll(pasteboard) == [.data(tiff)])
+            }
+            try withPasteboard { pasteboard in
+                put([file], tiff: tiff, icon: icon, on: pasteboard)
+                #expect(PasteboardImage.readAll(pasteboard).isEmpty)
+            }
+        }
+    }
+
     /// An app's container is told from the path alone, wherever the Library holding it is.
     @Test func containersAreToldByTheirPath() {
         let library = URL.libraryDirectory

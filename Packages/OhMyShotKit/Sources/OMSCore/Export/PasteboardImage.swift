@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// An image on a pasteboard: the clipboard, or something being dragged.
@@ -44,19 +45,44 @@ public enum PasteboardImage {
     /// file with its icon beside it, as ICNS and as TIFF, and the icon is not what the person meant, so data beside an
     /// icon is never taken (and a copied file that is no picture gives nothing, its icon least of all). Other image data
     /// wins over picture files that can't be read without asking (`canReadWithoutAsking`): WeChat copies a picture as a
-    /// file in its own container, which macOS keeps from other apps, with the picture itself beside it as TIFF. Picture
-    /// files with nothing to fall back on are given all the same, so whatever then fails to read one can say which.
+    /// file in its own container, which macOS keeps from other apps, with the picture itself beside it as TIFF. A file
+    /// without an extension is a picture when it holds one (`isPicture`); one that can't be looked at for that without
+    /// asking is passed over for the data beside it in the same way. Picture files with nothing to fall back on are given
+    /// all the same, so whatever then fails to read one can say which.
     public static func readAll(_ pasteboard: NSPasteboard) -> [Content] {
         let urls = fileURLs(on: pasteboard)
         let types = pasteboard.types ?? []
         guard !urls.isEmpty else {
             return dataType(in: types).flatMap(pasteboard.data(forType:)).map { [.data($0)] } ?? []
         }
-        let pictures = urls.filter(ImageLoader.canLoad)
-        guard !pictures.isEmpty, !types.contains(iconType), let type = dataType(in: types) else { return pictures.map(Content.file) }
+        let pictures = urls.filter(isPicture)
+        let untold = urls.contains { $0.pathExtension.isEmpty && !canReadWithoutAsking($0) }
+        guard !pictures.isEmpty || untold, !types.contains(iconType), let type = dataType(in: types) else {
+            return pictures.map(Content.file)
+        }
         let readable = pictures.filter(canReadWithoutAsking)
         guard readable.isEmpty else { return readable.map(Content.file) }
         return pasteboard.data(forType: type).map { [.data($0)] } ?? pictures.map(Content.file)
+    }
+
+    /// The picture data beside the files on the pasteboard, for when the picture files `readAll` gave can't be taken
+    /// after all (one gone since, say): nil when it is a copied file's icon.
+    public static func dataBeside(_ pasteboard: NSPasteboard) -> Data? {
+        let types = pasteboard.types ?? []
+        guard !types.contains(iconType), let type = dataType(in: types) else { return nil }
+        return pasteboard.data(forType: type)
+    }
+
+    /// Whether a file is a picture: by its extension, or, for a regular file without one that can be read without
+    /// asking, by what it holds, as ImageIO tells from its first bytes. A folder is none.
+    static func isPicture(_ url: URL) -> Bool {
+        if ImageLoader.canLoad(url) { return true }
+        guard url.isFileURL, url.pathExtension.isEmpty, canReadWithoutAsking(url),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) })
+        else { return false }
+        return type.conforms(to: .image)
     }
 
     /// Whether a picture file can be read without asking the person, judged by where it is and by its permissions, never
