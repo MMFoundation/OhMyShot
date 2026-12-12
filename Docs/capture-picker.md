@@ -44,6 +44,6 @@ Manual checks on macOS:
 3. Record that window with audio, return to the game's Space, and stop with the recording shortcut. Check the movie and app name.
 4. Switch apps quickly, change windows within one app, search and clear search, and go Back. Verify the displayed preview always matches the capture target.
 5. Close a chosen window or disconnect its display. Verify an unavailable preview cannot start recording, and a display-topology change cancels selection safely.
-6. With a notch app running (NotchNook, Droppy), open All-In-One and move the pointer straight to the top of the screen. Over the clear part of the notch app's window, the window beneath (or nothing) is highlighted, never the notch app's window, not even for a moment. Pointing at what the notch app draws, such as the notch, highlights it. Repeat in window mode (Space).
+6. With a notch app running (NotchNook, Droppy), open All-In-One and move the pointer straight to the top of the screen. Over the clear part of the notch app's window, the window beneath (or nothing) is highlighted, never the notch app's window, not even for a moment. Pointing at what the notch app draws, such as the notch, highlights it. Then open Capture Area, press Space for window mode, and repeat (in All-In-One, Space switches Area Only instead).
 
 To run the opt-in Codex overlay regression, show the floating mascot over another app window and run `OMS_TEST_CODEX_OVERLAY=1 swift test --package-path Packages/OhMyShotKit --filter liveCodexOverlayOnDesktop` from a process with Screen Recording permission.
