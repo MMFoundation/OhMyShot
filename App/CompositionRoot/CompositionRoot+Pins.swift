@@ -104,10 +104,12 @@ extension CompositionRoot {
         case .file(let url):
             return pin(fileAt: url, fallbackScale: scale)
         case .data(let data):
-            guard let loaded = ImageLoader.load(data: data, fallbackScale: scale) else {
-                return failureNotice.show(String(localized: "Couldn’t read the picture on the clipboard."), near: NSEvent.mouseLocation)
+            Task {
+                guard let loaded = await Self.loadImage(data, fallbackScale: scale) else {
+                    return failureNotice.show(String(localized: "Couldn’t read the picture on the clipboard."), near: NSEvent.mouseLocation)
+                }
+                pins.pin(loaded.image, scale: loaded.scale, origin: .clipboard)
             }
-            pins.pin(loaded.image, scale: loaded.scale, origin: .clipboard)
             return
         case nil:
             break

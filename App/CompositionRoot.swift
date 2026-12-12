@@ -478,6 +478,7 @@ final class CompositionRoot {
         })
         overlay.captureLoupeStyle = settings.captureLoupeStyle
         overlay.captureLoupeSize = settings.captureLoupeSize
+        overlay.shortcutHints = settings.shortcutHints
         overlay.onDidEnd = { [weak self] in self?.clearActiveOverlayShortcut() }
         // What a key in the overlay could not do, said by the pointer.
         overlay.onNotice = { [weak self] text in self?.failureNotice.show(text, near: NSEvent.mouseLocation) }
@@ -545,6 +546,12 @@ final class CompositionRoot {
         observations.append(Task { [weak self] in
             for await style in observeValues({ settings.captureLoupeStyle }) {
                 self?.overlay.captureLoupeStyle = style
+            }
+        })
+        observations.append(Task { [weak self] in
+            // Every overlay lists its keys as Settings say, Pick Color's and Measure's as much as a capture's.
+            for await hints in observeValues({ settings.shortcutHints }) {
+                self?.overlay.shortcutHints = hints
             }
         })
         observations.append(Task { [weak self] in

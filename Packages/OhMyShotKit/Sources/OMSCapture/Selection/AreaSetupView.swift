@@ -110,12 +110,85 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     // MARK: The frame and its bar
 
-    /// Under the frame, as `AreaFrame.barFrame` places it; out of the way while the frame is adjusted.
+    /// Under the frame, as `AreaFrame.barFrame` places it; out of the way while the frame is adjusted. The overlay's
+    /// shortcut panel keeps off both.
     func placeBar() {
         bar.frame = AreaFrame.barFrame(size: bar.fittingSize, for: frameRect, in: bounds)
         bar.isHidden = adjustment != nil
         chrome.avoiding = bar.isHidden ? .null : bar.frame
         chrome.toolbarFrame = bar.isHidden ? .null : bar.frame
+        shortcutsChanged()
+    }
+
+    // MARK: The shortcut panel
+
+    /// The keys the frame answers now, a few words each, for the overlay's shortcut panel: a size field's while one is
+    /// typed in, which has Return, Tab, and Escape then; else the frame's own (`frameShortcutRows`).
+    var shortcutRows: [ShortcutPanel.Row] {
+        typedSizeField.map(Self.sizeFieldShortcuts) ?? frameShortcutRows
+    }
+
+    /// The keys the frame itself answers: each setup lists its own, as its VoiceOver help says them and its `keyDown`
+    /// answers them.
+    var frameShortcutRows: [ShortcutPanel.Row] { [] }
+
+    /// The size field typed in, while one of this frame's is: the field editor has the keys for it. A field whose editing
+    /// is ending is no longer typed in (`AreaSizeField.isTypedIn`), though the editor has not let the keys go yet.
+    private var typedSizeField: AreaSizeField? {
+        guard let field = (window?.firstResponder as? NSText)?.delegate as? AreaSizeField, field.isTypedIn,
+              field.isDescendant(of: self) else { return nil }
+        return field
+    }
+
+    /// A size field's keys, as `AreaSizeFields` answers them: Return sets the size, Tab goes on from the width to the
+    /// height, and Escape puts the size back.
+    private static func sizeFieldShortcuts(_ field: AreaSizeField) -> [ShortcutPanel.Row] {
+        var rows = [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Set the size", bundle: .module))]
+        if field.nextKeyView is AreaSizeField {
+            rows.append(ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Type the height", bundle: .module)))
+        }
+        return rows + [ShortcutPanel.Row(key: KeyCap.escape, label: String(localized: "Put the size back", bundle: .module))]
+    }
+
+    /// The frame and its bar while it shows, in the overlay's points, which the panel keeps off where a corner allows.
+    var shortcutObstacles: [CGRect] {
+        guard let superview else { return [] }
+        let rects = bar.isHidden ? [frameRect] : [frameRect, bar.frame]
+        return rects.map { convert($0, to: superview) }
+    }
+
+    /// B's row where it can fit the area: to fit it, or once it has, to put it back.
+    var fitShortcut: [ShortcutPanel.Row] {
+        guard canFitToContent else { return [] }
+        let label = isFitted ? String(localized: "Undo the fit", bundle: .module) : String(localized: "Fit to content", bundle: .module)
+        return [ShortcutPanel.Row(key: "B", label: label)]
+    }
+
+    /// Tab's row: to the size in pixels, to type it.
+    var sizeShortcut: [ShortcutPanel.Row] {
+        [ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Type a size", bundle: .module))]
+    }
+
+    /// The arrows' row while the area can be adjusted: they move it, and with Option resize it.
+    var moveShortcut: [ShortcutPanel.Row] {
+        guard adjustableArea != nil else { return [] }
+        return [ShortcutPanel.Row(key: KeyCap.arrows, label: String(localized: "Move, ⌥ to resize", bundle: .module))]
+    }
+
+    /// ? and Escape, last in every frame's list.
+    var closingShortcuts: [ShortcutPanel.Row] { [.explainKeys, .cancel] }
+
+    /// Tells the overlay the frame's keys, or where it stands, changed.
+    func shortcutsChanged() {
+        (superview as? OverlayView)?.refreshShortcuts()
+    }
+
+    /// Hands the pointer to the overlay's shortcut panel, which keeps out of its way: the overlay hears no moves of its
+    /// own while a frame has the display.
+    private func showPointer(_ event: NSEvent) {
+        guard let overlay = superview as? OverlayView else { return }
+        overlay.setupPointer = overlay.convert(event.locationInWindow, from: nil)
+        overlay.placeShortcuts()
     }
 
     /// Sets the area to `rect` (this view's points), cut to the display and on its pixels, for `areaAdjusted` to keep;
@@ -189,12 +262,15 @@ class AreaSetupView<Bar: NSView>: NSView {
     /// Whether the edges of a large area are being looked for, for tests.
     var isFittingToContent: Bool { fitSearch != nil }
 
+    /// Whether the area is as B's fit left it, so B or Command-Z puts it back.
+    var isFitted: Bool { fit.map { adjustableArea == $0.fitted } ?? false }
+
     /// Fits the area to the edges of what it holds on the frozen screen (B), as Measure fits a box: in the shape kept,
     /// if one is, and never smaller than the smallest area. With the area still as the last fit left it, puts back the
     /// area as it was instead. An area over 250,000 pixels is looked at in the background, and anything that changes
     /// the area first drops what is found. Nothing to fit to beeps.
     func fitToContent() {
-        if let fit, adjustableArea == fit.fitted { return unfit() }
+        if isFitted { return unfit() }
         guard adjustment == nil, canFitToContent, let area = adjustableArea, let frame = (superview as? OverlayView)?.frame() else {
             return NSSound.beep()
         }
@@ -233,6 +309,7 @@ class AreaSetupView<Bar: NSView>: NSView {
             return
         }
         fit = (drawn, fitted)
+        shortcutsChanged()
         NSAccessibility.post(element: self, notification: .valueChanged)
         let reading = AreaFrame.pixelReading(fitted.size, pixelsPerPoint: display.pixelsPerPoint)
         VoiceOver.announce(String(localized: "Fitted to what’s inside: \(reading)", bundle: .module), from: self, priority: .medium)
@@ -285,6 +362,7 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         updateCursor(event)
+        showPointer(event)
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -336,6 +414,7 @@ class AreaSetupView<Bar: NSView>: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        showPointer(event)
         guard let adjustment else { return }
         let point = convert(event.locationInWindow, from: nil)
         setArea(AreaFrame.adjusted(adjustment, to: point, in: bounds, keeping: keptRatio))
@@ -467,11 +546,14 @@ class AreaSetupView<Bar: NSView>: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.shift, .control, .option, .command]) == .command,
               event.charactersIgnoringModifiers?.lowercased() == "z", !(window?.firstResponder is NSText),
-              let fit, adjustableArea == fit.fitted else { return super.performKeyEquivalent(with: event) }
+              isFitted else { return super.performKeyEquivalent(with: event) }
         unfit()
         return true
     }
 }
+
+/// A frame lists its keys in the overlay's shortcut panel while it has the display.
+extension AreaSetupView: ShortcutListing {}
 
 extension CodeChipsView.Wording {
     /// The words of the chips over a selection's codes, as Core says them for every place that shows them.

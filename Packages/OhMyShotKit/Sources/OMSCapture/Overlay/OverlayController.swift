@@ -281,6 +281,10 @@ public final class OverlayController {
     public var captureLoupeStyle: CaptureLoupeStyle = .magnified
     /// The actual-size lens's size.
     public var captureLoupeSize: CaptureLoupeSize = .small
+    /// When each display lists the keys that work right then in its shortcut panel (Settings › Capture › Shortcut
+    /// Hints): always, once ? is pressed, or never. None until whoever opens the overlay says, so a scripted session
+    /// shows only what it checks.
+    public var shortcutHints: ShortcutHints = .off
     /// What the ruler reads in. Tab switches it during a session, and `onMeasureUnitChange` hears it.
     public var measureUnit: MeasureUnit = .points
     public var onMeasureUnitChange: ((MeasureUnit) -> Void)?
@@ -353,12 +357,16 @@ public final class OverlayController {
     private var displayFrameArrived = false
     private var frameLeases: [CGDirectDisplayID: ActiveResources.Lease] = [:]
     private var windowLease: ActiveResources.Lease?
-    private var windows: [WindowTarget] = []
+    private var windows: [WindowTarget] = [] {
+        didSet { prefetchWindowPixels(windows) }
+    }
     /// Windows locked with Shift-click across all displays during a multi-window selection session.
     private var selectedWindows: [WindowTarget] = []
     /// The windows All-In-One highlights under the pointer, front to back, OhMyShot's own left out: read off the main
     /// thread once the overlay has input, so neither its panels nor its frozen frame wait for the window list.
-    private(set) var hoverWindows: [WindowTarget] = []
+    private(set) var hoverWindows: [WindowTarget] = [] {
+        didSet { prefetchWindowPixels(hoverWindows) }
+    }
     private var hoverCatalogRequested = false
     private var hoverCatalogRequestID = UUID()
     /// The window highlighted under the pointer while All-In-One has nothing chosen and no button is down.
@@ -615,7 +623,8 @@ public final class OverlayController {
                 allInOne: isAllInOne,
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
-                selfTimerDelay: currentSelfTimerDelay
+                selfTimerDelay: currentSelfTimerDelay,
+                shortcutHints: shortcutHints
             )
             entry.view.displayLayout = layout
             if !handoff.isEmpty { showPreservedTransientWindows(on: entry.view) }
@@ -671,6 +680,15 @@ public final class OverlayController {
         }) { [weak self] in
             self?.refreshPointerHit()
         }
+    }
+
+    /// Starts reading the pixels of the windows just listed that wait for them before they take the pointer (a notch
+    /// app's strip, an overlay over a display, a padded menu), nearest the pointer first, so what they draw is highlighted
+    /// when the pointer reaches it. Not before the overlay has input: by then the menus and panels grabbed before it
+    /// took the keyboard are in, and their pixels are read from those grabs rather than captured again.
+    private func prefetchWindowPixels(_ targets: [WindowTarget]) {
+        guard hasInput, !targets.isEmpty else { return }
+        pointerHitTester?.prefetch(targets, near: pointer ?? NSEvent.mouseLocation)
     }
 
     private func configureWindowSnapshots(in layout: DisplayLayout) {
@@ -828,7 +846,8 @@ public final class OverlayController {
                 allInOne: isAllInOne,
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
-                selfTimerDelay: currentSelfTimerDelay
+                selfTimerDelay: currentSelfTimerDelay,
+                shortcutHints: shortcutHints
             )
             entry.view.displayLayout = layout
         }
@@ -961,6 +980,7 @@ public final class OverlayController {
     }
 
     private func completeInputHandoff(pointer: CGPoint) {
+        prefetchWindowPixels(hoverWindows + windows)
         // All-In-One highlights the window under the pointer until something is chosen; an area given to `begin` is chosen now.
         if chosenAhead == nil {
             loadHoverWindows(prefetchingOn: currentLayout.display(at: pointer), near: pointer)
@@ -1144,6 +1164,18 @@ public final class OverlayController {
         transientWindowSnapshots[snapshot.target.id] = snapshot
     }
 
+    /// Hit tests the pointer against windows' pixels from `capture`, as a session with its panels on screen does.
+    func injectPointerHitTesting(capture: @escaping @MainActor (UUID, WindowTarget) async throws -> WindowSnapshot) {
+        pointerHitTester?.close()
+        let sessionID = UUID()
+        let store = WindowSnapshotStore(sessionID: sessionID, scheduler: pointerSnapshotScheduler) { target in
+            try await capture(sessionID, target)
+        }
+        pointerHitTester = WindowPointerHitTester(store: store, layout: currentLayout) { [weak self] in
+            self?.refreshPointerHit()
+        }
+    }
+
     /// The frame with its bar the overlay hosts now, when it is a `Setup`: one at a time, and gone once it is taken
     /// down (a frame that hands over to the next) or the overlay is cleared.
     private func hostedSetup<Setup: NSView>() -> Setup? {
@@ -1324,14 +1356,7 @@ public final class OverlayController {
     private func resolvedWindowTarget(_ target: WindowTarget) -> WindowTarget {
         guard target.hasPaddedPopupBounds, let snapshot = pregrabbedWindow(for: target),
               snapshot.frame.frame != snapshot.target.frame else { return target }
-        var tight = WindowTarget(id: target.id, frame: snapshot.frame.frame, ownerName: target.ownerName,
-                                 title: target.title, pid: target.pid)
-        tight.isPopupMenu = target.isPopupMenu
-        tight.hasPaddedPopupBounds = target.hasPaddedPopupBounds
-        tight.isFocusSensitive = target.isFocusSensitive
-        tight.isElevatedDisplayCovering = target.isElevatedDisplayCovering
-        tight.globalAlpha = target.globalAlpha
-        return tight
+        return target.with(frame: snapshot.frame.frame)
     }
 
     static func matchesWindowFrame(_ captured: CGRect, _ expected: CGRect) -> Bool {
@@ -2674,19 +2699,7 @@ extension OverlayController {
         let selectionOrder = Dictionary(
             uniqueKeysWithValues: allInOneCaptureWindows.enumerated().map { ($1.id, $0) }
         )
-        allInOneCaptureWindows = snapshots.map { snapshot in
-            let original = snapshot.target
-            var target = WindowTarget(
-                id: original.id, frame: snapshot.frame.frame, ownerName: original.ownerName,
-                title: original.title, pid: original.pid
-            )
-            target.isPopupMenu = original.isPopupMenu
-            target.hasPaddedPopupBounds = original.hasPaddedPopupBounds
-            target.isFocusSensitive = original.isFocusSensitive
-            target.isElevatedDisplayCovering = original.isElevatedDisplayCovering
-            target.globalAlpha = original.globalAlpha
-            return target
-        }.sorted {
+        allInOneCaptureWindows = snapshots.map { $0.target.with(frame: $0.frame.frame) }.sorted {
             (selectionOrder[$0.id] ?? Int.max) < (selectionOrder[$1.id] ?? Int.max)
         }
         if !setup.updateConfirmedWindowGeometry(frames, outputPixelSize: outputPixelSize) {
@@ -3947,11 +3960,21 @@ extension OverlayController: OverlayViewDelegate {
         updateHover(at: point)
     }
 
+    /// ? steps on from what it shows, as `OverlayView.toggleKeys` does on one display: where Settings show the shortcut
+    /// panel only when asked, the panel first, on every display so it follows the pointer; then the keys in full
+    /// sentences on the pointer's display, in its place. What ? showed goes with the next ?.
     func overlayViewDidToggleKeys(_ view: OverlayView) {
-        guard !overlayViewDidPutKeysAway(view) else { return }
-        let mouse = NSEvent.mouseLocation
-        let target = entries.values.first { $0.view.display.frame.contains(mouse) }?.view ?? view
-        target.showKeys(view.keyHelp)
+        let views = entries.values.map(\.view)
+        if views.contains(where: \.showsKeys) {
+            _ = overlayViewDidPutKeysAway(view)
+        } else if view.shortcutHints == .whenAsked, !views.contains(where: \.shortcutsRequested) {
+            for other in views { other.requestShortcuts(true) }
+        } else {
+            for other in views { other.requestShortcuts(false) }
+            let mouse = NSEvent.mouseLocation
+            let target = views.first { $0.display.frame.contains(mouse) } ?? view
+            target.showKeys(view.keyHelp)
+        }
     }
 
     func overlayViewDidPutKeysAway(_ view: OverlayView) -> Bool {

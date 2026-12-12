@@ -2486,6 +2486,40 @@
         }
       }
     },
+    "A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un pequeño panel en una esquina de la pantalla muestra las teclas que funcionan en ese momento, cada una con unas pocas palabras: mientras eliges un área o una ventana, seleccionas un color, mides o ajustas el área elegida. Se aparta del puntero y nunca aparece en una captura. Siempre lo muestra en cuanto se abre la superposición. Al pulsar ? lo muestra cuando pulsas ?, y otra vez ? muestra las teclas en frases completas. Con No, ? muestra solo las frases completas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un petit panneau dans un coin de l’écran indique les touches qui fonctionnent à cet instant, chacune en quelques mots : pendant que vous choisissez une zone ou une fenêtre, choisissez une couleur, mesurez ou ajustez la zone choisie. Il s’écarte du pointeur et n’apparaît jamais dans une capture. Toujours l’affiche dès l’ouverture de la superposition. En appuyant sur ? l’affiche quand vous appuyez sur ?, et ? à nouveau affiche les touches en phrases complètes. Avec Désactivé, ? affiche seulement les phrases complètes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面の隅の小さなパネルに、その時点で使えるキーが短い説明付きで表示されます。範囲やウインドウを選ぶとき、色を取得するとき、計測するとき、選んだ範囲を調整するときに表示されます。ポインタを避けて移動し、キャプチャには写りません。「常に表示」ではオーバーレイを開いた時点で表示されます。「?を押したとき」では ? を押すと表示され、もう一度 ? を押すとキーの説明が文章で表示されます。「オフ」では ? を押すと文章の説明だけが表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕角落的小面板会列出当下可用的按键，每个附带简短说明：在选择区域或窗口、取色、测量或调整所选区域时显示。它会避开指针，且绝不会出现在截图中。“始终显示”在叠层打开时立即显示。“按下 ? 时”在你按下 ? 后显示，再按一次 ? 则以完整句子说明按键。选择“关闭”时，按 ? 只显示完整句子。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕角落的小面板會列出當下可用的按鍵，每個附帶簡短說明：在選擇區域或視窗、拾取顏色、測量或調整所選區域時顯示。它會避開指標，且絕不會出現在擷取畫面中。「永遠顯示」在疊層打開時立即顯示。「按下 ? 時」在你按下 ? 後顯示，再按一次 ? 則以完整句子說明按鍵。選擇「關閉」時，按 ? 只顯示完整句子。"
+          }
+        }
+      }
+    },
     "A square" : {
       "localizations" : {
         "es" : {
@@ -5327,6 +5361,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App 與輔助說明"
+          }
+        }
+      }
+    },
+    "Appearance" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aspecto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparence"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外観"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外观"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外觀"
           }
         }
       }
@@ -27015,6 +27083,40 @@
         }
       }
     },
+    "Liquid Glass background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondo de Liquid Glass"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrière-plan Liquid Glass"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景にLiquid Glassを使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liquid Glass 背景"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liquid Glass 背景"
+          }
+        }
+      }
+    },
     "Live" : {
       "localizations" : {
         "es" : {
@@ -37744,6 +37846,40 @@
         }
       }
     },
+    "Reduce Transparency or Increase Contrast is on, so this window stays opaque." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Reducir transparencia» o «Aumentar contraste» está activado, así que esta ventana se mantiene opaca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Réduire la transparence » ou « Augmenter le contraste » est activé : cette fenêtre reste opaque."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「透明度を下げる」または「コントラストを上げる」がオンのため、このウインドウは不透明のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“降低透明度”或“增强对比度”已打开，因此此窗口保持不透明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「減少透明度」或「增加對比」已開啟，因此此視窗會保持不透明。"
+          }
+        }
+      }
+    },
     "Refines low-confidence text lines in Capture Text with the on-device second-reading pack." : {
       "localizations" : {
         "es" : {
@@ -40899,6 +41035,47 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_APPEARANCE" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glass, translucent, transparent, transparency, see-through, blur, frosted, theme"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vidrio, cristal, translúcido, transparente, transparencia, desenfoque, esmerilado, tema"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "verre, translucide, transparent, transparence, flou, givré, dépoli, thème"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ガラス, 半透明, 透明, 透明度, ぼかし, すりガラス, テーマ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃, 液态玻璃, 半透明, 透明, 透明度, 模糊, 毛玻璃, 主题"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃, 液態玻璃, 半透明, 透明, 透明度, 模糊, 毛玻璃, 主題"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_APPROVED_APPS" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -43600,6 +43777,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "熱鍵, 鍵盤快速鍵, 按鍵綁定, 全域快速鍵"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_SHORTCUT_HINTS" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "keys, keyboard, cheat sheet, key list, question mark, tips, overlay hints"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "teclas, teclado, chuleta, lista de teclas, signo de interrogación, consejos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "touches, clavier, antisèche, liste des touches, point d’interrogation, astuces"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キー, キーボード, チートシート, キー一覧, はてな, ヒント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按键, 键盘, 速查表, 按键列表, 问号, 提示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按鍵, 鍵盤, 速查表, 按鍵列表, 問號, 提示"
           }
         }
       }
@@ -47001,6 +47219,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速鍵"
+          }
+        }
+      }
+    },
+    "Shortcut Hints" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indicaciones de teclas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aide-mémoire des touches"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットのヒント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷键提示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速鍵提示"
           }
         }
       }
@@ -51272,6 +51524,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "為 %@ 儲存的 API 密鑰將從鑰匙圈中刪除。"
+          }
+        }
+      }
+    },
+    "The Settings window shows what’s behind it through Liquid Glass, as the capture menu in the menu bar does. It stays opaque while Reduce Transparency or Increase Contrast is on in System Settings › Accessibility › Display." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ventana de Ajustes deja ver lo que hay detrás a través de Liquid Glass, como el menú de capturas de la barra de menús. Se mantiene opaca mientras «Reducir transparencia» o «Aumentar contraste» esté activado en Ajustes del Sistema › Accesibilidad › Pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La fenêtre Réglages laisse voir ce qui se trouve derrière elle à travers Liquid Glass, comme le menu de capture de la barre des menus. Elle reste opaque tant que « Réduire la transparence » ou « Augmenter le contraste » est activé dans Réglages Système › Accessibilité › Affichage."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ウインドウは、メニューバーの撮影メニューと同じように、背後にあるものをLiquid Glass越しに表示します。「システム設定」›「アクセシビリティ」›「ディスプレイ」で「透明度を下げる」または「コントラストを上げる」がオンのときは、不透明のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“设置”窗口会像菜单栏中的截图菜单一样，透过 Liquid Glass 显示其后方的内容。在“系统设置 › 辅助功能 › 显示器”中打开“降低透明度”或“增强对比度”时，它保持不透明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「設定」視窗會像選單列中的截圖選單一樣，透過 Liquid Glass 顯示其後方的內容。在「系統設定」›「輔助使用」›「顯示器」中開啟「減少透明度」或「增加對比」時，它會保持不透明。"
           }
         }
       }

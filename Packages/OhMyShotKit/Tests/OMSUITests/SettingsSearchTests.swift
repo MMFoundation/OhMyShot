@@ -179,6 +179,16 @@ struct SettingsSearchTests {
         #expect(SettingsTab.found("straight to Mark Up").first?.tab == .capture)
     }
 
+    /// Shortcut Hints is found by its name and by what people call a list of keys.
+    @Test func shortcutHintsAreFound() {
+        #expect(SettingsTab.found("Shortcut Hints").first?.tab == .capture)
+        for query in ["Shortcut Hints", "cheat sheet", "key list", "question mark"] {
+            #expect(SettingsTab.capture.row(matching: query) == "Shortcut Hints", "\(query)")
+        }
+        // The Shortcuts pane, named by the search, still comes first.
+        #expect(SettingsTab.found("shortcut").first?.tab == .shortcuts)
+    }
+
     /// The tool Mark Up starts with and keeping tools in hand are found by their names and by what people call them.
     @Test func markUpsToolsAreFound() {
         #expect(SettingsTab.capture.row(matching: "Keep tools in hand") == "Mark Up")
@@ -188,6 +198,18 @@ struct SettingsSearchTests {
             #expect(SettingsTab.found(query).first?.tab == .capture, "\(query)")
             #expect(SettingsTab.capture.row(matching: query) == "Mark Up", "\(query)")
         }
+    }
+
+    /// The Settings window's Liquid Glass background is found by its name and by what people call it, in General's
+    /// Appearance row.
+    @Test func theWindowsGlassIsFound() {
+        #expect(SettingsTab.general.row(matching: "Liquid Glass") == "Appearance")
+        for query in ["glass", "translucent", "see-through", "blur"] {
+            #expect(SettingsTab.found(query).first?.tab == .general, "\(query)")
+            #expect(SettingsTab.general.row(matching: query) == "Appearance", "\(query)")
+        }
+        // Capture shows a Transparent background; General only knows the word.
+        #expect(SettingsTab.found("transparent").first?.tab == .capture)
     }
 
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {

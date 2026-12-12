@@ -70,6 +70,7 @@ final class WindowPointerHitTester {
     private var unavailable: Set<Key> = []
     private var remainingBytes = 32 * 1024 * 1024
     private var pending: Task<Void, Never>?
+    private var prefetching: [WindowTarget] = []
 
     init(
         store: WindowSnapshotStore, layout: DisplayLayout = DisplayLayout(displays: []),
@@ -83,46 +84,82 @@ final class WindowPointerHitTester {
 
     func hits(_ target: WindowTarget, at point: CGPoint) -> Bool {
         guard target.frame.contains(point) else { return false }
-        let key = Key(target)
-        if let mask = masks[key] { return mask.alpha.contains(point, in: mask.frame) }
-        if pending == nil, remainingBytes > 0, !unavailable.contains(key) {
-            pending = Task { [weak self, store, layout] in
-                let snapshot: WindowSnapshot?
-                if let cached = self?.cachedSnapshot(target), Self.canMap(cached, onto: target, in: layout) {
-                    snapshot = cached
-                } else {
-                    snapshot = try? await store.snapshot(for: target, priority: .prefetch)
-                }
-                let result: (alpha: WindowAlphaMask, frame: CGRect)?
-                if let snapshot, Self.canMap(snapshot, onto: target, in: layout), !Task.isCancelled {
-                    let picture = snapshot.selectionPictureFrame(in: layout)
-                    let scan = Task.detached(priority: .userInitiated) {
-                        WindowAlphaMask(image: snapshot.frame.image, frame: picture, scale: snapshot.pixelsPerPoint)
-                    }
-                    let mask = await withTaskCancellationHandler {
-                        await scan.value
-                    } onCancel: {
-                        scan.cancel()
-                    }
-                    result = mask.map { ($0, picture) }
-                } else {
-                    result = nil
-                }
-                guard let self, !Task.isCancelled else { return }
-                pending = nil
-                store.discardUnpinned()
-                if let result, result.alpha.byteCount <= remainingBytes {
-                    masks[key] = result
-                    remainingBytes -= result.alpha.byteCount
-                } else {
-                    unavailable.insert(key)
-                }
-                didResolve()
-            }
+        if let mask = masks[Key(target)] { return mask.alpha.contains(point, in: mask.frame) }
+        resolve(target)
+        // Until its pixels are read, a window that waits for them lets the pointer reach the window or area beneath;
+        // keyboard cycling and the chooser still list it.
+        return !target.waitsForPixels
+    }
+
+    /// Reads the pixels of the windows among `targets` that wait for them, nearest `point` first, so that what one draws
+    /// is selectable by the time the pointer gets there rather than a moment after. One window is read at a time, and a
+    /// window under the pointer that needs reading is read before the next one queued.
+    func prefetch(_ targets: [WindowTarget], near point: CGPoint) {
+        var queued = Set(prefetching.map(Key.init))
+        for target in targets where target.waitsForPixels {
+            let key = Key(target)
+            guard masks[key] == nil, !unavailable.contains(key), !queued.contains(key) else { continue }
+            queued.insert(key)
+            prefetching.append(target)
         }
-        // A padded menu's WindowServer rectangle also contains its shadow. Only a resolved
-        // menu body can take pointer hits; keyboard cycling and the chooser still list the menu.
-        return !target.isElevatedDisplayCovering && !target.hasPaddedPopupBounds
+        prefetching = prefetching.enumerated().sorted { lhs, rhs in
+            let lhsDistance = Self.distance(from: point, to: lhs.element.frame)
+            let rhsDistance = Self.distance(from: point, to: rhs.element.frame)
+            return lhsDistance == rhsDistance ? lhs.offset < rhs.offset : lhsDistance < rhsDistance
+        }.map(\.element)
+        resolveNextPrefetch()
+    }
+
+    private func resolveNextPrefetch() {
+        while pending == nil, !prefetching.isEmpty {
+            resolve(prefetching.removeFirst())
+        }
+    }
+
+    private static func distance(from point: CGPoint, to frame: CGRect) -> CGFloat {
+        let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
+        let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
+        return dx * dx + dy * dy
+    }
+
+    private func resolve(_ target: WindowTarget) {
+        let key = Key(target)
+        guard pending == nil, remainingBytes > 0, masks[key] == nil, !unavailable.contains(key) else { return }
+        pending = Task { [weak self, store, layout] in
+            let snapshot: WindowSnapshot?
+            if let cached = self?.cachedSnapshot(target), Self.canMap(cached, onto: target, in: layout) {
+                snapshot = cached
+            } else {
+                snapshot = try? await store.snapshot(for: target, priority: .prefetch)
+            }
+            let result: (alpha: WindowAlphaMask, frame: CGRect)?
+            if let snapshot, Self.canMap(snapshot, onto: target, in: layout), !Task.isCancelled {
+                let picture = snapshot.selectionPictureFrame(in: layout)
+                let scan = Task.detached(priority: .userInitiated) {
+                    WindowAlphaMask(image: snapshot.frame.image, frame: picture, scale: snapshot.pixelsPerPoint)
+                }
+                let mask = await withTaskCancellationHandler {
+                    await scan.value
+                } onCancel: {
+                    scan.cancel()
+                }
+                result = mask.map { ($0, picture) }
+            } else {
+                result = nil
+            }
+            guard let self, !Task.isCancelled else { return }
+            pending = nil
+            store.discardUnpinned()
+            if let result, result.alpha.byteCount <= remainingBytes {
+                masks[key] = result
+                remainingBytes -= result.alpha.byteCount
+            } else {
+                unavailable.insert(key)
+            }
+            // The hover is refreshed first, so a window under the pointer that needs reading takes the next turn.
+            didResolve()
+            resolveNextPrefetch()
+        }
     }
 
     private static func canMap(_ snapshot: WindowSnapshot, onto target: WindowTarget, in layout: DisplayLayout) -> Bool {
@@ -132,6 +169,7 @@ final class WindowPointerHitTester {
 
     func close() {
         pending?.cancel()
+        prefetching = []
         store.close()
     }
 }

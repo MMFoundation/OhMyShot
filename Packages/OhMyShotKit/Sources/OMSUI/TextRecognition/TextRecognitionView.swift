@@ -41,37 +41,14 @@ struct TextRecognitionView: View {
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        let model = model
-        if let fileProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
-            fileProvider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL? = if let data = item as? Data {
-                    URL(dataRepresentation: data, relativeTo: nil)
-                } else if let direct = item as? URL {
-                    direct
-                } else if let nsurl = item as? NSURL {
-                    nsurl as URL
-                } else {
-                    nil
-                }
-                Task { @MainActor in
-                    guard let url else { model.fail(.unreadableFile); return }
-                    _ = model.openDroppedFile(at: url)
-                }
-            }
-            return true
+        let file = providers.first { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let picture = providers.first { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        guard file != nil || picture != nil else {
+            model.fail(.unreadableFile)
+            return false
         }
-        if let imageProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
-            let source = String(localized: "Dropped Image", bundle: .module)
-            imageProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                Task { @MainActor in
-                    guard let data else { model.fail(.unreadableFile); return }
-                    model.openDroppedImageData(data, source: source)
-                }
-            }
-            return true
-        }
-        model.fail(.unreadableFile)
-        return false
+        Task { await model.openDropped(file: file, picture: picture) }
+        return true
     }
 
     /// The text side's controls, together over it: what to show, how lines break (text only), Translate
