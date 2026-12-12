@@ -5331,6 +5331,40 @@
         }
       }
     },
+    "Appearance" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aspecto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparence"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外観"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外观"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外觀"
+          }
+        }
+      }
+    },
     "Applies to this GIF only." : {
       "localizations" : {
         "es" : {
@@ -27015,6 +27049,40 @@
         }
       }
     },
+    "Liquid Glass background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondo de Liquid Glass"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrière-plan Liquid Glass"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景にLiquid Glassを使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liquid Glass 背景"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liquid Glass 背景"
+          }
+        }
+      }
+    },
     "Live" : {
       "localizations" : {
         "es" : {
@@ -37744,6 +37812,40 @@
         }
       }
     },
+    "Reduce Transparency or Increase Contrast is on, so this window stays opaque." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Reducir transparencia» o «Aumentar contraste» está activado, así que esta ventana se mantiene opaca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Réduire la transparence » ou « Augmenter le contraste » est activé : cette fenêtre reste opaque."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「透明度を下げる」または「コントラストを上げる」がオンのため、このウインドウは不透明のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“降低透明度”或“增强对比度”已打开，因此此窗口保持不透明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「減少透明度」或「增加對比」已開啟，因此此視窗會保持不透明。"
+          }
+        }
+      }
+    },
     "Refines low-confidence text lines in Capture Text with the on-device second-reading pack." : {
       "localizations" : {
         "es" : {
@@ -40895,6 +40997,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工具列, 按鈕, 模式, 排序, 重新排列, 拷貝並關閉, 複製並關閉"
+          }
+        }
+      }
+    },
+    "SEARCH_KEYWORDS_APPEARANCE" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glass, translucent, transparent, transparency, see-through, blur, frosted, theme"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vidrio, cristal, translúcido, transparente, transparencia, desenfoque, esmerilado, tema"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "verre, translucide, transparent, transparence, flou, givré, dépoli, thème"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ガラス, 半透明, 透明, 透明度, ぼかし, すりガラス, テーマ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃, 液态玻璃, 半透明, 透明, 透明度, 模糊, 毛玻璃, 主题"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃, 液態玻璃, 半透明, 透明, 透明度, 模糊, 毛玻璃, 主題"
           }
         }
       }
@@ -51272,6 +51415,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "為 %@ 儲存的 API 密鑰將從鑰匙圈中刪除。"
+          }
+        }
+      }
+    },
+    "The Settings window shows what’s behind it through Liquid Glass, as the capture menu in the menu bar does. It stays opaque while Reduce Transparency or Increase Contrast is on in System Settings › Accessibility › Display." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ventana de Ajustes deja ver lo que hay detrás a través de Liquid Glass, como el menú de capturas de la barra de menús. Se mantiene opaca mientras «Reducir transparencia» o «Aumentar contraste» esté activado en Ajustes del Sistema › Accesibilidad › Pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La fenêtre Réglages laisse voir ce qui se trouve derrière elle à travers Liquid Glass, comme le menu de capture de la barre des menus. Elle reste opaque tant que « Réduire la transparence » ou « Augmenter le contraste » est activé dans Réglages Système › Accessibilité › Affichage."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ウインドウは、メニューバーの撮影メニューと同じように、背後にあるものをLiquid Glass越しに表示します。「システム設定」›「アクセシビリティ」›「ディスプレイ」で「透明度を下げる」または「コントラストを上げる」がオンのときは、不透明のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“设置”窗口会像菜单栏中的截图菜单一样，透过 Liquid Glass 显示其后方的内容。在“系统设置 › 辅助功能 › 显示器”中打开“降低透明度”或“增强对比度”时，它保持不透明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「設定」視窗會像選單列中的截圖選單一樣，透過 Liquid Glass 顯示其後方的內容。在「系統設定」›「輔助使用」›「顯示器」中開啟「減少透明度」或「增加對比」時，它會保持不透明。"
           }
         }
       }

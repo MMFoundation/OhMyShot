@@ -43,6 +43,14 @@ public final class SettingsStore {
         didSet { defaults.set(playSounds, forKey: Key.playSounds) }
     }
 
+    /// The Settings window shows what is behind it through Liquid Glass, as the capture menu in the menu bar does,
+    /// rather than on its opaque background (Settings › General › Appearance). Off by default: Liquid Glass is kept for
+    /// small controls, and rows of settings read best on an opaque ground. Only macOS 26 and later draw it, and Reduce
+    /// Transparency and Increase Contrast keep the window opaque whatever this says.
+    public var settingsWindowUsesGlass: Bool {
+        didSet { defaults.set(settingsWindowUsesGlass, forKey: Key.settingsWindowUsesGlass) }
+    }
+
     /// Whether this app may send daily usage counts.
     public var sendsUsageData: Bool {
         didSet {
@@ -932,6 +940,7 @@ public final class SettingsStore {
             .menuBarSectionOrder: [String](),
             .menuBarHiddenSections: [String](),
             .playSounds: true,
+            .settingsWindowUsesGlass: false,
             .sendsUsageData: true,
             .checksForUpdates: true,
             .automationEnabled: true,
@@ -1076,6 +1085,7 @@ public final class SettingsStore {
             hidden: Set(defaults.stringArray(forKey: Key.menuBarHiddenSections) ?? [])
         )
         playSounds = defaults.bool(forKey: Key.playSounds)
+        settingsWindowUsesGlass = defaults.bool(forKey: Key.settingsWindowUsesGlass)
         sendsUsageData = defaults.bool(forKey: Key.sendsUsageData)
         checksForUpdates = defaults.bool(forKey: Key.checksForUpdates)
         automationEnabled = defaults.bool(forKey: Key.automationEnabled)
@@ -1271,6 +1281,7 @@ public final class SettingsStore {
         menuBarStyle = fresh.menuBarStyle
         menuBarSections = fresh.menuBarSections
         playSounds = fresh.playSounds
+        settingsWindowUsesGlass = fresh.settingsWindowUsesGlass
         sendsUsageData = fresh.sendsUsageData
         checksForUpdates = fresh.checksForUpdates
         automationEnabled = fresh.automationEnabled
@@ -1476,6 +1487,7 @@ public final class SettingsStore {
         case menuBarSectionOrder
         case menuBarHiddenSections
         case playSounds
+        case settingsWindowUsesGlass
         case sendsUsageData
         case checksForUpdates
         case automationEnabled

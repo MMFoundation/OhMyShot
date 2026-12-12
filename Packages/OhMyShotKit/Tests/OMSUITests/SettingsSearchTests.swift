@@ -190,6 +190,18 @@ struct SettingsSearchTests {
         }
     }
 
+    /// The Settings window's Liquid Glass background is found by its name and by what people call it, in General's
+    /// Appearance row.
+    @Test func theWindowsGlassIsFound() {
+        #expect(SettingsTab.general.row(matching: "Liquid Glass") == "Appearance")
+        for query in ["glass", "translucent", "see-through", "blur"] {
+            #expect(SettingsTab.found(query).first?.tab == .general, "\(query)")
+            #expect(SettingsTab.general.row(matching: query) == "Appearance", "\(query)")
+        }
+        // Capture shows a Transparent background; General only knows the word.
+        #expect(SettingsTab.found("transparent").first?.tab == .capture)
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

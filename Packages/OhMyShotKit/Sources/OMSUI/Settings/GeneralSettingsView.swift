@@ -23,6 +23,8 @@ struct GeneralSettingsView: View {
     @State private var loginItemError: String?
     @State private var language = AppLanguage.chosen ?? ""
     @State private var confirmsReset = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         SettingsPane {
@@ -130,6 +132,21 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+            if SettingsWindowGlass.isAvailable {
+                SettingsRow(String(localized: "Appearance", bundle: .module)) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(isOn: $settings.settingsWindowUsesGlass) {
+                            Text("Liquid Glass background", bundle: .module)
+                        }
+                        if settings.settingsWindowUsesGlass, reduceTransparency || contrast == .increased {
+                            Text("Reduce Transparency or Increase Contrast is on, so this window stays opaque.", bundle: .module)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
             SettingsRow(String(localized: "Sound", bundle: .module)) {
                 Toggle(isOn: $settings.playSounds) {
                     Text("Play sounds", bundle: .module)
@@ -220,6 +237,9 @@ struct GeneralSettingsView: View {
         var topics = [HelpTopic(String(localized: "Language", bundle: .module), Text("OhMyShot can show itself in a language other than the system’s. Missing your language? Translations are welcome on GitHub.", bundle: .module))]
         if updates != nil { topics.append(UpdatesRow.help) }
         topics.append(HelpTopic(String(localized: "Show icon", bundle: .module), Text("With the icon hidden, open OhMyShot again from Finder or Spotlight to come back here.", bundle: .module)))
+        if SettingsWindowGlass.isAvailable {
+            topics.append(HelpTopic(String(localized: "Liquid Glass background", bundle: .module), Text("The Settings window shows what’s behind it through Liquid Glass, as the capture menu in the menu bar does. It stays opaque while Reduce Transparency or Increase Contrast is on in System Settings › Accessibility › Display.", bundle: .module)))
+        }
         return topics
     }
 }
