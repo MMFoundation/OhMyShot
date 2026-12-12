@@ -24,7 +24,7 @@ extension NSItemProvider {
     }
 
     /// The file this item is the address of.
-    fileprivate func fileURL() async throws -> URL? {
+    public func fileURL() async throws -> URL? {
         try await withCheckedThrowingContinuation { continuation in
             loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, error in
                 if let error { return continuation.resume(throwing: error) }
@@ -33,6 +33,15 @@ extension NSItemProvider {
                 case let data as Data: continuation.resume(returning: URL(dataRepresentation: data, relativeTo: nil))
                 default: continuation.resume(returning: nil)
                 }
+            }
+        }
+    }
+
+    /// The picture this item holds, as data in a picture type it offers; nil when it gives none.
+    public func pictureData() async -> Data? {
+        await withCheckedContinuation { continuation in
+            _ = loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                continuation.resume(returning: data)
             }
         }
     }

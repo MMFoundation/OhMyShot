@@ -133,7 +133,7 @@ extension CompositionRoot {
         chooser.orderFrontRegardless()
     }
 
-    private func annotateImage(at url: URL) async {
+    func annotateImage(at url: URL) async {
         if url.pathExtension.lowercased() == "gif", await Self.isAnimatedGIF(url) { return await openVideo(at: url) }
         guard let loaded = await Self.loadImage(url) else {
             Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to annotate it")
@@ -196,6 +196,11 @@ extension CompositionRoot {
     /// Decodes off the main actor: a large photo takes a while.
     @concurrent nonisolated static func loadImage(_ url: URL, fallbackScale: CGFloat = 1) async -> ImageLoader.Loaded? {
         ImageLoader.load(contentsOf: url, fallbackScale: fallbackScale)
+    }
+
+    /// The same for picture data, such as the clipboard's: WeChat's is a whole photo as uncompressed TIFF.
+    @concurrent nonisolated static func loadImage(_ data: Data, fallbackScale: CGFloat = 1) async -> ImageLoader.Loaded? {
+        ImageLoader.load(data: data, fallbackScale: fallbackScale)
     }
 
     /// Opens a capture in the annotation editor; `displayID` is the screen it came from, for its scale.

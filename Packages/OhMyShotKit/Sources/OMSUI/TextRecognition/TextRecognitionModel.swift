@@ -615,6 +615,29 @@ final class TextRecognitionModel {
         importImage(.data(data), fallbackScale: NSScreen.main?.backingScaleFactor ?? 1, source: source)
     }
 
+    /// Recognizes what was dropped: the file, or else the picture dropped as data. The data wins over a picture file
+    /// that can't be read without asking, such as one in another app's container, unless it is the file's icon, as on
+    /// the clipboard (`PasteboardImage.readAll`); the file is read all the same when the data doesn't come.
+    func openDropped(file: NSItemProvider?, picture: NSItemProvider?) async {
+        var url: URL?
+        if let file {
+            guard let dropped = try? await file.fileURL() else { return fail(.unreadableFile) }
+            let dataBeside = picture.map { !$0.hasItemConformingToTypeIdentifier(UTType.icns.identifier) } ?? false
+            guard dataBeside, ImageLoader.canLoad(dropped), !PasteboardImage.canReadWithoutAsking(dropped) else {
+                openDroppedFile(at: dropped)
+                return
+            }
+            url = dropped
+        }
+        if let data = await picture?.pictureData() {
+            openDroppedImageData(data, source: String(localized: "Dropped Image", bundle: .module))
+        } else if let url {
+            openDroppedFile(at: url)
+        } else {
+            fail(.unreadableFile)
+        }
+    }
+
     private func importImage(_ content: PasteboardImage.Content, fallbackScale: CGFloat, source: String) {
         importTask?.cancel()
         importTask = Task { [weak self] in
