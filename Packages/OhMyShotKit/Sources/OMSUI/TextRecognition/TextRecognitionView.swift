@@ -47,24 +47,8 @@ struct TextRecognitionView: View {
             model.fail(.unreadableFile)
             return false
         }
-        Task { await openDropped(file: file, picture: picture) }
+        Task { await model.openDropped(file: file, picture: picture) }
         return true
-    }
-
-    /// Opens a dropped file, or else the picture dropped as data. The data wins over a picture file that can't be read
-    /// without asking, such as one in another app's container, unless it is the file's icon, as on the clipboard
-    /// (`PasteboardImage.readAll`).
-    private func openDropped(file: NSItemProvider?, picture: NSItemProvider?) async {
-        if let file {
-            guard let url = try? await file.fileURL() else { return model.fail(.unreadableFile) }
-            let dataBeside = picture.map { !$0.hasItemConformingToTypeIdentifier(UTType.icns.identifier) } ?? false
-            guard dataBeside, ImageLoader.canLoad(url), !PasteboardImage.canReadWithoutAsking(url) else {
-                _ = model.openDroppedFile(at: url)
-                return
-            }
-        }
-        guard let data = await picture?.pictureData() else { return model.fail(.unreadableFile) }
-        model.openDroppedImageData(data, source: String(localized: "Dropped Image", bundle: .module))
     }
 
     /// The text side's controls, together over it: what to show, how lines break (text only), Translate
