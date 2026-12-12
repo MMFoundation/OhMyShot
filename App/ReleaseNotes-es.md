@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
+### Marcar antes, con el aspecto propio de cada ventana
+
+- **Ir directamente a Marcar.** Activa *Ir directamente a Marcar* en Ajustes › Capturar › Todo en uno: al hacer clic en una ventana, pulsar Intro sobre la resaltada, terminar una selección de ventanas con Mayúsculas o arrastrar un área, Marcar se abre al instante en el sitio, sin detenerse en la barra de acciones.
+- **Las ventanas conservan sus esquinas y su sombra.** Una ventana que marcas en el sitio se guarda como la captura de la propia ventana —esquinas redondeadas transparentes, su sombra si los ajustes la conservan y tu fondo de ventana—, con cada marca justo donde la dibujaste. Mientras marcas ves esas mismas imágenes de ventana.
+- **Tu herramienta inicial, siempre a mano y con tus teclas.** En Ajustes › Capturar › Marcar, elige con qué herramienta empieza Marcar (Seleccionar, *Última herramienta usada* o cualquier herramienta de la barra) y activa *Mantener las herramientas seleccionadas* para dibujar flechas, rectángulos o textos seguidos sin volver a elegir la herramienta. El nuevo grupo *Editor de anotaciones* de Ajustes › Atajos permite reasignar las teclas de herramientas y acciones del editor.
+
+### Traducir texto, más servicios de traducción y Grabar audio
+
+- **Traducir texto.** El nuevo comando *Traducir texto* (en el menú de la barra de menús, con un atajo opcional) traduce el texto sobre el que arrastras, o la ventana que eliges, en una tarjeta junto al puntero. Puedes editar el texto, cambiar de idioma, copiar la traducción o dejar la tarjeta fija con *Mantener abierto*.
+- **Lara Translate, Gemini e IA local.** Ajustes › Texto › Traducción en la nube añade **Lara Translate** junto a DeepL, **Gemini** entre las IA en la nube y **Jan**, **Osaurus** y **LM Studio** junto a Ollama como servidores de IA local, agrupados en Servicios de traducción, IA en la nube e IA local. Traducción en vivo ahora empieza por la parte que seleccionas, sigue el ritmo cuando te desplazas y copia la traducción en orden de lectura.
+- **Grabar audio y Aislamiento de voz.** *Grabar audio* (en el menú de la barra de menús, con un atajo opcional) graba el audio del ordenador, el micrófono o ambos en un archivo `.m4a` sin elegir un área. Activa *Aislamiento de voz* en Ajustes › Grabación › Audio para conservar solo tu voz en la pista del micrófono de cualquier grabación; se aplica al terminar la grabación y está desactivado de forma predeterminada.
+
+### Panel de atajos, Ajustes con Liquid Glass y correcciones
+
+- **Las teclas que funcionan en cada momento.** Un pequeño panel en una esquina de la superposición de captura muestra las teclas que puedes pulsar en ese momento, se aparta del puntero y nunca aparece en las capturas. Elige *Siempre*, *Al pulsar ?* o *No* en Ajustes › Capturar › Indicaciones de teclas.
+- **Fondo de Liquid Glass para Ajustes.** En macOS 26 o posterior, activa *Fondo de Liquid Glass* en Ajustes › General › Aspecto. Está desactivado de forma predeterminada, y Reducir transparencia o Aumentar contraste mantienen la ventana opaca.
+- **Correcciones.** Las imágenes copiadas en WeChat se abren en *Anotar desde el portapapeles*, *Fijar desde el portapapeles* y el editor en lugar de indicar que no se pueden abrir; las apps de la muesca como NotchNook ya no hacen parpadear un resaltado de ventana al empezar una captura; los idiomas instalados se traducen en macOS 15; desactivar el servidor MCP local o conectarse a él ya no cierra la app; y desplazarte por un texto fijado largo desplaza su texto en lugar de ampliarlo.
+
 ## [0.10.1] - 2026-12-11
 
 ### Correcciones de Repetición instantánea

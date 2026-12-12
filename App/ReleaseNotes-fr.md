@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
+### Annoter plus tôt, avec l’apparence propre de chaque fenêtre
+
+- **Passer directement à Annoter.** Activez *Passer directement à Annoter* dans Réglages › Capturer › Tout-en-un : un clic sur une fenêtre, Retour sur la fenêtre surlignée, la fin d’une sélection de fenêtres avec Maj ou une zone glissée ouvrent aussitôt Annoter sur place, sans passer par la barre d’actions.
+- **Les fenêtres gardent leurs coins et leur ombre.** Une fenêtre annotée sur place est conservée comme la capture de la fenêtre elle-même — coins arrondis transparents, son ombre si les réglages la gardent et votre fond de fenêtre —, avec chaque annotation exactement là où vous l’avez tracée. Pendant l’annotation, vous voyez ces mêmes images de fenêtre.
+- **Votre outil de départ, gardé en main, sur vos touches.** Dans Réglages › Capturer › Annoter, choisissez l’outil avec lequel Annoter commence (Sélectionner, *Dernier outil utilisé* ou n’importe quel outil de la barre) et activez *Garder les outils en main* pour tracer flèches, rectangles ou textes à la suite sans reprendre l’outil. Le nouveau groupe *Éditeur d’annotations* de Réglages › Raccourcis permet de réattribuer les touches des outils et des actions de l’éditeur.
+
+### Traduire du texte, plus de services de traduction et Enregistrer l’audio
+
+- **Traduire du texte.** La nouvelle commande *Traduire du texte* (dans le menu de la barre des menus, avec un raccourci facultatif) traduit le texte sur lequel vous faites glisser le pointeur, ou la fenêtre choisie, dans une carte près du pointeur. Modifiez le texte, changez de langue, copiez la traduction ou gardez la carte affichée avec *Garder ouvert*.
+- **Lara Translate, Gemini et IA locale.** Réglages › Texte › Traduction dans le cloud ajoute **Lara Translate** à côté de DeepL, **Gemini** parmi les IA dans le cloud, et **Jan**, **Osaurus** et **LM Studio** à côté d’Ollama comme serveurs d’IA locale, regroupés sous Services de traduction, IA dans le cloud et IA locale. Traduction en direct commence désormais par la partie que vous sélectionnez, suit le défilement et copie la traduction dans l’ordre de lecture.
+- **Enregistrer l’audio et Isolement de la voix.** *Enregistrer l’audio* (dans le menu de la barre des menus, avec un raccourci facultatif) enregistre le son de l’ordinateur, le micro ou les deux dans un fichier `.m4a`, sans choisir de zone. Activez *Isolement de la voix* dans Réglages › Enregistrement › Audio pour ne garder que votre voix dans la piste du micro de tout enregistrement ; il s’applique à la fin de l’enregistrement et est désactivé par défaut.
+
+### Panneau des raccourcis, Réglages en Liquid Glass et corrections
+
+- **Les touches utilisables, au bon moment.** Un petit panneau dans un coin de la superposition de capture liste les touches utilisables à cet instant, s’écarte du pointeur et n’apparaît jamais dans les captures. Choisissez *Toujours*, *En appuyant sur ?* ou *Désactivé* dans Réglages › Capturer › Aide-mémoire des touches.
+- **Arrière-plan Liquid Glass pour les Réglages.** Sous macOS 26 ou version ultérieure, activez *Arrière-plan Liquid Glass* dans Réglages › Général › Apparence. L’option est désactivée par défaut, et Réduire la transparence ou Augmenter le contraste gardent la fenêtre opaque.
+- **Corrections.** Les images copiées dans WeChat s’ouvrent dans *Annoter depuis le presse-papiers*, *Épingler depuis le presse-papiers* et l’éditeur au lieu d’un message indiquant que le fichier ne peut pas être ouvert ; les apps d’encoche comme NotchNook ne font plus clignoter de surlignage de fenêtre au début d’une capture ; les langues installées se traduisent sous macOS 15 ; désactiver le serveur MCP local ou s’y connecter ne fait plus quitter l’app ; et faire défiler une longue épingle de texte fait défiler son texte au lieu de l’agrandir.
+
 ## [0.10.1] - 2026-12-11
 
 ### Correctifs du replay instantané

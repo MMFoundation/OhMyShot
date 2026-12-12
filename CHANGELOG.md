@@ -9,6 +9,47 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
+### Mark Up sooner, with each window's own look
+
+- **Go straight to Mark Up.** Turn on *Go straight to Mark Up* in Settings › Capture › All-In-One, and clicking a window, pressing Return on it, finishing a Shift choice of windows, or dragging an area opens in-place Mark Up at once instead of stopping at the action bar.
+- **Windows keep their corners and shadow.** A window you mark up in place now comes out as the window's own capture—clear rounded corners, its shadow when Settings keeps shadows, and your window background—with every mark exactly where you drew it. Mark Up shows those same window pictures while you draw.
+- **Your first tool, kept in hand, on your own keys.** In Settings › Capture › Mark Up, choose the tool Mark Up starts with (Select, *Last tool used*, or any toolbar tool) and turn on *Keep tools in hand* to draw arrows, boxes, or text one after another without picking the tool again. The new Annotation Editor group in Settings › Shortcuts remaps the editor's tool and action keys.
+
+### Translate Text, more translation services & Record Audio
+
+- **Translate Text.** The new Translate Text command (in the menu bar menu, with an optional shortcut) translates the text you drag over, or the window you pick, in a card beside the pointer. Edit the text, switch languages, copy the translation, or pin the card with *Keep Open*.
+- **Lara Translate, Gemini & local AI servers.** Settings › Text › Cloud translation adds **Lara Translate** beside DeepL, **Gemini** among cloud AI services, and **Jan**, **Osaurus**, and **LM Studio** beside Ollama as local AI servers, grouped under Translation Services, Cloud AI, and Local AI. Live Translate now starts from the part you select, keeps up while you scroll, and copies its translation in reading order.
+- **Record Audio & Voice Isolation.** Record Audio (in the menu bar menu, with an optional shortcut) records computer audio, your microphone, or both to an `.m4a` file without choosing an area. Turn on *Voice Isolation* in Settings › Recording › Audio to keep only your voice in the microphone track of any recording; it runs as the recording finishes and is off by default.
+
+### Shortcut panel, Liquid Glass Settings & fixes
+
+- **See the keys that work right now.** A small panel in a corner of the capture overlay lists the keys you can press at that moment, steps out of the pointer's way, and never appears in a capture. Choose *Always*, *When ? Is Pressed*, or *Off* in Settings › Capture › Shortcut Hints.
+- **A Liquid Glass background for Settings.** On macOS 26 and later, turn on *Liquid Glass background* in Settings › General › Appearance. It's off by default, and Reduce Transparency or Increase Contrast keeps the window opaque.
+- **Fixes.** Pictures copied in WeChat open in Annotate from Clipboard, Pin from Clipboard, and the editor instead of reporting that the file can't be opened; notch apps such as NotchNook no longer flash a window highlight as a capture starts; installed languages translate on macOS 15; turning the local MCP server off or connecting to it no longer quits the app; and scrolling a long text pin scrolls its text instead of zooming it.
+
+### Added
+
+- **Go straight to Mark Up ([#126], [#122]).** Added Settings › Capture › All-In-One › Go straight to Mark Up (off by default). With no mode chosen, a window click, Return on the highlighted window, the click that ends a Shift choice, or a dragged area opens in-place Mark Up as if Mark Up had been chosen first. One-click window capture still takes clicks, and areas All-In-One brings back are still framed. Requested by KevinXC5.
+- **Mark Up keeps a window's own capture ([#140], [#134]).** When Mark Up starts from chosen windows (All-In-One's Mark Up, Go straight to Mark Up, or Annotate Area's window mode) and the frame stays as chosen, the result is the windows' own capture, with clear corners, Settings' shadow and window background, and the marks placed exactly. Mark Up waits up to a second for those pictures and shows them while you draw; a moved or resized frame keeps the area crop. Requested by KevinXC5.
+- **Mark Up's starting tool and Keep tools in hand ([#135], [#131]).** Added a Mark Up group to Settings › Capture with *Start with* (Select, Last tool used, or any in-place tool) and *Keep tools in hand*, which keeps Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, and Magnifier in hand after each mark, in place and in the editor window. Requested by Chikomago.
+- **Remappable annotation editor keys ([#130], [#123]).** Added an Annotation Editor group to Settings › Shortcuts with a recorder for each of the 15 tools, Pick Color from Canvas, Smaller, Larger, Copy, and Save. The canvas, tooltips, and menus follow the customized keys, and Restore Defaults brings back V A L R O P H M T N B S Z C G, I, [ ], ⌘C, and ⌘S. Requested by KevinXC5.
+- **Translate Text ([#128], [#124]).** Added a Translate Text command and shortcut (no keys by default) that opens a translation card beside the text you drag over or the window you pick, with editable text, a detected or chosen source language, the Translate into language, Copy, Open in Window, and Keep Open. Requested by purpose-xuxu.
+- **Lara Translate, Gemini, and local AI translation ([#127], [#120]).** Added Lara Translate to Settings › Text › Cloud translation (its keys are tested before they're saved to the Keychain), a Gemini preset, and Jan, Osaurus, and LM Studio presets for local servers. The menu groups Translation Services, Cloud AI, and Local AI, and AI translation reuses Cloud reading's models and keys. Requested by LISMSDXMT.
+- **Record Audio and Voice Isolation ([#132], [#129]).** Added Record Audio to the menu bar menu and Settings › Shortcuts. It records the recording bar's computer audio, microphone, or both to AAC `.m4a`, with a screen recording's countdown, control bar, pause, History, and Quick Access card (with a waveform). Added Settings › Recording › Audio › Voice Isolation (off by default), which runs Apple's sound isolation over the microphone track as any recording finishes, keeping it in sync. Requested by LISMSDXMT.
+- **Shortcut panel on the capture overlay ([#143], [#138]).** Added a panel that lists the keys working in the current step, steps out of the pointer's way, and stays out of captures, with Settings › Capture › Shortcut Hints (*Always*, the default; *When ? Is Pressed*; or *Off*). Requested by leo-fengchao.
+- **Liquid Glass background for the Settings window ([#142], [#133]).** Added Settings › General › Appearance › Liquid Glass background on macOS 26 and later (off by default). Reduce Transparency and Increase Contrast keep the window opaque. Requested by LISMSDXMT.
+- **Live Translate selection, scrolling, and Copy Translation ([1835b23]).** Live Translate now starts by selecting the part to read (Space for a window, F for the whole display), hides translations while the content scrolls and reads the page once scrolling stops, and adds Copy Translation in reading order.
+
+### Fixed
+
+- **WeChat pictures from the clipboard ([#141], [#136]).** When the file on the clipboard or in a drop can't be read, as with a picture in WeChat's own container, the picture data that comes with it is used, so Annotate from Clipboard, Pin from Clipboard, Recognize Text from Clipboard, and the editor's ⌘V no longer report that the file can't be opened. Finder's file icon is still never taken for the picture. Reported by leo-fengchao.
+- **Notch apps flashing a window highlight ([#139], [#137]).** Raised windows of helper apps without a Dock icon, such as NotchNook's mostly clear strip across the top of the display, now wait for their pixels before the pointer can highlight them, and those pixels are read ahead, so no highlight flashes and vanishes as a capture starts. Reported by purpose-xuxu.
+- **Translating installed languages on macOS 15 ([#128], [#124]).** Translate Area, Live Translate, and the Recognized Text window no longer report installed language pairs as unsupported on macOS 15. Reported by purpose-xuxu.
+- **Local MCP server crashes ([#125], [#121]).** Turning off the local MCP server, connecting an MCP client, or quitting with the server on no longer crashes the app. Turning it off and on quickly keeps its socket, and long answers are no longer cut short. Reported by LISMSDXMT.
+- **Long text pins zooming while scrolling ([cfd3266]).** Scrolling a text pin longer than its card scrolls its text wherever the pointer is; ⌘-scroll and pinch zoom it, and ⌥-scroll fades it.
+
 ## [0.10.1] - 2026-12-11
 
 ### Instant Replay fixes
@@ -671,7 +712,34 @@ Each entry links its implementation commits or merged pull request and credits v
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.11.0
+[#120]: https://github.com/MMFoundation/OhMyShot/issues/120
+[#121]: https://github.com/MMFoundation/OhMyShot/issues/121
+[#122]: https://github.com/MMFoundation/OhMyShot/issues/122
+[#123]: https://github.com/MMFoundation/OhMyShot/issues/123
+[#124]: https://github.com/MMFoundation/OhMyShot/issues/124
+[#125]: https://github.com/MMFoundation/OhMyShot/pull/125
+[#126]: https://github.com/MMFoundation/OhMyShot/pull/126
+[#127]: https://github.com/MMFoundation/OhMyShot/pull/127
+[#128]: https://github.com/MMFoundation/OhMyShot/pull/128
+[#129]: https://github.com/MMFoundation/OhMyShot/issues/129
+[#130]: https://github.com/MMFoundation/OhMyShot/pull/130
+[#131]: https://github.com/MMFoundation/OhMyShot/issues/131
+[#132]: https://github.com/MMFoundation/OhMyShot/pull/132
+[#133]: https://github.com/MMFoundation/OhMyShot/issues/133
+[#134]: https://github.com/MMFoundation/OhMyShot/issues/134
+[#135]: https://github.com/MMFoundation/OhMyShot/pull/135
+[#136]: https://github.com/MMFoundation/OhMyShot/issues/136
+[#137]: https://github.com/MMFoundation/OhMyShot/issues/137
+[#138]: https://github.com/MMFoundation/OhMyShot/issues/138
+[#139]: https://github.com/MMFoundation/OhMyShot/pull/139
+[#140]: https://github.com/MMFoundation/OhMyShot/pull/140
+[#141]: https://github.com/MMFoundation/OhMyShot/pull/141
+[#142]: https://github.com/MMFoundation/OhMyShot/pull/142
+[#143]: https://github.com/MMFoundation/OhMyShot/pull/143
+[1835b23]: https://github.com/MMFoundation/OhMyShot/commit/1835b2318a0d35331f4376ef4544211e8c7ac862
+[cfd3266]: https://github.com/MMFoundation/OhMyShot/commit/cfd326617c4a6d17324d46535cdd7421994505e4
 [0.10.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.10.1
 [d202a6a]: https://github.com/MMFoundation/OhMyShot/commit/d202a6a5084441c34c260698f62142f0b9c1a1e7
 [0.4.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.4.0
