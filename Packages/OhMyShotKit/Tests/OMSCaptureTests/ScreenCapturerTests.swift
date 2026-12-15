@@ -64,6 +64,27 @@ struct ScreenCapturerTests {
         #expect(!independent.ignoreShadows)
     }
 
+    /// An area or a whole display is taken as the screen shows it, with every window's shadow and edge: a screenshot
+    /// configuration leaves them out unless told otherwise.
+    @Test func areaAndDisplayScreenshotsKeepWindowShadows() {
+        guard #available(macOS 26, *) else { return }
+        let rect = CGRect(x: 100, y: 50, width: 300, height: 200)
+        let area = ScreenCapturer.displayScreenshotConfiguration(
+            sourceRect: rect, width: 600, height: 400, showsCursor: false, dynamicRange: .sdr
+        )
+        #expect(!area.ignoreShadows)
+        #expect(area.sourceRect == rect)
+        #expect(area.width == 600 && area.height == 400)
+        #expect(area.dynamicRange == .sdr)
+
+        let display = ScreenCapturer.displayScreenshotConfiguration(
+            sourceRect: nil, width: 3200, height: 1800, showsCursor: true, dynamicRange: .sdrAndHDR
+        )
+        #expect(!display.ignoreShadows)
+        #expect(display.showsCursor)
+        #expect(display.dynamicRange == .bothSDRAndHDR)
+    }
+
     @Test func requestWindowIDsDoNotLeakIntoOverlappingCaptures() {
         let capturer = ScreenCapturer(content: ShareableContentCache())
         capturer.includedWindowIDs = { [17, 23] }

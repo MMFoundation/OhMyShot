@@ -1,5 +1,4 @@
 import AppKit
-import ScreenCaptureKit
 import CoreGraphics
 import OMSCore
 import OMSDesign
@@ -1402,10 +1401,7 @@ public final class OverlayController {
         guard !targets.isEmpty else { return }
         let settings = options.allInOne?.windowSnapshots ?? options.windowSelectionSnapshots
         let layout = currentLayout
-        let source = ScreenCapturer.WindowSnapshotSource(
-            sessionID: UUID(), layout: layout, shadow: settings?.shadow ?? false, showsCursor: false,
-            loadWindows: { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).windows }
-        )
+        let source = transientWindowSnapshotSource(layout: layout, shadow: settings?.shadow ?? false)
         let fallbackDisplays = transientFallbackDisplays(
             for: targets, in: layout, capturesFallbackDisplays: capturesFallbackDisplays
         )
@@ -1415,6 +1411,13 @@ public final class OverlayController {
                 source: source, fallbackDisplays: fallbackDisplays
             )
         }
+    }
+
+    /// What the windows that change once the overlay takes the keyboard are grabbed from before it does: the windows on
+    /// screen alone, quicker to list, each taken as every window capture takes it, bound to its display, so a Liquid
+    /// Glass panel such as Finder's Quick Look keeps the color it shows.
+    func transientWindowSnapshotSource(layout: DisplayLayout, shadow: Bool) -> ScreenCapturer.WindowSnapshotSource {
+        capturer.windowSnapshotSource(sessionID: UUID(), layout: layout, shadow: shadow, showsCursor: false, onScreenWindowsOnly: true)
     }
 
     private func transientFallbackDisplays(
