@@ -241,10 +241,10 @@ These are the defaults. In Settings › Shortcuts › Annotation Editor, the too
 Larger, Copy, and Save can be given other keys, a single key or one with Command or Control, in place as in the
 editor's window; Restore Defaults puts them back. Tooltips and the tool rail's right-click menu show the keys in
 use. Space can be given too, on its own or with Command or Control: on its own, the action happens when you let go
-of Space, unless you clicked or dragged while holding it, so Space held for a drag still moves around the picture
-(in place, the selection). Return, Escape, Tab, Delete, the arrows, 1 to 9, Q, and the editor's other Command keys
-can't be given away: Settings says what the editor uses the key for instead. The menu bar's Command-C and Command-S
-still copy and save unless they are given to another of the editor's actions.
+of Space, unless you clicked, dragged, scrolled, or zoomed while holding it, so Space held for a drag still moves
+around the picture (in place, the selection). Return, Escape, Tab, Delete, the arrows, 1 to 9, Q, and the editor's
+other Command keys can't be given away: Settings says what the editor uses the key for instead. The menu bar's
+Command-C and Command-S still copy and save unless they are given to another of the editor's actions.
 
 | Key | Tool |
 | --- | --- |
@@ -294,7 +294,7 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Command-`=`, Command-`-`, Command-0, Command-1 | Zoom in, zoom out, zoom to fit, actual size. |
 | Option-Command-I | Image Size. |
 | Command-L, Command-R | Rotate left, rotate right. |
-| Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go without a click does that action. |
+| Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go with no click, scroll, or zoom in between does that action. |
 | Escape | Cancels a drag, resets a crop, leaves Background, clears the selection, then puts the tool in hand down. |
 
 ## Quick Access card

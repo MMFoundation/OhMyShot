@@ -45,6 +45,13 @@ struct EditorShortcutKeysTests {
         ))
     }
 
+    /// A trackpad's scroll of `delta` points; `gliding`, the glide a flick goes on with once the fingers are off.
+    private func scroll(by delta: Int32, gliding: Bool = false) throws -> NSEvent {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
+        if gliding { event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(CGMomentumScrollPhase.continuous.rawValue)) }
+        return try #require(NSEvent(cgEvent: event))
+    }
+
     /// Presses the pointer on `canvas` at `start`, in its window's points, moves it to `end` unless that is where it is,
     /// and lets go there.
     private func drag(_ canvas: AnnotationCanvasView, in window: NSWindow, from start: CGPoint, to end: CGPoint) throws {
@@ -252,6 +259,30 @@ struct EditorShortcutKeysTests {
         #expect(try canvas.performKeyEquivalent(with: space(modifiers: .control)))
         #expect(try canvas.performKeyEquivalent(with: space(modifiers: .command)))
         #expect(session.tool == .pen && saves == 1 && copies == 1)
+    }
+
+    /// A scroll while Space is held, which here pans the zoomed-in picture, drops its tap as a drag does; a scroll still
+    /// gliding from before Space was pressed doesn't.
+    @Test func aScrollWhileSpaceIsHeldDropsItsTap() throws {
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey(" "), for: .copy)
+        let (canvas, _, window) = try makeCanvas(tool: .arrow, shortcuts: shortcuts)
+        defer { window.close() }
+        var copies = 0
+        canvas.onCopy = { copies += 1 }
+        canvas.zoomIn()
+
+        let focus = try #require(canvas.viewportFocus)
+        canvas.keyDown(with: try space())
+        canvas.scrollWheel(with: try scroll(by: 30))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(try #require(canvas.viewportFocus) != focus)
+        #expect(copies == 0)
+
+        canvas.keyDown(with: try space())
+        canvas.scrollWheel(with: try scroll(by: 30, gliding: true))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(copies == 1)
     }
 
     /// While text is typed, Space types, whatever it is given to.
