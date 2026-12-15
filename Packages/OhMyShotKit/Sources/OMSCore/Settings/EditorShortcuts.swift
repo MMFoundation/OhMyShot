@@ -252,9 +252,10 @@ public final class EditorShortcuts {
     /// Whether the editor keeps `key` for something Settings doesn't change, so that no action can have it: Return and
     /// Enter, Escape, Delete, and the arrows with any modifiers; Tab and Shift-Tab; 1 to 9 for the colors; Q for a
     /// selection's codes in place; and the ⌘ keys the canvas answers itself, for duplicating and arranging marks, for
-    /// zoom, ⌘Return, and in place Open in Editor, Pin, and Upload. Space is not kept, alone or with ⌘ or ⌃: given to an
-    /// action, it does it when let go, and held for a drag it still moves around the picture, or in place the selection.
-    /// The menu bar's keys are checked as it has them.
+    /// zoom, ⌘Return, and in place Open in Editor, Pin, and Upload. Space is not kept, alone or with ⌘ or ⌃: alone, given
+    /// to an action, it does it when let go, and held for a drag it still moves around the picture, or in place the
+    /// selection; with ⌘ or ⌃ it does its action as it is pressed, as any such key. The menu bar's keys are checked as it
+    /// has them.
     public nonisolated static func isKept(_ key: EditorKey) -> Bool {
         keptUse(of: key) != nil
     }

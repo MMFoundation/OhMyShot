@@ -337,6 +337,42 @@ struct EditorShortcutKeysTests {
         #expect(copies == 1)
     }
 
+    /// In place, Space given an action is a key like any other for Escape's warning: Escape, a tap of Space that changes
+    /// nothing, and Escape again warns again rather than throwing the marks away.
+    @Test func inPlaceSpaceTakesBackEscapesWarning() throws {
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey(" "), for: .smaller)
+        let context = try #require(CGContext(
+            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        var cancelled = false
+        let annotator = InPlaceAnnotationView(
+            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 200, height: 150), actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true })
+        )
+        annotator.canvas.shortcuts = shortcuts
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = annotator
+        defer { window.close() }
+        annotator.layoutSubtreeIfNeeded()
+        annotator.begin()
+        annotator.session.tool = .select
+        var document = annotator.session.document
+        document.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())]
+        annotator.session.commit(document, actionName: "Add")
+
+        let escape = try key("\u{1b}", keyCode: 53)
+        annotator.canvas.keyDown(with: escape)
+        annotator.canvas.keyDown(with: try space())
+        annotator.canvas.keyUp(with: try space(.keyUp))
+        annotator.canvas.keyDown(with: escape)
+        #expect(!cancelled && annotator.session.document.items.count == 1)
+        annotator.canvas.keyDown(with: escape)
+        #expect(cancelled)
+    }
+
     @Test func theRailNamesTheKeysInItsTagsAndMenu() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
         let rail = ToolRail()

@@ -20,7 +20,7 @@ extension AnnotationCanvasView {
         switch event.keyCode {
         case 49 where !isEditingText:
             holdSpace(event)
-            return !isInPlace || shortcuts.action(for: event) != nil
+            return !isInPlace
         case 51, 117:
             session.deleteSelection()
             return true
