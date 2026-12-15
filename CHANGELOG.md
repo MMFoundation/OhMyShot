@@ -9,6 +9,27 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-15
+
+### Launch fix, Space in the editor & window shadows in captures
+
+- **OhMyShot opens again.** On macOS 26.3, the donation invitation could crash OhMyShot as it opened, and since the invitation came back at every launch, so did the crash. The invitations now work out their size once, before they open, and an invitation or What's New counts as shown as soon as it opens, so a launch that ends early doesn't bring it back.
+- **Space can do an editor action.** In Settings › Shortcuts › Annotation Editor, give Space to an action, alone or with ⌘ or ⌃. Alone, the action happens when you let go of Space, and only if you did nothing else meanwhile, so holding Space and dragging still pans the picture (in place, it moves the selection). A key the editor keeps for itself now says what it does there.
+- **A still Capture Text selection.** Turn off *Animate the selection* in Settings › Text › Capture Text, and the selection's highlight keeps still while the text is read and disappears as soon as the text is copied, without breathing or fading. It's on by default, and Reduce Motion keeps the highlight still either way.
+- **Shadows and Liquid Glass in captures.** On macOS 26 and later, windows in an area or full-screen capture keep their shadows and outlines, so a Quick Look panel no longer comes out as a flat shape, and All-In-One's captures of Quick Look, menu bar popovers, and menus keep their Liquid Glass instead of turning flat gray.
+- **Closing Settings frees it.** Every Settings window you closed stayed in memory with each pane it had shown, about 13–14 MB more each time Settings opened. Closed Settings windows are now released.
+
+### Added
+
+- **Space as an annotation editor shortcut ([#151], [#146]).** Settings › Shortcuts › Annotation Editor now takes Space, alone or with ⌘ or ⌃, for any of its actions. Alone, the action is done once when Space is let go, never on its repeats, and only when nothing else happened while it was held: no press of the pointer on the canvas (or, in place, on the screen around it), no scroll, pinch, or smart zoom, no other key or modifier. Held for a drag, Space still pans the picture, or in place moves the selection, and letting go then does nothing; while text is typed it types. With ⌘ or ⌃ it acts as it's pressed. Return, Escape, Delete, Forward Delete, and the arrows stay the editor's with any modifiers, as do Tab, 1 to 9, Q, and its other ⌘ keys, and a refused key now says what the editor does with it ("⌘D duplicates the selected marks.") instead of one line for every key. Requested by KevinXC5.
+- **Animate the selection for Capture Text ([#149], [#145]).** Added Settings › Text › Capture Text › Animate the selection (on by default). Turned off, the selection's highlight keeps still while the text is read and goes at once when the text is on the clipboard or none was found, without breathing or fading. Capture Formula, cloud reading, Translate Area, and Translate Text, which share the highlight, follow it too, and Reduce Motion keeps the highlight still either way. Requested by zoceany.
+
+### Fixed
+
+- **Crash at every launch on macOS 26.3 ([#150], [#144]).** The donation invitation, and the community invitation made the same way, let SwiftUI size their window, and on macOS 26.3 laying the window out resized it again and again until AppKit stopped the app. The invitation was put off only from its buttons, so it came back, and the crash with it, at every launch. The invitations now measure their content once and keep that size, the invitation is put off as it shows, and What's New marks the build as seen before it opens, so a launch that ends as either opens doesn't show it again. Reported by Lucentio-Huang.
+- **Window shadows and Liquid Glass in captures ([#152], [#147]).** On macOS 26 and later, area, full-screen, and frozen-screen captures left out every window's shadow and outline, whatever *Include window shadow* said, so a Quick Look panel came out as a flat shape; they now keep them, as `screencapture` does. Windows taken before the overlay has the keyboard (Finder's Quick Look, menu bar popovers, and menus) are now taken through their display, as other window captures are, so their Liquid Glass no longer comes out flat gray in All-In-One's window captures and in pins made from them. Reported by Chikomago.
+- **Closed Settings windows staying in memory ([#153], [#148]).** Each Settings window that closed stayed in memory with each pane it had shown and, once Shortcuts had been shown, every shortcut recorder in it: about 13–14 MB more each time Settings opened. Closed Settings windows are now freed. Reported by liangxia26.
+
 ## [0.11.0] - 2026-12-13
 
 ### Mark Up sooner, with each window's own look
@@ -712,7 +733,18 @@ Each entry links its implementation commits or merged pull request and credits v
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.11.1
+[#144]: https://github.com/MMFoundation/OhMyShot/issues/144
+[#145]: https://github.com/MMFoundation/OhMyShot/issues/145
+[#146]: https://github.com/MMFoundation/OhMyShot/issues/146
+[#147]: https://github.com/MMFoundation/OhMyShot/issues/147
+[#148]: https://github.com/MMFoundation/OhMyShot/issues/148
+[#149]: https://github.com/MMFoundation/OhMyShot/pull/149
+[#150]: https://github.com/MMFoundation/OhMyShot/pull/150
+[#151]: https://github.com/MMFoundation/OhMyShot/pull/151
+[#152]: https://github.com/MMFoundation/OhMyShot/pull/152
+[#153]: https://github.com/MMFoundation/OhMyShot/pull/153
 [0.11.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.11.0
 [#120]: https://github.com/MMFoundation/OhMyShot/issues/120
 [#121]: https://github.com/MMFoundation/OhMyShot/issues/121

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-15
+
+### Arranque corregido, Espacio en el editor y sombras de ventana en las capturas
+
+- **OhMyShot vuelve a abrirse.** En macOS 26.3, la invitación a donar podía cerrar OhMyShot de golpe al abrirse y, como volvía a aparecer en cada arranque, el cierre se repetía. Ahora las invitaciones calculan su tamaño una sola vez antes de abrirse, y la invitación y *Novedades* cuentan como vistas en cuanto se abren, así que un arranque que termina antes de tiempo no las vuelve a mostrar.
+- **Espacio para una acción del editor.** En Ajustes › Atajos › Editor de anotaciones puedes asignar Espacio a una acción, solo o con ⌘ o ⌃. Solo, la acción se realiza al soltar Espacio y únicamente si no hiciste nada más mientras lo mantenías pulsado, así que mantener Espacio y arrastrar sigue desplazando la imagen (al marcar en el sitio, mueve la selección). Una tecla que el editor se reserva ahora indica para qué la usa.
+- **Una selección quieta en Capturar texto.** Desactiva *Animar la selección* en Ajustes › Texto › Capturar texto y el resaltado de la selección se queda quieto mientras se lee el texto y desaparece en cuanto se copia, sin palpitar ni desvanecerse. Está activado de forma predeterminada, y Reducir movimiento mantiene el resaltado quieto en cualquier caso.
+- **Sombras y Liquid Glass en las capturas.** En macOS 26 o posterior, las ventanas de una captura de área o de pantalla completa conservan su sombra y su borde, así que un panel de Vista rápida ya no sale como una forma plana, y las capturas de Todo en uno de Vista rápida, las ventanas emergentes de la barra de menús y los menús conservan su Liquid Glass en lugar de volverse de un gris plano.
+- **Cerrar Ajustes libera memoria.** Cada ventana de Ajustes que cerrabas seguía en memoria con todos los paneles que había mostrado, unos 13–14 MB más cada vez que se abría Ajustes. Ahora las ventanas de Ajustes cerradas se liberan.
+
 ## [0.11.0] - 2026-12-13
 
 ### Marcar antes, con el aspecto propio de cada ventana

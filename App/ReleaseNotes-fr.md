@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-15
+
+### Lancement corrigé, Espace dans l’éditeur et ombres des fenêtres dans les captures
+
+- **OhMyShot s’ouvre de nouveau.** Sous macOS 26.3, l’invitation à faire un don pouvait faire planter OhMyShot à son ouverture et, comme elle revenait à chaque lancement, le plantage aussi. Les invitations calculent désormais leur taille une seule fois avant de s’ouvrir, et l’invitation comme *Nouveautés* comptent comme vues dès leur ouverture : un lancement interrompu ne les fait plus revenir.
+- **Espace pour une action de l’éditeur.** Dans Réglages › Raccourcis › Éditeur d’annotations, attribuez Espace à une action, seul ou avec ⌘ ou ⌃. Seul, l’action a lieu quand vous relâchez Espace, et seulement si vous n’avez rien fait d’autre entre-temps : maintenir Espace et faire glisser déplace toujours l’image (en annotant sur place, cela déplace la sélection). Une touche que l’éditeur se réserve indique désormais à quoi elle lui sert.
+- **Une sélection immobile pour Capturer du texte.** Désactivez *Animer la sélection* dans Réglages › Texte › Capturer du texte : le surlignage de la sélection reste immobile pendant la lecture du texte et disparaît dès que le texte est copié, sans palpiter ni s’estomper. L’option est activée par défaut, et Réduire les animations garde le surlignage immobile dans tous les cas.
+- **Ombres et Liquid Glass dans les captures.** Sous macOS 26 ou version ultérieure, les fenêtres d’une capture de zone ou de tout l’écran gardent leur ombre et leur contour, si bien qu’un panneau Coup d’œil ne sort plus comme une forme plate, et les captures Tout-en-un de Coup d’œil, des fenêtres contextuelles de la barre des menus et des menus gardent leur Liquid Glass au lieu de virer au gris uni.
+- **Fermer les Réglages libère la mémoire.** Chaque fenêtre de Réglages fermée restait en mémoire avec chaque panneau qu’elle avait affiché, soit environ 13 à 14 Mo de plus à chaque ouverture des Réglages. Les fenêtres de Réglages fermées sont désormais libérées.
+
 ## [0.11.0] - 2026-12-13
 
 ### Annoter plus tôt, avec l’apparence propre de chaque fenêtre
