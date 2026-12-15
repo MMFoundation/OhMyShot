@@ -3,9 +3,9 @@ import OMSCore
 import OMSDesign
 
 /// Capture Text's only feedback by default: the selection, drawn like selected text, stays where it was
-/// while the text is read, then fades. A click-through panel that never takes focus, drawn exactly like
-/// the overlay's text selection and at the overlay's level, so letting go of the mouse looks like one
-/// continuous gesture.
+/// while the text is read, then fades, or goes at once while it keeps still (`moves`). A click-through panel
+/// that never takes focus, drawn exactly like the overlay's text selection and at the overlay's level, so
+/// letting go of the mouse looks like one continuous gesture.
 ///
 /// While it shows, Escape stops what it waits for (`onCancel`): the app in front keeps every other key.
 public final class TextSelectionHighlight {
@@ -15,7 +15,7 @@ public final class TextSelectionHighlight {
     private let statusCapsule = ReadingCapsule()
     private var selectionRect: CGRect = .zero
     private(set) var currentStatus: String?
-    private var breathing: Task<Void, Never>?
+    private(set) var breathing: Task<Void, Never>?
     private var slowNotice: Task<Void, Never>?
     private var fade: Task<Void, Never>?
     private var windowLease: ActiveResources.Lease?
@@ -29,6 +29,11 @@ public final class TextSelectionHighlight {
     /// While nil, Escape stays the app in front's.
     public var onCancel: (() -> Void)?
 
+    /// Whether the highlight may move (Settings › Text › Capture Text › Animate the selection), asked as it shows and as
+    /// it finishes. While it says no, the highlight keeps still while the text is read and goes at once, as under Reduce
+    /// Motion; the reading capsule, Escape, the beep, and what VoiceOver hears stay as they are.
+    public var animates: () -> Bool = { true }
+
     public init() {}
 
     isolated deinit { cancel() }
@@ -36,7 +41,7 @@ public final class TextSelectionHighlight {
     /// Shows the highlight over `selection`, in AppKit's global coordinates, until `finish`. When `status` is given,
     /// a non-intrusive reading capsule appears beside the selection (for example, while sending a capture to a cloud
     /// model, so automatic Cloud OCR is explicit and cancellable with Escape). When the text takes more than a second
-    /// to read (a model's first use), the highlight breathes slowly so it does not look stuck.
+    /// to read (a model's first use), the highlight breathes slowly so it does not look stuck, unless it keeps still.
     public func show(_ selection: CGRect, status: String? = nil) {
         if fade != nil { cancel() }
         let panel = self.panel ?? makePanel()
@@ -69,10 +74,21 @@ public final class TextSelectionHighlight {
         startBreathing()
     }
 
+    /// Whether the highlight moves: breathes while a reading takes over a second, and fades once it is done. Not while
+    /// Settings keep it still (`animates`), nor under Reduce Motion.
+    var moves: Bool { animates() && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// How long the highlight fades once the reading is done: 0.35 s once text is on the clipboard, 0.15 s when there
+    /// was none, and no time at all while it doesn't move, so it goes at once.
+    func fadeDuration(copied: Bool) -> TimeInterval {
+        guard moves else { return 0 }
+        return copied ? 0.35 : 0.15
+    }
+
     private func startBreathing() {
         breathing?.cancel()
         shape?.removeAnimation(forKey: "breathe")
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard moves else { return }
         breathing = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let shape = self?.shape else { return }
@@ -150,7 +166,7 @@ public final class TextSelectionHighlight {
     }
 
     /// Fades the highlight: slowly once `copied` text is on the clipboard, quickly with a beep when
-    /// there was none (`nil`). Instant with Reduce Motion. `announces` tells VoiceOver the count or the
+    /// there was none (`nil`). At once while it keeps still (`moves`). `announces` tells VoiceOver the count or the
     /// empty result, for when no card does; `formula` says what Capture Formula copied, or didn't;
     /// `announcement` overrides the default VoiceOver message when provided (for example, barcode fallback).
     public func finish(copied text: String?, announces: Bool, formula: Bool = false, announcement: String? = nil) {
@@ -169,7 +185,7 @@ public final class TextSelectionHighlight {
         }
         let statusPanel = self.statusPanel
         guard let panel, fade == nil else { return }
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (text == nil ? 0.15 : 0.35)
+        let duration = fadeDuration(copied: text != nil)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)

@@ -268,8 +268,9 @@ extension SettingsTab {
             [
                 SettingsSearchRow(String(localized: "Capture Text", bundle: .module), terms: [
                     String(localized: "Open in Recognized Text window", bundle: .module),
+                    String(localized: "Animate the selection", bundle: .module),
                     String(localized: "Show the copied text", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTURE_TEXT", defaultValue: "OCR, text recognition, extract text, copy text, full window", bundle: .module)),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTURE_TEXT", defaultValue: "OCR, text recognition, extract text, copy text, full window, animation, fade, breathing, highlight", bundle: .module)),
                 SettingsSearchRow(String(localized: "Text card position", bundle: .module), terms: [
                     String(localized: "Below selection", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_TEXT_CARD_POSITION", defaultValue: "result card, popup, OCR result", bundle: .module)),

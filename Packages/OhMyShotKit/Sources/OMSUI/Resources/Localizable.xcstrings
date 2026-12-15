@@ -4853,6 +4853,40 @@
         }
       }
     },
+    "Animate the selection" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animar la selección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animer la sélection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択範囲をアニメーション表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以动画显示选区"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以動畫顯示選取範圍"
+          }
+        }
+      }
+    },
     "Annotate" : {
       "localizations" : {
         "es" : {
@@ -41287,37 +41321,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "OCR, text recognition, extract text, copy text, full window"
+            "value" : "OCR, text recognition, extract text, copy text, full window, animation, fade, breathing, highlight"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OCR, reconocimiento de texto, extraer texto, copiar texto"
+            "state" : "translated",
+            "value" : "OCR, reconocimiento de texto, extraer texto, copiar texto, ventana completa, animación, desvanecer, palpitar, resaltado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OCR, reconnaissance de texte, extraire le texte, copier le texte"
+            "state" : "translated",
+            "value" : "OCR, reconnaissance de texte, extraire le texte, copier le texte, fenêtre complète, animation, fondu, pulsation, surbrillance"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OCR, 文字認識, テキスト抽出, テキストをコピー"
+            "state" : "translated",
+            "value" : "OCR, 文字認識, テキスト抽出, テキストをコピー, ウインドウで開く, アニメーション, フェード, 明滅, ハイライト"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OCR, 文字识别, 提取文字, 识别文字, 拷贝文字"
+            "state" : "translated",
+            "value" : "OCR, 文字识别, 提取文字, 识别文字, 拷贝文字, 完整窗口, 动画, 淡出, 呼吸, 高亮"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OCR, 文字辨識, 擷取文字, 拷貝文字"
+            "state" : "translated",
+            "value" : "OCR, 文字辨識, 擷取文字, 拷貝文字, 完整視窗, 動畫, 淡出, 呼吸, 反白"
           }
         }
       }
@@ -52068,6 +52102,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "簽署請求所用的區域。Cloudflare R2 使用「auto」；MinIO 通常接受「us-east-1」。"
+          }
+        }
+      }
+    },
+    "The selection stays highlighted while its text is read, breathes slowly when that takes a while, and fades once the text is copied. Turn this off to keep it still and have it go as soon as the text is copied or none is found. With Reduce Motion on, it keeps still either way." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La selección sigue resaltada mientras se lee su texto, palpita despacio si eso tarda un poco y se desvanece en cuanto se copia el texto. Desactiva esta opción para que se quede quieta y desaparezca en cuanto se copie el texto o no se encuentre ninguno. Con «Reducir movimiento» activado, se queda quieta en cualquier caso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sélection reste en surbrillance pendant la lecture de son texte, palpite doucement quand cela prend un moment, puis s’estompe une fois le texte copié. Désactivez cette option pour qu’elle reste immobile et disparaisse dès que le texte est copié ou qu’aucun texte n’est trouvé. Lorsque « Réduire les animations » est activé, elle reste immobile dans tous les cas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストを読み取っている間、選択範囲はハイライトされたままになり、時間がかかるときはゆっくり明滅し、テキストがコピーされるとフェードアウトします。オフにすると、選択範囲は動かず、テキストがコピーされたときやテキストが見つからなかったときにすぐに消えます。「視差効果を減らす」がオンのときは、常に動きません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "读取文字时，选区保持高亮；读取较久时会缓缓明暗变化，文字拷贝后淡出。关闭此选项后，选区保持静止，并在文字拷贝完成或未找到文字时立即消失。打开“减弱动态效果”时，选区始终保持静止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讀取文字時，選取範圍會保持反白顯示；讀取較久時會緩緩明暗變化，文字拷貝後淡出。關閉此選項後，選取範圍會保持靜止，並在文字拷貝完成或找不到文字時立即消失。開啟「減少動態效果」時，選取範圍一律保持靜止。"
           }
         }
       }
