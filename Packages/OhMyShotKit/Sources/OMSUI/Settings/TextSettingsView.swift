@@ -16,6 +16,7 @@ struct TextSettingsView: View {
         SettingsPane {
             SettingsRow(String(localized: "Capture Text", bundle: .module), help: [
                 HelpTopic(String(localized: "Open in Recognized Text window", bundle: .module), Text("Opens the full Recognized Text window directly after selecting an area, instead of copying straight to the clipboard. Hold Option while selecting to do the opposite.", bundle: .module)),
+                HelpTopic(String(localized: "Animate the selection", bundle: .module), Text("The selection stays highlighted while its text is read, breathes slowly when that takes a while, and fades once the text is copied. Turn this off to keep it still and have it go as soon as the text is copied or none is found. With Reduce Motion on, it keeps still either way.", bundle: .module)),
                 HelpTopic(String(localized: "Show the copied text", bundle: .module), Text("A card with the copied text and a switch for its line breaks. Choose when it closes below; hovering keeps it open.", bundle: .module)),
                 HelpTopic(String(localized: "Text card position", bundle: .module), Text("Shows the result on the display where the text or formula was selected.", bundle: .module)),
                 HelpTopic(String(localized: "Close text card", bundle: .module), Text("How long the copied-text card stays. It stays open while the pointer is over it and closes the chosen time after the pointer leaves; Never keeps it until you close it. A card that says nothing was found, or that the text was not copied, always stays at least as long as it used to.", bundle: .module)),
@@ -23,6 +24,9 @@ struct TextSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(isOn: $settings.captureTextOpensInWindow) {
                         Text("Open in Recognized Text window", bundle: .module)
+                    }
+                    Toggle(isOn: $settings.animatesTextSelection) {
+                        Text("Animate the selection", bundle: .module)
                     }
                     Toggle(isOn: $settings.showTextResult) {
                         Text("Show the copied text", bundle: .module)

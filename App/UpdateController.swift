@@ -177,13 +177,15 @@ final class UpdateController: NSObject {
         return ReleaseNotesWindowController(version: preview ? "0.2.0" : version, markdown: notes, banner: NSImage(named: "ReleaseBanner"))
     }
 
+    /// What's New, once for each newer build. The build is marked seen before the window opens, so a launch that ends
+    /// as it opens doesn't open it again at the next.
     func showReleaseNotesAfterUpdate(onboardingPending: Bool = false) {
         guard feedOverride == nil, !onboardingPending else { return }
         let previous = UserDefaults.standard.string(forKey: Self.seenBuildKey)
+        UserDefaults.standard.set(currentBuild, forKey: Self.seenBuildKey)
         if ReleaseNotes.shouldShow(previousBuild: previous, currentBuild: currentBuild) {
             showReleaseNotes()
         }
-        UserDefaults.standard.set(currentBuild, forKey: Self.seenBuildKey)
     }
 
     /// Called when an update arrives and when the person returns to the app. Snooze for a day, or skip this version.

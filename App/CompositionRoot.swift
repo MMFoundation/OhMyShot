@@ -1176,9 +1176,11 @@ final class CompositionRoot {
     }
 
     /// Offers a gentle Open Collective donation prompt after sustained usage, never stacking with onboarding,
-    /// What's New, the community invitation, or any active capture/editor work.
+    /// What's New, the community invitation, or any active capture/editor work. It is snoozed as it shows, so a
+    /// launch that ends while it is up doesn't show it again at the next.
     private func offerDonationInvite() {
         guard donationInvite.mayAppear(busy: isBusyForCommunityInvite) else { return }
+        donationInvite.shown()
         Log.app.notice("Showing the donation invitation")
         let controller = DonationInviteWindowController()
         controller.onDonate = { [weak self] in

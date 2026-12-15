@@ -430,6 +430,14 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         ) == [atPointer, alsoAtPointer, nearby])
     }
 
+    /// A window grabbed before the overlay takes the keyboard (Finder's Quick Look, a menu-bar popover) is taken as every
+    /// window capture takes it, bound to its display, so Liquid Glass keeps the color it shows there rather than the
+    /// flat gray of a window taken on its own.
+    @Test func windowsGrabbedBeforeTheOverlayTakesFocusAreBoundToTheirDisplay() throws {
+        let controller = try makeController()
+        #expect(controller.transientWindowSnapshotSource(layout: Self.layout, shadow: true).usesDisplayBoundWindowFilter)
+    }
+
     @Test func thePickerWaitsForTransientCaptureBeforeTakingFocus() async {
         var captureCompleted = false
         await OverlayController.beforeTakingFocus {
