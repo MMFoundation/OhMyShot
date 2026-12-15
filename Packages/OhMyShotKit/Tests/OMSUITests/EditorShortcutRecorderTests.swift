@@ -57,29 +57,60 @@ struct EditorShortcutRecorderTests {
         #expect(recorded.last == EditorKey("j", modifiers: [.control, .option, .command]))
         #expect(recorder.stringValue == "⌃⌥⌘J")
 
-        // 1 chooses a color in the editor, and Option-Space is Space, whatever it types: both refused, the key left as it was.
+        // 1 chooses a color in the editor: refused, the key left as it was.
         #expect(window.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try keyDown("1", keyCode: kVK_ANSI_1))
         #expect(recorded.count == 2 && recorder.stringValue == "⌃⌥⌘J")
+        // Space is an action's to have, and Option-Space is Space, whatever it types.
         #expect(window.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try keyDown("\u{A0}", keyCode: kVK_Space, modifiers: .option))
-        #expect(recorded.count == 2 && recorder.stringValue == "⌃⌥⌘J")
+        #expect(recorded.count == 3 && recorded.last == EditorKey(" ") && recorder.stringValue == "␣")
 
         // Delete clears it; Escape leaves it.
         #expect(window.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try keyDown("\u{1B}", keyCode: kVK_Escape))
-        #expect(recorded.count == 2 && recorder.stringValue == "⌃⌥⌘J")
+        #expect(recorded.count == 3 && recorder.stringValue == "␣")
         #expect(window.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try keyDown("\u{7F}", keyCode: kVK_Delete))
         #expect(recorded.last == .some(nil) && recorder.recordedEditorKey == nil && recorder.stringValue.isEmpty)
         recorder.endRecording()
     }
 
+    /// A key taken from another action names the action; a key the editor keeps says what the editor does with it, and
+    /// Space, alone or with ⌘ or ⌃, is no longer one of those.
     @Test func theGroupSaysWhatHappenedToAKey() {
         #expect(EditorShortcutsGroup.takenNotice([]) == nil)
         #expect(EditorShortcutsGroup.takenNotice([.rectangle]) == "Cleared shortcut from Rectangle.")
-        #expect(EditorShortcutsGroup.keptNotice(EditorKey("1")) == "1 is already used in the annotation editor.")
-        #expect(EditorShortcutsGroup.keptNotice(EditorKey("d", modifiers: .command)) == "⌘D is already used in the annotation editor.")
+        let notices: [(EditorKey, String)] = [
+            (EditorKey("\r"), "↩ finishes, or edits the selected text."),
+            (EditorKey("\r", modifiers: .control), "⌃↩ finishes, or edits the selected text."),
+            (EditorKey("\r", modifiers: .command), "⌘↩ inserts a mark with the tool in hand."),
+            (EditorKey("\u{1b}"), "⎋ cancels what’s under way, or deselects the marks."),
+            (EditorKey("\u{7f}"), "⌫ deletes the selected marks."),
+            (EditorKey("\u{F728}"), "⌦ deletes the selected marks."),
+            (EditorKey("\u{F702}", modifiers: .command), "⌘← nudges the selected marks."),
+            (EditorKey("\t"), "⇥ selects the next mark, and ⇧⇥ the previous one."),
+            (EditorKey("1"), "1 picks a color for the marks."),
+            (EditorKey("q"), "In place, Q opens the next QR code’s or barcode’s card."),
+            (EditorKey("d", modifiers: .command), "⌘D duplicates the selected marks."),
+            (EditorKey("]", modifiers: .command), "⌘] brings the selected marks forward."),
+            (EditorKey("[", modifiers: .command), "⌘[ sends the selected marks backward."),
+            (EditorKey("]", modifiers: [.shift, .command]), "⇧⌘] brings the selected marks to the front."),
+            (EditorKey("{", modifiers: [.shift, .command]), "⇧⌘{ sends the selected marks to the back."),
+            (EditorKey("=", modifiers: .command), "⌘= zooms in."),
+            (EditorKey("-", modifiers: .command), "⌘- zooms out."),
+            (EditorKey("0", modifiers: .command), "⌘0 zooms to fit."),
+            (EditorKey("1", modifiers: .command), "⌘1 zooms to actual size."),
+            (EditorKey("e", modifiers: .command), "In place, ⌘E opens the marked area in the editor."),
+            (EditorKey("p", modifiers: [.shift, .command]), "⇧⌘P pins the picture to the screen."),
+            (EditorKey("u", modifiers: [.shift, .command]), "⇧⌘U uploads the picture to the default destination."),
+        ]
+        for (key, notice) in notices {
+            #expect(EditorShortcutsGroup.keptNotice(key) == notice, "\(key.displayString)")
+        }
+        for key in [EditorKey(" "), EditorKey(" ", modifiers: .control), EditorKey(" ", modifiers: .command), EditorKey("k", modifiers: .command)] {
+            #expect(EditorShortcutsGroup.keptNotice(key) == nil, "\(key.displayString)")
+        }
     }
 
     /// Each action has a name of its own, and a search for one finds the group.

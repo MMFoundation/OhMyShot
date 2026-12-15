@@ -630,6 +630,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        canvas.cancelSpaceTap()
         window?.makeFirstResponder(canvas)
         let point = convert(event.locationInWindow, from: nil)
         let rect = selectionRect
@@ -717,6 +718,7 @@ public final class InPlaceAnnotationView: NSView {
 
     /// A right-click on the frame, outside it, or on the canvas away from the marks (marks keep their own menu).
     public override func rightMouseDown(with event: NSEvent) {
+        canvas.cancelSpaceTap()
         backOut()
     }
 
@@ -757,6 +759,8 @@ public final class InPlaceAnnotationView: NSView {
         return true
     }
 
+    /// Space reaches here from the canvas, which holds it or taps it, and goes no further; as any key but Escape, it takes
+    /// back Escape's warning before the marks are thrown away.
     public override func keyDown(with event: NSEvent) {
         if event.keyCode != 53 { clearDiscardHint() }
         switch event.keyCode {
@@ -780,6 +784,8 @@ public final class InPlaceAnnotationView: NSView {
             }
         case 36, 76:
             perform(.copy)
+        case 49:
+            break
         default:
             // Q goes through the codes' cards, one after another: the keyboard's way to the chips.
             if event.charactersIgnoringModifiers?.lowercased() == "q", event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,

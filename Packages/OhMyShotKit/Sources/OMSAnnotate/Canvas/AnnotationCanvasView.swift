@@ -187,6 +187,10 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     var cropDimensionText: String? { cropLayer.dimensionText }
     /// Whether Space is held down: pans a zoomed-in canvas, or in place moves the capture selection.
     public private(set) var isSpaceHeld = false
+    /// The action Settings gave Space, from a press of it here until it is let go, which does the action: dropped once
+    /// anything else happens meanwhile, the pointer pressed, a scroll (not one still gliding from before), a pinch or a
+    /// smart zoom, another key or a modifier, or the keys lost. The key's repeats change nothing.
+    private var spaceTap: EditorShortcut?
     /// Whether the canvas color eyedropper (shortcut I) is currently active.
     public private(set) var isPickingColor = false
     /// Cached composite snapshot while the eyedropper is active, so sampling covers combined images, backdrop, and marks without re-rendering on every mouse move.
@@ -410,6 +414,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     private func clearSpaceHeld() {
+        spaceTap = nil
         guard isSpaceHeld else { return }
         isSpaceHeld = false
         if case .panning = drag { drag = nil }
@@ -777,11 +782,13 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     public override func magnify(with event: NSEvent) {
+        cancelSpaceTap()
         guard !isInPlace else { return }
         setZoom(zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil))
     }
 
     public override func smartMagnify(with event: NSEvent) {
+        cancelSpaceTap()
         guard !isInPlace else { return }
         if isFitted {
             setZoom(1 / session.document.scale, around: convert(event.locationInWindow, from: nil))
@@ -791,6 +798,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        if event.momentumPhase == [], event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { cancelSpaceTap() }
         if renumberCounter(with: event) { return }
         guard !isInPlace else { return }
         if event.modifierFlags.contains(.command) {
@@ -1519,6 +1527,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         keyboardPlacement = nil
         // A press ends the wheel's gesture on a counter: notches after it are a new undo step.
         endCounterWheel()
+        cancelSpaceTap()
         let finishedText = endEditing()
         window?.makeFirstResponder(self)
         let location = convert(event.locationInWindow, from: nil)
@@ -1926,6 +1935,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        cancelSpaceTap()
         let point = documentPoint(convert(event.locationInWindow, from: nil))
         let item = hitItem(at: point)
         if let item, !session.selection.contains(item.id) {
@@ -2221,6 +2231,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
 
     public override func keyDown(with event: NSEvent) {
         endCounterWheel()
+        if event.keyCode != 49 { cancelSpaceTap() }
         if !handleKey(event) {
             super.keyDown(with: event)
         }
@@ -2228,17 +2239,29 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
 
     public override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 {
+            let tap = spaceTap
+            spaceTap = nil
             isSpaceHeld = false
             refreshCursorAtPointer()
             if isInPlace { super.keyUp(with: event) }
+            if let tap, !isDragging, !session.isInLiveChange { _ = performShortcut(tap) }
             return
         }
         super.keyUp(with: event)
     }
 
-    func holdSpace() {
+    /// Space down: held, it pans a zoomed-in picture, or in place lets the selection be dragged. A press of it, not a
+    /// repeat, also starts a tap of the action Settings gave it, done once it is let go.
+    func holdSpace(_ event: NSEvent) {
+        if !event.isARepeat { spaceTap = shortcuts.action(for: event) }
         isSpaceHeld = true
         refreshCursorAtPointer()
+    }
+
+    /// Space held through a press of the pointer, here or on the host around the canvas, a scroll or a zoom here, or a
+    /// press of another key, does nothing more once it is let go.
+    func cancelSpaceTap() {
+        spaceTap = nil
     }
 
     func cancelDragWithEscape() -> Bool {

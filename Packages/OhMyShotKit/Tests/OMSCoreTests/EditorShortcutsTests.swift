@@ -133,21 +133,35 @@ struct EditorShortcutsTests {
         #expect(posts.count == 2)
     }
 
-    /// Return, Escape, Space, Delete, and the arrows whatever is held, Tab, 1 to 9, Q, and the ⌘ keys the canvas answers
-    /// itself are the editor's own.
+    /// Return, Escape, Delete, and the arrows whatever is held, Tab, 1 to 9, Q, and the ⌘ keys the canvas answers itself
+    /// are the editor's own, each kept for what the editor does with it. Space is an action's to have, alone or with ⌘ or ⌃.
     @Test func theEditorKeepsItsOwnKeys() {
-        let kept = [
-            EditorKey("\r"), EditorKey("\r", modifiers: .command), EditorKey(" "), EditorKey(" ", modifiers: .control), EditorKey("\t"),
-            EditorKey("\u{1b}"), EditorKey("\u{7f}"), EditorKey("\u{F702}"), EditorKey("\u{F703}", modifiers: [.shift, .command]),
-            EditorKey("1"), EditorKey("9"), EditorKey("q"), EditorKey("d", modifiers: .command), EditorKey("]", modifiers: .command),
-            EditorKey("}", modifiers: [.shift, .command]), EditorKey("0", modifiers: .command), EditorKey("e", modifiers: .command),
-            EditorKey("p", modifiers: [.shift, .command]), EditorKey("u", modifiers: [.shift, .command]),
+        let kept: [(EditorKey, EditorShortcuts.KeptUse)] = [
+            (EditorKey("\r"), .finish), (EditorKey("\r", modifiers: .control), .finish), (EditorKey("\r", modifiers: .command), .insertMark),
+            (EditorKey("\r", modifiers: [.shift, .command]), .insertMark), (EditorKey("\u{1b}"), .cancel),
+            (EditorKey("\u{1b}", modifiers: .command), .cancel), (EditorKey("\u{7f}"), .delete), (EditorKey("\u{F728}", modifiers: .control), .delete),
+            (EditorKey("\u{F702}"), .nudge), (EditorKey("\u{F703}", modifiers: [.shift, .command]), .nudge), (EditorKey("\t"), .selectMark),
+            (EditorKey("\u{19}"), .selectMark), (EditorKey("1"), .color), (EditorKey("9"), .color), (EditorKey("q"), .codes),
+            (EditorKey("d", modifiers: .command), .duplicate), (EditorKey("]", modifiers: .command), .bringForward),
+            (EditorKey("[", modifiers: .command), .sendBackward), (EditorKey("}", modifiers: [.shift, .command]), .bringToFront),
+            (EditorKey("[", modifiers: [.shift, .command]), .sendToBack), (EditorKey("=", modifiers: .command), .zoomIn),
+            (EditorKey("+", modifiers: [.shift, .command]), .zoomIn), (EditorKey("-", modifiers: .command), .zoomOut),
+            (EditorKey("0", modifiers: .command), .zoomToFit), (EditorKey("1", modifiers: .command), .actualSize),
+            (EditorKey("e", modifiers: .command), .openInEditor), (EditorKey("p", modifiers: [.shift, .command]), .pin),
+            (EditorKey("u", modifiers: [.shift, .command]), .upload),
         ]
-        for key in kept {
+        for (key, use) in kept {
             #expect(EditorShortcuts.isKept(key), "\(key.displayString)")
+            #expect(EditorShortcuts.keptUse(of: key) == use, "\(key.displayString)")
         }
-        for key in [EditorKey("e"), EditorKey("0"), EditorKey("k", modifiers: .command), EditorKey("c", modifiers: [.shift, .command]), EditorKey("f", modifiers: .control)] {
+        let free = [
+            EditorKey(" "), EditorKey(" ", modifiers: .control), EditorKey(" ", modifiers: .command), EditorKey(" ", modifiers: [.shift, .command]),
+            EditorKey("e"), EditorKey("0"), EditorKey("k", modifiers: .command), EditorKey("c", modifiers: [.shift, .command]),
+            EditorKey("f", modifiers: .control), EditorKey("\t", modifiers: .control), EditorKey("2", modifiers: .command),
+        ]
+        for key in free {
             #expect(!EditorShortcuts.isKept(key), "\(key.displayString)")
+            #expect(EditorShortcuts.keptUse(of: key) == nil, "\(key.displayString)")
         }
     }
 }
