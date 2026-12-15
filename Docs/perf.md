@@ -3106,3 +3106,77 @@ of a whole viewport also stayed clear after motion was detected and sent no inte
 A delayed provider that returned despite cancellation did not publish its old page. These are
 scheduling measurements, not network translation timings. The gesture and visual-motion regressions
 run with `swift test --package-path Packages/OhMyShotKit --filter LiveTranslationScrollTests`.
+
+## Settings — a closed window's panes (2026-12-15)
+
+Issue #148 found every closed Settings window still in memory: its navigator, each pane it had shown, and all of the
+Shortcuts pane's recorders, one more set each time Settings opened. The window made each pane once and kept it in
+the closure it gave its content (`SettingsRootView`). A pane is hosted in an `NSViewControllerRepresentable`, so it
+takes in the content's SwiftUI environment, and closures in that environment hold a copy of the content: of its
+closure, so of the panes. `leaks --trace` on a test process followed a pane's environment to a closure, to the copy
+of the content, to its closure, to the dictionary of panes. The controller and the window were freed; the panes and
+the content kept each other. The panes now belong to the window controller (`SettingsPanes`), which the content
+reaches weakly. `SettingsWindowReleaseTests` checks that a window opened on General, moved to Shortcuts and closed
+leaves none of them.
+
+Apple M3 Max, macOS 27.3 (26C60), Debug (`Scripts/build.sh Debug`), a fresh process for each column, no malloc
+stack logging. A round opened Settings on General, went to Shortcuts 3 s later and closed every window 3 s after that
+(`ohmyshot-dev://open-settings?tab=general`, `?tab=shortcuts`, `debug/close-windows`). `heap` and `footprint`
+read the app 5 s after the close.
+
+| After | Footprint, before → after | Navigators, General and Shortcuts panes left | Recorders left |
+| --- | ---: | ---: | ---: |
+| Launch, 25 s | 24 → 23 MB | 0 → 0 | 0 → 0 |
+| Round 1 | 74 → 67 MB | 1 → 0 | 62 → 0 |
+| Round 2 | 88 → 70 MB | 2 → 0 | 124 → 0 |
+| Round 3 | 101 → 71 MB | 3 → 0 | 186 → 0 |
+| 20 s idle | 101 → 71 MB | 3 → 0 | 186 → 0 |
+
+- **Each closed window kept 13–14 MB** (rounds 2 and 3), with its `RetentionSelection` and `SettingsSearchTarget`.
+- **What the first window leaves is still over the after-use budget:** 71 MB against 60, 56 MB of it Malloc Small.
+  An earlier run of the fix read 67, 68, 67 and 66 MB after four rounds. What holds it wasn't looked into; M0 found
+  SwiftUI's and AppKit's caches staying after the first window.
+
+### Metal shader archives in an idle app
+
+The same report found about 200 MB of `NSConcreteData`, held through Metal's `MTLLoadedFile` and an
+`AGX…FamilyBinaryArchive`, in an idle app on macOS 27.2 (26B123) and an M4: blocks of 128.4, 28.8, 25.1 and
+17.9 MB. Three of those sizes match shader archives of macOS 27.3 (26C60) to 0.1 MiB:
+
+| Size | File |
+| ---: | --- |
+| 128.4 MiB | `CoreImage.framework/…/ci_uberwrapper_bin.metallib` |
+| 25.1 MiB | `CoreImage.framework/…/ubershader_archive_bin.metallib` |
+| 17.9 MiB | `RenderBox.framework/…/archive.metallib` (SwiftUI's renderer) |
+
+No `.metallib` under `/System/Library` here is 28.8 MiB.
+
+Core Image loads its two on a context's first render, a software renderer's too. In the app that happens when Core
+Animation draws a layer's `CIFilter`, as it does for the editor's blur and pixelate marks (their `blendWithAlphaMask`
+compositing filter): with the Dev app's demo editor, which has a pixelated mark, `malloc_history` put the
+`AGXG15XFamilyBinaryArchive` objects under `+[CIContext _singletonContext]`. It happens too in the app's own
+contexts, three of which are never let go: `MediaColorAdjustments.sharedContext` (recording and GIF adjustments),
+`StudioCompositor.context` (Studio) and `Straightening.context` (a page read straightened).
+
+Scratch command-line tools (`swiftc -O`) on the M3 Max:
+
+| Probe | Footprint |
+| --- | --- |
+| A `CIContext` kept after one 800 × 200 render | 7 → 171 MB; 10 MB 2 s later, 9 MB at 30 s |
+| Rendering with it again | 170 MB; 10 MB 2 s later |
+| A second context's first render, the first one kept | 1.4 MB more: one copy for the process |
+| `clearCaches()` right after a render | 172 MB, unchanged |
+| Every context let go right after a render | 11 MB; a new context's first render then took 6.8 ms |
+| A software-renderer context | 173 MB, as a GPU one |
+| A layer with a `CIFilter` compositing filter, in a window off the screen | 6 → 175 MB; 15 MB 2 s later, the layer still there |
+| One Vision `RecognizeTextRequest` | 192 MB just after; 32 MB 3 s later |
+
+None of it was `NSConcreteData` here: `heap` found no block over 5 MB, in the tools or in the Dev app after a test
+reading (`debug/text-test`) and with the demo editor. Core Image let it go about 2 s after the last render, the
+context still alive. So on this Mac nothing the app holds keeps the archives, and letting the static contexts go
+after use would change nothing measurable here. The report's idle blocks weren't reproduced. What would decide them
+on the reporter's Mac is who holds the largest block: `leaks --trace=<address> <pid>`, or its allocation stack after
+a relaunch with `MallocStackLogging=lite` (`malloc_history <pid> <address>`). If one of the static contexts holds
+it, letting that context go after use should free it, as letting every context go did here, for a few milliseconds
+on the next first render (6.8–10.1 ms here). Core Animation's context and SwiftUI's renderer are the system's, and
+the app can't release theirs.
