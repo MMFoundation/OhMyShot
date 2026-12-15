@@ -40,8 +40,7 @@ public final class CommunityInviteWindowController: NSWindowController, NSWindow
             },
             close: { [weak self] in self?.close() }
         ))
-        controller.sizingOptions = [.preferredContentSize]
-        window.contentViewController = controller
+        window.setContent(measuredOnce: controller)
         window.delegate = self
     }
 

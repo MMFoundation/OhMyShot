@@ -51,8 +51,7 @@ public final class DonationInviteWindowController: NSWindowController, NSWindowD
                 self?.close()
             }
         ))
-        controller.sizingOptions = [.preferredContentSize]
-        window.contentViewController = controller
+        window.setContent(measuredOnce: controller)
         window.delegate = self
     }
 
