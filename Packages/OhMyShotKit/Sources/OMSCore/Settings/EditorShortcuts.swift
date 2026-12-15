@@ -215,24 +215,76 @@ public final class EditorShortcuts {
         save()
     }
 
-    /// Whether the editor keeps `key` for something Settings doesn't change, so that no action can have it: Return and
-    /// Enter, Escape, Space, Delete, and the arrows with any modifiers; Tab and Shift-Tab; 1 to 9 for the colors; Q for
-    /// a selection's codes in place; and the ⌘ keys the canvas answers itself, for duplicating and arranging marks, for
-    /// zoom, ⌘Return, and in place Open in Editor, Pin, and Upload. The menu bar's keys are checked as it has them.
-    public nonisolated static func isKept(_ key: EditorKey) -> Bool {
-        keptCharacters.contains(key.character) || keptKeys.contains(key)
+    /// What the editor does with a key it keeps for itself, in place or in its window, for Settings to say when it
+    /// refuses the key.
+    public enum KeptUse: Sendable {
+        /// Return and Enter: a crop or a background done, the selected text opened to edit, or the picture copied and
+        /// the editor finished.
+        case finish
+        /// Return with ⌘: a mark of the tool in hand, inserted where the keyboard placed it.
+        case insertMark
+        /// Escape: what is under way cancelled, or the selected marks let go.
+        case cancel
+        case delete
+        /// The arrows: the selected marks moved a point, ten with Shift.
+        case nudge
+        /// Tab and Shift-Tab: the next or the previous mark picked up.
+        case selectMark
+        /// 1 to 9: the style capsule's colors.
+        case color
+        /// Q in place: the next code's card.
+        case codes
+        case duplicate
+        case bringForward
+        case sendBackward
+        case bringToFront
+        case sendToBack
+        case zoomIn
+        case zoomOut
+        case zoomToFit
+        case actualSize
+        /// ⌘E in place.
+        case openInEditor
+        case pin
+        case upload
     }
 
-    private nonisolated static let keptCharacters: Set<String> = [
-        "\r", "\u{1b}", " ", "\u{7f}", "\u{F728}", "\u{F700}", "\u{F701}", "\u{F702}", "\u{F703}",
+    /// Whether the editor keeps `key` for something Settings doesn't change, so that no action can have it: Return and
+    /// Enter, Escape, Delete, and the arrows with any modifiers; Tab and Shift-Tab; 1 to 9 for the colors; Q for a
+    /// selection's codes in place; and the ⌘ keys the canvas answers itself, for duplicating and arranging marks, for
+    /// zoom, ⌘Return, and in place Open in Editor, Pin, and Upload. Space is not kept, alone or with ⌘ or ⌃: given to an
+    /// action, it does it when let go, and held for a drag it still moves around the picture, or in place the selection.
+    /// The menu bar's keys are checked as it has them.
+    public nonisolated static func isKept(_ key: EditorKey) -> Bool {
+        keptUse(of: key) != nil
+    }
+
+    /// What the editor keeps `key` for; nil for a key it doesn't keep.
+    public nonisolated static func keptUse(of key: EditorKey) -> KeptUse? {
+        if key.character == "\r", key.modifiers.contains(.command) { return .insertMark }
+        return keptCharacters[key.character] ?? keptKeys[key]
+    }
+
+    /// Kept whatever modifiers are held.
+    private nonisolated static let keptCharacters: [String: KeptUse] = [
+        "\r": .finish, "\u{1b}": .cancel, "\u{7f}": .delete, "\u{F728}": .delete,
+        "\u{F700}": .nudge, "\u{F701}": .nudge, "\u{F702}": .nudge, "\u{F703}": .nudge,
     ]
 
-    private nonisolated static let keptKeys: Set<EditorKey> = {
-        let typed = ["\t", "\u{19}", "q"] + (1...9).map(String.init)
-        let command = ["d", "[", "]", "=", "+", "-", "0", "1", "e"]
-        let shiftCommand = ["[", "]", "{", "}", "=", "+", "-", "p", "u"]
-        return Set(typed.map { EditorKey($0) } + command.map { EditorKey($0, modifiers: .command) }
-            + shiftCommand.map { EditorKey($0, modifiers: [.shift, .command]) })
+    private nonisolated static let keptKeys: [EditorKey: KeptUse] = {
+        var kept: [EditorKey: KeptUse] = [EditorKey("\t"): .selectMark, EditorKey("\u{19}"): .selectMark, EditorKey("q"): .codes]
+        for digit in 1...9 { kept[EditorKey(String(digit))] = .color }
+        let command: [String: KeptUse] = [
+            "d": .duplicate, "[": .sendBackward, "]": .bringForward, "=": .zoomIn, "+": .zoomIn, "-": .zoomOut, "0": .zoomToFit,
+            "1": .actualSize, "e": .openInEditor,
+        ]
+        let shiftCommand: [String: KeptUse] = [
+            "[": .sendToBack, "{": .sendToBack, "]": .bringToFront, "}": .bringToFront, "=": .zoomIn, "+": .zoomIn, "-": .zoomOut,
+            "p": .pin, "u": .upload,
+        ]
+        for (character, use) in command { kept[EditorKey(character, modifiers: .command)] = use }
+        for (character, use) in shiftCommand { kept[EditorKey(character, modifiers: [.shift, .command])] = use }
+        return kept
     }()
 
     private func change(_ action: EditorShortcut, to key: EditorKey?) {

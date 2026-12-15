@@ -35,6 +35,108 @@
         }
       }
     },
+    "%@ brings the selected marks forward." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ trae adelante las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ avance les annotations sélectionnées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを前面へ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将所选标注前移一层。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將所選標註往前移一層。"
+          }
+        }
+      }
+    },
+    "%@ brings the selected marks to the front." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ trae al frente las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ met les annotations sélectionnées au premier plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを最前面へ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将所选标注移到最前面。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將所選標註移到最前面。"
+          }
+        }
+      }
+    },
+    "%@ cancels what’s under way, or deselects the marks." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ cancela lo que está en curso o deselecciona las marcas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ annule l’action en cours ou désélectionne les annotations."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で操作中の内容をキャンセルするか、マークの選択を解除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于取消进行中的操作，或取消选择标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於取消進行中的操作，或取消選取標註。"
+          }
+        }
+      }
+    },
     "%@ can’t be translated into %@" : {
       "localizations" : {
         "en" : {
@@ -71,6 +173,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ 無法翻譯成%2$@"
+          }
+        }
+      }
+    },
+    "%@ deletes the selected marks." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ elimina las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ supprime les annotations sélectionnées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于删除所选标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於刪除所選標註。"
+          }
+        }
+      }
+    },
+    "%@ duplicates the selected marks." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ duplica las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ duplique les annotations sélectionnées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを複製します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于复制所选标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於複製所選標註。"
+          }
+        }
+      }
+    },
+    "%@ finishes, or edits the selected text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ termina, o edita el texto seleccionado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ termine, ou modifie le texte sélectionné."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で完了するか、選択したテキストを編集します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于完成，或编辑所选文字。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於完成，或編輯所選文字。"
           }
         }
       }
@@ -144,7 +348,42 @@
         }
       }
     },
+    "%@ inserts a mark with the tool in hand." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ inserta una marca con la herramienta seleccionada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ insère une annotation avec l’outil en main."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択中のツールのマークを挿入します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于以当前工具插入标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於以目前的工具插入標註。"
+          }
+        }
+      }
+    },
     "%@ is already used in the annotation editor." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -212,6 +451,40 @@
         }
       }
     },
+    "%@ nudges the selected marks." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mueve ligeramente las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ décale légèrement les annotations sélectionnées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを少しずつ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于微移所选标注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於微移所選標註。"
+          }
+        }
+      }
+    },
     "%@ of %@" : {
       "localizations" : {
         "en" : {
@@ -248,6 +521,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "%@ picks a color for the marks." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ elige un color para las marcas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ choisit une couleur pour les annotations."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でマークの色を選びます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于选择标注的颜色。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於選擇標註的顏色。"
+          }
+        }
+      }
+    },
+    "%@ pins the picture to the screen." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ fija la imagen en la pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ épingle l’image à l’écran."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で画像を画面にピン留めします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将图片贴到屏幕上。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將圖片釘選到螢幕。"
           }
         }
       }
@@ -333,6 +674,74 @@
         }
       }
     },
+    "%@ sends the selected marks backward." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ envía atrás las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ recule les annotations sélectionnées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを背面へ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将所选标注后移一层。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將所選標註往後移一層。"
+          }
+        }
+      }
+    },
+    "%@ sends the selected marks to the back." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ envía al fondo las marcas seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ met les annotations sélectionnées à l’arrière-plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で選択したマークを最背面へ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将所选标注移到最后面。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將所選標註移到最後面。"
+          }
+        }
+      }
+    },
     "%@ stopped before the end of the text" : {
       "localizations" : {
         "es" : {
@@ -397,6 +806,176 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 個 token"
+          }
+        }
+      }
+    },
+    "%@ uploads the picture to the default destination." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sube la imagen al destino predeterminado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ téléverse l’image vers la destination par défaut."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で画像をデフォルトのアップロード先にアップロードします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于将图片上传到默认上传目标。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於將圖片上傳到預設目的地。"
+          }
+        }
+      }
+    },
+    "%@ zooms in." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ amplía."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ effectue un zoom avant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で拡大します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于放大。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於放大。"
+          }
+        }
+      }
+    },
+    "%@ zooms out." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ reduce."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ effectue un zoom arrière."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で縮小します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于缩小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於縮小。"
+          }
+        }
+      }
+    },
+    "%@ zooms to actual size." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ muestra la imagen a tamaño real."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ affiche l’image en taille réelle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@で実際のサイズにします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于缩放至实际大小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於縮放至實際大小。"
+          }
+        }
+      }
+    },
+    "%@ zooms to fit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ajusta la imagen a la ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ajuste l’image à la fenêtre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でウインドウに合わせます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用于缩放至适合大小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 用於縮放至適當大小。"
           }
         }
       }
@@ -24117,6 +24696,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在系統設定的「螢幕與系統錄音」中開啟 OhMyShot。"
+          }
+        }
+      }
+    },
+    "In place, %@ opens the marked area in the editor." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el sitio, %@ abre el área anotada en el editor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur place, %@ ouvre la zone annotée dans l’éditeur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その場での注釈では、%@で注釈を付けた範囲をエディタで開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地标注时，%@ 用于在编辑器中打开已标注的区域。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地標註時，%@ 用於在編輯器中打開已標註的區域。"
+          }
+        }
+      }
+    },
+    "In place, %@ opens the next QR code’s or barcode’s card." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el sitio, %@ abre la tarjeta del siguiente código QR o de barras."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur place, %@ ouvre la carte du code QR ou du code-barres suivant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その場での注釈では、%@で次のQRコードまたはバーコードのカードを開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地标注时，%@ 用于打开下一个二维码或条形码的卡片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地標註時，%@ 用於打開下一個 QR 碼或條碼的卡片。"
           }
         }
       }
@@ -51732,7 +52379,42 @@
         }
       }
     },
+    "The keys of the annotation editor, in place and in its window. A key works on its own, as the tools’ letters do, or with ⌘ or ⌃. Given to an action, Space does it when you let go of it; held while you drag, it still moves around the picture, or in place the selection. Return, Escape, Tab, Delete, the arrow keys, 1 to 9, Q, and the editor’s other ⌘ keys keep what they do." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las teclas del editor de anotaciones, en el sitio y en su ventana. Una tecla funciona sola, como las letras de las herramientas, o con ⌘ o ⌃. Asignada a una acción, Espacio la realiza cuando la sueltas; si la mantienes pulsada mientras arrastras, sigue moviendo la imagen, o en el sitio la selección. Retorno, Escape, Tab, Eliminar, las flechas, 1 a 9, Q y las demás teclas con ⌘ del editor siguen haciendo lo que hacen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les touches de l’éditeur d’annotations, sur place et dans sa fenêtre. Une touche agit seule, comme les lettres des outils, ou avec ⌘ ou ⌃. Attribuée à une action, Espace l’effectue quand vous la relâchez ; maintenue pendant que vous faites glisser, elle déplace toujours l’image, ou sur place la sélection. Retour, Échap, Tab, Supprimer, les flèches, 1 à 9, Q et les autres touches ⌘ de l’éditeur gardent leur rôle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注釈エディタのキーです（その場での注釈とエディタウインドウの両方）。ツールの文字キーのように単独でも、⌘ や ⌃ と組み合わせても使えます。スペースに操作を割り当てると、スペースを離したときにその操作を実行します。押したままドラッグすると、これまでどおり画像の表示位置を動かし、その場での注釈では選択範囲を移動します。return、esc、tab、delete、矢印キー、1〜9、Q、およびエディタのほかの ⌘ キーは今の役割のままです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标注编辑器的按键，就地标注和编辑器窗口中都适用。按键可以单独使用（如工具的字母键），也可以配合 ⌘ 或 ⌃。将空格分配给某个操作后，松开空格时执行该操作；按住空格拖移时，仍会平移画面，就地标注时则移动选区。Return、Esc、Tab、Delete、方向键、1 到 9、Q 以及编辑器的其他 ⌘ 快捷键保持原有功能。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標註編輯器的按鍵，就地標註和編輯器視窗中都適用。按鍵可以單獨使用（如工具的字母鍵），也可以搭配 ⌘ 或 ⌃。將空白鍵指定給某個操作後，放開空白鍵時執行該操作；按住空白鍵拖移時，仍會平移畫面，就地標註時則移動選取範圍。Return、Esc、Tab、Delete、方向鍵、1 到 9、Q 以及編輯器的其他 ⌘ 快速鍵保持原有功能。"
+          }
+        }
+      }
+    },
     "The keys of the annotation editor, in place and in its window. A key works on its own, as the tools’ letters do, or with ⌘ or ⌃. Return, Escape, Space, Tab, Delete, the arrow keys, 1 to 9, Q, and the editor’s other ⌘ keys keep what they do." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -59309,6 +59991,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」已使用這組按鍵，請選擇其他快捷鍵。"
+          }
+        }
+      }
+    },
+    "⇥ selects the next mark, and ⇧⇥ the previous one." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇥ selecciona la marca siguiente, y ⇧⇥ la anterior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇥ sélectionne l’annotation suivante, et ⇧⇥ la précédente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇥で次のマークを、⇧⇥で前のマークを選択します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇥ 用于选择下一个标注，⇧⇥ 用于选择上一个。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇥ 用於選擇下一個標註，⇧⇥ 用於選擇上一個。"
           }
         }
       }

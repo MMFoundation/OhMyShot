@@ -19,8 +19,8 @@ extension AnnotationCanvasView {
     private func handleIdleKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
         switch event.keyCode {
         case 49 where !isEditingText:
-            holdSpace()
-            return !isInPlace
+            holdSpace(event)
+            return !isInPlace || shortcuts.action(for: event) != nil
         case 51, 117:
             session.deleteSelection()
             return true

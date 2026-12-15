@@ -630,6 +630,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        canvas.cancelSpaceTap()
         window?.makeFirstResponder(canvas)
         let point = convert(event.locationInWindow, from: nil)
         let rect = selectionRect
@@ -717,6 +718,7 @@ public final class InPlaceAnnotationView: NSView {
 
     /// A right-click on the frame, outside it, or on the canvas away from the marks (marks keep their own menu).
     public override func rightMouseDown(with event: NSEvent) {
+        canvas.cancelSpaceTap()
         backOut()
     }
 

@@ -224,11 +224,12 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 | Shift-Command-P | Pins the marked area over the selection. |
 | Shift-Command-U | Uploads the marked area to the default destination, when one is set up. |
 | Return, Enter | Copy the area and finish when no mark or text edit is taking Return. |
+| Space *held* | Drag inside the selection to move it. |
 | Double-click inside | With Select active and no marks yet, copies the area and finishes. Once it has marks, a double-click stays in the canvas (for example, to edit a text mark); use Return or Copy to finish. |
 | Escape | Ends an adjustment, then puts the tool down, then cancels. |
 
 The tool keys, Command-C, and Command-S are the defaults: Settings › Shortcuts › Annotation Editor changes them
-here as in the editor (see below).
+here as in the editor, and can give Space an action (see below).
 
 A window chosen to mark up (Space or W, then a click, or Tab and Return; Shift-click for several) is kept as a capture
 of it is, its shadow and clear corners and all, unless the selection is moved or resized first: Return, Command-C,
@@ -239,9 +240,11 @@ Command-S, Shift-Command-P, Shift-Command-U, and Command-E all take that picture
 These are the defaults. In Settings › Shortcuts › Annotation Editor, the tools, Pick Color from Canvas, Smaller and
 Larger, Copy, and Save can be given other keys, a single key or one with Command or Control, in place as in the
 editor's window; Restore Defaults puts them back. Tooltips and the tool rail's right-click menu show the keys in
-use. Return, Escape, Space, Tab, Delete, the arrows, 1 to 9, Q, and the editor's other Command keys can't be given
-away. The menu bar's Command-C and Command-S still copy and save unless they are given to another of the editor's
-actions.
+use. Space can be given too, on its own or with Command or Control: on its own, the action happens when you let go
+of Space, unless you clicked or dragged while holding it, so Space held for a drag still moves around the picture
+(in place, the selection). Return, Escape, Tab, Delete, the arrows, 1 to 9, Q, and the editor's other Command keys
+can't be given away: Settings says what the editor uses the key for instead. The menu bar's Command-C and Command-S
+still copy and save unless they are given to another of the editor's actions.
 
 | Key | Tool |
 | --- | --- |
@@ -291,7 +294,7 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Command-`=`, Command-`-`, Command-0, Command-1 | Zoom in, zoom out, zoom to fit, actual size. |
 | Option-Command-I | Image Size. |
 | Command-L, Command-R | Rotate left, rotate right. |
-| Space *held* | Drag to move around the picture. |
+| Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go without a click does that action. |
 | Escape | Cancels a drag, resets a crop, leaves Background, clears the selection, then puts the tool in hand down. |
 
 ## Quick Access card

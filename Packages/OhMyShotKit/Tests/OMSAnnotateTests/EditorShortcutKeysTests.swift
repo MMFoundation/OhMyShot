@@ -38,6 +38,27 @@ struct EditorShortcutKeysTests {
         ))
     }
 
+    private func space(_ type: NSEvent.EventType = .keyDown, repeating: Bool = false, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: repeating, keyCode: 49
+        ))
+    }
+
+    /// Presses the pointer on `canvas` at `start`, in its window's points, moves it to `end` unless that is where it is,
+    /// and lets go there.
+    private func drag(_ canvas: AnnotationCanvasView, in window: NSWindow, from start: CGPoint, to end: CGPoint) throws {
+        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
+        if end != start { canvas.mouseDragged(with: try event(.leftMouseDragged, at: end)) }
+        canvas.mouseUp(with: try event(.leftMouseUp, at: end))
+    }
+
     /// The tags of the chips under `view`, by the name each chip is read by.
     private func tags(_ view: NSView) -> [String: String] {
         func walk(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(walk) }
@@ -163,6 +184,125 @@ struct EditorShortcutKeysTests {
         #expect(tags(annotator.toolbar)["Pen"] == "Pen (E)")
         #expect(try !window.performKeyEquivalent(with: key("c", keyCode: 8, modifiers: .command)))
         #expect(try window.performKeyEquivalent(with: key("j", keyCode: 38, modifiers: [.control, .command])))
+        #expect(copies == 1)
+    }
+
+    /// Space given to an action does it once Space is pressed and let go, once, never on its repeats while it is held.
+    /// Held for a drag it still pans the picture, and letting go then does nothing; nor after a click without a move,
+    /// another key, a modifier, or the window losing the keys while it was held, nor when it was down before the canvas had
+    /// the keys. Given nothing, Space only pans, as it always did; ⌃Space is a key of its own, done as it is pressed.
+    @Test func spaceDoesItsActionWhenTappedAndStillPansWhenHeld() throws {
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        let (canvas, session, window) = try makeCanvas(tool: .arrow, shortcuts: shortcuts)
+        defer { window.close() }
+        var copies = 0
+        canvas.onCopy = { copies += 1 }
+        canvas.zoomIn()
+
+        var focus = try #require(canvas.viewportFocus)
+        canvas.keyDown(with: try space())
+        try drag(canvas, in: window, from: CGPoint(x: 200, y: 100), to: CGPoint(x: 150, y: 80))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(try #require(canvas.viewportFocus).x > focus.x)
+        canvas.keyDown(with: try space())
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(copies == 0 && session.document.items.isEmpty)
+
+        shortcuts.setKey(EditorKey(" "), for: .copy)
+        canvas.keyDown(with: try space())
+        canvas.keyDown(with: try space(repeating: true))
+        canvas.keyDown(with: try space(repeating: true))
+        #expect(canvas.isSpaceHeld && copies == 0)
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(copies == 1 && !canvas.isSpaceHeld)
+
+        focus = try #require(canvas.viewportFocus)
+        canvas.keyDown(with: try space())
+        try drag(canvas, in: window, from: CGPoint(x: 150, y: 80), to: CGPoint(x: 200, y: 100))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(try #require(canvas.viewportFocus).x < focus.x)
+        canvas.keyDown(with: try space())
+        try drag(canvas, in: window, from: CGPoint(x: 200, y: 100), to: CGPoint(x: 200, y: 100))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(copies == 1 && session.document.items.isEmpty)
+
+        canvas.keyDown(with: try space())
+        canvas.keyDown(with: try key("\u{1b}", keyCode: 53))
+        canvas.keyUp(with: try space(.keyUp))
+        canvas.keyDown(with: try space())
+        canvas.flagsChanged(with: try #require(NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56
+        )))
+        canvas.keyUp(with: try space(.keyUp))
+        canvas.keyDown(with: try space())
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        canvas.keyUp(with: try space(.keyUp))
+        canvas.keyDown(with: try space(repeating: true))
+        canvas.keyUp(with: try space(.keyUp))
+        #expect(copies == 1)
+
+        canvas.keyDown(with: try space(modifiers: .control))
+        canvas.keyUp(with: try space(.keyUp, modifiers: .control))
+        #expect(copies == 1)
+        shortcuts.setKey(EditorKey(" ", modifiers: .control), for: .pen)
+        shortcuts.setKey(EditorKey(" ", modifiers: .command), for: .save)
+        var saves = 0
+        canvas.onSave = { saves += 1 }
+        #expect(try canvas.performKeyEquivalent(with: space(modifiers: .control)))
+        #expect(try canvas.performKeyEquivalent(with: space(modifiers: .command)))
+        #expect(session.tool == .pen && saves == 1 && copies == 1)
+    }
+
+    /// While text is typed, Space types, whatever it is given to.
+    @Test func whileTextIsTypedSpaceTypes() throws {
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey(" "), for: .copy)
+        let (canvas, _, window) = try makeCanvas(tool: .text, shortcuts: shortcuts)
+        defer { window.close() }
+        var copies = 0
+        canvas.onCopy = { copies += 1 }
+        try drag(canvas, in: window, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100))
+        let field = try #require(window.firstResponder as? NSTextView)
+        #expect(canvas.isEditingText)
+        field.keyDown(with: try space())
+        field.keyUp(with: try space(.keyUp))
+        #expect(field.string == " " && copies == 0)
+    }
+
+    /// In place a tap of Space given to Copy copies and finishes, never on its repeats; held for a drag inside the
+    /// selection it moves the selection, and letting go then copies nothing.
+    @Test func inPlaceSpaceDoesItsActionWhenTappedAndStillMovesTheSelectionWhenHeld() throws {
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey(" "), for: .copy)
+        let context = try #require(CGContext(
+            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        var copies = 0
+        let annotator = InPlaceAnnotationView(
+            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 200, height: 150), actions: .init(copy: { _ in copies += 1 }, save: { _ in }, openInEditor: { _ in }, cancel: {})
+        )
+        annotator.canvas.shortcuts = shortcuts
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = annotator
+        defer { window.close() }
+        annotator.layoutSubtreeIfNeeded()
+        annotator.begin()
+
+        let selection = annotator.selectionRect
+        annotator.canvas.keyDown(with: try space())
+        annotator.simulateDrag(from: CGPoint(x: 150, y: 80), to: CGPoint(x: 170, y: 90))
+        annotator.canvas.keyUp(with: try space(.keyUp))
+        #expect(annotator.selectionRect == selection.offsetBy(dx: 20, dy: 10))
+        #expect(copies == 0)
+
+        annotator.canvas.keyDown(with: try space())
+        annotator.canvas.keyDown(with: try space(repeating: true))
+        #expect(copies == 0)
+        annotator.canvas.keyUp(with: try space(.keyUp))
         #expect(copies == 1)
     }
 
