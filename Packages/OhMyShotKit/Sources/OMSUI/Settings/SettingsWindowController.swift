@@ -184,6 +184,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
     private let navigator: SettingsNavigator
     private let retention: RetentionSelection
+    private let panes: SettingsPanes
     private var windowLease: ActiveResources.Lease?
 
     public init(dependencies: SettingsDependencies) {
@@ -194,12 +195,12 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         navigator.hiddenRows = {
             Self.hiddenRowTitles(for: dependencies)
         }
-        var panes: [SettingsTab: NSViewController] = [:]
-        let root = SettingsRootView(navigator: navigator, settings: dependencies.settings) { tab in
-            if let pane = panes[tab] { return pane }
-            let pane = Self.makeContent(for: tab, dependencies: dependencies, retention: retention, target: navigator.target)
-            panes[tab] = pane
-            return pane
+        let panes = SettingsPanes { tab in
+            Self.makeContent(for: tab, dependencies: dependencies, retention: retention, target: navigator.target)
+        }
+        self.panes = panes
+        let root = SettingsRootView(navigator: navigator, settings: dependencies.settings) { [weak panes] tab in
+            panes?.pane(for: tab) ?? NSHostingController(rootView: EmptyView())
         }
         let content = NSHostingController(rootView: root)
         // The window keeps its size whichever pane is chosen; a pane taller than it scrolls. Its smallest and largest
@@ -434,6 +435,27 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         // The window keeps its size whichever pane is chosen; a pane taller than it scrolls.
         controller.sizingOptions = []
         return controller
+    }
+}
+
+/// The settings window's panes, each made the first time it is chosen and the same one after, kept by the window
+/// controller. The window's content reaches them weakly: a pane takes in the content's environment, whose closures
+/// hold the content, so panes the content held were never let go, and every Settings window closed left its panes
+/// behind, the Shortcuts pane's recorders with them. Asked for a pane once the controller has gone, the content gets an
+/// empty one.
+private final class SettingsPanes {
+    private let make: (SettingsTab) -> NSViewController
+    private var made: [SettingsTab: NSViewController] = [:]
+
+    init(make: @escaping (SettingsTab) -> NSViewController) {
+        self.make = make
+    }
+
+    func pane(for tab: SettingsTab) -> NSViewController {
+        if let pane = made[tab] { return pane }
+        let pane = make(tab)
+        made[tab] = pane
+        return pane
     }
 }
 
