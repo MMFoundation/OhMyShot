@@ -5,8 +5,9 @@ import Foundation
 ///
 /// Unlike the one-time community invitation, a person may postpone this prompt ("Not Now" or closing
 /// the window), which snoozes it for a month and requires additional captures before asking again.
-/// Clicking "Donate" or "Don't Ask Again" dismisses it permanently. Settings › About and the menu bar
-/// keep permanent Donate links.
+/// It is snoozed the same way as it appears, so a launch that ends with it open, or as it opens,
+/// doesn't bring it back at the next. Clicking "Donate" or "Don't Ask Again" dismisses it permanently.
+/// Settings › About and the menu bar keep permanent Donate links.
 @MainActor
 public final class DonationInvite {
     /// MMFoundation's Open Collective page for supporting OhMyShot.
@@ -82,6 +83,12 @@ public final class DonationInvite {
             }
         }
         return true
+    }
+
+    /// It appeared: snoozed from `date`, as Not Now would, so a launch that ends with it open, or as it opens, doesn't
+    /// bring it back at the next. Not Now and closing it snooze it again; Donate and Don't Ask Again dismiss it.
+    public func shown(at date: Date = .now, calendar: Calendar = .current) {
+        snooze(from: date, calendar: calendar)
     }
 
     /// Postpones the prompt for `snoozeDays` days and requires `capturesAfterSnooze` additional captures.

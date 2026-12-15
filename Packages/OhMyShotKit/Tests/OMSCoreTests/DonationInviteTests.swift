@@ -140,4 +140,30 @@ struct DonationInviteTests {
         #expect(!next.mayAppear(busy: false, now: day(100)))
         #expect(next.launches == 2 && next.captures == 20)
     }
+
+    /// Shown, it is snoozed at once: a launch that ends with it open, or as it opens, doesn't bring it back at the
+    /// next. Not Now snoozes it again from then, and Don't Ask Again still dismisses it for good.
+    @Test func shownItIsSnoozedUntilItIsAnswered() throws {
+        let (defaults, cleanUp) = try makeDefaults()
+        defer { cleanUp() }
+        let invite = DonationInvite(defaults: defaults)
+        invite.launched()
+        invite.launched()
+        keep(4, onEachOf: 5, in: invite)
+        invite.shown(at: day(5), calendar: calendar)
+
+        // The app was gone before it was answered: the next launch waits as after Not Now.
+        let next = DonationInvite(defaults: defaults)
+        next.launched()
+        #expect(!next.mayAppear(busy: false, now: day(5)))
+        keep(10, onEachOf: 1, startingAt: 6, in: next)
+        #expect(!next.mayAppear(busy: false, now: day(34)))
+        #expect(next.mayAppear(busy: false, now: day(35)))
+
+        next.shown(at: day(35), calendar: calendar)
+        next.snooze(from: day(36), calendar: calendar)
+        #expect(next.snoozedUntil == calendar.date(byAdding: .day, value: DonationInvite.snoozeDays, to: day(36)))
+        next.dismiss()
+        #expect(!DonationInvite(defaults: defaults).mayAppear(busy: false, now: day(100)))
+    }
 }

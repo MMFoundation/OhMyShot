@@ -16,7 +16,16 @@ public final class ReleaseNotesWindowController: NSWindowController, NSWindowDel
         window.minSize = NSSize(width: 540, height: 540)
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        window.contentView = NSHostingView(rootView: ReleaseNotesView(version: version, markdown: markdown, banner: banner) { [weak self] in self?.close() })
+        // The notes are in a plain content view, sized with it, never the content view themselves: as the window's
+        // content view, a hosting view sets the window's smallest and largest sizes (`sizingOptions`), the notes' own
+        // minimum, far smaller, in place of the 540 × 540 above, or none at all with no options.
+        let notes = NSHostingView(rootView: ReleaseNotesView(version: version, markdown: markdown, banner: banner) { [weak self] in self?.close() })
+        notes.sizingOptions = []
+        notes.autoresizingMask = [.width, .height]
+        let content = NSView()
+        content.addSubview(notes)
+        window.contentView = content
+        notes.frame = content.bounds
         window.delegate = self
         window.center()
     }
