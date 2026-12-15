@@ -239,6 +239,14 @@ public final class SettingsStore {
         didSet { defaults.set(captureTextOpensInWindow, forKey: Key.captureTextOpensInWindow) }
     }
 
+    /// Capture Text's selection, highlighted while its text is read, breathes once the reading takes over a second and
+    /// fades once the text is copied (quickly, with the beep, when there was none). Off, it keeps still and goes at once,
+    /// for captures one after another; so do Capture Formula's, Translate Area's, and Translate Text's. On by default;
+    /// Reduce Motion keeps it still whatever this says.
+    public var animatesTextSelection: Bool {
+        didSet { defaults.set(animatesTextSelection, forKey: Key.animatesTextSelection) }
+    }
+
     /// After Capture Text: also show a card with what was copied. Off by default: the selection's
     /// highlight fading out says the text is on the clipboard.
     public var showTextResult: Bool {
@@ -973,6 +981,7 @@ public final class SettingsStore {
             .historyRetention: Default.historyRetention.rawValue,
             .showTextResult: false,
             .captureTextOpensInWindow: false,
+            .animatesTextSelection: true,
             .textResultPosition: Default.textResultPosition.rawValue,
             .textResultCloseAfter: Self.defaultTextResultCloseAfter,
             .textRecognitionKeepsLineBreaks: true,
@@ -1247,6 +1256,7 @@ public final class SettingsStore {
         uploadAfterRecording = Self.recordingChoice(Key.uploadAfterRecording, startingAs: Key.uploadAfterCapture, in: defaults)
         historyRetention = defaults.string(forKey: Key.historyRetention).flatMap(HistoryRetention.init(rawValue:)) ?? Default.historyRetention
         captureTextOpensInWindow = defaults.bool(forKey: Key.captureTextOpensInWindow)
+        animatesTextSelection = defaults.bool(forKey: Key.animatesTextSelection)
         showTextResult = defaults.bool(forKey: Key.showTextResult)
         textResultPosition = defaults.string(forKey: Key.textResultPosition).flatMap(TextResultPosition.init(rawValue:)) ?? Default.textResultPosition
         // Invalid types must not become 0 (Never), as integer(forKey:) would make an unreadable string.
@@ -1319,6 +1329,7 @@ public final class SettingsStore {
         asksForFileName = fresh.asksForFileName
         clipboardFormat = fresh.clipboardFormat
         captureTextOpensInWindow = fresh.captureTextOpensInWindow
+        animatesTextSelection = fresh.animatesTextSelection
         showTextResult = fresh.showTextResult
         textResultPosition = fresh.textResultPosition
         textResultCloseAfter = fresh.textResultCloseAfter
@@ -1624,6 +1635,7 @@ public final class SettingsStore {
         case uploadAfterRecording
         case historyRetention
         case captureTextOpensInWindow
+        case animatesTextSelection
         case showTextResult
         case textResultPosition
         case textResultCloseAfter

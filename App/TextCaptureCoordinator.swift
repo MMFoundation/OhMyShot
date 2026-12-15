@@ -8,8 +8,9 @@ import OMSUI
 import OSLog
 
 /// Capture Text: drag over text, or pick a window, and the text goes to the clipboard, any formula in it as LaTeX while
-/// the formula pack is installed. The selection stays highlighted while the text is read and fades once it is copied; a
-/// card with the text is optional. Unlike a screenshot there is no shutter sound and nothing goes to the history.
+/// the formula pack is installed. The selection stays highlighted while the text is read and fades once it is copied, or
+/// goes at once while Settings keep it still; a card with the text is optional. Unlike a screenshot there is no shutter
+/// sound and nothing goes to the history.
 ///
 /// Also opens the OCR panel, for a closer look at an image's text: Option held when the drag ends, a
 /// capture's Recognize Text, an image file, the clipboard, or an image dropped on the menu bar icon. And Capture
@@ -133,6 +134,7 @@ final class TextCaptureCoordinator {
         hud.onToggleJoin = { [weak self] in self?.toggleJoin() }
         hud.onCopy = { [weak self] in self?.copyUncopied() }
         highlight.onCancel = { [weak self] in self?.cancelInteractiveCapture() }
+        highlight.animates = { settings.animatesTextSelection }
         lens.onClose = { [weak self] in
             guard let self else { return }
             self.lensOpen = false

@@ -212,6 +212,17 @@ struct SettingsSearchTests {
         #expect(SettingsTab.found("transparent").first?.tab == .capture)
     }
 
+    /// Animate the selection is found in Text's Capture Text row, by its name and by what people call the way the
+    /// selection moves.
+    @Test func theSelectionsAnimationIsFound() {
+        for query in ["Animate the selection", "animate", "animation", "fade", "breathing", "highlight"] {
+            #expect(SettingsTab.text.row(matching: query) == "Capture Text", "\(query)")
+        }
+        for query in ["Animate the selection", "animate", "fade", "breathing"] {
+            #expect(SettingsTab.found(query).first?.tab == .text, "\(query)")
+        }
+    }
+
     @Test func hiddenRowsOmitUnrenderedConditionalRows() throws {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
