@@ -347,12 +347,21 @@ struct SettingsAndTextUIAuditTests {
         defer { window.close() }
         window.setContentSize(CGSize(width: 540, height: 590))
         host.view.layoutSubtreeIfNeeded()
-        func recorder(in view: NSView) -> KeyboardShortcuts.RecorderCocoa? {
-            (view as? KeyboardShortcuts.RecorderCocoa) ?? view.subviews.lazy.compactMap { recorder(in: $0) }.first
+        func recorder(in view: NSView) -> ShortcutRecorderField? {
+            (view as? ShortcutRecorderField) ?? view.subviews.lazy.compactMap { recorder(in: $0) }.first
         }
         let control = try #require(recorder(in: host.view))
-        #expect(control.shortcut == oldKey)
-        control.shortcut = newKey
+        #expect(control.shortcut == .keys(oldKey))
+        // Exercise the editor's draft binding. Menu and system shortcuts on the test Mac mustn't open a dialog.
+        control.conflictPolicy = .init(menuItem: .allow, systemShortcut: .allow)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: newKey.modifiers, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+            isARepeat: false, keyCode: UInt16(newKey.carbonKeyCode)
+        ))
+        try #require(window.makeFirstResponder(control))
+        _ = control.processRecordingEvent(event)
+        #expect(control.shortcut == .keys(newKey))
         #expect(KeyboardShortcuts.getShortcut(for: existing.keyboardShortcutName) == oldKey)
         #expect(KeyboardShortcuts.getShortcut(for: other.keyboardShortcutName) == newKey)
     }
