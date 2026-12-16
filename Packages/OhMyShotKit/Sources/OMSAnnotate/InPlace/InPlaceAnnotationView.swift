@@ -403,6 +403,7 @@ public final class InPlaceAnnotationView: NSView {
     /// The chip of the tool in hand puts it down again: the selection itself or its marks are adjusted then. A
     /// locked tool's chip takes the lock off first.
     private func choose(_ tool: AnnotationTool) {
+        canvas.cancelSpaceTap()
         clearDiscardHint()
         let unlocks = session.tool == tool && session.isToolLocked
         if unlocks {
@@ -420,6 +421,7 @@ public final class InPlaceAnnotationView: NSView {
     /// and Unlock Tool, with no click before them, turn the lock over.
     private func lock(_ tool: AnnotationTool) {
         guard tool.isPutDownAfterMark else { return }
+        canvas.cancelSpaceTap()
         clearDiscardHint()
         let recent = firstClick.flatMap { $0.tool == tool && $0.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) ? $0 : nil }
         firstClick = nil
@@ -434,6 +436,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     private func perform(_ action: InPlaceToolbar.Action) {
+        canvas.cancelSpaceTap()
         if action != .cancel { clearDiscardHint() }
         switch action {
         case .undo:

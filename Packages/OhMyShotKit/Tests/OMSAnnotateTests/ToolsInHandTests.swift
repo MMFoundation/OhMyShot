@@ -70,10 +70,13 @@ struct ToolsInHandTests {
         )
     }
 
+    private func walk(_ view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap(walk)
+    }
+
     /// The chip a tool has on a rail or a toolbar, by the name VoiceOver reads.
     private func chip(_ tool: AnnotationTool, in view: NSView) throws -> RailChip {
-        func walk(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(walk) }
-        return try #require(walk(view).compactMap { $0 as? RailChip }.first { $0.accessibilityLabel() == tool.name })
+        try #require(walk(view).compactMap { $0 as? RailChip }.first { $0.accessibilityLabel() == tool.name })
     }
 
     /// The two clicks of a double-click: the first is a click, the second only a double-click.
@@ -232,6 +235,54 @@ struct ToolsInHandTests {
     }
 
     // MARK: Chips
+
+    /// The canvas keeps keyboard focus when a tool or color is clicked. Releasing Space after either
+    /// click mustn't copy the picture and finish Mark Up in place.
+    @Test func choosingAToolOrColorWhileSpaceIsHeldCancelsTheTap() throws {
+        // Mark Up in place saves the pen's color in the process's preferences.
+        let savedSettings = UserDefaults.standard.data(forKey: "annotation.toolSettings")
+        defer { UserDefaults.standard.set(savedSettings, forKey: "annotation.toolSettings") }
+
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey(" "), for: .copy)
+        let editor = EditorContentView(session: try session(preferences()))
+        let inPlace = try annotator(preferences())
+        for (view, canvas) in [(editor as NSView, editor.canvas), (inPlace, inPlace.canvas)] {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            defer { window.close() }
+            try #require(window.makeFirstResponder(canvas))
+            canvas.shortcuts = shortcuts
+            var copies = 0
+            canvas.onCopy = { copies += 1 }
+            func tapSpace(clicking button: NSButton? = nil) throws {
+                func space(_ type: NSEvent.EventType) throws -> NSEvent {
+                    try #require(NSEvent.keyEvent(
+                        with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                        context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+                    ))
+                }
+                canvas.keyDown(with: try space(.keyDown))
+                button?.performClick(nil)
+                canvas.keyUp(with: try space(.keyUp))
+            }
+
+            try tapSpace(clicking: chip(.pen, in: view))
+            #expect(canvas.session.tool == .pen)
+            #expect(copies == 0)
+
+            let blue = try #require(walk(view).compactMap { $0 as? CapsuleChip }.first {
+                $0.accessibilityLabel() == StyleCapsule.colorName(.blue)
+            })
+            try tapSpace(clicking: blue)
+            #expect(canvas.session.currentSettings.color == .blue)
+            #expect(copies == 0)
+
+            try tapSpace()
+            #expect(copies == 1)
+        }
+    }
 
     /// Whatever Settings say, a double-click keeps a tool in hand and a click on its chip takes the lock off; in place a
     /// second click puts it down, and a double-click on a kept tool's chip leaves it unlocked.

@@ -139,6 +139,8 @@ final class CapsuleChip: HoverTagButton {
     }
 
     @objc private func clicked() {
+        // The canvas keeps keyboard focus during a click here and will still receive Space's key-up.
+        (window?.firstResponder as? AnnotationCanvasView)?.cancelSpaceTap()
         if let handlerOverride { handlerOverride() } else { handler() }
     }
 
@@ -177,6 +179,7 @@ final class CapsuleChip: HoverTagButton {
     }
 
     private func popUpContextMenu(_ menu: NSMenu, with event: NSEvent) {
+        (window?.firstResponder as? AnnotationCanvasView)?.cancelSpaceTap()
         HoverTag.shared.withdraw(from: self)
         guard let window, window.level >= .popUpMenu else {
             popUpMenu(menu, event, self)
