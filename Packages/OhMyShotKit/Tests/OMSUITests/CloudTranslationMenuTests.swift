@@ -12,7 +12,7 @@ struct CloudTranslationMenuTests {
     @Test func cloudReadingListsTheServersOnThisMacApartFromTheServicesInTheCloud() throws {
         let store = Self.store()
         #expect(CloudReadingRow.services(local: false, in: store) == [.anthropic, .gemini, .openAI, .qwen])
-        #expect(CloudReadingRow.services(local: true, in: store) == [.jan, .lmStudio, .ollama, .osaurus])
+        #expect(CloudReadingRow.services(local: true, in: store) == [.jan, .lmStudio, .ollama, .osaurus, .rapidMLX])
 
         // Each goes under the heading of the address it is set up at: LM Studio served from elsewhere is in the cloud,
         // and OpenAI's protocol served on this Mac is local.
@@ -25,7 +25,7 @@ struct CloudTranslationMenuTests {
         openAI.address = "http://localhost:8080/v1"
         store.update(openAI)
         #expect(CloudReadingRow.services(local: false, in: store) == [.anthropic, .gemini, .qwen, .lmStudio])
-        #expect(CloudReadingRow.services(local: true, in: store) == [.openAI, .jan, .ollama, .osaurus])
+        #expect(CloudReadingRow.services(local: true, in: store) == [.openAI, .jan, .ollama, .osaurus, .rapidMLX])
     }
 
     @Test func everyAIServiceIsOfferedByItsModelOnceItCanTranslate() throws {
@@ -33,8 +33,8 @@ struct CloudTranslationMenuTests {
         store.choose(.anthropic)
         try store.setKey("sk-ant")
         let offers = CloudTranslationMenu.offers(in: store)
-        #expect(offers.map(\.preset) == [.anthropic, .gemini, .openAI, .qwen, .jan, .lmStudio, .ollama, .osaurus])
-        #expect(offers.filter(\.model.isLocal).map(\.preset) == [.jan, .lmStudio, .ollama, .osaurus])
+        #expect(offers.map(\.preset) == [.anthropic, .gemini, .openAI, .qwen, .jan, .lmStudio, .ollama, .osaurus, .rapidMLX])
+        #expect(offers.filter(\.model.isLocal).map(\.preset) == [.jan, .lmStudio, .ollama, .osaurus, .rapidMLX])
         let ready = Set(store.configuredModels.map(\.id))
         #expect(offers.prefix(2).map { CloudTranslationMenu.title(of: $0.model, ready: ready.contains($0.model.id)) } == ["Claude · claude-opus-5-5", "Gemini"])
 
@@ -70,7 +70,7 @@ struct CloudTranslationMenuTests {
         }
         read(menu.items)
         #expect(sections.map(\.heading) == ["", "Translation Services", "Cloud AI", "Local AI"])
-        #expect(sections.map(\.items) == [["Off"], ["DeepL", "Lara Translate"], ["Claude", "Gemini", "OpenAI", "Qwen"], ["Jan", "LM Studio", "Ollama", "Osaurus"]])
+        #expect(sections.map(\.items) == [["Off"], ["DeepL", "Lara Translate"], ["Claude", "Gemini", "OpenAI", "Qwen"], ["Jan", "LM Studio", "Ollama", "Osaurus", "Rapid-MLX"]])
     }
 
     private static func store() -> CloudModelStore {
