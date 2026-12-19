@@ -129,6 +129,10 @@ final class WindowPointerHitTester {
             let snapshot: WindowSnapshot?
             if let cached = self?.cachedSnapshot(target), Self.canMap(cached, onto: target, in: layout) {
                 snapshot = cached
+            } else if target.isOnScreenPopup && !target.waitsForPixels {
+                // A menu-bar panel can clear its contents without changing its ID or bounds when we take focus.
+                // Without clean pre-focus pixels, keep its bounds instead of reading the dismissed panel (#156).
+                snapshot = nil
             } else {
                 snapshot = try? await store.snapshot(for: target, priority: .prefetch)
             }

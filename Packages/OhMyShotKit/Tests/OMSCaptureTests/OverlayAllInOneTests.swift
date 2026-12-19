@@ -7,6 +7,71 @@ import Testing
 #if DEBUG
 @MainActor
 struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
+    /// OpenStats (#156) clears its panel when the overlay takes focus, keeping the same window ID and bounds.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [true, false])
+    func dismissedStatusPanelKeepsItsHighlightAndCapturedPixels(shadow: Bool, showsCursor: Bool) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = true
+        let options = OverlayController.WindowSnapshotOptions(shadow: shadow, showsCursor: showsCursor)
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init(windowSnapshots: options))) { outcome = $0 }
+        try await waitUntil(200, interval: .milliseconds(5)) { controller.canSelectAutomaticWindow }
+        try #require(controller.canSelectAutomaticWindow)
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let frame = CGRect(x: 100_500, y: 200, width: 180, height: 320)
+        var panel = WindowTarget(id: 71, frame: frame, ownerName: "OpenStats", title: nil, pid: 42)
+        panel.isPopupMenu = true
+        panel.isFocusSensitive = true
+        func snapshot(sessionID: UUID, dismissed: Bool) throws -> WindowSnapshot {
+            let picture = shadow && !dismissed ? frame.insetBy(dx: -12, dy: -12) : frame
+            let context = try #require(CGContext(
+                data: nil, width: Int(picture.width) * 2, height: Int(picture.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            if !dismissed {
+                // A clear edge distinguishes a clean alpha mask from hitting the whole panel by its bounds.
+                context.fill(CGRect(x: 8, y: 0, width: context.width - 8, height: context.height))
+            }
+            let image = try #require(context.makeImage())
+            return WindowSnapshot(
+                sessionID: sessionID, target: panel,
+                frame: CapturedFrame(image: image, hdrImage: nil, displayID: Self.displayA.id, frame: frame),
+                pictureFrame: picture, pixelsPerPoint: 2, capturedAt: Date()
+            )
+        }
+
+        let pregrab = try snapshot(sessionID: UUID(), dismissed: false)
+        controller.injectPregrabbedWindow(pregrab)
+        let (updates, resolved) = AsyncStream<Void>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        controller.injectPointerHitTesting(didResolve: { resolved.yield(()) }) { sessionID, _ in
+            Issue.record("Should not read the dismissed panel")
+            return try snapshot(sessionID: sessionID, dismissed: true)
+        }
+        controller.injectHoverWindows([panel])
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        controller.overlayView(view, didMovePointerTo: point)
+        #expect(controller.hovered?.window == panel)
+        await iterator.next()
+        #expect(controller.hovered?.window == panel)
+        let edge = CGPoint(x: frame.minX + 1, y: frame.midY)
+        #expect(controller.pointerHitsWindow(panel, at: edge) == (shadow || showsCursor))
+
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: [])
+        let setup = try #require(controller.allInOneSetup)
+        _ = setup.debugAct("return")
+        try await waitUntil(200, interval: .milliseconds(2)) { outcome != nil }
+        guard case .allInOneWindowSnapshots(let snapshots, _, _, _, _, _) = outcome else {
+            Issue.record("Expected the panel's pregrab")
+            return
+        }
+        #expect(snapshots.first?.target == panel)
+        #expect(snapshots.first?.frame.image === pregrab.frame.image)
+        #expect(snapshots.first?.pictureFrame == pregrab.pictureFrame)
+    }
+
     @Test func dismissedPopupTextUsesOnlyItsIsolatedPregrab() throws {
         let controller = try makeController()
         defer { controller.cancel() }

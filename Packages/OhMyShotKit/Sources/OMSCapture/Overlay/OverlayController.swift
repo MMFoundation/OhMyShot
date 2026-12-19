@@ -668,6 +668,12 @@ public final class OverlayController {
             let snapshot = try await source.capture(target)
             return PopupWindowPixels.processingNativeSnapshot(snapshot)
         }
+        installPointerHitTester(store: store, layout: layout)
+    }
+
+    private func installPointerHitTester(
+        store: WindowSnapshotStore, layout: DisplayLayout, didResolve: @escaping () -> Void = {}
+    ) {
         let options = windowSnapshotOptions
         let cleanExportStore = options?.shadow == false && options?.showsCursor == false ? snapshotStore : nil
         pointerHitTester = WindowPointerHitTester(store: store, layout: layout, cachedSnapshot: { [weak self] target in
@@ -678,6 +684,7 @@ public final class OverlayController {
             return snapshot
         }) { [weak self] in
             self?.refreshPointerHit()
+            didResolve()
         }
     }
 
@@ -1164,15 +1171,16 @@ public final class OverlayController {
     }
 
     /// Hit tests the pointer against windows' pixels from `capture`, as a session with its panels on screen does.
-    func injectPointerHitTesting(capture: @escaping @MainActor (UUID, WindowTarget) async throws -> WindowSnapshot) {
+    func injectPointerHitTesting(
+        didResolve: @escaping () -> Void = {},
+        capture: @escaping @MainActor (UUID, WindowTarget) async throws -> WindowSnapshot
+    ) {
         pointerHitTester?.close()
         let sessionID = UUID()
         let store = WindowSnapshotStore(sessionID: sessionID, scheduler: pointerSnapshotScheduler) { target in
             try await capture(sessionID, target)
         }
-        pointerHitTester = WindowPointerHitTester(store: store, layout: currentLayout) { [weak self] in
-            self?.refreshPointerHit()
-        }
+        installPointerHitTester(store: store, layout: currentLayout, didResolve: didResolve)
     }
 
     /// The frame with its bar the overlay hosts now, when it is a `Setup`: one at a time, and gone once it is taken

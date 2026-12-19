@@ -204,6 +204,8 @@ struct WindowPointerHitTesterTests {
     func paddedMenusResolveTheirVisibleBodyWithoutAPregrab(isTrimmed: Bool) async {
         let frame = CGRect(x: 20, y: 500, width: 64, height: 32)
         var menu = WindowTarget(id: 1, frame: frame, ownerName: "Menu fixture", title: nil)
+        menu.isPopupMenu = true
+        menu.isFocusSensitive = true
         menu.hasPaddedPopupBounds = true
         let body = isTrimmed ? frame.insetBy(dx: 4, dy: 4) : frame
         let fixture = image(width: Int(body.width), height: Int(body.height)) { _, _ in 255 }
