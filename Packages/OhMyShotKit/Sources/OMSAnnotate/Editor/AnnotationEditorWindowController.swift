@@ -331,7 +331,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     public var debugUndoChain: String {
         var parts: [String] = []
         var responder = window?.firstResponder
-        let undo = Selector(("undo:"))
+        let undo = #selector(AnnotationCanvasView.undo(_:))
         while let current = responder {
             let answers = current.responds(to: undo)
             let manager = current.undoManager

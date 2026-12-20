@@ -858,7 +858,7 @@ public final class InPlaceAnnotationView: NSView {
         if modifiers.contains(.command) {
             if window.performKeyEquivalent(with: event) { return }
             let action: Selector? = switch characters.lowercased() {
-            case "z": modifiers.contains(.shift) ? Selector(("redo:")) : Selector(("undo:"))
+            case "z": modifiers.contains(.shift) ? #selector(AnnotationCanvasView.redo(_:)) : #selector(AnnotationCanvasView.undo(_:))
             case "c": #selector(NSText.copy(_:))
             case "s": #selector(NSDocument.save(_:))
             default: nil
