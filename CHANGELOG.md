@@ -9,6 +9,30 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Compare screenshots and work with several captures at once
+
+- **Spot the difference.** Select two screenshots in Capture History and choose *Compare Selected Screenshots…*. Both images share a zoom level. Hold Space to switch between them without losing your place.
+- **Copy text from several pictures.** Select screenshots in Capture History and choose *Copy Combined Text*. Review the text in grid order, retry any pages that need another pass, then copy it all at once.
+- **Make PDFs searchable.** Turn on *Searchable text* when exporting a PDF. OhMyShot reads the rendered pages on your Mac and leaves redacted text out of the search layer.
+- **Organize pins by project.** Use *Pin Groups* to show or hide a set of pins together. Removing a group keeps its pins.
+- **Copy a screenshot once.** Add *Copy Without History* to the All-In-One toolbar to put just the image on the clipboard. This skips Capture History, automatic saving and uploads for that capture.
+
+### Safer edits and recording
+
+- **Keep redactions on the right frames.** Studio follows the source clip through cuts, rearrangements and speed changes. If a mask in an older project can’t be placed reliably, Studio asks you to review it before export.
+- **Share the current edit.** Editing a capture detaches its previous share link. Upload the edited version for a new link. Older uploads remain in *Settings › Sharing › Recent uploads* until you remove them from storage. Uploads that keep the original filename use separate folders on supported storage services.
+- **Keep the right display.** Instant Replay waits when every selected display disconnects and resumes when it recognizes a selected display. An automation aimed at an unavailable display stops with a brief notice.
+- **Keep your work.** Canceling a filename prompt returns to in-place Mark Up with your edits intact. If a scrolling capture already contains images, press Cancel again within three seconds to discard it.
+
+### Fixes and performance
+
+- All-In-One can select a menu bar popover that closed when the picker took focus ([#156], [95ca8a9]). Using tool or style controls now cancels a pending Space shortcut ([729b4ea]).
+- The app shares code across its helpers and compresses local MLX resources losslessly. The OCR preparation worker exits after warming up. Window recording checks the selected window directly and avoids duplicate queries during steady motion. Hardware encoding, recording quality settings and OCR models stay the same.
+
+[Changes in this release][0.12.0 changes]
+
 ## [0.11.1] - 2026-12-15
 
 ### Launch fix, Space in the editor & window shadows in captures
@@ -733,7 +757,12 @@ Each entry links its implementation commits or merged pull request and credits v
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.0
+[0.12.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.1...v0.12.0
+[#156]: https://github.com/MMFoundation/OhMyShot/issues/156
+[95ca8a9]: https://github.com/MMFoundation/OhMyShot/commit/95ca8a9d7cc628461409386048e1a5a450b13d8c
+[729b4ea]: https://github.com/MMFoundation/OhMyShot/commit/729b4ea2d0b6b23d1f6f962b0475d0116cea54ab
 [0.11.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.11.1
 [#144]: https://github.com/MMFoundation/OhMyShot/issues/144
 [#145]: https://github.com/MMFoundation/OhMyShot/issues/145

@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Comparer des captures, copier plusieurs textes et rechercher dans un PDF
+
+- **Comparez deux captures.** Dans l’historique des captures, sélectionnez deux images et choisissez *Comparer les captures…*. Maintenez la barre d’espace enfoncée pour afficher l’autre image au même endroit, avec le même niveau de zoom.
+- **Copiez le texte de plusieurs images.** Sélectionnez vos captures et choisissez *Copier le texte combiné*. Vérifiez le texte dans l’ordre de la grille, relancez la reconnaissance des pages qui en ont besoin et copiez le tout en une fois.
+- **Recherchez du texte dans vos PDF.** Activez *Texte consultable* lors de l’exportation. OhMyShot reconnaît chaque page sur votre Mac et exclut les passages masqués de la recherche.
+- **Organisez les épingles par projet.** Dans *Groupes d’épingles*, affichez ou masquez tout un groupe. Les épingles sont conservées si vous supprimez le groupe.
+- **Copiez une seule fois.** Ajoutez *Copier sans historique* à la barre d’outils de Tout-en-un. Seule l’image est placée dans le presse-papiers. Cette capture échappe à l’historique, à l’enregistrement automatique et à l’envoi.
+
+### Annotations, partage et enregistrement
+
+- **Les masques suivent la vidéo d’origine.** Vous pouvez couper, accélérer ou déplacer un plan dans Studio. Les masques restent sur les bonnes images. Dans les anciens projets, Studio vous invite à vérifier les positions incertaines avant le premier export.
+- **Partagez la version actuelle.** Après une modification, envoyez à nouveau la capture pour obtenir un nouveau lien. Les envois précédents restent accessibles dans les réglages. Si vous conservez le nom d’origine, chaque envoi utilise son propre dossier sur les services compatibles.
+- **Enregistrez les écrans choisis.** Le replay instantané se met en pause si tous les écrans choisis sont déconnectés et reprend dès qu’il en reconnaît un. Si l’écran demandé par une automatisation est indisponible, celle-ci s’arrête et affiche un bref message.
+- **Gardez vos annotations.** Annuler la saisie du nom de fichier vous ramène à l’édition en place. Pour abandonner une capture défilante qui contient déjà des images, appuyez deux fois sur Annuler en moins de trois secondes.
+- **Autres améliorations.** Tout-en-un permet de sélectionner les fenêtres de la barre des menus qui se ferment en perdant le focus. L’app prend moins de place, libère le processus de préparation de la reconnaissance de texte et réduit les requêtes répétées sur la fenêtre enregistrée.
+
 ## [0.11.1] - 2026-12-15
 
 ### Lancement corrigé, Espace dans l’éditeur et ombres des fenêtres dans les captures

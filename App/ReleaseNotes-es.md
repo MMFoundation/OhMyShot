@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Compara capturas, copia texto de varias imágenes y busca en tus PDF
+
+- **Compara dos capturas.** Selecciona dos imágenes en el Historial de capturas y elige *Comparar capturas…*. Mantén pulsada la barra espaciadora para ver la otra imagen con el mismo zoom y en la misma posición.
+- **Copia texto de varias imágenes.** Selecciona las capturas y elige *Copiar texto combinado*. Revisa el texto en el orden de la cuadrícula, repite el reconocimiento de las páginas que lo necesiten y copia el resultado de una vez.
+- **Busca en tus PDF.** Activa *Texto que se puede buscar* al exportar. OhMyShot reconoce las páginas finales en el Mac y excluye del texto de búsqueda las partes que hayas ocultado.
+- **Organiza las imágenes fijadas por proyecto.** Usa *Grupos de imágenes fijadas* para mostrar u ocultar un grupo entero. Al borrar el grupo se conservan las imágenes.
+- **Copia solo esta vez.** Añade *Copiar sin historial* a la barra de herramientas de Todo en uno. La imagen va al portapapeles y se omiten el historial, el guardado automático y la subida para esa captura.
+
+### Edición, enlaces y grabación
+
+- **Las máscaras siguen al vídeo original.** Puedes cortar, cambiar la velocidad y reordenar los clips en Studio sin perder la posición de las máscaras. Si hay dudas en un proyecto antiguo, Studio te pedirá que las revises antes de exportar por primera vez.
+- **Comparte la versión actual.** Después de editar, vuelve a subir la captura para obtener un enlace nuevo. Puedes gestionar las subidas anteriores en Ajustes. Si conservas el nombre original, cada subida usa una carpeta propia en los servicios compatibles.
+- **Usa las pantallas elegidas.** La repetición instantánea se pone en pausa si se desconectan todas las pantallas elegidas y se reanuda al reconocer una de ellas. Si una automatización pide una pantalla que no está disponible, se detiene y muestra un aviso.
+- **Conserva los cambios al cancelar el nombre de archivo.** Volverás a la edición en el mismo lugar. Para descartar una captura con desplazamiento ya iniciada, pulsa Cancelar dos veces en tres segundos.
+- **Otras mejoras.** Todo en uno permite seleccionar paneles de la barra de menús que se cierran al perder el foco. La app ocupa menos espacio, libera el proceso de preparación del reconocimiento de texto y hace menos consultas repetidas sobre la ventana al grabar.
+
 ## [0.11.1] - 2026-12-15
 
 ### Arranque corregido, Espacio en el editor y sombras de ventana en las capturas

@@ -1,10 +1,108 @@
 # Performance log
 
-Every milestone ends with a power gate. Numbers here are measured, never estimated. Reproduce them with
+The log distinguishes measured CPU time and footprint from macOS process energy estimates. Use
 `Scripts/power-sample.sh` (CPU, idle wakeups, footprint) and `Scripts/latency.sh` (latency probes).
 
 Targets: idle CPU 0.0% (60 s average), fewer than 1 idle wakeup per second, footprint under 30 MB after
 launch and under 60 MB after use.
+
+## OhMyShot 0.12.0 build 18 on Apple silicon
+
+The following checks use an M3 Max running macOS 27.3 and Xcode 27.2 (27B5019j).
+The comparison build was the local 0.11.1 build 17 after the engine split and the first round of recording
+work. Both builds use the same 1920 × 1080 scrolling window, H.264 High at quality 0.6, a 60 fps request,
+4:2:0 SDR input, hardware encoding, no frame reordering and a two-second keyframe limit.
+
+### Recording cost
+
+A standalone driver linked the Release recording objects on each side of the comparison.
+It captured only a generated 960 × 540 point window scrolling at 80 points per second with no audio,
+cursor or click effects. The independent tests alternated A, B, B, A and then B, A, A, B. Tracking
+alternated B, A, A, B. A was the earlier build. Each run sampled at least 60 seconds.
+The writer accepted 40,313 frames across 12 runs with zero reported drops. CPU uses 100% per logical core.
+
+| Window | Version | Runs | App | Encoder | replayd | Raw combined | App mJ/frame | M instructions/frame | Delivered fps |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent | Before | 4 | 2.85% | 2.05% | 4.66% | 9.56% | 0.828 | 1.385 | 55.61 |
+| Independent | 0.12.0 | 4 | 2.66% | 2.02% | 4.125% | 8.80% | 0.769 | 1.318 | 55.27 |
+| Tracked | Before | 2 | 3.76% | 2.085% | 3.905% | 9.75% | 0.965 | 1.458 | 56.10 |
+| Tracked | 0.12.0 | 2 | 3.26% | 2.09% | 3.83% | 9.18% | 0.813 | 1.232 | 56.77 |
+
+Means include every run. During the 20-second animation-only controls, replayd used
+1.75% to 7.70% CPU with no stream running. Those background readings remain in the raw totals.
+Tracking averaged 17.87 process interrupt wakeups per second before and
+4.07 after. Interrupt wakeups during recording and idle wakeups at rest are separate counters.
+
+Independent capture had 48 of 48 earlier and 47 of 48 later five-second intervals in common frame-rate and core-placement bands. Comparing those
+bands gave 2.85% and 2.68% app CPU and 0.828 and 0.768 mJ per frame.
+
+Tracked capture had 23 of 24 earlier and 24 of 24 later five-second intervals in common frame-rate and core-placement bands. Comparing those
+bands gave 3.79% and 3.26% app CPU and 0.962 and 0.813 mJ per frame.
+Bands span 5 fps and 10 percentage points of performance-core time. Each shared band is weighted by
+its smaller sample count. This descriptive comparison cannot remove all scheduler or desktop effects.
+
+The raw independent-window mean fell from 9.56% to 8.80%, and the tracked mean from 9.75% to 9.18%.
+Both results are below the 15% project budget. The independent-window result is still 2.06 percentage
+points above the historical 6.74%. App and encoder time together averaged 4.68%, compared with 4.77%
+in the old sample. The replayd service averaged 4.125% in the latest independent runs, compared with 1.97% then.
+The small number of runs and variation in system activity limit the conclusions we can draw.
+
+The earlier measurement included 2.91% in the app and 1.86% in the encoder.
+Service time includes other clients. The earlier sample has no adjacent idle interval or per-core counters.
+Across the three measured processes, estimated energy per frame averaged 2.698 and 2.358 mJ for the
+independent window, and 2.401 and 2.219 mJ with tracking. App energy per frame fell by 7.1% and 15.8%,
+respectively. These counters include other work in the shared services. Process energy comes from changes in macOS
+`ri_energy_nj` over the same interval as the frames. It does not measure whole-device battery drain.
+The number of complete images delivered by ScreenCaptureKit varies with display cadence. A frozen desktop
+can produce just one frame and a final hold. The drop count measures frames rejected by the writer.
+
+The high-rate screen path sends the original 420v buffers to VideoToolbox. AVAssetWriter still writes
+the video, separate audio tracks and recoverable movie fragments. A bounded queue accounts for packets
+that arrive while the file writer is busy. The last held frame can finish even with all live slots in use.
+The direct path is limited to 60 fps SDR screen captures up to 1920 × 1080 or the portrait equivalent.
+Recording clicks in BGRA, camera input, other frame rates, larger dimensions and unsupported encoder
+configurations keep the original AVAssetWriter path.
+
+Display-bound recording checks the selected ID, PID, visibility and geometry before each frame.
+A matching frame can defer a redundant 50 ms tracking poll, up to 250 ms between session checks.
+Motion confirmation keeps its 20 ms interval. Stale, missing and hidden windows cannot defer checks.
+Recording keeps the original 60 Hz cursor sampling for Studio. The timer uses existing pointer events
+when they supply the location. It compares cursor size and hotspot directly.
+
+To include a background service measurement before and after the scrolling test, set
+`OMS_RECORDING_SERVICE_BASELINE=1` with either opt-in command below. The test reports unadjusted service
+usage and marks a service unavailable if its process IDs change. Per-frame counters use only the frames
+written during sampling. A repeated end frame is accounted for separately.
+
+### Video and recovery checks
+
+Six paired fixtures used 1080p60 H.264 High and HEVC Main at 0.45, 0.6 and 0.8 quality with moving
+fine detail, color ramps, two pauses and a 48 kHz stereo track. All 942 decoded frames, the audio,
+timings and coded image data matched the previous build. The first supplemental information unit differed
+in each pair. The compressed movies are therefore not byte-identical.
+
+The writer accepted every frame at 60 fps, in bursts of four and at 150 fps in a faster-than-real-time
+input test. The tests also covered a ten-second still frame, an audio source that fell silent before
+the video ended, cancellation and an unpaced burst. The unpaced input overran the original writer.
+The new path wrote all 120 frames in each of two such runs. These are synthetic workloads.
+A snapshot of each eight-second movie taken 7.53 seconds into recording decoded to six seconds of video
+(360 frames) and 6.016 seconds of audio. Completed movies contained 480 frames and eight seconds of audio.
+
+### Application build and recognition
+
+The clean ad hoc Release app occupied **29,255,918 bytes**. The local Apple Development build occupied
+**29,437,358 bytes**. Both counts exclude symlinks and optional model packs. The clean ZIP occupied
+15,458,090 bytes. Extraction preserved the app's signature, 189 files and 18 symlinks.
+Both builds passed the framework, entitlement, update URL and symbol checks. The Xcode app's clean and
+incremental Build reports and both Release build logs contained zero compiler warnings or errors.
+All 10 Metal kernels produced the original AIR bytes and the uncompressed Metal library was identical.
+The shipped metadata still contains all 27 actions and 10 automatic shortcuts.
+
+The main app settled at 27 MB in all three cold preparation tests after both workers exited.
+The 34-image corpus produced the same text and scores in all 204 readings, with a mean content CER of
+0.663%. The updated reader's per-run median was 297–303 ms and p95 was 494–541 ms.
+The 120 formulas, 989 generated token IDs for 19 local model jobs and four image feature buffers
+(3,663,872 bytes) matched exactly. These results apply to the tested fixtures and model versions.
 
 ## Staged changes on Apple silicon (2026-12-20)
 
@@ -163,8 +261,8 @@ For repeat measurements run the two opt-in tests separately on a Mac with Screen
 They also report process instructions, cycles and estimated energy per frame where supported.
 
 ```sh
-OMS_RECORDING_CAPTURE_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit --no-parallel --filter stillAndScrollingWindowAt1080p
-OMS_RECORDING_TRACKED_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit --no-parallel --filter trackedScrollingWindowAt1080p60
+OMS_RECORDING_SERVICE_BASELINE=1 OMS_RECORDING_CAPTURE_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit --no-parallel --filter stillAndScrollingWindowAt1080p
+OMS_RECORDING_SERVICE_BASELINE=1 OMS_RECORDING_TRACKED_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit --no-parallel --filter trackedScrollingWindowAt1080p60
 ```
 
 #### Earlier measurements after splitting the engines

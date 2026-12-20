@@ -209,11 +209,11 @@ After the first OCR warmup, the app settled at 27 MB. The [measurement log](Docs
 | Memory after launch | < 30 MB | 26–27 MB with models cached |
 | Memory after cold OCR preparation | < 60 MB | 27 MB after both workers exited |
 | Shortcut to selection / frozen image | p95 < 50 / 150 ms | Real shortcut timing pending |
-| Local OCR on 34 generated images | < 300 ms for a typical 1000 × 600 region | Per-run p50 248–259 ms, p95 420–440 ms across mixed sizes |
-| 1080p60 scrolling test window | < 15% CPU | 9.76% independent, 11.00% tracked, no writer drops |
-| Application without model packs | < 30 MB | 29.40 MB before distribution signing |
+| Local OCR on 34 generated images | < 300 ms for a typical 1000 × 600 region | Per-run p50 297–303 ms, p95 494–541 ms across mixed sizes |
+| 1080p60 scrolling test window | < 15% CPU | 8.80% independent, 9.18% tracked, no writer drops |
+| Application without model packs | < 30 MB | 29.26–29.44 MB before distribution signing |
 
-Use `Scripts/power-sample.sh` and `Scripts/latency.sh` to check your own Mac. The recording fixture uses a
+Use `Scripts/power-sample.sh` and `Scripts/latency.sh` to check your own Mac. The recording totals include shared system services. The fixture uses a
 synthetic moving pattern and no audio. The OCR corpus includes code, multiple languages and a tall page.
 
 ## Getting started
