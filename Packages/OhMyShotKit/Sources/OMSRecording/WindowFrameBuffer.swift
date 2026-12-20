@@ -48,10 +48,22 @@ final class WindowFrameBuffer: @unchecked Sendable {
 
     func receive(_ sample: CMSampleBuffer, append: (CMSampleBuffer) -> Void) {
         let context = lock.withLock { () -> (WindowFrameAdmission, Int)? in
-            guard buffering else { return (admission, generation) }
-            let time = sample.presentationTimeStamp
-            if time.isNumeric, newest.map({ time > $0.presentationTimeStamp }) ?? true { newest = sample }
-            return nil
+            if buffering {
+                let time = sample.presentationTimeStamp
+                if time.isNumeric, newest.map({ time > $0.presentationTimeStamp }) ?? true { newest = sample }
+                return nil
+            }
+            switch admission {
+            case .blocked:
+                return nil
+            case .unrestricted:
+                // No WindowServer query to perform outside the lock. Keep admission
+                // and delivery atomic with respect to a simultaneous stop or reset.
+                if lastIsolatedTime == nil || isAfterLastIsolated(sample.presentationTimeStamp) { append(sample) }
+                return nil
+            case .window:
+                return (admission, generation)
+            }
         }
         guard let (policy, generation) = context else { return }
         write(sample, policy: policy, generation: generation, append: append)

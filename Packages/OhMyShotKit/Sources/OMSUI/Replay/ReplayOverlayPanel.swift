@@ -34,11 +34,13 @@ public struct ReplayDisplayChoice: Identifiable, Equatable, Sendable {
     public let id: CGDirectDisplayID
     public let name: String
     public let isSelected: Bool
+    public let revision: UInt64
 
-    public init(id: CGDirectDisplayID, name: String, isSelected: Bool) {
+    public init(id: CGDirectDisplayID, name: String, isSelected: Bool, revision: UInt64 = 0) {
         self.id = id
         self.name = name
         self.isSelected = isSelected
+        self.revision = revision
     }
 }
 
@@ -53,6 +55,10 @@ public final class ReplayOverlayModel {
     public var isStarting = false
     public var isSaving = false
     public var isPausedLowPower = false
+    public var displayPause: String?
+    public var accessWarning: String?
+    public var hasDisconnectedDisplays = false
+    public var hasTemporaryDisplay = false
 
     public var bufferedSeconds: TimeInterval = 0 {
         didSet { discardUnavailableLength() }
@@ -82,7 +88,8 @@ public final class ReplayOverlayModel {
     @ObservationIgnored public var customShortcuts: () -> [CustomCaptureShortcut] = { [] }
     @ObservationIgnored public var onToggleMicrophoneMute: (() -> Void)?
     @ObservationIgnored public var onSelectTargetMode: ((ReplayTargetMode) -> Void)?
-    @ObservationIgnored public var onToggleDisplay: ((CGDirectDisplayID) -> Void)?
+    @ObservationIgnored public var onToggleDisplay: ((ReplayDisplayChoice) -> Void)?
+    @ObservationIgnored public var onForgetDisconnected: (() -> Void)?
     @ObservationIgnored public var onOpenClip: ((UUID) -> Void)?
     @ObservationIgnored public var onCopyClip: ((UUID) -> Bool)?
     @ObservationIgnored public var onRevealClip: ((UUID) -> Void)?
@@ -96,7 +103,8 @@ public final class ReplayOverlayModel {
 
     public var phase: Phase {
         if isSaving { return .saving }
-        if isPausedLowPower && isEnabled { return .paused }
+        if isEnabled, isPausedLowPower || displayPause != nil { return .paused }
+        if isEnabled, accessWarning != nil { return .unavailable }
         if isRunning { return hasVideo ? .ready : .waiting }
         if isStarting { return .starting }
         return isEnabled ? .unavailable : .off

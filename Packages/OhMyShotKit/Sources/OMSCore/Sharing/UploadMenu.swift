@@ -49,7 +49,7 @@ public enum UploadMenu: Equatable, Sendable {
     ///   - state: where the capture's upload stands.
     ///   - hasLink: whether an upload left a link to copy.
     ///   - canDelete: whether the upload can be removed from its storage.
-    public func entries(state: UploadState, hasLink: Bool, canDelete: Bool) -> [SharingEntry] {
+    public func entries(state: UploadState, hasLink: Bool, canDelete: Bool, offersCurrentVersion: Bool = false) -> [SharingEntry] {
         var entries: [SharingEntry] = []
         switch state {
         case .uploading:
@@ -63,10 +63,10 @@ public enum UploadMenu: Equatable, Sendable {
             case .hidden:
                 break
             case .upload:
-                entries.append(.upload(named: nil))
+                entries.append(offersCurrentVersion ? .uploadCurrentVersion(named: nil) : .upload(named: nil))
             case .uploadWithChoice(let targets):
                 // With several destinations the plain Upload says which one it goes to.
-                entries.append(.upload(named: defaultTarget?.name))
+                entries.append(offersCurrentVersion ? .uploadCurrentVersion(named: defaultTarget?.name) : .upload(named: defaultTarget?.name))
                 entries.append(.uploadTo(targets))
             }
         }
@@ -95,6 +95,7 @@ public enum SharingEntry: Equatable, Sendable {
     case copyError
     /// To the default destination: `named` it with several, so the entry says which one it goes to.
     case upload(named: String?)
+    case uploadCurrentVersion(named: String?)
     /// Every destination, to choose one: a submenu in a menu, an action each for VoiceOver.
     case uploadTo([UploadTarget])
     case copyLink

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PDFKit
 import Synchronization
 import Testing
 @testable import OMSCore
@@ -301,6 +302,95 @@ struct SharingAndHistoryAuditTests {
         }
         #expect(try Data(contentsOf: pdf) == good)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path()).allSatisfy { !$0.hasPrefix(".ohmyshot-export-") })
+    }
+
+    @Test func searchablePDFReadsPreparedPixelsInOrderAndKeepsBlankPages() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = HistoryStore(directory: folder.appending(path: "History"))
+        let image = try Uploader.testPicture()
+        let entries = try (0..<2).map { index in
+            try history.add(data: image, name: "Private-\(index)", fileExtension: "png", kind: .screenshot,
+                            pixelWidth: 160, pixelHeight: 100, appName: nil, pixelsPerPoint: 2)
+        }
+        let batch = try HistoryImageBatch(Array(entries.reversed()), store: history)
+        let destination = folder.appending(path: "Public.pdf")
+        var settings = ScreenshotOutput.standard
+        settings.retinaAtOneX = true
+        settings.addsBorder = true
+        settings.watermark = Watermark(text: "Draft")
+        let outputs = [settings, ScreenshotOutput.standard]
+        let progress = Mutex<[Int]>([])
+        try await PDFExport.write(
+            batch: batch, outputs: outputs, to: destination, pageSize: .picture,
+            textReader: { item, prepared in
+                if item.id == entries[1].id {
+                    #expect(prepared.width == 80 && prepared.height == 50)
+                    let reference = try #require(ImageLoader.load(contentsOf: history.fileURL(for: item), fallbackScale: 2)?.image)
+                    let expected = PictureExport.prepare(reference, pixelsPerPoint: 2, output: outputs[0])
+                    #expect(prepared.dataProvider?.data as Data? == expected.image.dataProvider?.data as Data?)
+                    return .init(lines: [.init("INDEX-731", bounds: CGRect(x: 10, y: 10, width: 60, height: 12))])
+                }
+                #expect(item.id == entries[0].id && prepared.width == 160)
+                return .init(lines: [])
+            },
+            progress: { count in progress.withLock { $0.append(count) } }
+        )
+        #expect(progress.withLock { $0 } == [1, 2])
+        let document = try #require(PDFDocument(url: destination))
+        #expect(document.pageCount == 2 && document.page(at: 0)?.string?.contains("INDEX-731") == true)
+        #expect(document.page(at: 1)?.numberOfCharacters == 0)
+        #expect(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Public")
+        try await PDFExport.write(batch: batch, outputs: outputs, to: destination, pageSize: .picture)
+        #expect(PDFDocument(url: destination)?.findString("INDEX-731", withOptions: []).isEmpty == true)
+    }
+
+    @Test func failedCancelledOrChangedSearchablePDFNeverReplacesTheDestination() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = HistoryStore(directory: folder.appending(path: "History"))
+        let bytes = try Uploader.testPicture()
+        let item = try history.add(data: bytes, fileExtension: "png", kind: .screenshot, pixelWidth: 160, pixelHeight: 100, appName: nil)
+        let batch = try HistoryImageBatch([item], store: history)
+        let pdf = folder.appending(path: "previous.pdf")
+        let previous = Data("Previous version".utf8)
+        try previous.write(to: pdf)
+        do {
+            try await PDFExport.write(batch: batch, outputs: [.standard], to: pdf, pageSize: .a4,
+                                      textReader: { _, _ in throw CocoaError(.fileReadCorruptFile) })
+            Issue.record("Failed recognition was accepted")
+        } catch PDFExport.ExportError.recognitionFailed(let page) {
+            #expect(page == 1)
+        }
+        #expect(try Data(contentsOf: pdf) == previous)
+        let task = Task {
+            try await PDFExport.write(batch: batch, outputs: [.standard], to: pdf, pageSize: .letter,
+                                      textReader: { _, _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .init(lines: [])
+            })
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: pdf) == previous)
+        await #expect(throws: HistoryImageBatch.Failure.changed) {
+            try await PDFExport.write(batch: batch, outputs: [.standard], to: pdf, pageSize: .letter,
+                                      verifyEdits: { throw HistoryImageBatch.Failure.changed })
+        }
+        await #expect(throws: HistoryImageBatch.Failure.changed) {
+            try await PDFExport.write(batch: batch, outputs: [.standard], to: pdf, pageSize: .picture, textReader: { _, _ in
+                _ = try history.replacePicture(of: item, with: bytes, pixelWidth: 160, pixelHeight: 100)
+                return .init(lines: [])
+            })
+        }
+        #expect(try Data(contentsOf: pdf) == previous)
+        let current = try #require(history.item(id: item.id))
+        let latest = try HistoryImageBatch([current], store: history)
+        await #expect(throws: HistoryImageBatch.Failure.changed) {
+            try await PDFExport.write(batch: latest, outputs: [.standard], to: pdf, pageSize: .picture,
+                                      progress: { _ in history.delete(current) })
+        }
+        #expect(try Data(contentsOf: pdf) == previous)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).allSatisfy { !$0.hasPrefix(".ohmyshot-export-") })
     }
 
     @Test func stagedCopyPreStagesOffMainReusesByRevisionAndSurvivesSourceDeletion() async throws {

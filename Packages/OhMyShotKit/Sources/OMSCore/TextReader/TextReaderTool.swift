@@ -99,18 +99,7 @@ public enum TextReaderTool {
         return Handwriting(text: text, ended: ended)
     }
 
-    /// A line a model pack read, in the picture's pixels with a top-left origin.
-    public struct Line: Codable, Sendable, Equatable {
-        public var text: String
-        public var box: CGRect
-        public var confidence: Float
-
-        public init(text: String, box: CGRect, confidence: Float) {
-            self.text = text
-            self.box = box
-            self.confidence = confidence
-        }
-    }
+    public typealias Line = TextReaderWire.Line
 
     /// The text in the picture at `url`, assembled as Capture Text assembles it.
     ///
@@ -143,49 +132,9 @@ public enum TextReaderTool {
         throw Failure.unreadable(answer.error ?? "")
     }
 
-    /// A formula the formula pack found in a picture and read whole.
-    public struct FoundFormula: Codable, Sendable, Equatable {
-        public enum Kind: String, Codable, Sendable {
-            /// Set apart, on a line of its own.
-            case display
-            /// Within a line of text.
-            case inline
-        }
+    public typealias FoundFormula = TextReaderWire.FoundFormula
 
-        public var kind: Kind
-        /// In the picture's pixels, top-left origin.
-        public var box: CGRect
-        public var latex: String
-
-        public init(kind: Kind, box: CGRect, latex: String) {
-            self.kind = kind
-            self.box = box
-            self.latex = latex
-        }
-    }
-
-    /// A table or chart the VLM pack read in a picture, as rows of cells (a chart's data).
-    public struct FoundTable: Codable, Sendable, Equatable {
-        public enum Kind: String, Codable, Sendable {
-            case table
-            /// A chart, read as its data.
-            case chart
-        }
-
-        public var kind: Kind
-        /// In the picture's pixels, top-left origin.
-        public var box: CGRect
-        public var rows: [[String]]
-        /// Whether the model said it was done, rather than stopping at its length or the deadline.
-        public var whole: Bool
-
-        public init(kind: Kind, box: CGRect, rows: [[String]], whole: Bool) {
-            self.kind = kind
-            self.box = box
-            self.rows = rows
-            self.whole = whole
-        }
-    }
+    public typealias FoundTable = TextReaderWire.FoundTable
 
     /// The formulas the formula pack installed in `pack` finds in the picture at `url`, each read as LaTeX (Docs/ocr.md ›
     /// Formulas among text). `found` is told how many there are to read, before they are.
@@ -198,16 +147,7 @@ public enum TextReaderTool {
         return try await elements(ofPictureAt: url, formulas: pack, helper: helper, found: counted, priority: priority, resources: resources, timeout: timeout, ownsTemporaryInput: ownsTemporaryInput).formulas
     }
 
-    /// How many formulas, and how many tables and charts, the reader found to read.
-    public struct Found: Sendable, Equatable {
-        public var formulas: Int
-        public var tables: Int
-
-        public init(formulas: Int, tables: Int) {
-            self.formulas = formulas
-            self.tables = tables
-        }
-    }
+    public typealias Found = TextReaderWire.Found
 
     /// The formulas the formula pack installed in `formulas` reads and the tables and charts the VLM pack installed in
     /// `vlm` reads in the picture at `url`, found in one run of the layout model (Docs/ocr.md › Formulas among text, ›

@@ -8,6 +8,7 @@ import OMSCore
 import OMSDesign
 import OMSRecording
 import OMSStudio
+import OMSStudioUI
 import OMSUI
 import OSLog
 import ScreenCaptureKit

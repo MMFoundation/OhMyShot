@@ -47,6 +47,11 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     var onRaise: ((PinWindow) -> Void)?
     var onTranslateImage: ((CGImage) -> Void)?
     var hasTranslateImageHandler: (() -> Bool)?
+    weak var groupController: PinController?
+    /// Membership belongs to the open pin and survives replacing its picture, including rotation and flips.
+    var groupID: UUID? {
+        didSet { updateAccessibilityValue() }
+    }
 
     var resolvedAppearance: PinAppearance {
         PinAppearance(
@@ -157,7 +162,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     var record: PinArchive.Record? {
         PinArchive.Record(
             pin, frame: frame, zoom: zoom, opacity: opacity, locked: isLocked,
-            shadowOverride: shadowOverride, borderOverride: borderOverride, isTransformed: isTransformed ? true : nil
+            shadowOverride: shadowOverride, borderOverride: borderOverride, isTransformed: isTransformed ? true : nil, groupID: groupID
         )
     }
 
@@ -272,31 +277,18 @@ final class PinWindow: NSPanel, NSWindowDelegate {
         if let provider = actions.fileForDrag {
             return provider(pin)
         }
-        guard case .image(let image, let scale) = pin.content else { return nil }
-        if !isTransformed, case .file(let url) = pin.origin, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-            return url
-        }
         if let existing = tempDragFileURL, FileManager.default.fileExists(atPath: existing.path(percentEncoded: false)) {
             return existing
         }
-        let directory = ExportedFiles.standardFolder.appending(path: "Pins", directoryHint: .isDirectory)
-        let suffix = pin.imageRevision > 0 ? "-\(pin.imageRevision)" : ""
-        let tempURL = directory.appending(path: "OhMyShot Pin \(pin.id.uuidString)\(suffix).png")
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try ImageExporter.write(ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale)), to: tempURL)
-            tempDragFileURL = tempURL
-            return tempURL
-        } catch {
-            return nil
-        }
+        tempDragFileURL = pin.ownFile()
+        return tempDragFileURL
     }
 
     /// Removes any temporary drag file created by this pin window itself.
     func cleanupDragFiles() {
         guard let url = tempDragFileURL else { return }
         tempDragFileURL = nil
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
     struct ImageUpdateOptions {
@@ -444,8 +436,17 @@ final class PinWindow: NSPanel, NSWindowDelegate {
         panel.orderOut(nil)
     }
 
-    private func updateAccessibilityValue() {
-        pinView.setAccessibilityValue(String(localized: "\(Int((zoom * 100).rounded())) percent, opacity \(Int((opacity * 100).rounded())) percent", bundle: .module))
+    func updateAccessibilityValue() {
+        let scale = String(localized: "\(Int((zoom * 100).rounded())) percent, opacity \(Int((opacity * 100).rounded())) percent", bundle: .module)
+        if let groupID, let group = groupController?.group(id: groupID) {
+            pinView.setAccessibilityValue(String(localized: "Group \(group.name), \(scale)", bundle: .module))
+        } else {
+            pinView.setAccessibilityValue(scale)
+        }
+    }
+
+    func showGroupMenu() {
+        pinView.showGroupMenu()
     }
 
     #if DEBUG

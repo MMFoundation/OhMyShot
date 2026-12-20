@@ -85,7 +85,7 @@ extension OverlayController {
                 turnToColor()
             case .selfTimer(let seconds):
                 finishVisibleWindows(.selfTimer(currentSelfTimerDelay ?? seconds), in: target.frame, on: targetDisplay, targets: [target], windowID: target.id)
-            case .scroll, .text, .translate, .screenshot, .copyAndClose:
+            case .scroll, .text, .translate, .screenshot, .copyAndClose, .copyWithoutHistory:
                 finishVisibleWindows(mode, in: target.frame, on: targetDisplay, targets: [target], windowID: target.id)
             }
             return
@@ -127,7 +127,7 @@ extension OverlayController {
                 turnToColor()
             case .selfTimer(let seconds):
                 finishVisibleWindows(.selfTimer(currentSelfTimerDelay ?? seconds), in: unionFrame, on: targetDisplay, targets: targets)
-            case .scroll, .text, .translate, .screenshot, .copyAndClose:
+            case .scroll, .text, .translate, .screenshot, .copyAndClose, .copyWithoutHistory:
                 finishVisibleWindows(mode, in: unionFrame, on: targetDisplay, targets: targets)
             }
             return

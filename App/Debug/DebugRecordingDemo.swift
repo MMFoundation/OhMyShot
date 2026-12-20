@@ -502,9 +502,13 @@ extension DebugRecordingDemo {
                 engine.attach(player)
                 let format = engine.mainMixerNode.outputFormat(forBus: 0)
                 engine.connect(player, to: engine.mainMixerNode, format: format)
-                if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate)) {
+                // Schedule before starting the engine. Awaiting a looping buffer would never start playback.
+                func scheduleSilence(_ buffer: AVAudioPCMBuffer) {
                     buffer.frameLength = buffer.frameCapacity
                     player.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+                }
+                if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate)) {
+                    scheduleSilence(buffer)
                 }
                 try engine.start()
                 player.play()
@@ -687,8 +691,9 @@ struct CPUTimes {
         mach_timebase_info(&timebase)
         var total: Double?
         for pid in pids.prefix(Int(filled) / MemoryLayout<pid_t>.size) where pid > 0 {
-            var path = [CChar](repeating: 0, count: 4096)
-            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0, String(cString: path).contains(name) else { continue }
+            var path = [UInt8](repeating: 0, count: 4096)
+            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
+                  String(decoding: path.prefix { $0 != 0 }, as: UTF8.self).contains(name) else { continue }
             var info = rusage_info_v4()
             let read = withUnsafeMutablePointer(to: &info) {
                 $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }

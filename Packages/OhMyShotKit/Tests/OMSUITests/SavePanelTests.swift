@@ -1,11 +1,78 @@
 import AppKit
+import CoreText
 import OMSCore
+import OMSOCR
+import PDFKit
 import Testing
 import UniformTypeIdentifiers
 @testable import OMSUI
 
 /// What the Save panel offers a screenshot to be called.
 struct SavePanelTests {
+    @Test @MainActor func searchablePDFIsOptInForEachSaveAndKeepsTheChosenPageSize() throws {
+        _ = NSApplication.shared
+        let first = PDFPageSizeView(pageSize: .letter)
+        #expect(!first.searchable && first.pageSize == .letter)
+        let grid = try #require(first.subviews.compactMap { $0 as? NSGridView }.first)
+        let toggle = try #require(grid.cell(atColumnIndex: 1, rowIndex: 1).contentView as? NSButton)
+        #expect(toggle.accessibilityIdentifier() == "pdf.searchableText")
+        toggle.performClick(nil)
+        #expect(first.searchable)
+        let second = PDFPageSizeView(pageSize: .a4)
+        #expect(!second.searchable && second.pageSize == .a4)
+    }
+
+    /// The real on-device engine and PDFKit together. The third line is deliberately readable by
+    /// Vision so that the privacy assertion exercises the exclusion, even for a weak blur.
+    @Test func onDeviceVisionSearchablePDFMapsPreparedPixelsWithoutUsingTheHistoryIndex() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "SearchablePDF-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = HistoryStore(directory: folder.appending(path: "History"))
+        let context = try #require(CGContext(
+            data: nil, width: 1200, height: 760, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 760))
+        for (index, text) in ["Silver compass", "文字识别测试", "Hidden lantern"].enumerated() {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .init(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 78, nil),
+                .init(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
+            ]
+            context.textPosition = CGPoint(x: 100, y: 590 - index * 240)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes)), context)
+        }
+        let image = try #require(context.makeImage())
+        let png = try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2)
+        let entry = try history.add(data: png, name: "Source name", fileExtension: "png", kind: .screenshot,
+                                    pixelWidth: 1200, pixelHeight: 760, appName: nil, pixelsPerPoint: 2)
+        try Data("CACHED-12345".utf8).write(to: history.textURL(for: entry))
+        let batch = try HistoryImageBatch([entry], store: history)
+        let file = folder.appending(path: "Public.pdf")
+        var output = ScreenshotOutput.standard
+        output.retinaAtOneX = true
+        output.addsBorder = true
+        try await PDFExport.write(batch: batch, outputs: [output], to: file, pageSize: .picture, textReader: { _, prepared in
+            #expect(prepared.width == 600 && prepared.height == 380)
+            let lines = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(prepared).lines
+            #expect(lines.contains { $0.text.localizedCaseInsensitiveContains("lantern") })
+            return .init(lines: lines.map {
+                PDFExport.TextLine($0.text, bounds: $0.box, topLeft: $0.corners?.topLeft,
+                                   topRight: $0.corners?.topRight, bottomLeft: $0.corners?.bottomLeft)
+            }, excluding: [CGRect(x: 40, y: 250, width: 480, height: 108)])
+        })
+        let pdf = try #require(PDFDocument(url: file))
+        let page = try #require(pdf.page(at: 0))
+        let english = try #require(pdf.findString("compass", withOptions: .caseInsensitive).first)
+        let chinese = try #require(pdf.findString("文字", withOptions: []).first)
+        #expect((280...345).contains(english.bounds(for: page).midY))
+        #expect((160...218).contains(chinese.bounds(for: page).midY))
+        #expect(pdf.findString("lantern", withOptions: .caseInsensitive).isEmpty)
+        let selected = try #require(pdf.selectionForEntireDocument?.string)
+        #expect(!selected.contains("CACHED-12345"))
+    }
+
     @Test func aScreenshotKeepsTheExtensionEveryOtherWayOfSavingItUses() {
         // The system prefers "jpeg" for JPEG; saving, dragging out, and uploading all say "jpg".
         #expect(SavePanel.defaultFileName(name: "Shot", type: .png) == "Shot.png")

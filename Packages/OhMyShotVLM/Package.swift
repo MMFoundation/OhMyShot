@@ -18,29 +18,32 @@ let package = Package(
         .library(name: "OMSVLM", targets: ["OMSVLM"]),
     ],
     dependencies: [
-        .package(path: "../OhMyShotKit"),
-        // Exactly this version: the Swift port was checked against mlx-vlm 0.7.4 on MLX 0.32.3 (Docs/ocr.md › The VLM pack).
-        .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.32.3"),
+        .package(path: "../OhMyShotSupport"),
+        // Scripts/test.sh can exercise the same package and Metal archive as the app.
+        // Standalone tools resolve the original MLX 0.32.3 used by the port.
+        Context.environment["OMS_TEST_USE_APP_MLX"] == "1"
+            ? .package(path: "../Generated/mlx-swift")
+            : .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.32.3"),
     ],
     targets: [
         .target(
             name: "OMSVLM",
             dependencies: [
-                .product(name: "OMSPixels", package: "OhMyShotKit"),
+                .product(name: "OMSPixels", package: "OhMyShotSupport"),
                 .product(name: "MLX", package: "mlx-swift"),
-                .product(name: "MLXNN", package: "mlx-swift"),
             ],
+            exclude: ["Package.swift"],
             swiftSettings: swiftSettings
         ),
         // Compares the Swift reading, stage by stage, with Tools/l3-spike/vlm_stages.py's.
         .executableTarget(
             name: "vlm-check",
-            dependencies: ["OMSVLM", .product(name: "MLX", package: "mlx-swift"), .product(name: "MLXNN", package: "mlx-swift")],
+            dependencies: ["OMSVLM", .product(name: "MLX", package: "mlx-swift")],
             swiftSettings: swiftSettings
         ),
         .testTarget(
             name: "OMSVLMTests",
-            dependencies: ["OMSVLM"],
+            dependencies: ["OMSVLM", .product(name: "MLX", package: "mlx-swift")],
             swiftSettings: swiftSettings
         ),
     ]

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import OMSCore
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
 
 @MainActor
 struct StudioEditingTests {

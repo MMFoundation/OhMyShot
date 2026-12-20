@@ -153,7 +153,8 @@ struct HistoryCard: View {
         case .uploading: .uploading
         case .finished, nil: sharing.isUploading(item) ? .uploading : .idle
         }
-        return sharing.menu().entries(state: state, hasLink: sharing.hasLink(item), canDelete: sharing.canDeleteFromStorage(item))
+        return sharing.menu().entries(state: state, hasLink: sharing.hasLink(item), canDelete: sharing.canDeleteFromStorage(item),
+                                      offersCurrentVersion: sharing.offersCurrentVersion(item))
             .filter { $0 != .retryUpload || sharing.uploadCenter?.canRetry(captureID: item.id) == true }
     }
 
@@ -162,7 +163,7 @@ struct HistoryCard: View {
         let sharing = model.actions.sharing
         switch entry {
         case .cancelUpload: sharing.cancel(item)
-        case .upload: sharing.upload(item, nil)
+        case .upload, .uploadCurrentVersion: sharing.upload(item, nil)
         case .copyLink: sharing.copyLink(item)
         case .deleteFromStorage: sharing.deleteFromStorage(item)
         case .retryUpload: retryUpload(using: sharing)
@@ -456,6 +457,16 @@ struct HistoryCard: View {
         }
         let collage = model.collageItems(from: item), pdf = model.pdfItems(from: item)
         if !collage.isEmpty {
+            if let copy = model.actions.copyCombinedText {
+                Button { copy(collage, model.window) } label: {
+                    menuRow(Text("Copy Combined Text", bundle: .module), "text.viewfinder")
+                }
+            }
+            if collage.count == 2, let compare = model.actions.compareScreenshots {
+                Button { compare(collage) } label: {
+                    menuRow(Text("Compare Selected Screenshots…", bundle: .module), "rectangle.split.2x1")
+                }
+            }
             Button { model.actions.combine(collage) } label: { menuRow(Text("Combine \(collage.count) into Collage…", bundle: .module), "rectangle.grid.2x2") }
         }
         if !pdf.isEmpty {

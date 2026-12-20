@@ -83,12 +83,16 @@ public final class ScrollingPanel {
     private var tookOver: AutoScroller.TakeOver?
     private var tookOverShown: Task<Void, Never>?
     /// Cancel was pressed once with a picture made, and waits a moment for the second press.
-    private var cancelAsked = false
+    private var cancelDeadline: ContinuousClock.Instant?
     private var cancelAskedShown: Task<Void, Never>?
+    /// A stream may already have a picture while its progress update is waiting for the main actor.
+    private let hasPendingPicture: () -> Bool
+    private var hasEnded = false
     private var lastHint: Hint? = .scrollToBegin
     private var lease: ActiveResources.Lease?
 
-    public init() {
+    public init(hasPendingPicture: @escaping () -> Bool = { false }) {
+        self.hasPendingPicture = hasPendingPicture
         window = PanelWindow(contentRect: .zero)
         window.contentView = content
         window.delegate = moveObserver
@@ -98,8 +102,8 @@ public final class ScrollingPanel {
         content.addSubview(speedControl)
         speedControl.isHidden = true
         speedControl.onChange = { [weak self] speed in self?.onSpeedChanged?(speed) }
-        bar.onDone = { [weak self] in self?.onDone?() }
-        bar.onCancel = { [weak self] in self?.cancelPressed() }
+        bar.onDone = { [weak self] in self?.end(keeping: true) }
+        bar.onCancel = { [weak self] in self?.requestCancel() }
         bar.onAutoScroll = { [weak self] on in self?.onAutoScroll?(on) }
         bar.onDirectionChanged = { [weak self] direction in self?.onDirectionChanged?(direction) }
     }
@@ -115,6 +119,7 @@ public final class ScrollingPanel {
     /// Shows the panel beside `area` (global points) on the display whose frame is `displayFrame`. `doneKeys` are
     /// the keys of the shortcut that also ends the capture, when it has one.
     public func show(beside area: CGRect, displayFrame: CGRect, doneKeys: String?) {
+        hasEnded = false
         self.area = area
         self.displayFrame = displayFrame
         userTopLeft = nil
@@ -204,46 +209,62 @@ public final class ScrollingPanel {
         layout()
     }
 
-    /// Cancel throws away what was stitched only on a second press within 3 seconds: the first turns its mark red and
-    /// says so in the hint. Before anything is stitched there is nothing to lose, and it cancels at once.
-    private func cancelPressed() {
-        guard size != nil, !cancelAsked else {
-            setCancelAsked(false)
-            onCancel?()
-            return
+    public var isConfirmingCancellation: Bool {
+        cancelDeadline.map { ContinuousClock.now < $0 } ?? false
+    }
+
+    /// The menu and the preview use the same deadline. Check it on each press too, since a busy main actor
+    /// can postpone the task that clears the hint. An empty capture can be cancelled on the first press.
+    public func requestCancel() {
+        requestCancel(at: .now)
+    }
+
+    func requestCancel(at now: ContinuousClock.Instant) {
+        guard !hasEnded else { return }
+        if (size == nil && !hasPendingPicture()) || cancelDeadline.map({ now < $0 }) == true {
+            return end(keeping: false)
         }
-        setCancelAsked(true)
+        let deadline = now.advanced(by: .seconds(3))
+        setCancelDeadline(deadline)
         cancelAskedShown = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            self?.setCancelAsked(false)
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled, let self, cancelDeadline == deadline else { return }
+            setCancelDeadline(nil)
         }
     }
 
-    private func setCancelAsked(_ asked: Bool) {
+    private func end(keeping: Bool) {
+        guard !hasEnded else { return }
+        hasEnded = true
+        setCancelDeadline(nil)
+        if keeping { onDone?() } else { onCancel?() }
+    }
+
+    private func setCancelDeadline(_ deadline: ContinuousClock.Instant?) {
         cancelAskedShown?.cancel()
-        cancelAsked = asked
-        bar.setCancelAsked(asked)
+        cancelAskedShown = nil
+        cancelDeadline = deadline
+        bar.setCancelAsked(deadline != nil)
         layout()
     }
 
     public func close() {
-        cancelAskedShown?.cancel()
-        cancelAsked = false
-        bar.setCancelAsked(false)
+        hasEnded = true
+        window.orderOut(nil)
+        setCancelDeadline(nil)
         tookOverShown?.cancel()
         userTopLeft = nil
         axis = nil
         bar.lockedAxis = nil
-        window.orderOut(nil)
         preview = nil
+        size = nil
         card.picture = nil
         lease = nil
     }
 
     /// The hint shown now, the most pressing.
     private var hint: Hint? {
-        if cancelAsked { return .confirmCancel }
+        if isConfirmingCancellation { return .confirmCancel }
         if isFull { return .full }
         if lostInARow >= 2 { return .scrollBack }
         if isAutoScrolling { return .autoScrolling }
@@ -390,8 +411,10 @@ public final class ScrollingPanel {
 
     /// Presses Cancel as a click would, for a render of the question a picture made asks first.
     public func debugPressCancel() {
-        cancelPressed()
+        bar.onCancel?()
     }
+
+    func debugPressDone() { bar.onDone?() }
 
     /// Simulates choosing an auto-scroll direction from the panel's direction menu, for tests.
     func debugSelectDirection(_ direction: AutoScroller.Direction) {

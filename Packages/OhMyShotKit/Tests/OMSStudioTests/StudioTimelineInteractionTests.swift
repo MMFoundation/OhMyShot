@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import Synchronization
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 struct StudioTimelineInteractionTests {
     @Test func zoomKeepsThePlayheadAnchoredAndDoesNotChangeRecordingTime() {

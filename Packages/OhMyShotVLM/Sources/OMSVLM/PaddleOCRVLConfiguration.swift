@@ -30,10 +30,12 @@ public struct PaddleOCRVLConfiguration: Decodable, Sendable {
     public struct Quantization: Decodable, Sendable {
         public var groupSize: Int
         public var bits: Int
+        /// Older packs omit the mode and use MLX's affine default.
+        public var mode: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case groupSize = "group_size"
-            case bits
+            case bits, mode
         }
     }
 
@@ -78,5 +80,29 @@ public struct PaddleOCRVLConfiguration: Decodable, Sendable {
         case endToken = "eos_token_id"
         case quantization
         case vision = "vision_config"
+    }
+}
+
+extension PaddleOCRVLConfiguration {
+    /// Check geometry before computing any tensor dimensions from a pack.
+    func validate() throws {
+        let dimensions = [hiddenSize, intermediateSize, heads, keyValueHeads, headDimensions, vocabularySize,
+                          vision.hiddenSize, vision.intermediateSize, vision.heads, vision.imageSize]
+        let gridSide = vision.imageSize / PaddleOCRVLPicture.patchSize
+        guard dimensions.allSatisfy({ $0 > 0 && $0 <= Int(Int32.max) }),
+              layers > 0, vision.layers > 0, ropeTheta.isFinite, ropeTheta > 0,
+              rmsNormEpsilon.isFinite, rmsNormEpsilon > 0, vision.layerNormEpsilon.isFinite, vision.layerNormEpsilon > 0,
+              vision.patchSize == PaddleOCRVLPicture.patchSize, vision.mergeSize == PaddleOCRVLPicture.mergeSize,
+              vision.channels == 3, vision.imageSize >= vision.patchSize,
+              vision.hiddenSize.isMultiple(of: vision.heads), (vision.hiddenSize / vision.heads).isMultiple(of: 4),
+              vision.hiddenSize <= Int(Int32.max) / (vision.mergeSize * vision.mergeSize),
+              gridSide <= Int(Int32.max) / gridSide,
+              heads <= Int(Int32.max) / headDimensions,
+              heads.isMultiple(of: keyValueHeads), headDimensions.isMultiple(of: 2),
+              [imageToken, visionStartToken, endToken].allSatisfy({ (0..<vocabularySize).contains($0) }),
+              ropeScaling.mropeSection.count == 3,
+              ropeScaling.mropeSection.allSatisfy({ (0...headDimensions).contains($0) }),
+              ropeScaling.mropeSection.reduce(0, +) == headDimensions / 2
+        else { throw InferenceWeights.Failure.invalidConfiguration }
     }
 }

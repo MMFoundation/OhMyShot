@@ -26,6 +26,9 @@ public final class InPlaceAnnotationView: NSView {
     public struct Actions {
         public var copy: (Result) -> Void
         public var save: (Result) -> Void
+        /// A save that first asks for a name. Returning nil dismisses the prompt alone. The returned action
+        /// starts delivery only after the overlay has finished, just like a save with no prompt.
+        public var prepareSave: ((Result, NSWindow?) async -> (() -> Void)?)?
         public var openInEditor: (Result) -> Void
         public var cancel: () -> Void
         /// Keeps the marked selection and pins it over the area; nil leaves Pin off the toolbar.
@@ -58,6 +61,7 @@ public final class InPlaceAnnotationView: NSView {
     private let actions: Actions
     private var adjustment: Adjustment?
     private var finished = false
+    private(set) var preparingSave: Task<Void, Never>?
     private var discard = InPlaceDiscardConfirmation()
     private var discardHint: Task<Void, Never>?
     private var isArmingDiscard = false
@@ -165,6 +169,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     isolated deinit {
+        preparingSave?.cancel()
         discardHint?.cancel()
         codeScan?.cancel()
         capsule.releaseColorPanel()
@@ -173,6 +178,8 @@ public final class InPlaceAnnotationView: NSView {
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil, window != nil {
+            preparingSave?.cancel()
+            preparingSave = nil
             clearDiscardHint()
             clearCodes()
             capsule.releaseColorPanel()
@@ -436,6 +443,7 @@ public final class InPlaceAnnotationView: NSView {
     }
 
     private func perform(_ action: InPlaceToolbar.Action) {
+        guard !finished, preparingSave == nil else { return }
         canvas.cancelSpaceTap()
         if action != .cancel { clearDiscardHint() }
         switch action {
@@ -465,7 +473,23 @@ public final class InPlaceAnnotationView: NSView {
         case .copy:
             finish(with: actions.copy)
         case .save:
-            finish(with: actions.save)
+            if let prepareSave = actions.prepareSave {
+                guard let result = result() else { return NSSound.beep() }
+                preparingSave = Task { [weak self, weak window] in
+                    guard !Task.isCancelled else { return }
+                    let save = await prepareSave(result, window)
+                    guard let self, !Task.isCancelled, !finished else { return }
+                    preparingSave = nil
+                    guard let save else {
+                        window?.makeKey()
+                        window?.makeFirstResponder(canvas)
+                        return
+                    }
+                    finish { (_: Actions) in save() }
+                }
+            } else {
+                finish(with: actions.save)
+            }
         case .openInEditor:
             finish(with: actions.openInEditor)
         case .pin:
@@ -484,6 +508,8 @@ public final class InPlaceAnnotationView: NSView {
     /// are kept rather than thrown away. A text mark being written ends first, and an empty one goes, as it does when
     /// its editing ends; with no marks left nothing is done, and the overlay is cancelled as before.
     public func openInEditorIfMarked() {
+        preparingSave?.cancel()
+        preparingSave = nil
         canvas.endEditing()
         guard hasMarks else { return }
         perform(.openInEditor)

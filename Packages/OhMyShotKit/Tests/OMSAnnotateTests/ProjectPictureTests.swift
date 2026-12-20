@@ -46,7 +46,11 @@ struct ProjectPictureTests {
         // Keeping the first's marks writes its picture alone.
         let marked = try ImageExporter.encoded(project(gray: 0.5).capture, as: .png)
         try FileManager.default.createDirectory(at: clientA.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try project(gray: 0).keep(at: clientA, preview: marked, previewURL: first, pictures: PictureStore(directory: folder.appending(path: "pictures")))
+        let saved = try project(gray: 0).keep(
+            at: clientA, preview: marked, previewURL: first, pictures: PictureStore(directory: folder.appending(path: "pictures"))
+        )
+        #expect(saved == first)
+        #expect(try Data(contentsOf: saved) == marked)
         #expect(try red(of: second) == 255)
     }
 

@@ -2,7 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
 
 @MainActor
 struct StudioDocumentStateTests {

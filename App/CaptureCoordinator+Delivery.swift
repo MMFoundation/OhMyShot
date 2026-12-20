@@ -11,15 +11,15 @@ private final class CaptureDeliveryProgress {
     // The picture still to be put on the clipboard, with the file beside it, once the file is there.
     var waiting: (picture: ScreenshotFiles.Picture, png: Data, scale: Double)?
     var copiedAt: Int?
-    // What there is of the capture should keeping it fail: its PNG, the document drawn on it, and its record once
-    // History has it without them.
+    // A failed commit can be retried in the editor with the same source and editable marks.
     var png: Data?
     var document: Data?
     var added: HistoryItem?
     var releaseDelivery: (() -> Void)?
 }
 
-private typealias CaptureHistoryAdd = (Data, ((UUID) -> Void)?) throws -> HistoryItem
+private typealias CaptureHistoryAdd = (Data, CGImage, Double, HistoryStore.EditablePicture?, ((UUID) -> Void)?) throws -> HistoryItem
+typealias RecoveredPictureWrite = (AnnotationDocument, Data, CGImage) throws -> HistoryItem
 
 extension CaptureCoordinator {
     /// Whether a delivered capture goes to the clipboard: as the settings say, always (copying is what
@@ -115,16 +115,40 @@ extension CaptureCoordinator {
         let probe = LatencyProbe("capture.deliver")
         let progress = CaptureDeliveryProgress()
         let scale = pixelsPerPoint ?? (frame.frame.width > 0 ? CGFloat(frame.image.width) / frame.frame.width : 1)
+        // Do not allocate a filename, stage a file, or enter failure recovery that can retain a
+        // picture. This path has no history item, including on clipboard or rendering failure.
+        if followUp.skipsHistory {
+            defer {
+                probe.end()
+                followUp.finish(nil)
+            }
+            guard plan.copies else { return nil }
+            let changeCount = files.pasteboard.changeCount
+            do {
+                let rendered = try await composed(frame.image, scale: scale, marks: marks, background: effectiveBackground)
+                let image = rendered?.image ?? frame.image
+                try Task.checkCancellation()
+                let copied = await files.copy(
+                    .init(image), png: nil, name: "OhMyShot", scale: Double(scale), withFile: false,
+                    profile: plan.profile, ifUnchangedSince: changeCount
+                )
+                guard !Task.isCancelled else { return nil }
+                onCopyWithoutHistory?(copied)
+            } catch {
+                if !Task.isCancelled { reportCaptureFailure() }
+            }
+            return nil
+        }
         // One moment for the name and the record, which a copy saved later is named from again.
-        let takenAt = Date.now
-        let name = settings.nextFileName(date: takenAt, appName: appName, windowTitle: windowTitle)
+        let takenAt = followUp.preparedSave?.date ?? Date.now
+        let name = followUp.preparedSave?.suggestedName ?? settings.nextFileName(date: takenAt, appName: appName, windowTitle: windowTitle)
         let rememberedArea = Self.rememberedArea(area, of: frame, in: displays.layout)
-        // The capture as it was taken, kept in the history under that name.
-        let add = { [history, onDeliveryProfile] (png: Data, hold: ((UUID) -> Void)?) in
+        // Publish only the visible pixels. Keep the original and editable document beside them.
+        let add: CaptureHistoryAdd = { [history, onDeliveryProfile] png, image, imageScale, editable, hold in
             let entry = try history.add(
                 data: png, name: name, fileExtension: ImageExporter.Format.png.fileExtension, kind: .screenshot,
-                pixelWidth: frame.image.width, pixelHeight: frame.image.height, appName: appName, pixelsPerPoint: Double(scale),
-                windowTitle: windowTitle, isTemplateNamed: true, area: rememberedArea, date: takenAt
+                pixelWidth: image.width, pixelHeight: image.height, appName: appName, pixelsPerPoint: imageScale,
+                windowTitle: windowTitle, isTemplateNamed: true, area: rememberedArea, date: takenAt, editable: editable
             )
             hold?(entry.id)
             guard plan.hasCustomProfile else { return entry }
@@ -142,13 +166,11 @@ extension CaptureCoordinator {
             let picture = ScreenshotFiles.Picture(shown.image, hdr: progress.document == nil ? frame.hdrImage : nil)
             await copyBeforeKeeping(picture, png: shown.png, scale: scale, name: name, plan: plan, progress: progress)
             try Task.checkCancellation()
-            var entry = try add(encoded) { [self] in progress.releaseDelivery = acquireDeliveryLease?($0) }
-            progress.added = entry
-            if let document = progress.document {
-                entry = try history.keepAnnotatedImage(
-                    of: entry, with: shown.png, pixelWidth: shown.image.width, pixelHeight: shown.image.height, annotations: document
-                )
+            let editable = progress.document.map { HistoryStore.EditablePicture(original: encoded, annotations: $0) }
+            let entry = try add(shown.png, shown.image, Double(scale), editable) { [self] in
+                progress.releaseDelivery = acquireDeliveryLease?($0)
             }
+            progress.added = entry
             // Before a card, or its absence, can let it go.
             followUp.kept?(entry)
             try Task.checkCancellation()
@@ -201,7 +223,7 @@ extension CaptureCoordinator {
         if plan.profile.clipboardFormat == .fileAndPicture {
             progress.waiting = (picture, png, Double(scale))
         } else if await files.copy(picture, png: png, name: name, scale: Double(scale), profile: plan.profile) {
-            progress.copiedAt = NSPasteboard.general.changeCount
+            progress.copiedAt = files.pasteboard.changeCount
         }
     }
 
@@ -210,9 +232,9 @@ extension CaptureCoordinator {
         progress.waiting = nil
         if await files.copy(
             pending.picture, png: pending.png, name: (entry.fileName as NSString).deletingPathExtension,
-            scale: pending.scale, historyFile: history.fileURL(for: entry), profile: plan.profile
+            scale: pending.scale, profile: plan.profile
         ) {
-            progress.copiedAt = NSPasteboard.general.changeCount
+            progress.copiedAt = files.pasteboard.changeCount
         }
     }
 
@@ -225,7 +247,7 @@ extension CaptureCoordinator {
         // shortcut asked for is not.
         let saved = await files.saveScreenshot(
             fileAt: item.fileURL, entry: entry, scale: Double(scale), picture: picture,
-            asks: followUp.asksForName, output: plan.profile.output
+            asks: followUp.asksForName, output: plan.profile.output, prepared: followUp.preparedSave
         )
         item.savedURL = saved.url
         item.ownSavedURL = saved.url
@@ -256,7 +278,7 @@ extension CaptureCoordinator {
     private func presentDeliveryCard(_ item: QuickAccessItem, plan: CaptureDeliveryPlan, followUp: CaptureFollowUp, recoveryCard: Bool, copiedAt: Int?) {
         if plan.carded || recoveryCard {
             if let deliverCard = followUp.deliverCard {
-                deliverCard(item, copiedAt == NSPasteboard.general.changeCount)
+                deliverCard(item, copiedAt == files.pasteboard.changeCount)
             } else {
                 onCaptured?(item, recoveryCard ? true : plan.showsQuickAccessOverride)
             }
@@ -280,12 +302,17 @@ extension CaptureCoordinator {
             await files.copy(pending.picture, png: pending.png, name: "OhMyShot", scale: pending.scale, withFile: false, profile: plan.profile)
         }
         NSSound.beep()
-        if plan.opensEditor, let openNotKeptInEditor {
-            // The editor holds it, with its marks, and tries History again as it keeps them: on the record History
-            // already has of it, which the editor holds from now on, or adding the capture as taken first.
+        if let openNotKeptInEditor, plan.opensEditor || marks?.isEmpty == false || progress.document != nil {
             let marked = progress.document.flatMap { try? JSONDecoder().decode(AnnotationDocument.self, from: $0) } ?? marks
-            openNotKeptInEditor(frame.image, marked, scale, name, progress.added) { [png = progress.png] in
-                try add(png ?? ImageExporter.encoded(frame.image, as: .png, pixelsPerPoint: Double(scale)), nil)
+            openNotKeptInEditor(frame.image, marked, scale, name, progress.added) { [png = progress.png] document, rendered, image in
+                let editable: HistoryStore.EditablePicture?
+                if document.isEmpty {
+                    editable = nil
+                } else {
+                    let source = try png ?? ImageExporter.encoded(frame.image, as: .png, pixelsPerPoint: Double(scale))
+                    editable = .init(original: source, annotations: try JSONEncoder().encode(document))
+                }
+                return try add(rendered, image, Double(document.scale), editable, nil)
             }
             notice.show(String(localized: "The capture couldn’t be added to History. It’s open in the editor."), near: NSEvent.mouseLocation)
         } else {
@@ -428,11 +455,16 @@ struct CaptureFollowUp {
     /// Whether saving the capture asks for the file's name first, when Settings say to. Someone at the keyboard is
     /// asked (All-In-One's Save too); a save the URL API or a shortcut asked for is nobody's to answer, so it is not.
     var asksForName: Bool
+    /// Already named on the in-place canvas, before committing any other effects of the capture.
+    var preparedSave: ScreenshotFiles.PreparedSave?
     /// Per-shortcut capture and delivery overrides; nil inherits `SettingsStore` directly.
     var options: ResolvedCaptureOptions?
+    /// URL commands can change cursor inclusion for one screenshot without changing the delivery policy.
+    var cursorOverride: Bool?
     /// All-In-One's Copy & Close: `action` is Copy, and the capture goes no further than the clipboard: no card, and
-    /// nothing saved, uploaded, pinned, or opened after it. History keeps it as it keeps every capture.
-    var copiesAndCloses = false
+    /// nothing saved, uploaded, pinned, or opened after it. The separate opt-in action also skips History.
+    private(set) var copiesAndCloses = false
+    private(set) var skipsHistory = false
 
     static var none: CaptureFollowUp { CaptureFollowUp() }
 
@@ -466,7 +498,8 @@ struct CaptureFollowUp {
     func doing(_ choice: AllInOneChoice) -> CaptureFollowUp {
         var followUp = self
         followUp.action = choice.screenshotAction
-        followUp.copiesAndCloses = choice == .copyAndClose
+        followUp.skipsHistory = choice == .copyWithoutHistory
+        followUp.copiesAndCloses = choice == .copyAndClose || followUp.skipsHistory
         return followUp
     }
 }

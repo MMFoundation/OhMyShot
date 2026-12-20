@@ -6,3 +6,6 @@ OMS_HOST_BUNDLE_IDENTIFIER = $(OMS_BUNDLE_ID_PREFIX).ohmyshot
 SWIFT_OPTIMIZATION_LEVEL = -O
 SWIFT_COMPILATION_MODE = wholemodule
 DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+
+// Use the app’s standalone icon sizes. The compiled catalog still contains every rendition.
+ASSETCATALOG_COMPILER_STANDALONE_ICON_BEHAVIOR = default

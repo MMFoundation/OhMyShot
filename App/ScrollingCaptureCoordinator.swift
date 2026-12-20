@@ -171,6 +171,15 @@ final class ScrollingCaptureCoordinator {
         isCapturing ? String(localized: "Finish Scrolling Capture") : String(localized: "Scrolling Capture")
     }
 
+    var cancelMenuTitle: String {
+        panel.isConfirmingCancellation ? String(localized: "Discard Scrolling Capture") : String(localized: "Cancel Scrolling Capture")
+    }
+
+    func requestCancel() {
+        guard isCapturing else { return }
+        panel.requestCancel()
+    }
+
     private func start(
         _ area: CGRect, on display: DisplayInfo, autoScrolls: Bool, appName: String?,
         copiesToClipboard: Bool = true, windowID: CGWindowID? = nil, options: ResolvedCaptureOptions? = nil,
@@ -198,15 +207,21 @@ final class ScrollingCaptureCoordinator {
     ) async {
         guard run == nil else { return }
         let capture = ScrollingCapture(source, preview: ScrollingPanel.previewPixels(on: display))
-        capture.onProgress = { [weak self] progress in self?.progressed(progress) }
-        capture.onStopped = { [weak self] _ in self?.streamEnded() }
         let speed = min(max(settings.scrollingAutoSpeed, 0.25), 3.0)
         let run = Run(
             capture: capture, display: display, appName: appName, copiesToClipboard: copiesToClipboard,
             scrollSpeed: speed, options: options
         )
         self.run = run
-        panel = makePanel()
+        capture.onProgress = { [weak self, weak run] progress in
+            guard let self, let run, self.run === run else { return }
+            progressed(progress)
+        }
+        capture.onStopped = { [weak self, weak run] _ in
+            guard let self, let run, self.run === run else { return }
+            streamEnded()
+        }
+        panel = makePanel(for: run)
         panel.setAutoScrollSpeed(speed)
         do {
             try await capture.start()
@@ -473,8 +488,8 @@ final class ScrollingCaptureCoordinator {
         notice.show(String(localized: "The scrolling capture couldn’t start."), near: NSEvent.mouseLocation, duration: .milliseconds(2500))
     }
 
-    private func makePanel() -> ScrollingPanel {
-        let panel = ScrollingPanel()
+    private func makePanel(for run: Run) -> ScrollingPanel {
+        let panel = ScrollingPanel { [weak run] in (run?.capture.load.views ?? 0) > 0 }
         panel.onDone = { [weak self] in self?.finish() }
         panel.onCancel = { [weak self] in self?.cancel() }
         panel.onAutoScroll = { [weak self] on in self?.setAutoScroll(on) }

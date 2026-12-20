@@ -6,6 +6,39 @@ import OMSCore
 import Testing
 @testable import OMSUI
 
+/// A pin session with its own preferences and archive, independent of every other session.
+@MainActor
+final class PinGroupFixture {
+    private let suite = "OMSUITests-Groups-\(UUID().uuidString)"
+    let settings: SettingsStore
+    let archive = PinArchive(folder: FileManager.default.temporaryDirectory.appending(path: "PinGroups-\(UUID().uuidString)"))
+    private var controllers: [PinController] = []
+
+    init() throws {
+        settings = SettingsStore(defaults: try #require(UserDefaults(suiteName: suite)))
+        settings.pinsAppearInCaptures = true
+        settings.pinsComeBack = true
+    }
+
+    func controller() -> PinController {
+        let actions = PinController.Actions(copy: { _ in }, save: { _ in }, saveAs: { _ in }, annotate: { _ in }, recognizeText: { _ in })
+        let controller = PinController(settings: settings, actions: actions, archive: archive)
+        controllers.append(controller)
+        return controller
+    }
+
+    func finish() {
+        settings.pinsComeBack = false
+        for controller in controllers {
+            controller.keepingChanged()
+            controller.closeAll()
+            controller.finishKeeping()
+        }
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: archive.folder)
+    }
+}
+
 @MainActor
 struct PinViewTests {
     @Test func cornerButtonsTakeClicksOnlyWhileTheyShow() throws {
@@ -76,6 +109,131 @@ struct PinViewTests {
 extension PinViewTests {
     private static let appearance = PinAppearance(cornerRadius: 12, shadow: true, border: true)
 
+    @Test func groupVisibilitySurvivesGlobalToggleEditingAndRelaunch() async throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        let image = try #require(Self.picture(size: CGSize(width: 120, height: 80)) {})
+        let photo = controller.pin(image, scale: 1, origin: .clipboard)
+        let text = controller.pin(text: "Reference")
+        let color = controller.pin(color: try #require(PinColor.parse("#3366FF")))
+        let one = try #require(controller.createGroup(named: " One ", moving: photo))
+        let two = try #require(controller.createGroup(named: "Two", moving: color))
+        controller.movePin(text, to: one)
+        let pictureWindow = try #require(controller.window(for: photo))
+        pictureWindow.transformImage(.rotateRight)
+        pictureWindow.transformImage(.flipHorizontal)
+        pictureWindow.setZoom(1.25)
+        pictureWindow.setOpacity(0.8)
+        pictureWindow.setLocked(true)
+        let colorWindow = try #require(controller.window(for: color))
+        let onlyColor: Set<CGWindowID> = [CGWindowID(colorWindow.windowNumber)]
+        controller.setGroupHidden(true, id: one)
+        #expect(controller.capturedWindowIDs == onlyColor)
+        #expect(!pictureWindow.isVisible && pictureWindow.lockBadgePanel?.isVisible == false)
+        controller.setGroupHidden(false, id: one)
+        controller.setGroupHidden(true, id: two)
+        #expect(controller.capturedWindowIDs.count == 2 && pictureWindow.isVisible && !colorWindow.isVisible)
+        controller.setHidden(true)
+        #expect(controller.capturedWindowIDs.isEmpty)
+        controller.setHidden(false)
+        #expect(pictureWindow.isVisible && !colorWindow.isVisible && controller.capturedWindowIDs.count == 2)
+        #expect(pictureWindow.isLocked && pictureWindow.lockBadgePanel?.parent === pictureWindow)
+        fixture.settings.pinsAppearInCaptures = false
+        #expect(controller.capturedWindowIDs.isEmpty)
+        fixture.settings.pinsAppearInCaptures = true
+        controller.setHidden(true)
+        controller.finishKeeping()
+        let manifest = try #require(fixture.archive.loadNow()?.0)
+        #expect(manifest.pins.map(\.id) == [photo, text, color])
+        #expect(manifest.pins.map(\.groupID) == [one, one, two])
+        #expect(manifest.hidden && manifest.groups == controller.groups)
+        let restored = fixture.controller()
+        restored.restore()
+        let deadline = ContinuousClock.now + .seconds(4)
+        while restored.count < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(restored.count == 3 && restored.areHidden && restored.capturedWindowIDs.isEmpty)
+        let picture = try #require(restored.window(for: photo))
+        #expect(picture.groupID == one && picture.pin.imageRevision == 2 && picture.isTransformed)
+        #expect(picture.isLocked && picture.opacity == 0.8 && picture.zoom == 1.25)
+        restored.setHidden(false)
+        #expect(restored.capturedWindowIDs.count == 2 && restored.window(for: color)?.isVisible == false)
+        restored.deleteGroup(two)
+        #expect(restored.window(for: color)?.groupID == nil && restored.capturedWindowIDs.count == 3)
+        #expect(restored.close(id: text))
+        restored.deleteGroup(one)
+        #expect(restored.restoreLastClosedPin())
+        #expect(restored.window(for: text)?.groupID == nil && picture.groupID == nil)
+    }
+
+    @Test func groupMenusUseOneDestinationAndOfferManageCommandsToVoiceOverAndTheKeyboard() throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        let id = controller.pin(text: "Example")
+        #expect(controller.createGroup(named: "  \n") == nil)
+        #expect(controller.createGroup(named: PinGroup.ungrouped) == nil)
+        let first = try #require(controller.createGroup(named: "  First  ", moving: id))
+        let second = try #require(controller.createGroup(named: "Second"))
+        #expect(controller.createGroup(named: "first") == nil)
+        #expect(!controller.renameGroup(second, to: "First"))
+        #expect(controller.renameGroup(first, to: "Design"))
+        let window = try #require(controller.window(for: id))
+        let view = try #require(window.contentView as? PinView)
+        #expect((view.accessibilityValue() as? String)?.contains("Design") == true)
+        let title = String(localized: "Move to Group", bundle: .module)
+        #expect(view.accessibilityCustomActions()?.contains { $0.name == title } == true)
+        let move = try #require(view.makeMenu().items.first { $0.title == title })
+        func key(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "g", charactersIgnoringModifiers: "g",
+                                         isARepeat: false, keyCode: 5))
+        }
+        let menu = try #require(move.submenu)
+        let fromKeyboard = try #require(view.groupMenu(forKeyEquivalent: key([.command, .option])))
+        #expect(fromKeyboard.items.map(\.title) == menu.items.map(\.title))
+        #expect(try view.groupMenu(forKeyEquivalent: key(.command)) == nil)
+        #expect(try view.groupMenu(forKeyEquivalent: key([.command, .shift])) == nil)
+        #expect(move.toolTip?.contains("⌥⌘G") == true)
+        #expect(menu.items.filter { $0.state == .on }.map(\.title) == ["Design"])
+        #expect(menu.item(withTitle: String(localized: "Rename Group…", bundle: .module)) != nil)
+        let status = try #require(controller.groupMenuEntries().first { $0.title == "Design" })
+        let hide = try #require(status.children?().first)
+        hide.perform()
+        #expect(controller.capturedWindowIDs.isEmpty)
+        controller.movePin(id, to: second)
+        #expect(window.groupID == second && controller.capturedWindowIDs.count == 1)
+        controller.movePin(id, to: UUID())
+        #expect(window.groupID == second)
+        controller.movePin(id, to: nil)
+        #expect(controller.moveMenu(for: id).items.filter { $0.state == .on }.map(\.title) == [PinGroup.ungrouped])
+    }
+
+    @Test func disablingRestoreClearsGroupNamesAndStopsPendingWritesAndReads() async throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        let id = controller.pin(text: "Sample")
+        let group = try #require(controller.createGroup(named: "Research", moving: id))
+        controller.finishKeeping()
+        #expect(fixture.archive.loadNow()?.0.groups?.first?.id == group)
+        let next = fixture.controller()
+        next.restore()
+        // Finish reading while the callback is still waiting on this main-actor turn.
+        fixture.archive.finish()
+        fixture.settings.pinsComeBack = false
+        controller.keepingChanged()
+        next.keepingChanged()
+        controller.setGroupHidden(true, id: group)
+        controller.renameGroup(group, to: "Other")
+        controller.finishKeeping()
+        await Task.yield()
+        next.finishKeeping()
+        #expect(!FileManager.default.fileExists(atPath: fixture.archive.folder.path(percentEncoded: false)))
+        #expect(controller.count == 1 && next.count == 0)
+        #expect(controller.groups.first?.name == "Other")
+    }
+
     /// A text card at `zoom` in its pin window, which is never shown.
     private func card(_ text: String, zoom: CGFloat = 1) throws -> (view: PinView, text: PinTextView) {
         let content = PinController.Content.text(text)
@@ -115,6 +273,38 @@ extension PinViewTests {
         let own = try #require(PinWindow(pin: pin, frame: frame, zoom: 1, appearance: Self.appearance, actions: actions).fileForDrag())
         defer { try? FileManager.default.removeItem(at: own) }
         #expect(FileManager.default.fileExists(atPath: own.path(percentEncoded: false)))
+    }
+
+    @Test func transformedFilePinHandsOverThePixelsShownByItsWindow() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Test.jpg")
+        let image = try #require(Self.picture(size: CGSize(width: 120, height: 80)) {
+            NSColor.black.setFill()
+            NSRect(x: 0, y: 0, width: 40, height: 30).fill()
+        })
+        try ImageExporter.encoded(image, as: .jpeg).write(to: file)
+        let loaded = try #require(await PinController.Pin.loadFile(at: file, fallbackScale: 1))
+        let pin = PinController.Pin(id: UUID(), content: .image(loaded.picture.image, scale: 1), origin: .file(file), sourceDigest: loaded.digest)
+        let actions = PinController.Actions(
+            copy: { _ in }, save: { _ in }, saveAs: { _ in }, annotate: { _ in }, recognizeText: { _ in },
+            fileForDrag: { $0.ownFile(in: folder) }
+        )
+        let window = PinWindow(pin: pin, frame: CGRect(origin: .zero, size: PinWindow.baseSize(of: pin.content)),
+                               zoom: 1, appearance: Self.appearance, actions: actions)
+        defer { window.tearDown() }
+        #expect(window.fileForDrag()?.pathExtension == "jpg")
+        for change in [PictureChange.rotateRight, .flipHorizontal, .flipVertical] {
+            window.transformImage(change)
+            let url = try #require(window.fileForDrag())
+            guard case .image(let visible, _) = window.pin.content else {
+                Issue.record("No picture")
+                return
+            }
+            #expect(url.pathExtension == "png")
+            #expect(try Data(contentsOf: url) == ImageExporter.encoded(visible, as: .png, pixelsPerPoint: 1))
+        }
     }
 
     /// A picture resized in the editor to fewer pixels than points pins at the size the editor shows it; a scale that is

@@ -4,6 +4,17 @@ import Testing
 @testable import OMSOCR
 
 struct ReadingLayoutTests {
+    @Test func onlyBoundedDisjointCodeRegionsCanShareOneVisionPass() {
+        let first = CGRect(x: 20, y: 12, width: 1200, height: 128)
+        let next = first.offsetBy(dx: 0, dy: 180)
+        #expect(VisionPipeline.canPackRegions([first, next]))
+        #expect(!VisionPipeline.canPackRegions([first, next], gutter: 16))
+        #expect(!VisionPipeline.canPackRegions([first]))
+        #expect(!VisionPipeline.canPackRegions([first, first.offsetBy(dx: 1, dy: 16)]))
+        #expect(!VisionPipeline.canPackRegions([first, CGRect(x: 0, y: 200, width: 200, height: 600)]))
+        #expect(!VisionPipeline.canPackRegions((0..<7).map { first.offsetBy(dx: 0, dy: CGFloat($0 * 160)) }))
+    }
+
     private func line(_ text: String, x: Double = 0, y: Double, width: Double = 280, height: Double = 20,
                       direction: OCRLine.Direction? = .leftToRight, table: Bool = false) -> OCRLine {
         OCRLine(text: text, box: CGRect(x: x, y: y, width: width, height: height), confidence: 1,

@@ -1,10 +1,12 @@
 import CoreGraphics
 import Foundation
-import OMSCore
+import OMSMedia
 
 /// How a Studio recording is filmed again: everything the Studio window sets, kept in the recording's
 /// project beside the telemetry so it can be set again later.
 nonisolated public struct StudioProject: Codable, Equatable, Sendable {
+    @_spi(StudioUI) public static var resourceBundle: Bundle { .module }
+
     public enum Background: Codable, Equatable, Sendable {
         /// One of the built-in gradients, by name: the annotation editor's backgrounds.
         case gradient(String)
@@ -371,6 +373,8 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
     public struct RedactionMask: Codable, Equatable, Identifiable, Sendable {
         public enum Style: String, Codable, CaseIterable, Sendable { case blur, pixelate, solid }
+        /// Absent in older files, which used source time for rendering but movie time for multi-clip edits.
+        enum Binding: String, Codable, Sendable { case source, review }
 
         public struct Color: Codable, Equatable, Sendable {
             public var red: Double
@@ -387,6 +391,11 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         }
 
         public var id: UUID
+        /// The same project-local asset name as TimelineClip. Nil identifies the primary recording.
+        public var mediaAsset: String?
+        var binding: Binding?
+        public var needsReview: Bool { binding == .review }
+        /// Seconds in that asset, before cuts, speed changes, duplication or reordering.
         public var start: Double
         public var end: Double
         /// Normalized source coordinates with the origin at the top left, before cropping or zooming.
@@ -396,9 +405,12 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         public var color: Color
 
         public init(
-            id: UUID = UUID(), start: Double, end: Double, rect: CGRect, style: Style = .solid, strength: Double = 0.7, color: Color = .black
+            id: UUID = UUID(), start: Double, end: Double, rect: CGRect, style: Style = .solid, strength: Double = 0.7,
+            color: Color = .black, mediaAsset: String? = nil
         ) {
             self.id = id
+            self.mediaAsset = mediaAsset
+            binding = .source
             self.start = start
             self.end = end
             self.rect = rect
@@ -412,8 +424,13 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
                   rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width.isFinite, rect.size.height.isFinite else { return nil }
             var mask = self
             mask.start = max(0, start)
-            mask.end = min(duration, end)
-            mask.rect = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            // A trimmed or removed clip may come back. Its source can outlast the primary recording.
+            mask.end = mediaAsset == nil ? min(duration, end) : end
+            // Computing maxY - minY for an already valid rectangle changes 0.4 to 0.4000000000000001
+            // at y = 0.2, making an unchanged project differ from its saved export marker.
+            let unitRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            let standard = rect.standardized
+            mask.rect = unitRect.contains(standard) ? standard : standard.intersection(unitRect)
             guard mask.end > mask.start, !mask.rect.isEmpty else { return nil }
             func unit(_ v: Double) -> Double { v.isFinite ? min(max(v, 0), 1) : 1 }
             mask.strength = unit(strength)
@@ -819,6 +836,8 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     public var cursor: Cursor
     public var showsCursor: Bool
     public var redactions: [RedactionMask]
+    /// Even if the last proposed mask was removed during review, History must wait for the reviewed movie.
+    var migratedRedactions: Bool?
     public var zooms: [Zoom]
     /// Target magnification for automatic click-to-zoom (`1.2...10.0`, default `2.0`).
     public var clickZoomScale: Double
@@ -936,7 +955,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case background, padding, cornerRadius, shadow, aspect, cursor, zooms, cuts, showsKeys, keystrokeMode, automaticZooms, camera, cameraSegments, motionBlur, quality,
             outputMaxSide, framesPerSecond, audio, speeds, crop, showsCursor, redactions, colorAdjustments,
-            clickZoomScale, zoomsOnSingleClick, followMouse, followZoomScale, sharpTextZoom, clips, textOverlays, freezeFrames
+            clickZoomScale, zoomsOnSingleClick, followMouse, followZoomScale, sharpTextZoom, clips, textOverlays, freezeFrames, migratedRedactions
     }
 
     /// A project saved before a setting existed takes its default.
@@ -952,6 +971,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         cursor = try container.decodeIfPresent(Cursor.self, forKey: .cursor) ?? defaults.cursor
         showsCursor = try container.decodeIfPresent(Bool.self, forKey: .showsCursor) ?? true
         redactions = try container.decodeIfPresent([RedactionMask].self, forKey: .redactions) ?? []
+        migratedRedactions = try container.decodeIfPresent(Bool.self, forKey: .migratedRedactions)
         zooms = try container.decodeIfPresent([Zoom].self, forKey: .zooms) ?? []
         clickZoomScale = Self.clampedZoomScale(try container.decodeIfPresent(Double.self, forKey: .clickZoomScale) ?? defaults.clickZoomScale)
         zoomsOnSingleClick = try container.decodeIfPresent(Bool.self, forKey: .zoomsOnSingleClick) ?? defaults.zoomsOnSingleClick
@@ -959,7 +979,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         followZoomScale = Self.clampedZoomScale(try container.decodeIfPresent(Double.self, forKey: .followZoomScale) ?? defaults.followZoomScale)
         sharpTextZoom = try container.decodeIfPresent(Bool.self, forKey: .sharpTextZoom) ?? defaults.sharpTextZoom
         cuts = try container.decodeIfPresent([ClosedRange<Double>].self, forKey: .cuts) ?? []
-        clips = (try? container.decodeIfPresent([TimelineClip].self, forKey: .clips)) ?? []
+        clips = try container.decodeIfPresent([TimelineClip].self, forKey: .clips) ?? []
         textOverlays = (try? container.decodeIfPresent([TextOverlay].self, forKey: .textOverlays)) ?? []
         freezeFrames = (try? container.decodeIfPresent([FreezeFrame].self, forKey: .freezeFrames)) ?? []
         showsKeys = try container.decodeIfPresent(Bool.self, forKey: .showsKeys) ?? defaults.showsKeys
@@ -999,9 +1019,9 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     public func opened(for telemetry: StudioTelemetry, duration: Double) -> StudioProject {
         var project = self
         project.cuts = Self.normalizedCuts(cuts, duration: duration)
-        project.redactions = redactions.compactMap { $0.normalized(duration: duration) }
         project.speeds = Self.normalizedSpeeds(speeds, duration: duration)
         project.clips = clips.compactMap { $0.normalized(primaryDuration: duration) }
+        project.normalizeRedactions(primaryDuration: duration)
         let overlayLimit = project.clips.isEmpty ? duration : max(duration, project.clips.reduce(0) { $0 + $1.playedDuration })
         project.textOverlays = textOverlays.compactMap { $0.normalized(duration: overlayLimit) }
         project.freezeFrames = freezeFrames.compactMap { $0.normalized(recordingDuration: duration) }.sorted { $0.at < $1.at }
@@ -1062,7 +1082,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
     /// How long `range` of the recording plays in the movie, at the speeds set across it: a cut there makes the movie
     /// this much shorter.
-    func playedLength(of range: ClosedRange<Double>) -> Double {
+    @_spi(StudioUI) public func playedLength(of range: ClosedRange<Double>) -> Double {
         speeds.reduce(range.upperBound - range.lowerBound) { length, speed in
             let overlap = max(0, min(range.upperBound, speed.end) - max(range.lowerBound, speed.start))
             return length - overlap + overlap / speed.rate

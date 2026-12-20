@@ -10,6 +10,8 @@ public enum AllInOneChoice: Equatable, Sendable {
     /// Copy & Close: a screenshot copied as Copy copies it, and nothing more: no Quick Access card, and nothing saved,
     /// uploaded, pinned, or opened after it.
     case copyAndClose
+    /// Copy the rendered picture alone, with no history record or file representation.
+    case copyWithoutHistory
     case markUp
     case selfTimer(Int?)
     case text
@@ -20,7 +22,7 @@ public enum AllInOneChoice: Equatable, Sendable {
 
     var usesWindowSnapshots: Bool {
         switch self {
-        case .screenshot, .copyAndClose, .text, .translate: true
+        case .screenshot, .copyAndClose, .copyWithoutHistory, .text, .translate: true
         case .markUp, .selfTimer, .color, .scroll, .record: false
         }
     }
@@ -30,7 +32,7 @@ public enum AllInOneChoice: Equatable, Sendable {
     public var screenshotAction: CaptureAction? {
         switch self {
         case .screenshot(let action): action
-        case .copyAndClose: .copy
+        case .copyAndClose, .copyWithoutHistory: .copy
         case .markUp, .selfTimer, .text, .translate, .color, .scroll, .record: nil
         }
     }

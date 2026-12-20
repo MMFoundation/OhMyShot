@@ -116,6 +116,24 @@ struct QuickAccessCardButtonsTests {
         #expect(titles[share + 1] == "AirDrop")
     }
 
+    @Test func editingReplacesCopyLinkWithUploadCurrentVersionInTheMenuAndVoiceOver() throws {
+        let card = try card(ItemLayout())
+        let click = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        card.hasLink = { true }
+        #expect(card.menu(for: click)?.items.contains { $0.title == "Copy Link" } == true)
+        card.hasLink = { false }
+        card.offersCurrentVersion = { true }
+        let menu = try #require(card.menu(for: click)).items.map(\.title)
+        let spoken = try #require(card.accessibilityCustomActions()).map(\.name)
+        for titles in [menu, spoken] {
+            #expect(titles.contains("Upload Current Version"))
+            #expect(!titles.contains("Copy Link"))
+        }
+    }
+
     /// The buttons Settings choose reach every card, those showing and those to come.
     @Test func theStackGivesEveryCardTheButtonsChosen() throws {
         let stack = CardStackView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))

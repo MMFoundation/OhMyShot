@@ -53,6 +53,27 @@ public final class PaddleOCRVLReader {
         self.prompts = prompts
     }
 
+    /// Called once by the serial text reader before its first use of MLX. MLX 0.32.3
+    /// opens the default library by URL and retains it on its process-wide Metal device.
+    /// Force that initialization while the private temporary file exists.
+    public static func prepareMetalLibrary(at archive: URL) throws {
+        guard GPU.metallib == nil else { return }
+        let packed = try Data(contentsOf: archive)
+        let library = try (packed as NSData).decompressed(using: .lzma) as Data
+        guard library.starts(with: "MTLB".utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "default.metallib")
+        try library.write(to: file, options: .withoutOverwriting)
+        GPU.metallib = file
+        defer { GPU.metallib = nil }
+        try MLX.withError {
+            eval(MLXArray([Int32(0)]).asType(.float32, stream: .gpu))
+        }
+    }
+
     public static func load(from folder: URL) throws -> PaddleOCRVLReader {
         // MLX keeps the GPU buffers a reading lets go of for the next to reuse, without bound: three readings in one
         // process had grown the footprint by 4 GB. A little is kept, and the rest let go after each reading.

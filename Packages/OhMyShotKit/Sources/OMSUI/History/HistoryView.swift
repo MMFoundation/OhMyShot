@@ -77,7 +77,7 @@ struct HistoryView: View {
                 ? String(localized: "No Results", bundle: .module)
                 : String(localized: "\(count) captures found", bundle: .module)).post()
         }
-        .quickLookPreview($model.previewURL, in: model.visiblePreviewURLs)
+        .quickLookPreview($model.previewURL, in: model.previewURL == nil ? [] : model.visiblePreviewURLs)
         .confirmingTrash($model.trashRequest, immediately: model.deletion.immediately) { items in model.moveToTrash(items) }
         .alert(Text(verbatim: model.deletion.failed), isPresented: Binding(
             get: { model.trashFailure != nil }, set: { if !$0 { model.trashFailure = nil } }
@@ -606,9 +606,22 @@ struct HistoryView: View {
     }
 
     private func selectionBar(for selected: [HistoryItem]) -> some View {
-        let collage = model.collageItems(from: nil)
-        let pdf = model.pdfItems(from: nil)
-        return HStack(spacing: 4) {
+        let screenshots = model.imageSelection(from: nil, minimum: 2)
+        return ViewThatFits(in: .horizontal) {
+            selectionControls(selected, screenshots: screenshots, compact: false)
+            selectionControls(selected, screenshots: screenshots, compact: true)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+        .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Selection actions", bundle: .module))
+    }
+
+    private func selectionControls(_ selected: [HistoryItem], screenshots: [HistoryItem], compact: Bool) -> some View {
+        HStack(spacing: 4) {
             Text("\(selected.count) selected", bundle: .module)
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
@@ -620,23 +633,37 @@ struct HistoryView: View {
                 .frame(height: 16)
                 .padding(.horizontal, 2)
 
-            SelectionBarButton(symbol: "doc.on.doc", title: Text("Copy", bundle: .module)) {
+            SelectionBarButton(symbol: "doc.on.doc", title: compact ? nil : Text("Copy", bundle: .module)) {
                 model.copy(selected)
             }
-            SelectionBarButton(symbol: "square.and.arrow.down", title: Text("Save", bundle: .module)) {
+            .help(Text("Copy", bundle: .module))
+            .accessibilityLabel(Text("Copy", bundle: .module))
+            SelectionBarButton(symbol: "square.and.arrow.down", title: compact ? nil : Text("Save", bundle: .module)) {
                 selected.forEach(model.actions.save)
             }
-            if !collage.isEmpty {
-                SelectionBarButton(symbol: "rectangle.grid.2x2", title: Text("Collage…", bundle: .module)) {
-                    model.actions.combine(collage)
+            .help(Text("Save", bundle: .module))
+            .accessibilityLabel(Text("Save", bundle: .module))
+            if !screenshots.isEmpty {
+                if let copy = model.actions.copyCombinedText {
+                    SelectionBarButton(symbol: "text.viewfinder") { copy(screenshots, model.window) }
+                        .help(Text("Copy Combined Text", bundle: .module))
+                        .accessibilityLabel(Text("Copy Combined Text", bundle: .module))
                 }
-                .accessibilityLabel(Text("Combine \(collage.count) into Collage…", bundle: .module))
-            }
-            if !pdf.isEmpty {
-                SelectionBarButton(symbol: "doc.richtext", title: Text("PDF…", bundle: .module)) {
-                    model.actions.exportPDF(pdf, model.window)
+                if screenshots.count == 2, let compare = model.actions.compareScreenshots {
+                    SelectionBarButton(symbol: "rectangle.split.2x1") { compare(screenshots) }
+                        .help(Text("Compare Selected Screenshots…", bundle: .module))
+                        .accessibilityLabel(Text("Compare Selected Screenshots…", bundle: .module))
                 }
-                .accessibilityLabel(Text("Export \(pdf.count) as PDF…", bundle: .module))
+                SelectionBarButton(symbol: "rectangle.grid.2x2", title: compact ? nil : Text("Collage…", bundle: .module)) {
+                    model.actions.combine(screenshots)
+                }
+                .help(Text("Collage…", bundle: .module))
+                .accessibilityLabel(Text("Combine \(screenshots.count) into Collage…", bundle: .module))
+                SelectionBarButton(symbol: "doc.richtext", title: compact ? nil : Text("PDF…", bundle: .module)) {
+                    model.actions.exportPDF(screenshots, model.window)
+                }
+                .help(Text("PDF…", bundle: .module))
+                .accessibilityLabel(Text("Export \(screenshots.count) as PDF…", bundle: .module))
             }
 
             Divider()
@@ -657,13 +684,6 @@ struct HistoryView: View {
             .help(Text("Clear Selection", bundle: .module))
             .accessibilityLabel(Text("Clear Selection", bundle: .module))
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-        .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Selection actions", bundle: .module))
     }
 }
 

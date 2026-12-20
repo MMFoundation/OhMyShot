@@ -8,9 +8,11 @@ Debug builds answer `ohmyshot-dev://` instead, and show up in Shortcuts as "OhMy
 
 ## URL scheme
 
-OhMyShot accepts [CleanShot X's command names and parameters](https://cleanshot.com/docs-api) under
-`ohmyshot://`, and adds commands such as `run-preset`, `translate-area`, and `capture-formula`.
-Unknown parameters are ignored.
+Use `ohmyshot://` in place of `cleanshot://` for the [CleanShot X commands](https://cleanshot.com/docs-api)
+listed below. OhMyShot adds commands such as `run-preset`, `translate-area`, and `capture-formula`.
+Unknown parameters are ignored. A successful `open` only means macOS accepted the URL. The capture may
+still be refused, cancelled, or interrupted. To pass a finished screenshot to another step, use
+[Shortcuts](#shortcuts-and-spotlight).
 
 The first time an app or a script sends a command, OhMyShot asks whether it may. Apps are approved one by one, by
 bundle identifier. Identified command-line tools (including scripts that use `open` or `osascript`) share one
@@ -32,9 +34,17 @@ in a separate terminal; `-W` keeps the sender alive and waits for the app to qui
 ### Areas
 
 `x`, `y`, `width`, and `height` come together or not at all. They are points on one display, measured from its
-bottom-left corner. `display` numbers the displays from 1, the main display, in the order macOS lists them.
-Without `display`, the area is on the display under the pointer. An area reaching past its display is cut to fit.
-An area off its display, or a display that isn't attached, makes OhMyShot beep and do nothing.
+bottom-left corner. Both dimensions must be positive. `display` numbers the displays in macOS order at
+the time of the request, starting with 1 for the main display. Without `display`, coordinates refer to the
+display under the pointer. An area extending past the display is clipped to fit.
+
+An unavailable display, an incomplete or off-screen area, or an invalid timer length stops the request.
+OhMyShot shows a brief notice and logs the error. Nothing goes to History, the clipboard, a file, or an
+upload destination. If the display layout changes during a countdown, the timer is cancelled. Reconnecting
+the display does not restart it.
+
+For `capture-fullscreen` and `self-timer`, `cursor=true` includes the pointer when it is inside the capture
+and `cursor=false` leaves it out. Omit `cursor` to use Settings. The option applies to this capture only.
 
 ### After a capture: `action`
 
@@ -55,11 +65,11 @@ should happen after a capture:
 |---|---|---|
 | `all-in-one` | area | Opens All-In-One. With an area, the area comes framed with All-In-One's bar, to adjust and then capture, copy, save, annotate, pin, upload, read, scroll, or record. |
 | `run-preset` (or `custom-shortcut`) | exactly one of `id`, `name` | Runs a saved custom capture shortcut with its own capture and delivery settings. Pass its stable UUID or its exact display name. A missing or ambiguous name runs nothing; use the UUID if two presets share a name. |
-| `capture-area` | area, `action` | Opens Capture Area. With an area, captures it at once without the overlay. That area is the next Capture Previous Area. |
-| `capture-previous-area` | `action` | Captures the area chosen last again, as the screen shows it now. Beeps if no area was chosen since launch. |
-| `capture-fullscreen` | `action` | Captures the display under the pointer. |
+| `capture-area` | area, `action` | With coordinates, captures immediately. Otherwise, drag and release to capture, or [press Tab before releasing](keyboard.md#the-size-control-tab) to adjust the area first. |
+| `capture-previous-area` | `action` | Repeats the last area capture if its screens are still in place. Before the first area of a session it can use the area remembered by All-In-One. If no valid area is available, choose a new one. |
+| `capture-fullscreen` | `display`, `cursor`, `action` | Captures the numbered display or, by default, the one under the pointer. Use `capture-area` for a rectangle. |
 | `capture-window` | `action` | Opens Capture Window. |
-| `self-timer` | `action` | Opens Capture Area. What you choose is captured once the Self-Timer delay is over. |
+| `self-timer` | area, `display`, `seconds`, `cursor`, `action` | All four coordinates start the countdown immediately. Without coordinates, choose interactively, on the specified display if given. Use a whole number from 1 to 99 for `seconds`, or omit it for the delay in Settings. |
 | `scrolling-capture` | area, `start`, `autoscroll` | Opens Scrolling Capture. With an area, the scrolling bar comes up around it. `start=true` starts the capture without the bar, at once when there is an area. `autoscroll=true` lets the app scroll (needs Accessibility). While a scrolling capture runs, finishes it. |
 | `pin` | `filepath` | Pins the picture at `filepath`. Without one, asks for a file. |
 | `record-screen` | area | Opens Record Screen. With an area, the recording bar comes up around it. While recording, stops. |
@@ -75,7 +85,9 @@ should happen after a capture:
 | `pin-from-clipboard` | | OhMyShot's own. Pins what the clipboard holds: a picture, then a color (or text that is exactly a color's value), then any other text. Beeps when there is nothing to pin. |
 | `toggle-pins` | | OhMyShot's own. Hides every pin, or shows them again where they were. Does nothing while no pin is open. |
 | `screen-guides` (or `guides`) | | OhMyShot's own. Shows or hides live alignment guides and layout grids over the screen. |
-| `save-replay` | | Saves the available Instant Replay buffer, up to the configured buffer length (macOS 15 or later). Does not turn Replay on. The separate Quick Save length applies to the menu command and global shortcut, not this URL. |
+| `toggle-replay` | | Turns Instant Replay buffering on or off. |
+| `replay-overlay` (or `toggle-replay-overlay`) | | Shows or hides the replay controls. |
+| `save-replay` | | Saves the [full available buffer](#instant-replay) for each active display. Leaves Replay off if it was off. |
 | `toggle-desktop-icons`, `hide-desktop-icons`, `show-desktop-icons` | | Covers the desktop icons with a picture of the wallpaper, or removes the cover. See [Desktop icons](#desktop-icons). |
 | `add-quick-access-overlay` | `filepath` (required) | Adds a copy of a picture, an MP4 or MOV, or a GIF to Capture History and shows its Quick Access card, whatever Settings says about cards. The file itself is left where it is. |
 | `open-history` | | Opens Capture History. |
@@ -85,12 +97,35 @@ should happen after a capture:
 `filepath` must be an absolute path. A leading `~` is expanded. Percent-encode the path. A `+` is read as a plus
 sign, not as a space.
 
+Run the examples individually. The two commands with `display=2` require a second display.
+The timer with coordinates starts immediately. The one with only `seconds=3` waits for your selection.
+
 ```sh
 open "ohmyshot://capture-area?x=0&y=0&width=800&height=600&display=1&action=save"
+open "ohmyshot://capture-fullscreen?display=2&cursor=false&action=copy"
+open "ohmyshot://self-timer?display=2&x=100&y=80&width=640&height=360&seconds=7&cursor=true&action=save"
+open "ohmyshot://self-timer?seconds=3"
 open "ohmyshot://capture-text?filepath=$HOME/Desktop/receipt.png&linebreaks=false"
 open "ohmyshot://capture-formula?filepath=$HOME/Desktop/equation.png"
 open "ohmyshot://run-preset?name=Window%20for%20Docs"
 ```
+
+### Instant Replay
+
+Instant Replay is available on macOS 15 or later and starts off on a fresh install. Enable it in
+Settings › Recording before saving a clip. **Buffer length** and **Quick save length** both default
+to 30 seconds. Choose a buffer of 15 or 30 seconds, or 1, 2, 3, or 5 minutes.
+
+For example, set the buffer to 2 minutes and Quick Save to 15 seconds. With two minutes available, the
+menu bar’s **Quick Save Replay** and its global shortcut save the latest 15 seconds. The URL
+`ohmyshot://save-replay`, the **Save Instant Replay** action in Shortcuts, and Raycast’s **Save Replay**
+save all two minutes. Each active display produces its own clip. If less time is buffered, only that
+part is saved.
+
+With **Selected Displays**, unplugging a screen pauses its buffer. If none of your selections remain
+available, both video and audio pause. Reconnecting a recognized screen resumes buffering while Replay
+is enabled and permissions and power settings allow it. If a screen cannot be identified, select it
+again in the replay panel.
 
 ### Desktop icons
 
@@ -137,7 +172,9 @@ These actions appear in the Shortcuts app under OhMyShot:
 | Pick Color | | Opens the picker; copies the chosen color to the clipboard. |
 | Measure Screen | | Opens Measure. |
 | Draw on Screen | | Starts or stops drawing. |
-| Save Replay | | Saves the buffered clip for each active display (macOS 27 or later). No returned file. |
+| Save Instant Replay | | Saves the [full available buffer](#instant-replay) for each active display on macOS 15 or later. No returned file. |
+| Toggle Instant Replay | | Turns buffering on or off. |
+| Instant Replay Overlay | | Shows or hides the replay controls. |
 | Record Screen | | |
 | Scrolling Capture | Auto-scroll | |
 | Open Capture History | | |
@@ -175,7 +212,7 @@ Raycast opens the URL, the prompt names Raycast or command-line tools.
 | Recognize Text in Image, Pin Image, Annotate Image | Use the Finder selection. Recognize Text in Image requires one; the other two open a file picker if there is none. |
 | Annotate Clipboard Image | Opens the clipboard image in the editor. |
 | Pick Color, Measure, Draw on Screen, Guides & Layout | Open or toggle the corresponding screen tools. |
-| Save Replay | Saves from the active Replay buffers on macOS 27 or later. |
+| Save Replay | Runs `save-replay` on macOS 15 or later and saves the [full available buffer](#instant-replay) for each active display. |
 | Toggle Desktop Icons, Open Capture History, Restore Recently Closed, Open OhMyShot Settings | Toggle desktop icons, show history, restore the last closed card, or open Settings. |
 
 To try it, run `npm install && npm run dev` in `Integrations/Raycast`. Raycast then lists the commands. Its App

@@ -7,12 +7,12 @@ let package = Package(
     name: "ocr-bench",
     platforms: [.macOS(.v15)],
     dependencies: [
-        .package(path: "../../Packages/OhMyShotKit"),
+        .package(name: "OhMyShotRuntime", path: "../../Packages/OhMyShotKit/Sources"),
     ],
     targets: [
         .executableTarget(
             name: "ocr-bench",
-            dependencies: [.product(name: "OMSOCR", package: "OhMyShotKit")],
+            dependencies: [.product(name: "OMSOCR", package: "OhMyShotRuntime")],
             swiftSettings: [
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
                 .enableUpcomingFeature("InferIsolatedConformances"),

@@ -225,7 +225,7 @@ public enum ExportedFiles {
         return destination
     }
 
-    /// How many of the clipboard's files are kept: the last few copies, which an app slow to paste, or a clipboard
+    /// How many of the clipboard's copies are kept: the last few batches, which an app slow to paste, or a clipboard
     /// manager, may still name. An older one goes as a new one is made, so copying again and again does not fill the
     /// caches.
     public static let clipboardFilesKept = 5
@@ -233,23 +233,68 @@ public enum ExportedFiles {
     /// A picture in memory made into a file named `name`, for the clipboard's file. Each is in a folder of its own
     /// under `Clipboard`, which holds only the last few, so uploads (see `file(forPicture:…)`) never lose theirs to it.
     public static func file(
-        forClipboard image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput, in folder: URL = standardFolder
+        forClipboard image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput,
+        png: Data? = nil, in folder: URL = standardFolder
     ) throws -> URL {
-        let encoded = try PictureExport.encode(image, pixelsPerPoint: pixelsPerPoint, hdr: hdr, output: output)
+        try clipboardBatch(in: folder) { directory in
+            // Use the exact bytes offered as public.png, including the original DPI, when no conversion is needed.
+            if output.isUnchanged, let png {
+                let file = directory.appending(path: "\(name).png")
+                try png.write(to: file, options: .atomic)
+                return file
+            }
+            let encoded = try PictureExport.encode(image, pixelsPerPoint: pixelsPerPoint, hdr: hdr, output: output)
+            let file = directory.appending(path: "\(name).\(encoded.fileExtension)")
+            try encoded.data.write(to: file, options: .atomic)
+            return file
+        }
+    }
+
+    /// A multi-selection counts as a single copy. Never expose the live file, even when there is no conversion.
+    /// Separate subfolders keep two files with the same base name distinct after format conversion.
+    public static func filesForClipboard(
+        _ captures: [(URL, Double?, ScreenshotOutput)], in folder: URL = standardFolder
+    ) throws -> [URL] {
+        try clipboardBatch(in: folder) { directory in
+            try captures.enumerated().map { index, capture in
+                try Task.checkCancellation()
+                let (url, scale, output) = capture
+                let target = directory.appending(path: String(index), directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                if output.isUnchanged || !isPicture(url) {
+                    let file = target.appending(path: url.lastPathComponent)
+                    try FileManager.default.copyItem(at: regularFile(at: url), to: file)
+                    try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path(percentEncoded: false))
+                    return file
+                }
+                let encoded = try PictureExport.encode(fileAt: url, pixelsPerPoint: scale, output: output)
+                let file = target.appending(path: "\(url.deletingPathExtension().lastPathComponent).\(encoded.fileExtension)")
+                try encoded.data.write(to: file, options: .atomic)
+                return file
+            }
+        }
+    }
+
+    private static func clipboardBatch<Value>(in folder: URL, write: (URL) throws -> Value) throws -> Value {
         let clipboard = folder.appending(path: "Clipboard", directoryHint: .isDirectory)
         let directory = clipboard.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appending(path: "\(name).\(encoded.fileExtension)")
-        try encoded.data.write(to: destination, options: .atomic)
-        removeAllButNewest(in: clipboard, keeping: clipboardFilesKept)
-        return destination
+        do {
+            let result = try write(directory)
+            removeAllButNewest(in: clipboard, keeping: clipboardFilesKept)
+            return result
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
     }
 
     @concurrent
     public static func fileOffMain(
-        forClipboard image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput, in folder: URL = standardFolder
+        forClipboard image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput,
+        png: Data? = nil, in folder: URL = standardFolder
     ) async throws -> URL {
-        try file(forClipboard: image, hdr: hdr, named: name, pixelsPerPoint: pixelsPerPoint, output: output, in: folder)
+        try file(forClipboard: image, hdr: hdr, named: name, pixelsPerPoint: pixelsPerPoint, output: output, png: png, in: folder)
     }
 
     /// Takes away the copies nobody can still want, and the folders they leave empty.
@@ -300,7 +345,7 @@ public enum ExportedFiles {
 
     /// Which version of a file this is: its file number, which a file written over atomically (as the history writes)
     /// changes, its size, and when it was last written. Not through the URL, which remembers what it was first asked.
-    private static func revision(of url: URL) throws -> String {
+    static func revision(of url: URL) throws -> String {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
         let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
         let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0

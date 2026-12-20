@@ -1,7 +1,10 @@
 import AppKit
 import Foundation
 import ImageIO
+import OMSAnnotate
 import OMSCore
+import OMSDesign
+import OMSOCR
 import OMSUI
 import OSLog
 
@@ -83,7 +86,7 @@ extension CompositionRoot {
             readTextSoon(entry)
             let copied = await files.copy(
                 .init(image), png: png, name: (entry.fileName as NSString).deletingPathExtension,
-                scale: pixelsPerPoint, historyFile: history.fileURL(for: entry)
+                scale: pixelsPerPoint
             )
             if copied {
                 Log.capture.notice("Copied collage of \(pictureCount, privacy: .public) screenshots (\(image.width, privacy: .public)x\(image.height, privacy: .public))")
@@ -123,29 +126,100 @@ extension CompositionRoot {
     /// Asks where to save, then writes `entries` as one PDF, a page each in the order given, each picture written as
     /// every copy that leaves the app is (Settings › Screenshots: 1×, sRGB, the border, the watermark).
     func exportPDF(_ entries: [HistoryItem]) {
-        let entries = entries.filter { $0.kind == .screenshot }
+        guard pdfExportTask == nil else { return NSSound.beep() }
         guard let first = entries.first else { return NSSound.beep() }
         let defaultOutput = settings.screenshotOutput
-        let files = entries.map {
-            (url: history.fileURL(for: $0), pixelsPerPoint: $0.pixelsPerPoint, output: outputProfile(for: $0)?.output ?? defaultOutput)
-        }
+        let outputs = entries.map { outputProfile(for: $0)?.output ?? defaultOutput }
         let name = (first.fileName as NSString).deletingPathExtension
         let release = entries.map { retention.acquireDeliveryLease($0.id) }
         let remembered = UserDefaults.standard.string(forKey: Self.pdfPageSizeKey).flatMap(PDFExport.PageSize.init(rawValue:)) ?? .picture
-        Task {
+        pdfExportTask = Task { [weak self] in
             defer { release.forEach { $0() } }
-            guard let (url, pageSize) = await SavePanel.askForPDF(name: name, pageSize: remembered, directory: settings.exportDirectory) else { return }
-            UserDefaults.standard.set(pageSize.rawValue, forKey: Self.pdfPageSizeKey)
+            guard let self else { return }
+            defer { pdfExportTask = nil }
+            let batch: HistoryImageBatch
             do {
-                try await PDFExport.write(ofFiles: files, to: url, pageSize: pageSize, title: name)
-                Log.capture.notice("Exported \(files.count, privacy: .public) screenshot(s) as \(url.lastPathComponent, privacy: .private)")
+                try validatePDFEdits(entries)
+                batch = try await Self.pdfBatch(entries, history: history)
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                return
+            } catch {
+                pdfFailure(error.localizedDescription)
+                return
+            }
+            guard let (url, pageSize, searchable) = await SavePanel.askForPDF(
+                name: name, pageSize: remembered, directory: settings.exportDirectory
+            ), !Task.isCancelled else { return }
+            UserDefaults.standard.set(pageSize.rawValue, forKey: Self.pdfPageSizeKey)
+            let progress = PDFExportProgress(total: batch.items.count) { [weak self] in self?.pdfExportTask?.cancel() }
+            defer { progress.finish() }
+            do {
+                try validatePDFEdits(entries)
+                try await PDFExport.write(
+                    batch: batch, outputs: outputs, to: url, pageSize: pageSize,
+                    textReader: searchable ? Self.pdfTextReader(history: history, pipeline: textCapture.pipeline) : nil,
+                    verifyEdits: { try await self.validatePDFEdits(entries) },
+                    progress: { await progress.update(completed: $0) }
+                )
+                Log.capture.notice("Exported \(batch.items.count, privacy: .public) screenshot(s) as \(url.lastPathComponent, privacy: .private)")
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch is CancellationError {
+                return
+            } catch let error as HistoryImageBatch.Failure {
+                pdfFailure(error.localizedDescription)
+            } catch PDFExport.ExportError.recognitionFailed(let page) {
+                pdfFailure(String(localized: "Couldn’t recognize text on page \(page). Try again or turn off Searchable text."))
             } catch PDFExport.ExportError.cannotRead(let source) {
                 showSaveFailure(.converting(PDFExport.ExportError.cannotRead(source)), onCardOf: nil)
             } catch {
                 Log.capture.error("Export as PDF failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
                 showSaveFailure(.saving(error, into: url.deletingLastPathComponent()), onCardOf: nil)
             }
+        }
+    }
+
+    private func pdfFailure(_ message: String) {
+        failureNotice.show(message, near: NSEvent.mouseLocation)
+        VoiceOver.announce(message)
+    }
+
+    @concurrent
+    nonisolated private static func pdfBatch(_ entries: [HistoryItem], history: HistoryStore) async throws -> HistoryImageBatch {
+        try HistoryImageBatch(entries, store: history)
+    }
+
+    private func validatePDFEdits(_ entries: [HistoryItem]) throws {
+        guard !entries.contains(where: { annotations.hasUnkeptChanges(for: $0.id) }) else {
+            throw HistoryImageBatch.Failure.changed
+        }
+    }
+
+    /// Vision receives only the final pixels drawn on the page. Editable marks supply exclusion geometry,
+    /// never a second source of text. A missing or unreadable marks file on an edited image fails closed.
+    nonisolated private static func pdfTextReader(history: HistoryStore, pipeline: VisionPipeline) -> PDFExport.TextReader {
+        { item, image in
+            let masks: [CGRect]
+            let marks = history.annotationsURL(for: item)
+            if FileManager.default.fileExists(atPath: marks.path(percentEncoded: false)) || history.hasOriginal(item) {
+                let document = try JSONDecoder().decode(AnnotationDocument.self, from: Data(contentsOf: marks))
+                masks = try document.visibleRedactions(
+                    imageSize: CGSize(width: item.pixelWidth, height: item.pixelHeight),
+                    exportSize: CGSize(width: image.width, height: image.height)
+                )
+            } else {
+                masks = []
+            }
+            try Task.checkCancellation()
+            // Capture Text's on-device pipeline supplies the chosen languages and its cold-start deadline.
+            let result = try await pipeline.recognize(image)
+            let lines = result.lines.map { line in
+                PDFExport.TextLine(
+                    line.text, bounds: line.box, topLeft: line.corners?.topLeft, topRight: line.corners?.topRight,
+                    bottomLeft: line.corners?.bottomLeft
+                )
+            }
+            return PDFExport.SearchableText(lines: lines, excluding: masks)
         }
     }
 

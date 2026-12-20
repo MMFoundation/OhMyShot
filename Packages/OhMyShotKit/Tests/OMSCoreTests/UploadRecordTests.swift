@@ -10,11 +10,12 @@ struct UploadRecordTests {
 
     private func record(
         capture: UUID? = UUID(), date: Date = .now, expires: Date? = nil, key: String? = "a/b.png", deletion: URL? = nil,
-        link: String = "https://x.test/b.png", to destination: UploadDestination? = nil
+        link: String = "https://x.test/b.png", to destination: UploadDestination? = nil, version: UploadSourceVersion? = .untracked
     ) -> UploadRecord {
         UploadRecord(
             captureID: capture, date: date, fileName: "b.png", destination: destination ?? self.destination(),
-            result: UploadResult(link: URL(string: link)!, deletionURL: deletion, fileName: "b.png", expiresAt: expires, remoteKey: key)
+            result: UploadResult(link: URL(string: link)!, deletionURL: deletion, fileName: "b.png", expiresAt: expires, remoteKey: key),
+            sourceVersion: version
         )
     }
 
@@ -42,6 +43,45 @@ struct UploadRecordTests {
         try Data("not json".utf8).write(to: file)
         #expect(UploadRecordStore(fileURL: file).records.isEmpty)
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test(arguments: [false, true])
+    func onlyTheCurrentVersionCanSupplyALinkEvenAfterExpiryRelaunchOrForgetting(recording: Bool) throws {
+        let url = scratch()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = UploadRecordStore(fileURL: url)
+        let capture = UUID()
+        let old: UploadSourceVersion = recording ? .recording(UUID()) : .screenshot(UUID())
+        let redacted: UploadSourceVersion = recording ? .recording(UUID()) : .screenshot(UUID())
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let before = record(capture: capture, date: now, link: "https://x.test/a.png", version: old)
+        let current = record(capture: capture, date: now.addingTimeInterval(5), expires: now.addingTimeInterval(60),
+                             link: "https://x.test/b.png", version: redacted)
+        let legacy = record(capture: capture, date: now.addingTimeInterval(15), link: "https://x.test/legacy.png", version: nil)
+        store.sourceVersion = { _ in old }
+        store.add(before)
+        #expect(store.link(for: capture, at: now) == before.link)
+        store.sourceVersion = { _ in redacted }
+        #expect(!store.isCurrent(before))
+        #expect(store.link(for: capture, at: now) == nil)
+        store.add(current)
+        // The older transfer finished after the marked-up picture, followed by a record from before versioning.
+        store.add(record(capture: capture, date: now.addingTimeInterval(10), link: "https://x.test/late.png", version: old))
+        store.add(legacy)
+        let reopened = UploadRecordStore(fileURL: url)
+        reopened.sourceVersion = { _ in redacted }
+        #expect(reopened.records.count == 4)
+        #expect(reopened.record(id: legacy.id) == legacy)
+        #expect(!reopened.isCurrent(legacy))
+        #expect(reopened.isCurrent(current))
+        #expect(reopened.link(for: capture, at: now) == current.link)
+        #expect(reopened.link(for: capture, at: now.addingTimeInterval(61)) == nil)
+        reopened.sourceVersion = { _ in .unavailable }
+        #expect(reopened.link(for: capture, at: now) == nil)
+        reopened.sourceVersion = { _ in redacted }
+        reopened.forget(id: current.id)
+        #expect(reopened.link(for: capture, at: now) == nil)
+        #expect(reopened.records.count == 3)
     }
 
     @Test func aCaptureFindsItsNewestWorkingLink() {

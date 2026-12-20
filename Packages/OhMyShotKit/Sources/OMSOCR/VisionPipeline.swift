@@ -499,7 +499,20 @@ public struct VisionPipeline: OCREngine {
         return lines
     }
 
-    /// Each region read with `languages`, side by side, in the regions' order.
+    /// Small disjoint crops can share one request instead of queuing several full Vision
+    /// requests through the recognition slot. Retry missing or uncertain rows on the original.
+    static func canPackRegions(_ regions: [CGRect], gutter: CGFloat? = nil) -> Bool {
+        // Keep the original crop geometry for code next to a line-number gutter. Repacking
+        // changes the context Vision uses to distinguish punctuation from the gutter.
+        guard gutter == nil, regions.count > 1, regions.count <= 8,
+              regions.allSatisfy({ $0.width >= 8 && $0.width <= 1536 && $0.height >= 8 && $0.height <= 256 }),
+              LineStrip.batches(of: regions, height: 1024).count == 1 else { return false }
+        return regions.indices.allSatisfy { index in
+            !regions[..<index].contains(where: { $0.intersects(regions[index]) })
+        }
+    }
+
+    /// Each region read with the same model, in the regions' order.
     private func readLines(in image: CGImage, languages: [Locale.Language], regions: [CGRect]) async throws -> [[OCRLine]] {
         guard regions.count > 1 else {
             var reads: [[OCRLine]] = []
@@ -832,7 +845,26 @@ public struct VisionPipeline: OCREngine {
                 runs.append((block, region))
             }
         }
-        let reads = try await readLines(in: image, languages: Self.english, regions: runs.map(\.region))
+        let regions = runs.map(\.region)
+        // Only batch the code runs. Small multilingual gaps often need a second
+        // reading after cropping, making those pages slower.
+        let reads: [[OCRLine]]
+        if Self.canPackRegions(regions, gutter: gutter) {
+            let packed = try await readStrips(of: regions, in: image, languages: Self.english)
+            var result: [[OCRLine]] = []
+            for (index, run) in runs.enumerated() {
+                try Task.checkCancellation()
+                if let rows = packed[index], Self.isLatinReading(rows, of: run.block),
+                   rows.allSatisfy({ $0.confidence >= 0.5 && run.region.insetBy(dx: -2, dy: -2).contains($0.box) }) {
+                    result.append(rows)
+                } else {
+                    result.append(try await readLines(in: image, languages: Self.english, region: run.region))
+                }
+            }
+            reads = result
+        } else {
+            reads = try await readLines(in: image, languages: Self.english, regions: regions)
+        }
         for ((block, _), found) in zip(runs, reads) {
             kept += Self.isLatinReading(found, of: block) ? found : block
         }
@@ -1085,21 +1117,25 @@ extension VisionPipeline {
     /// - Returns: whether the models are warm, now or from before; false when a warmup couldn't run or finish.
     @concurrent @discardableResult
     public func prewarm() async -> Bool {
-        guard let image = Self.warmupImage() else { return false }
+        await prewarm(using: Self.warmModel)
+    }
+
+    /// A background compiler can use a short-lived process for each pass. Keep the
+    /// same queue, language order, cancellation and timeout as an interactive warmup.
+    @concurrent
+    public func prewarm(using warm: @escaping @Sendable ([Locale.Language]) async throws -> Bool) async -> Bool {
+        await prewarm(using: warm, progress: .shared)
+    }
+
+    func prewarm(
+        using warm: @escaping @Sendable ([Locale.Language]) async throws -> Bool, progress: RecognitionWarmup
+    ) async -> Bool {
         let sets = primaryIsCJK ? [options.primaryLanguages, Self.english] : [options.primaryLanguages]
         for languages in sets {
             do {
-                let warmed = try await RecognitionWarmup.shared.run(for: languages.map(\.minimalIdentifier)) {
-                    var request = RecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    request.usesLanguageCorrection = false
-                    request.recognitionLanguages = languages
-                    let configured = request
-                    return try await withTimeout(options.timeout) {
-                        try await slots.runIfAvailable {
-                            _ = try await configured.perform(on: image)
-                            return true
-                        } ?? false
+                let warmed = try await progress.run(for: languages.map(\.minimalIdentifier)) {
+                    try await withTimeout(options.timeout) {
+                        try await slots.runIfAvailable { try await warm(languages) } ?? false
                     }
                 }
                 guard warmed else { return false }
@@ -1108,6 +1144,17 @@ extension VisionPipeline {
                 return false
             }
         }
+        return true
+    }
+
+    /// A single pass on synthetic text. The parent owns the recognition slot until the worker exits.
+    public static func warmModel(_ languages: [Locale.Language]) async throws -> Bool {
+        guard !languages.isEmpty, let image = warmupImage() else { return false }
+        var request = RecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = languages
+        _ = try await request.perform(on: image)
         return true
     }
 
@@ -1151,11 +1198,16 @@ extension VisionPipeline {
             let read = try await withTimeout(options.overallTimeout) {
                 try await self.read(crops: crops.compactMap(\.self), in: image, latin: plan.latin)
             }
-            let pieces = FormulaMerge.readings(read, crops: crops, plan: plan) { InkProfile(image: image, box: $0) }
+            let pieces = FormulaMerge.readings(read.map(\.text), crops: crops, plan: plan) { InkProfile(image: image, box: $0) }
+            // A piece too narrow to crop has no reading. Preserve the plan's indices.
+            var scores = read.makeIterator()
+            let confidence = crops.map { crop in crop == nil ? 0 : (scores.next()?.confidence ?? 0) }
             if let trace = options.trace, pieces.contains(where: { $0 == nil }) {
                 trace("formulas: \(pieces.count { $0 == nil }) of \(pieces.count) pieces hold ink and read as nothing; their rows stay as they were")
             }
-            return ReadingOrder.sorted(FormulaMerge.lines(lines, formulas: formulas, plan: plan, pieces: pieces))
+            return ReadingOrder.sorted(FormulaMerge.lines(
+                lines, formulas: formulas, plan: plan, pieces: pieces, pieceConfidence: confidence
+            ))
         } catch {
             options.trace?("formulas: the pieces beside them couldn't be read: \(error)")
             return lines
@@ -1165,7 +1217,7 @@ extension VisionPipeline {
     /// The text of each of `crops` of `image` (its pixels, top-left origin), each read alone: stacked in strips
     /// (`LineStrip`), a request a strip, with the Latin model when `latin`. Within a crop, what Vision reads as two lines
     /// is joined left to right.
-    func read(crops: [CGRect], in image: CGImage, latin: Bool) async throws -> [String] {
+    private func read(crops: [CGRect], in image: CGImage, latin: Bool) async throws -> [(text: String, confidence: Float)] {
         guard !crops.isEmpty else { return [] }
         var found = [Int: [OCRLine]]()
         for batch in LineStrip.batches(of: crops) {
@@ -1175,8 +1227,8 @@ extension VisionPipeline {
             }
         }
         return crops.indices.map { index in
-            let read = (found[index] ?? []).sorted { $0.box.minX < $1.box.minX }.map(\.text)
-            return FormulaMerge.joined(read.map { ($0, false) })
+            let read = (found[index] ?? []).sorted { $0.box.minX < $1.box.minX }
+            return (FormulaMerge.joined(read.map { ($0.text, false) }), read.map(\.confidence).min() ?? 0)
         }
     }
 }

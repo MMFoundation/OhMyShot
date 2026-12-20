@@ -30,7 +30,8 @@ OUTPUT = ROOT / "App/Acknowledgments.md"
 # What the app is built with: the versions committed for its project (Scripts/release.sh builds with those alone), which
 # have to agree with the packages' own resolved versions and with the packages project.yml adds for the app.
 APP_PINS = ROOT / "Config/Package.resolved"
-RESOLVED = [APP_PINS, ROOT / "Packages/OhMyShotKit/Package.resolved", ROOT / "Packages/OhMyShotVLM/Package.resolved"]
+VLM_PINS = ROOT / "Packages/OhMyShotVLM/Package.resolved"
+RESOLVED = [APP_PINS, ROOT / "Packages/OhMyShotKit/Package.resolved", VLM_PINS]
 PROJECT = ROOT / "project.yml"
 
 
@@ -82,7 +83,7 @@ PACKAGES = {
                 f"{CMLX}/mlx/mlx/small_vector.h", "V8", f"{CMLX}/mlx/mlx/small_vector.h", header="the V8 project authors",
                 also=(f"{CMLX}/include-framework/mlx-small_vector.h",),
             ),
-            # Two Metal kernels: in default.metallib, in the app's Resources, and in the kernels MLX compiles when used.
+            # Two Metal kernels in the packed default.metallib and the sources MLX compiles on demand.
             Notice(
                 f"{CMLX}/mlx/mlx/backend/metal/kernels/cexpf.h", "Thrust", f"{CMLX}/mlx/mlx/backend/metal/kernels/cexpf.h",
                 header="NVIDIA Corporation", also=(f"{CMLX}/mlx-generated/metal/cexpf.h", f"{CMLX}/mlx-generated/unary_ops.cpp"),
@@ -141,6 +142,9 @@ def resolved():
         add(location, version, PROJECT.relative_to(ROOT))
     # Xcode resolves a package the app's versions leave out as it likes, even when told to keep to them.
     pinned = {identity(pin["location"]) for pin in json.loads(APP_PINS.read_text(encoding="utf-8"))["pins"]}
+    # MLX alone comes from the separately resolved VLM checkout.
+    if any(pin["identity"] == "mlx-swift" for pin in json.loads(VLM_PINS.read_bytes())["pins"]):
+        pinned.add("mlx-swift")
     for key in packages:
         if key not in pinned:
             fail(f"{key} isn't in {APP_PINS.relative_to(ROOT)}: build, then copy the project's Package.resolved there")
@@ -231,6 +235,18 @@ def fenced(text):
 
 def document(source_packages):
     packages, versions = resolved(), checked_out(source_packages)
+    # The Xcode project uses the same local MLX source copy as bootstrap. Its
+    # upstream checkout is resolved separately. Check the exact revision too.
+    mlx = ROOT / "Packages/Generated/mlx-swift"
+    revision = next((pin["state"]["revision"] for pin in json.loads(VLM_PINS.read_bytes())["pins"]
+                     if pin["identity"] == "mlx-swift"), None)
+    marker = mlx / ".ohmyshot-revision"
+    upstream = checked_out(source_packages / "MLXSource").get("mlx-swift")
+    if not upstream or not revision or not marker.is_file() or marker.read_text().strip() != revision:
+        fail("build with the MLX sources prepared by Scripts/bootstrap.sh")
+    if versions.get("mlx-swift", (None,))[0]:
+        fail("Xcode resolved a second MLX checkout instead of the prepared package")
+    versions["mlx-swift"] = upstream
     # Packages checked out from their addresses; a local one (OhMyShotKit) has no checkout to pin.
     for key, (version, _) in versions.items():
         if version is not None and key not in packages:
@@ -258,7 +274,8 @@ def document(source_packages):
             fail(f"{key} isn't in {source_packages}: build the app first (Scripts/build.sh)")
         if versions[key][0] != version:
             fail(f"{key} is checked out at {versions[key][0]} but resolved at {version}: build the app first (Scripts/build.sh)")
-        package, checkout = PACKAGES[key], source_packages / "checkouts" / (versions[key][1] or key)
+        package = PACKAGES[key]
+        checkout = mlx if key == "mlx-swift" else source_packages / "checkouts" / (versions[key][1] or key)
         parts += [f"## {package.name} {version}", location]
         covered = set()
         notices = list(package.notices)

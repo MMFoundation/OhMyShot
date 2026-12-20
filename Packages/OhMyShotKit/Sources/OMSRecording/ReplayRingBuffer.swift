@@ -580,11 +580,9 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         return session
     }
 
-    private static func isSyncFrame(_ sample: CMSampleBuffer) -> Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]],
-              let first = attachments.first
-        else { return true }
-        return (first[kCMSampleAttachmentKey_NotSync] as? Bool) != true
+    static func isSyncFrame(_ sample: CMSampleBuffer) -> Bool {
+        // An absent NotSync flag denotes a keyframe.
+        (sample.sampleAttachments.first?[.notSync] as? Bool) != true
     }
 
     private static func retimed(_ sample: CMSampleBuffer, to time: CMTime, duration: CMTime) -> CMSampleBuffer? {

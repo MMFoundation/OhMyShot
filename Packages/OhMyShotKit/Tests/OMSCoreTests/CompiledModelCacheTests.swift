@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import OMSCore
+@testable import OMSProcessSupport
 
 /// What of Core ML's cache goes once the models it was made from are gone.
 struct CompiledModelCacheTests {

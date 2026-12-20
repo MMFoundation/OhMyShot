@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 
 /// What the global shortcuts and the URL API's commands run.
 extension CompositionRoot {
-    func handle(_ shortcut: CaptureShortcut, from source: UsageTelemetry.Source) {
+    func handle(_ shortcut: CaptureShortcut, from source: UsageTelemetry.Source, startup: HotkeyLatencyProbe? = nil) {
         let keepsLauncherOpen = StatusItemController.shouldKeepLauncherOpen(for: shortcut)
         let launcherWindowID = keepsLauncherOpen ? statusItem?.launcherWindowID : nil
         if !keepsLauncherOpen { statusItem?.dismissLauncher() }
@@ -21,6 +21,7 @@ extension CompositionRoot {
         Log.hotkeys.notice("hotkey.\(shortcut.rawValue, privacy: .public)")
         recordUse(of: shortcut.rawValue, from: source)
         if shortcut == .captureArea, beginOnboardingCaptureIfReady() {
+            startup?.mark(.cancelled)
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
             return
         }
@@ -82,6 +83,9 @@ extension CompositionRoot {
         case .toggleReplayOverlay:
             replay?.toggleOverlay()
             return
+        case .toggleReplay where replay?.isArmed == true:
+            replay?.setEnabled(false, showToast: true)
+            return
         case .saveReplay:
             replay?.quickSave()
             return
@@ -94,6 +98,7 @@ extension CompositionRoot {
         quickAccess.dismissFirstCaptureHint()
         permissions.refresh([.screenRecording])
         guard permissions.status(of: .screenRecording) == .granted else {
+            startup?.mark(.failed)
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
             usageTelemetry?.record(.permissionBlocked)
             showOnboarding()
@@ -102,14 +107,15 @@ extension CompositionRoot {
         // Pressing the active capture mode's shortcut again toggles the overlay off; pressing a different capture
         // shortcut switches straight to the new mode without requiring Escape first.
         if handleActiveOverlaySwitch(for: .builtIn(shortcut), opensOverlay: Self.opensOverlay(shortcut)) {
+            startup?.mark(.cancelled)
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
             return
         }
         switch shortcut {
         case .captureArea:
-            captures.captureArea(includingLauncherWindowID: launcherWindowID)
+            captures.captureArea(includingLauncherWindowID: launcherWindowID, startup: startup)
         case .allInOne:
-            captures.allInOne()
+            captures.allInOne(startup: startup)
         case .annotateArea:
             captures.annotateArea()
         case .pinArea:
@@ -185,7 +191,19 @@ extension CompositionRoot {
     func startHotkeys() {
         hotkeys.installDefaultShortcutsIfNeeded()
         hotkeys.activate { [weak self] shortcut in
-            self?.handle(shortcut, from: .hotkey)
+            let started = ContinuousClock.now
+            guard let self else { return }
+            let startup: HotkeyLatencyProbe?
+            switch shortcut {
+            case .captureArea:
+                let window = settings.remembersCaptureMethod && settings.captureAreaMethod == .window
+                startup = HotkeyLatencyProbe(mode: window ? .window : .area, frozen: settings.freezeScreen, start: started)
+            case .allInOne:
+                startup = HotkeyLatencyProbe(mode: .allInOne, frozen: settings.freezeScreen, start: started)
+            default:
+                startup = nil
+            }
+            handle(shortcut, from: .hotkey, startup: startup)
         }
         hotkeys.syncCustomShortcuts(customShortcuts.shortcuts.map(\.id)) { [weak self] id in
             self?.handleCustomShortcut(id: id, from: .hotkey)
@@ -347,7 +365,8 @@ extension CompositionRoot {
     /// cancelled or failed, or never began (no Screen Recording, an area on no display, an upload with nowhere to go). Any
     /// other command keeps no capture, and tells it nil at once. `kept` is told the record as soon as the capture is
     /// kept, before anything can let it go.
-    func perform(_ command: AutomationCommand, kept: ((HistoryItem) -> Void)? = nil, done: ((HistoryItem?) -> Void)? = nil,
+    func perform(_ command: AutomationCommand, target initialTarget: AutomationRegion.Target? = nil,
+                 kept: ((HistoryItem) -> Void)? = nil, done: ((HistoryItem?) -> Void)? = nil,
                  requestID: UUID? = nil) {
         // Told once: by the capture's follow-up when one takes it on, else as this returns.
         var followUpTakesDone = false
@@ -357,42 +376,53 @@ extension CompositionRoot {
             followUpTakesDone = true
             return followUp
         }
+        let target: AutomationRegion.Target?
+        do throws(AutomationURLError) {
+            if let initialTarget {
+                guard initialTarget.isAvailable(in: displays.layout) else { throw .displayChanged }
+                target = initialTarget
+            } else {
+                target = try command.screenRegion?.resolved(in: displays.layout, pointer: NSEvent.mouseLocation)
+            }
+        } catch {
+            Log.automation.error("Capture target unavailable: \(String(describing: error), privacy: .private)")
+            failureNotice.show(error.noticeText, near: NSEvent.mouseLocation)
+            return
+        }
+        let area = target?.area
         recordUse(of: command.usageName, from: .automation)
         guard canPerform(command) else { return }
         switch command {
-        case .allInOne(let region):
-            guard let area = area(of: region) else { return }
+        case .allInOne:
             captures.allInOne(choosing: area, allowsCloud: false)
-        case .captureArea(let region, let action):
-            guard let area = area(of: region), let followUp = followUp(doing: action) else { return }
+        case .captureArea(_, let action):
+            guard let followUp = followUp(doing: action) else { return }
             if let area { captures.captureArea(at: area, followUp: followUp) } else { captures.captureArea(followUp: followUp) }
         case .capturePreviousArea(let action):
             guard let followUp = followUp(doing: action) else { return }
             captures.capturePreviousArea(followUp: followUp)
-        case .captureFullscreen(let action):
-            guard let followUp = followUp(doing: action) else { return }
-            captures.cancelSelfTimer()
-            captures.captureFullscreen(followUp: followUp)
+        case .captureFullscreen(let action, _, let cursor):
+            guard let target, var followUp = followUp(doing: action) else { return }
+            followUp.cursorOverride = cursor
+            captures.captureFullscreen(on: target.display, followUp: followUp)
         case .captureWindow(let action):
             guard let followUp = followUp(doing: action) else { return }
             captures.captureWindow(followUp: followUp)
-        case .selfTimer(let action):
-            guard let followUp = followUp(doing: action) else { return }
-            captures.selfTimer(followUp: followUp)
-        case .scrollingCapture(let region, let start, let autoScrolls):
-            guard let area = area(of: region) else { return }
+        case .selfTimer(let action, let region, let seconds, let cursor):
+            guard let target, var followUp = followUp(doing: action) else { return }
+            followUp.cursorOverride = cursor
+            captures.selfTimer(delay: seconds, area: area, on: region.display == nil ? nil : target.display, followUp: followUp)
+        case .scrollingCapture(_, let start, let autoScrolls):
             scrolling.begin(autoScrolls: autoScrolls, area: area, starts: start)
         case .pin(let file):
             if let file { pin(fileAt: file) } else { choosePicturesToPin() }
-        case .recordScreen(let region):
-            guard let area = area(of: region) else { return }
+        case .recordScreen:
             captures.cancelSelfTimer()
             recordings.recordScreen(area: area)
         case .captureText(let file?, _, let lineBreaks):
             let joinLines = !(lineBreaks ?? settings.textRecognitionKeepsLineBreaks)
             Task { await textCapture.recognize(fileAt: file, joinLines: joinLines) }
-        case .captureText(nil, let region, let lineBreaks):
-            guard let area = area(of: region) else { return }
+        case .captureText(nil, _, let lineBreaks):
             captures.cancelSelfTimer()
             let joinLines = !(lineBreaks ?? settings.textRecognitionKeepsLineBreaks)
             if let area {
@@ -402,16 +432,14 @@ extension CompositionRoot {
             }
         case .captureFormula(let file?, _):
             Task { await textCapture.readFormula(fileAt: file) }
-        case .captureFormula(nil, let region):
-            guard let area = area(of: region) else { return }
+        case .captureFormula(nil, _):
             captures.cancelSelfTimer()
             if let area {
                 Task { await textCapture.readFormula(region: area, allowsCloud: false) }
             } else {
                 textCapture.captureFormula(allowsCloud: false)
             }
-        case .annotateArea(let region):
-            guard let area = area(of: region) else { return }
+        case .annotateArea:
             captures.cancelSelfTimer()
             if let area {
                 guard let followUp = followUp(doing: .annotate) else { return }
@@ -419,8 +447,7 @@ extension CompositionRoot {
             } else {
                 captures.annotateArea()
             }
-        case .translateArea(let region):
-            guard let area = area(of: region) else { return }
+        case .translateArea:
             captures.cancelSelfTimer()
             if let area {
                 Task { await textCapture.translate(region: area, frozen: nil, inPanel: false, allowsCloud: false) }
@@ -469,6 +496,7 @@ extension CompositionRoot {
     }
 
     private func canPerform(_ command: AutomationCommand) -> Bool {
+        if case .toggleReplay = command, replay?.isArmed == true { return true }
         guard command.readsScreen else { return true }
         quickAccess.dismissFirstCaptureHint()
         permissions.refresh([.screenRecording])
@@ -476,18 +504,6 @@ extension CompositionRoot {
         usageTelemetry?.record(.permissionBlocked)
         showOnboarding()
         return false
-    }
-
-    /// A URL command's area in global points: `.some(nil)` when the user is to choose it, nil (with a beep) when it
-    /// lies on no display.
-    private func area(of region: AutomationRegion) -> CGRect?? {
-        do {
-            return .some(try region.area(in: displays.layout, pointer: NSEvent.mouseLocation))
-        } catch {
-            Log.automation.error("URL command's area refused: \(String(describing: error), privacy: .public)")
-            NSSound.beep()
-            return nil
-        }
     }
 
     /// The URL API's `action` (or an upload shortcut's) as a capture's follow-up, telling `done` the capture's record; nil
@@ -623,7 +639,7 @@ extension AutomationCommand {
             case .pin?: "pinArea"
             }
         case .capturePreviousArea: "capturePreviousArea"
-        case .captureFullscreen(let action): action == .upload ? "captureFullscreenAndUpload" : "captureFullscreen"
+        case .captureFullscreen(let action, _, _): action == .upload ? "captureFullscreenAndUpload" : "captureFullscreen"
         case .captureWindow: "captureWindow"
         case .selfTimer: "selfTimer"
         case .scrollingCapture: "scrollingCapture"

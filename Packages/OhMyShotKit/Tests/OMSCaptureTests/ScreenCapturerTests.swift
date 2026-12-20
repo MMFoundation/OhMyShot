@@ -107,7 +107,6 @@ struct ScreenCapturerTests {
     }
 
     @Test func snapshotSourceSharesItsInitialFetchAndOneMissRefresh() async throws {
-        struct UnexpectedCapture: Error {}
         var loads = 0
         let source = ScreenCapturer.WindowSnapshotSource(
             sessionID: UUID(), layout: DisplayLayout(displays: []), shadow: true, showsCursor: false
@@ -117,12 +116,9 @@ struct ScreenCapturerTests {
             return []
         }
         let target = WindowTarget(id: 42, frame: .zero, ownerName: "Test", title: nil, pid: 17)
-        func captureMissingWindow() async throws {
-            do {
+        func captureMissingWindow() async {
+            await #expect(throws: CaptureError.windowNotFound(target.id)) {
                 _ = try await source.capture(target)
-                throw UnexpectedCapture()
-            } catch CaptureError.windowNotFound(let id) {
-                #expect(id == target.id)
             }
         }
 
@@ -133,10 +129,10 @@ struct ScreenCapturerTests {
         #expect(available.isEmpty)
         #expect(loads == 2)
 
-        try await captureMissingWindow()
+        await captureMissingWindow()
         #expect(loads == 2)
         _ = try await source.availableWindows(refreshing: true)
-        try await captureMissingWindow()
+        await captureMissingWindow()
         #expect(loads == 3)
     }
 

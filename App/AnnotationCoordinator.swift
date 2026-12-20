@@ -165,14 +165,9 @@ final class AnnotationCoordinator {
         }
     }
 
-    /// Opens a capture History couldn't take in the editor all the same, so what was drawn on it is not lost with it:
-    /// `image` as it was taken, `document` its marks and background, its pixels per point, the name it was to have,
-    /// `record`, History's record of it as it was taken when History took that much, and `add`, which tries again to add
-    /// it to History as it was taken and returns its record. The editor holds the only copy of the marks. They stay unkept
-    /// until History has them, which every keep tries again (Copy, Save, a drag, closing, and the Retry of closing's
-    /// alert), adding the capture first when History has no record of it. Until then nothing that needs the capture's file
-    /// goes, and closing or quitting asks first, as for edits that can't be kept.
-    func annotate(notKept image: CGImage, document: AnnotationDocument?, scale: CGFloat, title: String, record: HistoryItem?, add: @escaping () throws -> HistoryItem) {
+    /// Keeps a failed capture editable until it can be saved. A retry adds the rendered
+    /// picture and editable sources together, so History never advertises a bare original.
+    func annotate(notKept image: CGImage, document: AnnotationDocument?, scale: CGFloat, title: String, record: HistoryItem?, add: @escaping RecoveredPictureWrite) {
         // The capture's id from the start when History has its record, so Keep captures doesn't remove it from under the
         // editor; without one a key of its own, so quitting asks about this editor too, until History has the capture.
         var id = record?.id ?? UUID()
@@ -185,12 +180,13 @@ final class AnnotationCoordinator {
                     guard let self else { return nil }
                     if !inHistory {
                         do {
-                            let entry = try add()
+                            let entry = try add(document, png, picture)
                             editors[entry.id] = editors.removeValue(forKey: id)
                             id = entry.id
                             inHistory = true
                             onEditing?(id, true)
-                            Log.capture.notice("Added \(entry.fileName, privacy: .private) to the history from its editor")
+                            onAdded?(entry)
+                            return history.fileURL(for: entry)
                         } catch {
                             Log.capture.error("Adding a capture to the history from its editor failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
                             return nil
@@ -250,6 +246,10 @@ final class AnnotationCoordinator {
             }
         }
         return actions
+    }
+
+    func hasUnkeptChanges(for id: UUID) -> Bool {
+        editors[id]?.session.hasUnkeptChanges == true
     }
 
     /// The captures open in an editor: never expired from under it.

@@ -10,6 +10,15 @@ public struct RecordingSizeReport: Equatable, Sendable {
         self.targetBytes = max(1, targetBytes)
     }
 
+    /// Measure the file being delivered. A render may replace the file at this path, so read fresh attributes
+    /// instead of a cached URL resource value or the size reported by the original writer.
+    public static func measuring(_ file: URL, targetBytes: Int) -> Self? {
+        guard targetBytes > 0,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false)),
+              attributes[.type] as? FileAttributeType == .typeRegular, let size = attributes[.size] as? NSNumber else { return nil }
+        return Self(actualBytes: size.intValue, targetBytes: targetBytes)
+    }
+
     /// Whether the final file size stayed at or under the target limit.
     public var metTarget: Bool {
         actualBytes <= targetBytes
@@ -78,7 +87,7 @@ public enum RecordingSizeTarget {
     public static func formatBytes(_ bytes: Int) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.allowedUnits = bytes < 1_000 ? [.useBytes] : [.useKB, .useMB, .useGB]
         formatter.isAdaptive = true
         return formatter.string(fromByteCount: Int64(max(0, bytes)))
     }

@@ -1,16 +1,15 @@
 #!/bin/sh
 # Builds the app into ./build. Usage: Scripts/build.sh [Debug|Release]
 set -eu
-cd "$(dirname "$0")/.."
+# The Release C++ overlay uses physical paths.
+cd -P "$(dirname "$0")/.."
 
 CONFIGURATION=${1:-Debug}
 
 # The project is generated from project.yml: make it when it is missing and again when project.yml has changed
 # since, or a checkout that was generated before (before the Share extension target, say) would build without
 # the targets added since.
-if [ ! -d OhMyShot.xcodeproj ] || [ project.yml -nt OhMyShot.xcodeproj/project.pbxproj ]; then
-  Scripts/bootstrap.sh
-fi
+Scripts/bootstrap.sh --if-needed
 
 # The text reader links MLX (Packages/OhMyShotVLM), whose Metal kernels only Xcode's Metal Toolchain compiles; without
 # it the build fails deep in mlx-swift, so say so first.
@@ -26,13 +25,24 @@ for app in "build/Build/Products/$CONFIGURATION"/*.app "build/Build/Products/$CO
   if [ -d "$app" ]; then xattr -cr "$app"; fi
 done
 
+if [ "$CONFIGURATION" = Release ]; then
+  python3 -I Scripts/pack-mlx-kernels.py
+  set -- -xcconfig Config/ReleaseBuild.xcconfig
+else
+  set --
+fi
 xcodebuild \
   -project OhMyShot.xcodeproj \
   -scheme OhMyShot \
   -configuration "$CONFIGURATION" \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath build \
+  "$@" \
   -quiet \
   build
+
+if [ "$CONFIGURATION" = Release ]; then
+  python3 -I Scripts/compact-frameworks.py --local-build
+fi
 
 find "build/Build/Products/$CONFIGURATION" -maxdepth 1 -name '*.app' -print

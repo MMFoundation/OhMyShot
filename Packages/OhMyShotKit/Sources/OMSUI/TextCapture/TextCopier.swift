@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OMSCore
 
 /// What a Copy Text came to.
 public enum TextCopy: Equatable, Sendable {
@@ -28,6 +29,8 @@ public final class TextCopier {
     private let pasteboard: NSPasteboard
     private let read: (URL) async -> String?
     private var latest: UUID?
+    private var combined: Task<CombinedText.Outcome, Never>?
+    private weak var sheet: CombinedTextSheet?
 
     /// - Parameters:
     ///   - pasteboard: the clipboard; tests write to one of their own.
@@ -38,6 +41,7 @@ public final class TextCopier {
     }
 
     public func copyText(ofPictureAt url: URL) async -> TextCopy {
+        cancelCombinedText()
         let reading = UUID()
         latest = reading
         let changeCount = pasteboard.changeCount
@@ -47,5 +51,51 @@ public final class TextCopier {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         return .copied(characters: text.count)
+    }
+
+    /// Start synchronously so an earlier reader and the new batch agree which copy was requested last.
+    public func copyCombinedText(
+        _ items: [HistoryItem], in store: HistoryStore, window: NSWindow?, canRead: @escaping (HistoryItem) -> Bool,
+        read: @escaping (URL) async throws -> String?, completion: @escaping (String?) -> Void
+    ) {
+        let sheet = CombinedTextSheet(count: items.count)
+        startCombinedText(items, in: store, canRead: canRead, read: read, progress: sheet.update, review: sheet.review) { outcome in
+            sheet.dismiss()
+            completion(outcome.message)
+        }
+        self.sheet = sheet
+        sheet.show(on: window) { [weak self, weak sheet] in
+            if self?.sheet === sheet { self?.cancelCombinedText() }
+        }
+    }
+
+    public func cancelCombinedText() {
+        combined?.cancel()
+        combined = nil
+        sheet?.dismiss()
+        sheet = nil
+    }
+
+    @discardableResult
+    func startCombinedText(
+        _ items: [HistoryItem], in store: HistoryStore, canRead: @escaping (HistoryItem) -> Bool = { _ in true },
+        read: @escaping (URL) async throws -> String?, progress: @escaping (Int, Int) -> Void = { _, _ in },
+        review: @escaping (CombinedText.Issues) async -> CombinedText.Decision,
+        completion: @escaping (CombinedText.Outcome) -> Void = { _ in }
+    ) -> Task<CombinedText.Outcome, Never> {
+        cancelCombinedText()
+        let reading = UUID(), changeCount = pasteboard.changeCount
+        latest = reading
+        let task = Task { [self] in
+            let outcome = await CombinedText.run(
+                items, in: store, canRead: canRead, read: read, progress: progress, review: review,
+                pasteboard: pasteboard, changeCount: changeCount, isLatest: { self.latest == reading }
+            )
+            if latest == reading { combined = nil }
+            completion(outcome)
+            return outcome
+        }
+        combined = task
+        return task
     }
 }

@@ -52,6 +52,40 @@ struct PinArchiveTests {
         #expect(color.hex == (try #require(PinColor(p3))).hex)
     }
 
+    @Test func groupMembershipAndVisibilityRoundTripWithoutChangingThePicturesOrTheirOrder() throws {
+        let archive = archive()
+        defer { try? FileManager.default.removeItem(at: archive.folder) }
+        let image = try picture()
+        let picturePin = PinController.Pin(
+            id: UUID(), content: .image(image, scale: 2), origin: .clipboard, imageRevision: 7, sourceDigest: Data([1, 2])
+        )
+        let text = PinController.Pin(id: UUID(), content: .text("Sample"), origin: .clipboard)
+        let group = PinGroup(name: "Research", isHidden: true)
+        var back = try record(picturePin)
+        back.groupID = group.id
+        back.isTransformed = true
+        let front = try record(text)
+        let manifest = PinArchive.Manifest(hidden: false, pins: [back, front], groups: [group])
+        archive.save(manifest, pictures: [picturePin.id: image], waits: true)
+        let (reopened, pictures, _) = try #require(archive.loadNow())
+        #expect(reopened == manifest)
+        #expect(pictures[picturePin.id]?.width == image.width)
+        let list = archive.folder.appending(path: "Pins.json")
+        var prior = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: list)) as? [String: Any])
+        prior["groups"] = nil
+        var pins = try #require(prior["pins"] as? [[String: Any]])
+        pins[0]["groupID"] = nil
+        prior["pins"] = pins
+        try JSONSerialization.data(withJSONObject: prior).write(to: list)
+        let (legacy, oldPictures, _) = try #require(archive.loadNow())
+        #expect(legacy.groups == nil && legacy.pins.allSatisfy { $0.groupID == nil })
+        back.groupID = nil
+        #expect(legacy.pins == [back, front])
+        #expect(oldPictures[picturePin.id]?.width == image.width)
+        archive.save(.init(hidden: false, pins: [], groups: [group]), waits: true)
+        #expect(!FileManager.default.fileExists(atPath: archive.folder.path(percentEncoded: false)))
+    }
+
     @Test func aPinComesBackPinnedWhenItWasWithItsCaptureOnItsBackground() throws {
         let archive = archive()
         defer { try? FileManager.default.removeItem(at: archive.folder) }

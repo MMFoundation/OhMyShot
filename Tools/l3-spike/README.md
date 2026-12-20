@@ -91,7 +91,7 @@ The Swift reader (Packages/OhMyShotVLM, Docs/ocr.md › The VLM pack) against ml
 
 ```sh
 V=Packages/OhMyShotVLM; swift build -c release -Xswiftc -enable-testing --package-path $V --product vlm-check
-cp build/Build/Products/Debug/OhMyShot\ Dev.app/Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib $V/.build/release/mlx.metallib
+cp build/Build/Products/Debug/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib "$V/.build/release/mlx.metallib"
 $P $T/vlm_stages.py $L3/mlx/paddle-8 $L3/corpus/bench/en-ui.png "OCR:" en-ui.safetensors 256   # every stage, mlx-vlm
 $V/.build/release/vlm-check $L3/mlx/paddle-8 en-ui.safetensors $L3/corpus/bench/en-ui.png VOCABULARY.json
 $V/.build/release/vlm-check read PACK ocr text.json $L3/corpus/bench/*.png          # PACK: vlm_pack.py's folder

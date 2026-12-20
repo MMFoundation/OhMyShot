@@ -785,6 +785,41 @@
         }
       }
     },
+    "A selected screenshot changed or was deleted. Select it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una captura seleccionada ha cambiado o se ha eliminado. Vuelve a seleccionarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une capture sélectionnée a été modifiée ou supprimée. Sélectionnez-la à nouveau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したスクリーンショットが変更または削除されました。選び直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选截图已更改或删除，请重新选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選截圖已變更或刪除，請重新選擇。"
+          }
+        }
+      }
+    },
     "Access key ID" : {
       "localizations" : {
         "es" : {
@@ -5085,6 +5120,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "私密密鑰"
+          }
+        }
+      }
+    },
+    "Select screenshots only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona solo capturas de pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionnez uniquement des captures d’écran."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショットのみを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请仅选择截图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請只選擇截圖。"
           }
         }
       }

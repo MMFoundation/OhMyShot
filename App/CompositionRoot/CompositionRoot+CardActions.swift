@@ -7,6 +7,7 @@ import OMSCapture
 import OMSCore
 import OMSOCR
 import OMSRecording
+import OMSStudio
 import OMSUI
 import OSLog
 import UniformTypeIdentifiers
@@ -14,6 +15,14 @@ import UniformTypeIdentifiers
 /// What becomes of a capture once it is kept (its card, its upload, its text read for the search), and what Quick Access
 /// cards and Capture History do with it.
 extension CompositionRoot {
+    private func mayDeliver(_ item: QuickAccessItem, notify: Bool = true) -> Bool {
+        item.kind != .recording || recordings.canDeliverRecording(id: item.id, at: item.fileURL, notify: notify)
+    }
+
+    private func mayDeliver(_ entry: HistoryItem, notify: Bool = true) -> Bool {
+        entry.kind != .recording || recordings.canDeliverRecording(id: entry.id, at: history.fileURL(for: entry), notify: notify)
+    }
+
     // MARK: Kept captures
 
     func outputProfile(for entry: HistoryItem) -> ScreenshotFiles.OutputProfile? {
@@ -66,6 +75,12 @@ extension CompositionRoot {
     /// pixels per point where the history has no record of it (a project's).
     func upload(captureID: UUID, fileURL: URL, to destination: UUID? = nil, scale: Double? = nil, output overrideOutput: ScreenshotOutput? = nil) {
         let entry = history.item(forFileAt: fileURL)
+        if fileURL.deletingLastPathComponent().standardizedFileURL == history.directory.standardizedFileURL,
+           entry?.id != captureID {
+            showSaveFailure(.converting(ImageExporter.ExportError.cannotRead), onCardOf: captureID)
+            return
+        }
+        if let entry, !mayDeliver(entry) { return }
         let effectiveOutput = overrideOutput ?? captureOutputProfiles[captureID]?.output ?? entry.flatMap { outputProfile(for: $0) }?.output ?? files.output
         guard !effectiveOutput.isUnchanged, ExportedFiles.isPicture(fileURL) else {
             uploads.upload(captureID: captureID, fileURL: fileURL, destinationID: destination)
@@ -148,6 +163,7 @@ extension CompositionRoot {
     /// its History thumbnail follow. `savedCopyIsStale`: the copy saved from the card is of the picture as it was,
     /// so the card offers Save again.
     func pictureChanged(_ entry: HistoryItem, data: Data, savedCopyIsStale: Bool = false) {
+        uploads.captureChanged(entry.id)
         let previous = pictureUpdates
         let originatingPin = originatingPins[entry.id]
         let thumbnail = quickAccess.pictureChanged(entry, savedCopyIsStale: savedCopyIsStale) {
@@ -190,6 +206,7 @@ extension CompositionRoot {
             defer { release?() }
             do {
                 let copy = try await Self.externalCopy(of: url, scale: scale, output: output)
+                if let captureID, let current = history.item(id: captureID), !mayDeliver(current) { return }
                 guard NSWorkspace.shared.open(copy) else { throw CocoaError(.fileReadUnknown) }
                 if let captureID { quickAccess.clearHandOverFailure(for: captureID) }
             } catch {
@@ -208,17 +225,20 @@ extension CompositionRoot {
 
     func makeQuickAccessActions() -> QuickAccessController.Actions {
         var actions = QuickAccessController.Actions(
-            copy: { [weak self] item in await self?.files.copyToClipboard(fileAt: item.fileURL) ?? false },
+            copy: { [weak self] item in
+                guard let self, mayDeliver(item) else { return false }
+                return await files.copyToClipboard(fileAt: item.fileURL, expectedID: item.id)
+            },
             save: { [weak self] item, asks in
-                guard let self else { return .cancelled }
+                guard let self, mayDeliver(item) else { return .cancelled }
                 return countingFailure(await files.saveCapture(fileAt: item.fileURL, asks: asks))
             },
             saveAs: { [weak self] item in
-                guard let self else { return .cancelled }
+                guard let self, mayDeliver(item) else { return .cancelled }
                 return countingFailure(await files.saveCaptureAs(fileAt: item.fileURL))
             },
             open: { [weak self] item in
-                guard let self else { return }
+                guard let self, mayDeliver(item) else { return }
                 let pixelScale = history.item(id: item.id)?.pixelsPerPoint ?? displays.layout.display(id: item.displayID).map { Double($0.pixelsPerPoint) }
                 openInExternalApp(item.fileURL, scale: pixelScale, captureID: item.id)
             },
@@ -228,7 +248,10 @@ extension CompositionRoot {
                 guard item.kind == .screenshot else { return recordings.open(entry) }
                 annotate(entry, displayID: item.displayID)
             },
-            reveal: { item in NSWorkspace.shared.activateFileViewerSelecting([item.validatedSavedURL ?? item.fileURL]) },
+            reveal: { [weak self] item in
+                guard self?.mayDeliver(item) == true else { return }
+                NSWorkspace.shared.activateFileViewerSelecting([item.validatedSavedURL ?? item.fileURL])
+            },
             recognizeText: { [weak self] item in
                 guard let self, item.kind == .screenshot else { return }
                 let scale = scale(of: item, orElse: 1)
@@ -252,6 +275,7 @@ extension CompositionRoot {
             // upload, the clipboard. The card is already out of the stack when this is called.
             closed: { [weak self] item in self?.closedQuickAccessCard(item) }
         )
+        actions.canPreview = { [weak self] item in self?.mayDeliver(item) ?? false }
         configureQuickAccessExports(&actions)
         actions.preferences = { [weak self] in self?.settings.quickAccessPreferences ?? QuickAccessPreferences() }
         actions.resizeCards = { [weak self] size in self?.settings.quickAccessSize = size }
@@ -360,7 +384,11 @@ extension CompositionRoot {
     }
 
     private func handOverFile(for item: QuickAccessItem) -> Result<URL, ExportFailure> {
-        files.fileToHandOver(item.fileURL)
+        guard mayDeliver(item, notify: false) else {
+            let message = StudioProject.redactionDeliveryMessage
+            return .failure(ExportFailure(step: .converting, cause: .other, summary: message, detail: message))
+        }
+        return files.fileToHandOver(item.fileURL)
     }
 
     /// What cards offer for uploading. Every closure asks the destinations when it is called, so a destination
@@ -373,6 +401,7 @@ extension CompositionRoot {
         sharing.retry = { [weak self] item in self?.uploads.retry(captureID: item.id) }
         sharing.copyLink = { [weak self] item in self?.uploads.copyLink(captureID: item.id) }
         sharing.hasLink = { [weak self] item in self?.uploads.hasLink(item.id) ?? false }
+        sharing.offersCurrentVersion = { [weak self] item in self?.uploads.offersCurrentVersion(item.id) ?? false }
         sharing.canDeleteFromStorage = { [weak self] item in self?.uploads.canDeleteFromStorage(item.id) ?? false }
         sharing.deleteFromStorage = { [weak self] item in self?.uploads.deleteFromStorage(captureID: item.id) }
         sharing.current = { [weak self] item in self?.uploads.cardState(item.id) }
@@ -384,16 +413,17 @@ extension CompositionRoot {
         var historyActions = HistoryActions(
             restore: { [weak self] entry in Task { await self?.restore(entry) } },
             copy: { [weak self] entry in
-                guard let self else { return }
+                guard let self, mayDeliver(entry) else { return }
                 files.copy(fileAt: history.fileURL(for: entry))
             },
             save: { [weak self] entry in
                 guard let self else { return }
                 saveBatch.enqueue(entry) { [weak self] batch in
-                    guard let self else { return }
+                    guard let self, batch.allSatisfy({ mayDeliver($0) }) else { return }
                     let asks = batch.count == 1
                     var savedURLs: [URL] = []
                     for item in batch {
+                        guard mayDeliver(item) else { break }
                         if let url = self.savedOrSaidWhy(await self.files.saveCapture(fileAt: self.history.fileURL(for: item), asks: asks)) {
                             // The capture's card shows it saved, and no longer says a copy couldn't be: closing by itself
                             // saves no other. It is not the card's own copy, which the card's Move to Trash takes.
@@ -407,7 +437,7 @@ extension CompositionRoot {
                 }
             },
             open: { [weak self] entry in
-                guard let self else { return }
+                guard let self, mayDeliver(entry) else { return }
                 openInExternalApp(history.fileURL(for: entry), scale: entry.pixelsPerPoint, captureID: entry.id)
             },
             annotate: { [weak self] entry in
@@ -416,7 +446,7 @@ extension CompositionRoot {
                 annotate(entry, displayID: quickAccess.item(entry.id)?.displayID)
             },
             reveal: { [weak self] entry in
-                guard let self else { return }
+                guard let self, mayDeliver(entry) else { return }
                 NSWorkspace.shared.activateFileViewerSelecting([history.fileURL(for: entry)])
             },
             recognizeText: { [weak self] entry in
@@ -434,6 +464,7 @@ extension CompositionRoot {
                 quickAccess.remove(entry.id)
             }
         )
+        historyActions.canPreview = { [weak self] entry, notify in self?.mayDeliver(entry, notify: notify) ?? false }
         historyActions.isBeingEdited = { [weak self] entry in self?.isBeingEdited(entry.id) ?? false }
         historyActions.copyText = { [weak self] entry in
             guard let self, entry.kind == .screenshot else { return .noText }
@@ -452,7 +483,7 @@ extension CompositionRoot {
             }
         }
         historyActions.saveAs = { [weak self] entry in
-            guard let self else { return }
+            guard let self, mayDeliver(entry) else { return }
             Task {
                 if let url = self.savedOrSaidWhy(await self.files.saveCaptureAs(fileAt: self.history.fileURL(for: entry))) {
                     self.quickAccess.markSaved(entry.id, at: url)
@@ -464,6 +495,8 @@ extension CompositionRoot {
             guard let self, entry.kind == .screenshot else { return }
             printPicture(fileAt: history.fileURL(for: entry), fallbackScale: scale(of: entry, orElse: 2), from: window)
         }
+        historyActions.copyCombinedText = { [weak self] entries, window in self?.copyCombinedText(entries, window: window) }
+        historyActions.compareScreenshots = { [weak self] entries in self?.compareScreenshots(entries) }
         historyActions.combine = { [weak self] entries in self?.combineIntoCollage(entries) }
         historyActions.exportPDF = { [weak self] entries, _ in self?.exportPDF(entries) }
         historyActions.sharing.menu = { [weak self] in self?.uploads.destinations.menu ?? .hidden }
@@ -474,31 +507,33 @@ extension CompositionRoot {
             upload(captureID: entry.id, fileURL: history.fileURL(for: entry), to: destination)
         }
         historyActions.fileToHandOver = { [weak self] entry in
-            guard let self else { return nil }
+            guard let self, mayDeliver(entry) else { return nil }
             return handedOverOrSaidWhy(files.fileToHandOver(history.fileURL(for: entry), scale: entry.pixelsPerPoint))
         }
         historyActions.filesToHandOver = { [weak self] entries in
-            guard let self else { return nil }
-            let captures = entries.map { (url: history.fileURL(for: $0), scale: $0.pixelsPerPoint) }
-            return handedOverOrSaidWhy(await files.filesToHandOver(captures))
+            guard let self, entries.allSatisfy({ mayDeliver($0) }) else { return nil }
+            let copies = await files.filesToHandOver(entries)
+            guard entries.allSatisfy({ mayDeliver($0) }) else { return nil }
+            return handedOverOrSaidWhy(copies)
         }
         // Each in the format Settings choose, as one dragged out would be; none when one of them cannot be.
         historyActions.copyAsync = { [weak self] entry in
-            guard let self else { return false }
-            return await files.copyToClipboard(fileAt: history.fileURL(for: entry))
+            guard let self, mayDeliver(entry) else { return false }
+            return await files.copyToClipboard(fileAt: history.fileURL(for: entry), expectedID: entry.id)
         }
         let copyFiles: ([HistoryItem]) async -> Bool = { [weak self] entries in
-            guard let self else { return false }
-            let captures = entries.map { (url: history.fileURL(for: $0), scale: $0.pixelsPerPoint) }
-            guard let urls = handedOverOrSaidWhy(await files.filesToHandOver(captures)) else { return false }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
+            let changeCount = NSPasteboard.general.changeCount
+            guard let self, entries.allSatisfy({ mayDeliver($0) }),
+                  let urls = handedOverOrSaidWhy(await files.filesToHandOver(entries, forClipboard: true)),
+                  entries.allSatisfy({ mayDeliver($0) }) else { return false }
+            return PasteboardWriter.write(fileURLs: urls, ifUnchangedSince: changeCount)
         }
         historyActions.copyFiles = { entries in Task { _ = await copyFiles(entries) } }
         historyActions.copyFilesAsync = copyFiles
         historyActions.sharing.isUploading = { [weak self] entry in self?.uploads.isUploading(entry.id) ?? false }
         historyActions.sharing.cancel = { [weak self] entry in self?.uploads.cancel(captureID: entry.id) }
         historyActions.sharing.hasLink = { [weak self] entry in self?.uploads.hasLink(entry.id) ?? false }
+        historyActions.sharing.offersCurrentVersion = { [weak self] entry in self?.uploads.offersCurrentVersion(entry.id) ?? false }
         historyActions.sharing.copyLink = { [weak self] entry in self?.uploads.copyLink(captureID: entry.id) }
         historyActions.sharing.canDeleteFromStorage = { [weak self] entry in self?.uploads.canDeleteFromStorage(entry.id) ?? false }
         historyActions.sharing.deleteFromStorage = { [weak self] entry in self?.uploads.deleteFromStorage(captureID: entry.id) }
@@ -512,6 +547,7 @@ extension CompositionRoot {
 
     /// A recording was edited or put back as it was made: its card shows it as it is now.
     func recordingChanged(_ entry: HistoryItem) {
+        uploads.captureChanged(entry.id)
         historyWindow?.reload(changed: [entry.id])
         let url = history.fileURL(for: entry)
         quickAccess.pictureChanged(entry, savedCopyIsStale: true) {

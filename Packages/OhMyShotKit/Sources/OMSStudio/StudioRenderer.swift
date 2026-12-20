@@ -4,8 +4,7 @@ import CoreText
 import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
-import OMSCore
-import OMSDesign
+import OMSMedia
 import SwiftUI
 
 /// Films one frame of a Studio recording: the background, the recording framed on it with its shadow and
@@ -350,9 +349,16 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
         return project.colorAdjustments.apply(to: output)
     }
 
-    /// Renders a frame from an imported external video clip (no primary-recording cursor/clicks/auto-zoom),
-    /// framed on the project's background, corners, shadow, text overlays, and color adjustments.
-    public func externalClipImage(source: CIImage, at timelineTime: Double) -> CIImage {
+    /// Each side of a dissolve uses its own clock. Obscure the source before drawing anything derived
+    /// from it, including a blurred background, and before blending the two images.
+    func image(source: CIImage, camera: CIImage?, segment: StudioComposition.Segment, at movieTime: Double) -> CIImage {
+        let time = segment.sourceTime(at: movieTime)
+        guard let mediaAsset = segment.mediaAsset else { return image(source: source, camera: camera, at: time) }
+        return externalClipImage(source: source, mediaAsset: mediaAsset, sourceTime: time, at: movieTime)
+    }
+
+    public func externalClipImage(source: CIImage, mediaAsset: String, sourceTime: Double, at timelineTime: Double) -> CIImage {
+        let source = redacted(source, at: sourceTime, mediaAsset: mediaAsset)
         let frame = layout.frame
         let filled = Self.filling(source, into: frame)
             .applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputMaskImageKey: mask, kCIInputBackgroundImageKey: CIImage.empty()])
@@ -434,7 +440,7 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
 
     /// What the camera shows at `state`: the corner of what it shows, in the recording's pixels (y up), and
     /// how much larger it draws them.
-    struct View: Equatable {
+    @_spi(StudioUI) public struct View: Equatable {
         let x: Double
         let y: Double
         let scale: Double
@@ -463,13 +469,13 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
     }
 
     /// What the camera shows at `time` (the recording's seconds).
-    func view(at time: Double) -> View {
+    @_spi(StudioUI) public func view(at time: Double) -> View {
         view(track.frame(at: time))
     }
 
     /// Whether the recording shows at `point` (the movie's pixels, y up) at `time`: inside its frame, and the camera
     /// not filling it (no more than half faded in, on its way in or out).
-    func showsRecording(atMovie point: CGPoint, at time: Double) -> Bool {
+    @_spi(StudioUI) public func showsRecording(atMovie point: CGPoint, at time: Double) -> Bool {
         guard layout.frame.contains(point) else { return false }
         guard let camera, camera.pane == nil else { return true }
         return camera.plan.levels(at: time).fill < 0.5
@@ -477,7 +483,7 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
 
     /// The spot of the recording drawn at `point` (the movie's pixels, y up) while the camera shows `view`; a point
     /// outside the recording's frame gives a spot outside the recording.
-    func spot(atMovie point: CGPoint, in view: View) -> StudioProject.Zoom.Spot {
+    @_spi(StudioUI) public func spot(atMovie point: CGPoint, in view: View) -> StudioProject.Zoom.Spot {
         let width = Double(recordingSize.width), height = Double(recordingSize.height)
         guard width > 0, height > 0, view.scale > 0 else { return .init(x: 0.5, y: 0.5) }
         let x = view.x + (point.x - layout.frame.minX) / view.scale
@@ -487,7 +493,7 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
 
     /// Where `spot` is drawn on the movie (its pixels, y up) while the camera shows `view`: `spot(atMovie:in:)`
     /// the other way.
-    func moviePoint(of spot: StudioProject.Zoom.Spot, in view: View) -> CGPoint {
+    @_spi(StudioUI) public func moviePoint(of spot: StudioProject.Zoom.Spot, in view: View) -> CGPoint {
         let width = Double(recordingSize.width), height = Double(recordingSize.height)
         return CGPoint(
             x: layout.frame.minX + (spot.x * width - view.x) * view.scale,
@@ -497,7 +503,7 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
 
     /// The part of the recording a zoom at `scale` held on `spot` shows once it is fully in, kept inside the
     /// cropped recording as the framing keeps it, as spots: its top-left and bottom-right corners.
-    func shown(around spot: StudioProject.Zoom.Spot, scale: Double) -> (topLeft: StudioProject.Zoom.Spot, bottomRight: StudioProject.Zoom.Spot) {
+    @_spi(StudioUI) public func shown(around spot: StudioProject.Zoom.Spot, scale: Double) -> (topLeft: StudioProject.Zoom.Spot, bottomRight: StudioProject.Zoom.Spot) {
         let crop = project.effectiveCrop
         let halfW = Double(crop.width) * 0.5 / max(scale, 1)
         let halfH = Double(crop.height) * 0.5 / max(scale, 1)
@@ -655,10 +661,10 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
             .transformed(by: CGAffineTransform(translationX: frame.extent.minX + frame.extent.maxX, y: 0))
     }
 
-    private func redacted(_ source: CIImage, at time: Double) -> CIImage {
+    private func redacted(_ source: CIImage, at time: Double, mediaAsset: String? = nil) -> CIImage {
         var result = source
         let extent = source.extent
-        for mask in redactions where mask.isActive(at: time) {
+        for mask in redactions where mask.mediaAsset == mediaAsset && mask.isActive(at: time) {
             let rect = CGRect(
                 x: extent.minX + extent.width * mask.rect.minX, y: extent.minY + extent.height * (1 - mask.rect.maxY),
                 width: extent.width * mask.rect.width, height: extent.height * mask.rect.height
@@ -709,17 +715,26 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
         return frame.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: behind, kCIInputMaskImageKey: matte])
     }
 
+    /// The uncropped rectangle, shared with the editor so handles line up on a different aspect ratio.
+    static func filledBounds(size: CGSize, in rect: CGRect) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let scale = max(rect.width / size.width, rect.height / size.height)
+        let width = size.width * scale, height = size.height * scale
+        return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+    }
+
     /// `image` scaled to cover `rect`, centered, and cut to it. Its edge pixels reach past it first: scaled
     /// as it is, its outermost pixels blend with the clear beyond them, and what is under them shows through.
     static func filling(_ image: CIImage, into rect: CGRect) -> CIImage {
         let extent = image.extent
         guard extent.width > 0, extent.height > 0 else { return CIImage.empty() }
-        let scale = max(rect.width / extent.width, rect.height / extent.height)
+        let bounds = filledBounds(size: extent.size, in: rect)
+        let scale = bounds.width / extent.width
         return image
             .clampedToExtent()
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(translationX: rect.midX - extent.width * scale / 2, y: rect.midY - extent.height * scale / 2))
+            .transformed(by: CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
             .cropped(to: rect)
     }
 
@@ -916,7 +931,7 @@ nonisolated public final class StudioRenderer: @unchecked Sendable {
     private func captionImage(_ text: String) -> CIImage {
         let unit = pixelsPerPoint * layout.scale
         // The live display's reading face: rounded, with fixed-width figures.
-        let font = Theme.Typeface.reading(size: 26 * unit, weight: .semibold)
+        let font = MediaTypeface.reading(size: 26 * unit, weight: .semibold)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
             .font: font, .foregroundColor: CGColor(gray: 0, alpha: 0.85),
         ]))

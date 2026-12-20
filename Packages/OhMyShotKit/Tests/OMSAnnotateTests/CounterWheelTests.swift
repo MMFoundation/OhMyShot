@@ -104,7 +104,7 @@ struct CounterWheelTests {
         let step = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
         func color() -> RGBA? { session.document.item(mark.id)?.style.color }
 
-        try self.step(session) { canvas.scrollWheel(with: probe) }
+        self.step(session) { canvas.scrollWheel(with: probe) }
         self.step(session) {
             var document = session.document
             document.items[0].style.color = .blue

@@ -27,6 +27,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// What the menu offers for uploading, read each time a menu opens (see `UploadMenu`).
     var uploadMenu: () -> UploadMenu = { .hidden }
     var hasLink: ((QuickAccessItem) -> Bool)?
+    var offersCurrentVersion: ((QuickAccessItem) -> Bool)?
     var canDeleteFromStorage: ((QuickAccessItem) -> Bool)?
     /// The upload a capture has now, for a card made after it began (restored from Recently Closed).
     var currentUpload: ((QuickAccessItem) -> CardUpload?)?
@@ -547,6 +548,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         }
         card.uploadMenu = { [weak self] in self?.uploadMenu() ?? .hidden }
         card.hasLink = { [weak self, weak card] in card.flatMap { self?.hasLink?($0.item) } ?? false }
+        card.offersCurrentVersion = { [weak self, weak card] in card.flatMap { self?.offersCurrentVersion?($0.item) } ?? false }
         card.canDeleteFromStorage = { [weak self, weak card] in card.flatMap { self?.canDeleteFromStorage?($0.item) } ?? false }
         card.upload = currentUpload?(item)
         card.failure = currentFailure?(item)

@@ -1,11 +1,78 @@
 import Foundation
 import OMSCore
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSRecording
 
 struct StudioDraftStorageTests {
     private func temporaryFolder() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "StudioDraftStorageTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    @Test func timelineHandoffCanRetryAfterPartialOrUnreadableWritesWithoutLosingTheSource() async throws {
+        let root = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = HistoryStore(directory: root)
+        let bytes = Data("original screen recording".utf8)
+        let entry = try history.add(
+            data: bytes, name: "Recording", fileExtension: "mp4", kind: .recording, pixelWidth: 100, pixelHeight: 50,
+            appName: nil, duration: 10
+        )
+        let telemetry = StudioTelemetry(width: 100, height: 50, pixelsPerPoint: 1)
+        var project = StudioProject(cuts: [0...2, 6...10])
+        project.audio.master.volume = 0.3
+        project.audio.master.isMuted = true
+        for missing in [StudioFiles.telemetry, StudioFiles.project, "corrupt"] {
+            await #expect(throws: (any Error).self) {
+                try await StudioProjectStorage.createTimeline(for: entry, in: history, telemetry: telemetry, project: project) { data, url in
+                    if url.lastPathComponent == missing { throw CocoaError(.fileWriteOutOfSpace) }
+                    try (missing == "corrupt" ? Data() : data).write(to: url)
+                }
+            }
+            #expect(!history.hasStudioProject(entry))
+            #expect(try Data(contentsOf: history.fileURL(for: entry)) == bytes)
+        }
+        try await StudioProjectStorage.createTimeline(for: entry, in: history, telemetry: telemetry, project: project)
+        let folder = history.studioURL(for: entry)
+        #expect(try Data(contentsOf: history.studioSourceURL(for: entry)) == bytes)
+        let reopened = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+        #expect(reopened.cuts == project.cuts && reopened.audio == project.audio)
+        await #expect(throws: CocoaError.self) {
+            try await StudioProjectStorage.createTimeline(for: entry, in: history, telemetry: telemetry, project: .init())
+        }
+        #expect(try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project))) == project)
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func timelineHandoffBuildsTheTrimmedPreviewWithSoundWhileHistoryIsOff() async throws {
+        let root = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = HistoryStore(directory: root)
+        let movie = try await StudioSoundTests.movie(seconds: 2, sounds: [(2, 0.1)])
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let entry = try history.add(
+            movingFileAt: movie, name: "Movie", kind: .recording, pixelWidth: 320, pixelHeight: 200,
+            appName: nil, duration: 2, pixelsPerPoint: 2
+        )
+        let original = try Data(contentsOf: history.fileURL(for: entry))
+        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2)
+        var project = StudioProject(cuts: [0...0.5, 1.5...2])
+        project.audio.master.volume = 0.3
+        try await StudioProjectStorage.createTimeline(for: entry, in: history, telemetry: telemetry, project: project)
+        #expect(history.removeExpired(retention: .never, keeping: [entry.id]) == 0)
+        let document = StudioDocument(
+            source: history.studioSourceURL(for: entry), telemetry: telemetry, project: project, duration: 2,
+            recordingSize: CGSize(width: 320, height: 200), folder: history.studioURL(for: entry),
+            hasBeenExported: false, background: { _, _ in nil }
+        )
+        await document.makeComposition()
+        let composition = try #require(document.composition)
+        #expect(!document.compositionFailed && abs(composition.duration - 1) < 0.02)
+        #expect(!composition.sounds.isEmpty && document.project.audio.master.volume == 0.3)
+        #expect(try Data(contentsOf: history.studioSourceURL(for: entry)) == original)
+        #expect(try Data(contentsOf: history.fileURL(for: entry)) == original)
+        #expect(history.removeExpired(retention: .never) == 1)
+        #expect(history.item(id: entry.id) == nil && !history.hasStudioProject(entry))
     }
 
     @Test func incrementalTelemetryCheckpointRetimesWithMovieStartPausesAndCamera() async throws {

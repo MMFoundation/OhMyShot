@@ -1,7 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
-import OMSCore
+import OMSProcessSupport
 import OSLog
 import Synchronization
 

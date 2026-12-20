@@ -2,7 +2,7 @@ import AVFoundation
 import CoreImage
 import CoreMedia
 import Foundation
-import OMSCore
+import OMSProcessSupport
 import OSLog
 
 /// A Studio recording put together for playing and for export: the recording with its cuts left out (and
@@ -20,7 +20,9 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     /// Its audio tracks, with the sound each plays.
     var audioTracks: [AudioTrack] = []
     /// The kept recording segments laid end to end in this composition.
-    var segments: [Segment] = []
+    @_spi(StudioUI) public internal(set) var segments: [Segment] = []
+    /// Natural pixel dimensions of imported assets, for mapping source masks through aspect fill.
+    var externalSizes: [String: CGSize] = [:]
 
     /// Micro-fade duration (15 ms) applied on each side of an interior cut boundary to avoid pops or clicks.
     static let cutMicroFade = 0.015
@@ -210,16 +212,18 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
 
     /// The parts of the recording (or imported clips) kept, where each starts in the movie, how long it lasts there,
     /// and how much faster than recorded it plays.
-    struct Segment: Equatable {
-        let movieStart: Double
-        let sourceStart: Double
+    @_spi(StudioUI) public struct Segment: Equatable, Sendable {
+        public let movieStart: Double
+        var sourceStart: Double
         /// In the movie.
-        let duration: Double
+        public let duration: Double
         var speed: Double = 1
         /// Track ID in the composition holding this segment's video frames (invalid for pure clock segments).
         var trackID: CMPersistentTrackID = kCMPersistentTrackID_Invalid
         /// Whether this segment comes from the primary recording (so cursor, clicks, auto-zooms, camera apply).
-        var isPrimarySource: Bool = true
+        var isPrimarySource: Bool { mediaAsset == nil }
+        var mediaAsset: String?
+        var clipID: UUID?
         /// Whether this segment holds a single frozen source frame for `duration` seconds.
         var isFreeze: Bool = false
         /// Per-clip audio gain multiplier (`0` = muted, `1` = full).
@@ -227,16 +231,16 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
 
         /// How much of the recording it holds.
         var sourceDuration: Double { isFreeze ? 0 : duration * speed }
+
+        public func sourceTime(at movieTime: Double) -> Double {
+            isFreeze ? sourceStart : sourceStart + min(max(movieTime - movieStart, 0), duration) * speed
+        }
     }
 
     /// A rendered transition across a boundary between two adjacent segments in the movie's time.
     struct Transition: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
-            case crossfade(
-                outgoingTrackID: CMPersistentTrackID, incomingTrackID: CMPersistentTrackID,
-                outgoingMovieStart: Double, outgoingSourceStart: Double, outgoingSpeed: Double, outgoingPrimary: Bool,
-                incomingMovieStart: Double, incomingSourceStart: Double, incomingSpeed: Double, incomingPrimary: Bool
-            )
+            case crossfade(outgoing: Segment, incoming: Segment)
             case fadeBlack
         }
 
@@ -311,6 +315,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         var secondaryVideoTrack: AVMutableCompositionTrack?
         var externalAudioTrack: AVMutableCompositionTrack?
         var extraTrackIDs: [CMPersistentTrackID] = []
+        var externalSizes: [String: CGSize] = [:]
 
         let normalizedClips = clips.compactMap { $0.normalized(primaryDuration: sourceDuration) }
         if !normalizedClips.isEmpty {
@@ -319,14 +324,17 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             let needsDualTrack = normalizedClips.dropFirst().contains { $0.transitionIn == .crossfade }
             if needsDualTrack {
                 secondaryVideoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-                if let secondaryVideoTrack { extraTrackIDs.append(secondaryVideoTrack.trackID) }
+                guard let secondaryVideoTrack else { throw StudioError.noVideo }
+                extraTrackIDs.append(secondaryVideoTrack.trackID)
             }
-            var loadedExternalAssets: [String: (video: AVAssetTrack, audio: AVAssetTrack?)] = [:]
-            var movieCursor = 0.0
-            var previousSegment: Segment?
+            // AVAssetTrack holds its asset weakly. Keep each owner through the last insertion, including
+            // for a duplicate clip. A detached track fails insertTimeRange with AVFoundation -12780.
+            var loadedExternalAssets: [String: (asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack?)] = [:]
+            defer { withExtendedLifetime(loadedExternalAssets) {} }
+            let plan = clipSegments(clips: normalizedClips, primaryDuration: sourceDuration)
             var useSecondary = false
 
-            for (clipIndex, clip) in normalizedClips.enumerated() {
+            for (clip, planned) in zip(normalizedClips, plan) {
                 try Task.checkCancellation()
                 let clipVideoTrack: AVAssetTrack
                 let clipExternalAudio: AVAssetTrack?
@@ -338,9 +346,10 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                     } else {
                         let assetURL = mediaFolder.appending(path: assetName)
                         let extAsset = AVURLAsset(url: assetURL)
-                        guard let extVideo = try? await extAsset.loadTracks(withMediaType: .video).first else { continue }
+                        guard let extVideo = try await extAsset.loadTracks(withMediaType: .video).first else { throw StudioError.noVideo }
+                        externalSizes[assetName] = try await extVideo.load(.naturalSize)
                         let extAudio = try? await extAsset.loadTracks(withMediaType: .audio).first
-                        loadedExternalAssets[assetName] = (extVideo, extAudio)
+                        loadedExternalAssets[assetName] = (extAsset, extVideo, extAudio)
                         clipVideoTrack = extVideo
                         clipExternalAudio = extAudio
                     }
@@ -350,23 +359,16 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                     clipExternalAudio = nil
                     isPrimary = true
                 } else {
-                    continue
+                    throw StudioError.noVideo
                 }
 
-                let played = clip.playedDuration
-                guard played >= StudioProject.TimelineClip.minimumDuration else { continue }
-
-                var overlap = 0.0
-                if clipIndex > 0, let prev = previousSegment {
-                    let maxTransition = min(clip.transitionDuration, prev.duration * 0.45, played * 0.45)
-                    if clip.transitionIn == .crossfade, maxTransition >= 0.05, secondaryVideoTrack != nil {
-                        overlap = maxTransition
-                        useSecondary.toggle()
-                    }
-                }
-
+                // Use the same boundaries as the editor, including the overlap on the incoming track.
+                let startMovie = planned.movieStart
+                let played = planned.duration
+                let previousEnd = segments.last.map { $0.movieStart + $0.duration } ?? 0
+                let overlaps = startMovie < previousEnd
+                if overlaps { useSecondary.toggle() }
                 let targetVideoTrack = (useSecondary ? secondaryVideoTrack : nil) ?? video
-                let startMovie = max(0, movieCursor - overlap)
                 let startCM = time(startMovie)
                 let endCM = time(startMovie + played)
                 guard endCM > startCM else { continue }
@@ -421,34 +423,15 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                     }
                 }
 
-                let currentSeg = Segment(
-                    movieStart: startMovie,
-                    sourceStart: clip.sourceStart,
-                    duration: played,
-                    speed: clip.speed,
-                    trackID: targetVideoTrack.trackID,
-                    isPrimarySource: isPrimary,
-                    isFreeze: false,
-                    audioGain: clip.isMuted ? 0 : clip.volume
-                )
-                if clipIndex > 0, let prev = previousSegment {
+                var currentSeg = planned
+                currentSeg.trackID = targetVideoTrack.trackID
+                if let prev = segments.last {
                     let maxTransition = min(clip.transitionDuration, prev.duration * 0.45, played * 0.45)
-                    if overlap >= 0.05 {
+                    if overlaps {
                         transitions.append(Transition(
                             start: startMovie,
-                            end: startMovie + overlap,
-                            kind: .crossfade(
-                                outgoingTrackID: prev.trackID,
-                                incomingTrackID: currentSeg.trackID,
-                                outgoingMovieStart: prev.movieStart,
-                                outgoingSourceStart: prev.sourceStart,
-                                outgoingSpeed: prev.speed,
-                                outgoingPrimary: prev.isPrimarySource,
-                                incomingMovieStart: currentSeg.movieStart,
-                                incomingSourceStart: currentSeg.sourceStart,
-                                incomingSpeed: currentSeg.speed,
-                                incomingPrimary: currentSeg.isPrimarySource
-                            )
+                            end: previousEnd,
+                            kind: .crossfade(outgoing: prev, incoming: currentSeg)
                         ))
                     } else if clip.transitionIn == .fadeBlack, maxTransition >= 0.05 {
                         let half = maxTransition / 2
@@ -460,8 +443,6 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                     }
                 }
                 segments.append(currentSeg)
-                previousSegment = currentSeg
-                movieCursor = startMovie + played
             }
         } else {
             let baseSegments = keptSegments(duration: sourceDuration, cuts: cuts, speeds: speeds, freezeFrames: freezeFrames)
@@ -477,6 +458,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                     let availableFrame = min(singleFrame, sourceVideoEnd)
                     if availableFrame > .zero {
                         let holdAt = min(max(time(seg.sourceStart), .zero), max(.zero, sourceVideoEnd - availableFrame))
+                        seg.sourceStart = holdAt.seconds
                         try video.insertTimeRange(CMTimeRange(start: holdAt, duration: availableFrame), of: sourceVideo, at: cursor)
                         video.scaleTimeRange(CMTimeRange(start: cursor, duration: availableFrame), toDuration: length)
                     }
@@ -562,7 +544,8 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         let instruction = StudioInstruction(
             timeRange: CMTimeRange(start: .zero, end: composition.duration), trackID: video.trackID,
             extraTrackIDs: extraTrackIDs, cameraTrackID: cameraTrackID,
-            renderer: renderer, segments: segments, transitions: transitions, reusesFrames: reusesFrames && transitions.isEmpty
+            renderer: renderer, segments: segments, transitions: transitions,
+            reusesFrames: reusesFrames && transitions.isEmpty && externalSizes.isEmpty
         )
         // The recording's colors, kept: its frames come in as they are, the movie's frames are tagged alike,
         // and the compositor draws in that color space. Untagged, the movie came out lighter than the
@@ -593,7 +576,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         return StudioComposition(
             asset: composition.copy() as? AVComposition ?? composition, videoComposition: videoComposition,
             renderer: renderer, duration: duration, colors: colors,
-            audioTracks: audioTracks, segments: segments
+            audioTracks: audioTracks, segments: segments, externalSizes: externalSizes
         )
     }
 
@@ -631,7 +614,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     }
 
     /// The pitch kept as the sounds play faster or slower: the movie's player and its export both take it.
-    static let timePitch = AVAudioTimePitchAlgorithm.spectral
+    @_spi(StudioUI) public static let timePitch = AVAudioTimePitchAlgorithm.spectral
 
     /// The recording's parts between the cuts, laid end to end, each part played at a speed of its own where
     /// `speeds` say so, with optional `freezeFrames` inserted as held stills.
@@ -680,7 +663,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     }
 
     /// Computes movie-time segments for an explicit multi-clip timeline (`project.clips`).
-    static func clipSegments(clips: [StudioProject.TimelineClip], primaryDuration: Double) -> [Segment] {
+    @_spi(StudioUI) public static func clipSegments(clips: [StudioProject.TimelineClip], primaryDuration: Double) -> [Segment] {
         let normalized = clips.compactMap { $0.normalized(primaryDuration: primaryDuration) }
         var segments: [Segment] = []
         var movieCursor = 0.0
@@ -694,7 +677,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             let start = max(0, movieCursor - overlap)
             segments.append(Segment(
                 movieStart: start, sourceStart: clip.sourceStart, duration: played, speed: clip.speed,
-                isPrimarySource: clip.isPrimarySource, isFreeze: false, audioGain: clip.isMuted ? 0 : clip.volume
+                mediaAsset: clip.mediaAsset, clipID: clip.id, isFreeze: false, audioGain: clip.isMuted ? 0 : clip.volume
             ))
             movieCursor = start + played
         }
@@ -705,22 +688,20 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     /// the next begins, the next one's start, so a cut's end; before the movie or past it, the first part's start
     /// or the last one's end. What each frame of the movie is drawn from, and so where the playhead goes as the
     /// movie plays.
-    static func sourceTime(_ time: Double, in segments: [Segment]) -> Double {
+    @_spi(StudioUI) public static func sourceTime(_ time: Double, in segments: [Segment]) -> Double {
         guard !segments.isEmpty else { return time }
         var low = 0, high = segments.count
         while low < high {
             let middle = (low + high) / 2
             if segments[middle].movieStart <= time { low = middle + 1 } else { high = middle }
         }
-        let segment = segments[max(0, low - 1)]
-        if segment.isFreeze { return segment.sourceStart }
-        return segment.sourceStart + min(max(time - segment.movieStart, 0), segment.duration) * segment.speed
+        return segments[max(0, low - 1)].sourceTime(at: time)
     }
 
     /// The movie's time at the recording's `time`, the other way: a time inside a cut is where the cut was left
     /// out, which `sourceTime` takes to the cut's end; before the first part kept or past the last, the movie's
     /// start or its end. Where the player goes for the playhead's place.
-    static func movieTime(forSource time: Double, in segments: [Segment]) -> Double {
+    @_spi(StudioUI) public static func movieTime(forSource time: Double, in segments: [Segment]) -> Double {
         guard let first = segments.first else { return 0 }
         // The last part that starts at or before `time`.
         var low = 0, high = segments.count
@@ -998,28 +979,22 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
         // Handle active crossfade or fade-to-black transitions between clips.
         if let transition = instruction.transition(at: movieTime) {
             switch transition.kind {
-            case .crossfade(
-                let outTrack, let inTrack,
-                let outMovieStart, let outSourceStart, let outSpeed, let outPrimary,
-                let inMovieStart, let inSourceStart, let inSpeed, let inPrimary
-            ):
-                if let outBuf = request.sourceFrame(byTrackID: outTrack),
-                   let inBuf = request.sourceFrame(byTrackID: inTrack),
+            case .crossfade(let outgoing, let incoming):
+                if let outBuf = request.sourceFrame(byTrackID: outgoing.trackID),
+                   let inBuf = request.sourceFrame(byTrackID: incoming.trackID),
                    let output = request.renderContext.newPixelBuffer() {
-                    let outTime = outSourceStart + max(0, movieTime - outMovieStart) * outSpeed
-                    let inTime = inSourceStart + max(0, movieTime - inMovieStart) * inSpeed
-                    let outImg = outPrimary
-                        ? instruction.renderer.image(source: CIImage(cvPixelBuffer: outBuf), camera: camera, at: outTime)
-                        : instruction.renderer.externalClipImage(source: CIImage(cvPixelBuffer: outBuf), at: movieTime)
-                    let inImg = inPrimary
-                        ? instruction.renderer.image(source: CIImage(cvPixelBuffer: inBuf), camera: camera, at: inTime)
-                        : instruction.renderer.externalClipImage(source: CIImage(cvPixelBuffer: inBuf), at: movieTime)
+                    let outImg = instruction.renderer.image(
+                        source: CIImage(cvPixelBuffer: outBuf), camera: camera, segment: outgoing, at: movieTime
+                    )
+                    let inImg = instruction.renderer.image(
+                        source: CIImage(cvPixelBuffer: inBuf), camera: camera, segment: incoming, at: movieTime
+                    )
                     let progress = (movieTime - transition.start) / max(transition.end - transition.start, 1e-6)
                     let blended = StudioRenderer.blendCrossfade(
                         from: outImg, to: inImg, progress: progress, canvas: instruction.renderer.layout.canvas
                     )
                     renderAndFinish(
-                        blended, into: output, source: inBuf, time: inTime, instruction: instruction,
+                        blended, into: output, source: inBuf, time: incoming.sourceTime(at: movieTime), instruction: instruction,
                         request: request, number: number, generation: generation
                     )
                     return
@@ -1029,22 +1004,23 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
             }
         }
 
-        let activeSegment = instruction.segment(at: movieTime)
-        let activeTrackID = (activeSegment?.trackID).flatMap { $0 != kCMPersistentTrackID_Invalid ? $0 : nil } ?? instruction.trackID
-        guard let source = request.sourceFrame(byTrackID: activeTrackID) ?? request.sourceFrame(byTrackID: instruction.trackID) else {
+        guard let activeSegment = instruction.segment(at: movieTime) else { return fail(request, number: number) }
+        let activeTrackID = activeSegment.trackID == kCMPersistentTrackID_Invalid ? instruction.trackID : activeSegment.trackID
+        // A buffer from another track must never be drawn with the active track's redactions.
+        guard let source = request.sourceFrame(byTrackID: activeTrackID) else {
             return fail(request, number: number)
         }
-        let time = instruction.sourceTime(movieTime)
+        let time = activeSegment.sourceTime(at: movieTime)
         let activeTransition = instruction.transition(at: movieTime)
-        if activeTransition == nil, activeSegment?.isPrimarySource != false,
+        if activeTransition == nil, activeSegment.isPrimarySource,
            let kept = reusable(for: request, instruction: instruction, source: source, at: time) {
             finishing.async { [self] in finish(number, with: kept, reused: true) }
             return
         }
         guard let output = request.renderContext.newPixelBuffer() else { return fail(request, number: number) }
-        var image = activeSegment?.isPrimarySource == false
-            ? instruction.renderer.externalClipImage(source: CIImage(cvPixelBuffer: source), at: movieTime)
-            : instruction.renderer.image(source: CIImage(cvPixelBuffer: source), camera: camera, at: time)
+        var image = instruction.renderer.image(
+            source: CIImage(cvPixelBuffer: source), camera: camera, segment: activeSegment, at: movieTime
+        )
         if let activeTransition, case .fadeBlack = activeTransition.kind {
             let mid = (activeTransition.start + activeTransition.end) / 2
             let half = max((activeTransition.end - activeTransition.start) / 2, 1e-6)

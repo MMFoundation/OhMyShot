@@ -66,8 +66,8 @@ extension CompositionRoot {
         let aboutHooks = DebugAboutHooks(makeSettings: makeSettings, capture: capture)
         let onboardingHooks = DebugOnboardingHooks(captureWindow: capture)
         #endif
-        return AutomationController(scheme: urlScheme, settings: settings) { [weak self] command in
-            self?.perform(command)
+        return AutomationController(scheme: urlScheme, settings: settings) { [weak self] command, target in
+            self?.perform(command, target: target)
         } receiveShared: { [weak self] handoff in
             self?.receiveShared(handoff)
         } debugHandler: { url in

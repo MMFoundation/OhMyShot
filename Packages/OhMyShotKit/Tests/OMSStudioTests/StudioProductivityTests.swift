@@ -4,7 +4,8 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 /// Covers Studio productivity features on top of v0.4.0 schemas: master audio & fades, cut micro-fades,
 /// waveform extraction (M-02), shuttle playback, pinch viewport zoom, and telemetry ticks (M-17).

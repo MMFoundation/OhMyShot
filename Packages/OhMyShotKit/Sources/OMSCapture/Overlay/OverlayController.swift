@@ -150,11 +150,14 @@ public final class OverlayController {
         /// an area and pointing at windows is told to `onCaptureMethodChange`.
         public var remembersMethod: Bool
         public var selectsLiveTranslation: Bool
+        /// Present only for a real keyboard shortcut, never a scripted overlay or automation.
+        public var startup: HotkeyLatencyProbe?
 
         public init(
             allInOne: AllInOneOptions? = nil, startsScrollingAtOnce: Bool = false, recapturesLive: Bool = false,
             selfTimerDelay: Int? = nil, windowSelectionSnapshots: WindowSnapshotOptions? = nil,
-            overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false, selectsLiveTranslation: Bool = false
+            overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false, selectsLiveTranslation: Bool = false,
+            startup: HotkeyLatencyProbe? = nil
         ) {
             self.allInOne = allInOne
             self.windowSelectionSnapshots = windowSelectionSnapshots
@@ -164,6 +167,7 @@ public final class OverlayController {
             self.overrides = overrides
             self.remembersMethod = remembersMethod
             self.selectsLiveTranslation = selectsLiveTranslation
+            self.startup = startup
         }
     }
 
@@ -551,7 +555,7 @@ public final class OverlayController {
         restoringAllInOneMode: AllInOneChoice?, restoringAllInOneAreaOnly: Bool,
         completion: @escaping (Outcome, CGWindowID?) -> Void
     ) {
-        guard !isActive else { return }
+        guard !isActive else { options.startup?.mark(.cancelled); return }
         let beginning = LatencyProbe("overlay.begin")
         let visible = LatencyProbe("overlay.visible")
         let frozen = LatencyProbe("overlay.frozen")
@@ -935,6 +939,7 @@ public final class OverlayController {
             )
             if presentsPanels { entry.panel.orderFrontRegardless() }
         }
+        if !entries.isEmpty { options.startup?.mark(.visible) }
         probe.end()
         windowLease = ActiveResources.shared.acquire(.window)
     }
@@ -948,6 +953,7 @@ public final class OverlayController {
         giveKeyboard(to: pointerDisplay)
         configureCursorForInput(pointer: pointer, pointerDisplay: pointerDisplay)
         CATransaction.flush()
+        if !suppressingInput { options.startup?.mark(.ready) }
         logKeyFocusAfterInput()
         completeInputHandoff(pointer: pointer)
     }
@@ -1035,11 +1041,13 @@ public final class OverlayController {
         switch purpose {
         case .text where options.selectsLiveTranslation: OverlayView.liveTranslationHelp
         case .text: String(localized: "Drag over text to copy it, or press Space to choose a window.", bundle: .module)
-        case .annotate: String(localized: "Drag over an area to mark it up, or press Space to choose a window.", bundle: .module)
+        case .annotate:
+            Sentences.joined(String(localized: "Drag over an area to mark it up, or press Space to choose a window.", bundle: .module), OverlayView.adjustAreaHelp)
         case .screenshot where isAllInOne && allInOneAreaOnly: String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)
         case .screenshot where marksUpChosenAreas: marksUpAnnouncement
         case .screenshot where isAllInOne: String(localized: "All-In-One. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
-        case .screenshot: String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module)
+        case .screenshot:
+            Sentences.joined(String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module), OverlayView.adjustAreaHelp)
         case .color: String(localized: "Click or press Return to copy the color under the crosshair. The arrow keys move it a pixel.", bundle: .module)
         case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement.", bundle: .module)
         case .record: String(localized: "Drag over an area to record it, click to record the whole screen, or press Space to choose a window.", bundle: .module)
@@ -1788,6 +1796,7 @@ public final class OverlayController {
         for entry in entries.values {
             entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
         }
+        options.startup?.mark(.ready)
         let prioritized = preFocusDisplays(fallback: pointerDisplay)
         frameLoadingTask?.cancel()
         frameLoadingTask = Task { [weak self] in
@@ -1954,6 +1963,7 @@ public final class OverlayController {
         guard isActive else { return false }
         guard session == self.session else { return false }
         guard windowPicker == nil else { return false }
+        options.startup?.mark(.failed)
         end(.cancelled)
         return true
     }
@@ -1983,6 +1993,7 @@ public final class OverlayController {
         acceptInput: () -> Void, scheduleFocusDeadline: () -> Void
     ) {
         presentFrame(frame, on: display)
+        if index == 0, holdsStill { options.startup?.mark(.frozen) }
         if index == focusIndex {
             acceptInput()
         } else if index == 0 {
@@ -2100,6 +2111,7 @@ public final class OverlayController {
               )
         else { return }
         Log.capture.notice("Overlay dismissed: no frame after 500 ms")
+        options.startup?.mark(.failed)
         end(.cancelled)
     }
 
@@ -2352,6 +2364,7 @@ public final class OverlayController {
 
     func end(_ outcome: Outcome, scrollingWindowID: CGWindowID? = nil) {
         guard isActive else { return }
+        options.startup?.mark(.cancelled)
         // Pictures still being taken of windows to mark up are let go: marking up never began.
         annotatedWindowPictures?.cancel()
         annotatedWindowPictures = nil
@@ -2856,7 +2869,7 @@ extension OverlayController {
         _ snapshots: [WindowSnapshot], choice: AllInOneChoice, area: CGRect, display: DisplayInfo
     ) {
         switch choice {
-        case .screenshot, .copyAndClose:
+        case .screenshot, .copyAndClose, .copyWithoutHistory:
             guard let attribution = allInOneCaptureWindows.first else { return }
             end(.allInOneWindowSnapshots(
                 snapshots, choice: choice, area: area, display: display, attribution: attribution, modifiers: []
@@ -3038,7 +3051,7 @@ extension OverlayController {
     static func snap(_ snap: TextSnap?, whileChoosing choice: AllInOneChoice?) -> TextSnap? {
         switch choice {
         case .record?, .scroll?: nil
-        case .screenshot?, .copyAndClose?, .markUp?, .selfTimer?, .text?, .translate?, .color?, nil: snap
+        case .screenshot?, .copyAndClose?, .copyWithoutHistory?, .markUp?, .selfTimer?, .text?, .translate?, .color?, nil: snap
         }
     }
 
@@ -3662,7 +3675,7 @@ extension OverlayController: OverlayViewDelegate {
         case .scroll?: String(localized: "Scrolling capture. Drag over the part that scrolls.", bundle: .module)
         case .record?: String(localized: "Record. Drag over an area to record it.", bundle: .module)
         case nil where marksUpChosenAreas: marksUpAnnouncement
-        case .screenshot?, .copyAndClose?, .color?, nil: String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
+        case .screenshot?, .copyAndClose?, .copyWithoutHistory?, .color?, nil: String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         }
     }
 

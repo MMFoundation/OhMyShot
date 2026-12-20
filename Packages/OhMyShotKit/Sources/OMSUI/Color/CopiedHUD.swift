@@ -51,24 +51,31 @@ public final class CopiedHUD {
         return origin
     }
 
+    /// On a narrow display, moving a long notice away from an edge alone cannot make it fit.
+    /// Leave 6 pt on each side, plus the capsule's padding and optional swatch.
+    func layoutReading(_ text: String, swatch: CGColor?, in visible: CGRect) -> CGSize {
+        reading.maximumTextWidth = max(1, visible.width - 12 - 22 - (swatch == nil ? 0 : 16))
+        reading.swatch = swatch
+        reading.text = text
+        return reading.layer.bounds.size
+    }
+
     /// Shows `text`, led by `swatch` for a color, by `point` in AppKit's global coordinates.
     public func show(_ text: String, swatch: CGColor? = nil, near point: CGPoint, duration: Duration? = nil) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? CGRect(origin: point, size: .zero).insetBy(dx: -500, dy: -500)
         let dark = NSApp.effectiveAppearance.isDark
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         reading.setScale(screen?.backingScaleFactor ?? 2)
         reading.applyAppearance(dark: dark, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-        reading.swatch = swatch
-        reading.text = text
+        let size = layoutReading(text, swatch: swatch, in: visible)
         reading.layer.isHidden = false
         reading.layer.frame.origin = CGPoint(x: Self.margin, y: Self.margin)
         CATransaction.commit()
         // Below and right of the point, where the magnifier's reading was, turned away from and clamped to the screen's edges.
-        let size = reading.layer.bounds.size
-        let visible = screen?.visibleFrame ?? CGRect(origin: point, size: .zero).insetBy(dx: -500, dy: -500)
         let origin = Self.origin(for: size, near: point, in: visible)
         let frame = CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height).insetBy(dx: -Self.margin, dy: -Self.margin)
         panel.setFrame(frame.integral, display: false)

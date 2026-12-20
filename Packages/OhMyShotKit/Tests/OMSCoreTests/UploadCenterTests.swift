@@ -63,7 +63,9 @@ struct UploadCenterTests {
 
         // The job's own state is final a moment before the observer settles it and runs the closure.
         try await until { !delivered.isEmpty }
-        #expect(delivered == [URL(string: "https://img.example.com/My%20shot.png")!])
+        let directory = try #require(delivered.first?.deletingLastPathComponent().lastPathComponent)
+        #expect(UUID(uuidString: directory) != nil)
+        #expect(delivered == [URL(string: "https://img.example.com/\(directory)/My%20shot.png")!])
         #expect(rig.center.link(for: id) == delivered.first)
         #expect(seen.first == .uploading(fraction: 0))
         #expect(seen.last == delivered.first.map { .finished(link: $0) })
@@ -83,6 +85,82 @@ struct UploadCenterTests {
         #expect(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in })
         #expect(!rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in })
         try await until { rig.center.link(for: id) != nil }
+    }
+
+    @Test(arguments: [false, true])
+    func lateUploadIsRecordedWithoutPublishingItsLinkAfterRedaction(recording: Bool) async throws {
+        let rig = try rig(host: "center-late-\(recording).test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        let id = UUID()
+        let before: UploadSourceVersion = recording ? .recording(UUID()) : .screenshot(UUID())
+        let after: UploadSourceVersion = recording ? .recording(UUID()) : .screenshot(UUID())
+        let records = UploadRecordStore(fileURL: nil)
+        rig.center.sourceVersion = { _ in before }
+        records.sourceVersion = { _ in before }
+        let arrived = Counter(), answer = DispatchSemaphore(value: 0)
+        StubURLProtocol.install(host: rig.host) { _ in
+            _ = arrived.increment()
+            _ = answer.wait(timeout: .now() + 5)
+            return (200, [:], "")
+        }
+        let original = try Data(contentsOf: rig.file)
+        var notices = [UploadStatus?]()
+        rig.center.onChange = { _, status, _ in notices.append(status) }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { result, destination in
+            records.add(UploadRecord(captureID: id, date: .now, fileName: result.fileName, destination: destination,
+                                     result: result, sourceVersion: before))
+        })
+        try await until { arrived.count > 0 }
+        let duringTransfer = try FileManager.default.contentsOfDirectory(atPath: rig.file.deletingLastPathComponent().path())
+        #expect(duringTransfer.filter { $0.hasPrefix("OhMyShot-upload-") }.count == (recording ? 0 : 1))
+        try Data(repeating: 42, count: original.count).write(to: rig.file, options: .atomic)
+        rig.center.sourceVersion = { _ in after }
+        records.sourceVersion = { _ in after }
+        answer.signal()
+        try await until { !records.records.isEmpty }
+        #expect(StubURLProtocol.requests(host: rig.host).first?.body == original)
+        #expect(records.records.first?.sourceVersion == before)
+        #expect(records.link(for: id) == nil)
+        #expect(rig.center.status(for: id) == nil)
+        #expect(!notices.contains { if case .finished? = $0 { true } else { false } })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: rig.file.deletingLastPathComponent().path()) == ["shot.png"])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func retryRejectsAnEditedCaptureOrAReplacedConvertedFile(changeVersion: Bool, recording: Bool) async throws {
+        let rig = try rig(host: "center-changed-\(changeVersion)-\(recording).test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        let id = UUID(), revision = UUID()
+        rig.center.sourceVersion = { _ in recording ? .recording(revision) : .screenshot(revision) }
+        StubURLProtocol.install(host: rig.host) { _ in (503, [:], "") }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in Issue.record("Unexpected link") })
+        try await until { rig.center.canRetry(captureID: id) }
+        if changeVersion {
+            // A cached JPEG still exists at the same URL, but the history item has new marks.
+            rig.center.sourceVersion = { _ in recording ? .recording(id) : .screenshot(id) }
+        } else {
+            try Data(repeating: 7, count: 2048).write(to: rig.file, options: .atomic)
+        }
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        #expect(StubURLProtocol.requests(host: rig.host).count == 1)
+        rig.center.sourceVersion = { _ in .unavailable }
+        #expect(!rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in Issue.record("Unexpected link") })
+    }
+
+    @Test func changingTheVersionBeforeTheSnapshotIsReadySendsNothing() async throws {
+        let rig = try rig(host: "center-snapshot.test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        let id = UUID()
+        rig.center.sourceVersion = { _ in .screenshot(id) }
+        StubURLProtocol.install(host: rig.host) { _ in (200, [:], "") }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in Issue.record("Unexpected link") })
+        rig.center.sourceVersion = { _ in .unavailable }
+        try await until { rig.center.isIdle }
+        #expect(StubURLProtocol.requests(host: rig.host).isEmpty)
     }
 
     @Test func noDestinationMeansNothingStarts() throws {
@@ -115,6 +193,8 @@ struct UploadCenterTests {
         #expect(rig.center.retry(captureID: id))
         try await until { delivered == 1 }
         #expect(rig.center.link(for: id) != nil)
+        let paths = StubURLProtocol.requests(host: rig.host).map(\.url)
+        #expect(Set(paths).count == 2 && paths.allSatisfy { $0.lastPathComponent == "shot.png" })
         // Only a failed upload can be retried.
         #expect(!rig.center.retry(captureID: id))
     }

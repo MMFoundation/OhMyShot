@@ -4,6 +4,7 @@ extension Uploader {
     func uploadToWebDAV(
         _ fileURL: URL,
         name: String,
+        directory: String?,
         destination: UploadDestination,
         settings: WebDAVSettings,
         transport: Transport, isProbe: Bool
@@ -15,7 +16,7 @@ extension Uploader {
         let credentials = Data("\(settings.username):\(password)".utf8).base64EncodedString()
 
         let folders = Self.normalizedFolder(settings.keyPrefix).split(separator: "/").map(String.init)
-        let relativeKey = (folders + [name]).joined(separator: "/")
+        let relativeKey = (folders + [directory, name].compactMap { $0 }).joined(separator: "/")
         guard let target = URL(string: "\(base)/\(SigV4Signer.encodePath(relativeKey))") else {
             throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an address", bundle: .module))
         }
@@ -28,25 +29,39 @@ extension Uploader {
         }
         func put() -> URLRequest {
             var put = request("PUT", target)
-            if isProbe { put.setValue("*", forHTTPHeaderField: "If-None-Match") }
+            if isProbe || directory != nil { put.setValue("*", forHTTPHeaderField: "If-None-Match") }
             put.setValue(Self.mimeType(of: fileURL), forHTTPHeaderField: "Content-Type")
             return put
         }
 
-        let link = try Self.publicLink(base: settings.publicBaseURL, key: relativeKey, fallback: target)
-        var response = try await transport.send(put(), body: fileURL)
-        // Most servers answer 409 when a folder above the file is missing: make each, then try once more.
-        if response.status == 409, !folders.isEmpty {
+        func makeParents() async throws {
             var path = ""
             for folder in folders {
                 path += (path.isEmpty ? "" : "/") + SigV4Signer.encode(folder)
-                guard let folderURL = URL(string: "\(base)/\(path)/") else { continue }
+                guard let folderURL = URL(string: "\(base)/\(path)/") else { throw UploadError.linkMissing }
                 let made = try await transport.send(request("MKCOL", folderURL))
                 // 201 made it; 405 means it was already there.
-                guard made.status == 201 || made.status == 405 || (200..<300).contains(made.status) else {
+                guard made.status == 405 || (200..<300).contains(made.status) else {
                     throw Self.failure(status: made.status, message: nil)
                 }
             }
+        }
+
+        let link = try Self.publicLink(base: settings.publicBaseURL, key: relativeKey, fallback: target)
+        if directory != nil {
+            // Try just the leaf first: a user may write into the configured folder without access to its parents.
+            // Unlike an existing parent, a leaf that already exists is never safe to reuse.
+            let create = request("MKCOL", target.deletingLastPathComponent())
+            var made = try await transport.send(create)
+            if made.status == 409, !folders.isEmpty {
+                try await makeParents()
+                made = try await transport.send(create)
+            }
+            guard [200, 201, 204].contains(made.status) else { throw Self.failure(status: made.status, message: nil) }
+        }
+        var response = try await transport.send(put(), body: fileURL)
+        if directory == nil, response.status == 409, !folders.isEmpty {
+            try await makeParents()
             response = try await transport.send(put(), body: fileURL)
         }
         guard response.status == 201 || response.status == 204 || response.status == 200 else {

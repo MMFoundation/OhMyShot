@@ -2,6 +2,29 @@ import Foundation
 import Observation
 import OSLog
 
+/// The source at the time an upload is requested. A legacy record has no version at all.
+public enum UploadSourceVersion: Codable, Equatable, Sendable {
+    /// The revision of the screenshot stored in History, including any marks.
+    case screenshot(UUID)
+    /// An exported recording, including a movie rendered by Studio.
+    case recording(UUID)
+    /// Standalone files and external projects.
+    case untracked
+    /// The current picture cannot be shared, e.g. it has edits not yet in its file.
+    case unavailable
+
+    public func matches(_ other: Self?) -> Bool {
+        self != .unavailable && self == other
+    }
+
+    public var isVersioned: Bool {
+        switch self {
+        case .screenshot, .recording: true
+        case .untracked, .unavailable: false
+        }
+    }
+}
+
 /// One finished upload, kept so its link can be copied again and the file removed from the storage later.
 ///
 /// Records hold no secrets: a link is as private as the file's name in it (random by default), and a ShareX
@@ -11,6 +34,7 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     /// The capture the file came from, while it is in the history; nil for a file uploaded from elsewhere.
     public var captureID: UUID?
+    public let sourceVersion: UploadSourceVersion?
     public var date: Date
     /// The name the file was uploaded under.
     public var fileName: String
@@ -36,10 +60,12 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
         date: Date,
         fileName: String,
         destination: UploadDestination,
-        result: UploadResult
+        result: UploadResult,
+        sourceVersion: UploadSourceVersion? = nil
     ) {
         self.id = id
         self.captureID = captureID
+        self.sourceVersion = sourceVersion
         self.date = date
         self.fileName = fileName
         destinationID = destination.id
@@ -115,6 +141,8 @@ extension DeletionCredential: CustomStringConvertible {
 @Observable
 public final class UploadRecordStore {
     public private(set) var records: [UploadRecord]
+    @ObservationIgnored public var sourceVersion: @MainActor (UUID) -> UploadSourceVersion = { _ in .untracked }
+    private var sourceChanges = 0
 
     @ObservationIgnored private let fileURL: URL?
     /// The most records kept; older ones are dropped as new ones arrive.
@@ -150,9 +178,25 @@ public final class UploadRecordStore {
         records.first { $0.captureID == captureID }
     }
 
-    /// The link of the capture's newest upload that still works.
+    /// Refresh the status of a row in Recent Uploads when its capture is edited.
+    public func sourceDidChange() {
+        sourceChanges &+= 1
+    }
+
+    /// Older or unversioned uploads stay in Recent Uploads, never on a different version's card.
+    public func isCurrent(_ record: UploadRecord) -> Bool {
+        _ = sourceChanges
+        guard let id = record.captureID else { return record.sourceVersion == .untracked }
+        return sourceVersion(id).matches(record.sourceVersion)
+    }
+
+    /// The link of the newest unexpired upload of this version. An expired or forgotten link
+    /// may reveal a previous upload of the same version, never one from before an edit.
     public func link(for captureID: UUID, at now: Date = .now) -> URL? {
-        records.first { $0.captureID == captureID && !$0.isExpired(at: now) }?.link
+        _ = sourceChanges
+        guard records.contains(where: { $0.captureID == captureID }) else { return nil }
+        let current = sourceVersion(captureID)
+        return records.first { $0.captureID == captureID && current.matches($0.sourceVersion) && !$0.isExpired(at: now) }?.link
     }
 
     /// The newest upload of the capture that can be removed from its storage.

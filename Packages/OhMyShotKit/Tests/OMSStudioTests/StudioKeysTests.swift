@@ -3,6 +3,7 @@ import Foundation
 import OMSCore
 import Testing
 @testable import OMSStudio
+@testable import OMSRecording
 
 /// Which keys a Studio recording writes down, and that none typed while the system keeps keystrokes private are.
 struct StudioKeysTests {

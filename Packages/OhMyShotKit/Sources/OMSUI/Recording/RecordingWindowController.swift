@@ -338,6 +338,25 @@ public final class RecordingWindowController: NSWindowController, NSWindowDelega
 
     public override func close() { prepareToClose() }
 
+    private var handingOffToStudio = false
+
+    /// The quick editor stays open, holding the source and edits, until Studio has a working preview.
+    public func beginTimelineHandoff() -> RecordingEdit? {
+        guard !model.isGIF, !isBusy, !didClose, preparingToClose == nil else { return nil }
+        if model.isTrimming { finishTrimming() }
+        playerView.player?.pause()
+        handingOffToStudio = true
+        model.busy = String(localized: "Opening Studio…", bundle: .module)
+        return edit
+    }
+
+    public func finishTimelineHandoff(opened: Bool) {
+        guard handingOffToStudio else { return }
+        handingOffToStudio = false
+        model.busy = nil
+        if opened { discardEditsAndClose() }
+    }
+
     /// Closes the window without exporting any pending quick edits (used when handing edits off to the Studio timeline editor).
     public func discardEditsAndClose() {
         model.keepsAudio = true
@@ -1395,6 +1414,7 @@ struct RecordingWindowView: View {
                 Divider()
                 RecordingInspectorPanel(model: model)
                     .frame(width: RecordingWindowController.inspectorWidth)
+                    .disabled(model.busy != nil)
             }
         }
         .toolbar { toolbar }

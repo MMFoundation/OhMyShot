@@ -59,9 +59,10 @@ extension CompositionRoot {
             .init(
                 title: String(localized: "Cancel Scrolling Capture"),
                 systemImage: "xmark.circle",
+                currentTitle: { [weak self] in self?.scrolling.cancelMenuTitle ?? String(localized: "Cancel Scrolling Capture") },
                 isHidden: { [weak self] in self?.scrolling.isCapturing != true }
             ) { [weak self] in
-                self?.scrolling.cancel()
+                self?.scrolling.requestCancel()
             },
             recordScreenEntry(),
             recordAudioEntry(),
@@ -157,6 +158,9 @@ extension CompositionRoot {
                     ) { [weak self] in
                         self?.pins.unlockAll()
                     },
+                    .separator,
+                ] + (self?.pins.groupMenuEntries() ?? []) + [
+                    .separator,
                     .init(
                         title: String(localized: "Restore Closed Pin"),
                         isEnabled: { [weak self] in self?.pins.canRestoreClosedPin ?? false }

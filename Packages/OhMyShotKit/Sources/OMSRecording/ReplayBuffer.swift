@@ -94,6 +94,7 @@ public final class ReplayBuffer {
 
     private var stream: SCStream?
     private var ring: ReplayRingBuffer?
+    private let exports = ReplayExports()
     private let output = ReplayOutput()
     private let worker = ReplayCaptureWorker()
     private var leases: [ActiveResources.Lease] = []
@@ -264,20 +265,27 @@ public final class ReplayBuffer {
         duration: TimeInterval? = nil,
         sound: ReplaySound = .all
     ) async throws -> ReplayRingBuffer.ExportOutcome {
-        guard isRunning, let ring else { throw ReplayError.notRunning }
-        do {
-            return try await ring.export(
-                to: url,
-                duration: duration,
-                includeSystemAudio: request.capturesSystemAudio && sound.keepsSystem,
-                includeMicrophone: request.microphone != nil && sound.keepsMicrophone
-            )
-        } catch ReplayRingBuffer.ExportError.noFrames {
-            throw ReplayError.nothingChanged
+        let export = beginSaving(to: url, duration: duration, sound: sound)
+        return try await withTaskCancellationHandler { try await export.value } onCancel: { export.cancel() }
+    }
+
+    /// Reserve the ring synchronously, even if a display disappears before the export task can run.
+    public func beginSaving(
+        to url: URL, duration: TimeInterval?, sound: ReplaySound
+    ) -> Task<ReplayRingBuffer.ExportOutcome, any Error> {
+        guard isRunning, let ring else { return Task { throw ReplayError.notRunning } }
+        let system = request.capturesSystemAudio && sound.keepsSystem
+        let mic = request.microphone != nil && sound.keepsMicrophone
+        return exports.begin {
+            do {
+                return try await ring.export(to: url, duration: duration, includeSystemAudio: system, includeMicrophone: mic)
+            } catch ReplayRingBuffer.ExportError.noFrames {
+                throw ReplayError.nothingChanged
+            }
         }
     }
 
-    /// Stops buffering and releases all encoder and ring-buffer memory immediately.
+    /// Stops capture first, retaining only the ring while a save is still reading it.
     public func stop() async {
         if isStarting {
             stopRequestedWhileStarting = true
@@ -302,15 +310,38 @@ public final class ReplayBuffer {
         output.detach()
         if stopStream, let stream { try? await stream.stopCapture() }
         stream = nil
+        release()
+        await exports.finish()
         if let ring { await worker.close(ring) }
         ring = nil
-        release()
     }
 
     private func release() {
         leases.removeAll()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+    }
+}
+
+/// Unplugging a screen must stop both audio and video immediately, even during a long clip export.
+@MainActor
+final class ReplayExports {
+    private var pending: [UUID: Task<ReplayRingBuffer.ExportOutcome, any Error>] = [:]
+
+    func begin(
+        _ export: @escaping @MainActor () async throws -> ReplayRingBuffer.ExportOutcome
+    ) -> Task<ReplayRingBuffer.ExportOutcome, any Error> {
+        let id = UUID()
+        let task = Task {
+            defer { pending[id] = nil }
+            return try await export()
+        }
+        pending[id] = task
+        return task
+    }
+
+    func finish() async {
+        for export in pending.values { _ = await export.result }
     }
 }
 
@@ -338,7 +369,6 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
     var onStop: (@Sendable (any Error) -> Void)?
     private let lock = NSLock()
     private var ring: ReplayRingBuffer?
-    private static let statusKey = CMSampleBuffer.PerSampleAttachmentsDictionary.Key(rawValue: SCStreamFrameInfo.status.rawValue as CFString)
 
     func attach(ring: ReplayRingBuffer) {
         lock.withLock { self.ring = ring }
@@ -352,8 +382,7 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
         guard sampleBuffer.isValid else { return }
         switch type {
         case .screen:
-            guard let pixelBuffer = sampleBuffer.imageBuffer,
-                  sampleBuffer.sampleAttachments.first?[Self.statusKey] as? Int == SCFrameStatus.complete.rawValue else { return }
+            guard let pixelBuffer = sampleBuffer.completedScreenImage else { return }
             lock.withLock { ring }?.appendVideoFrame(pixelBuffer, presentationTime: sampleBuffer.presentationTimeStamp)
         case .audio:
             lock.withLock { ring }?.appendAudio(sampleBuffer, to: .systemAudio)

@@ -161,10 +161,10 @@ struct DebugModelPackHooks {
                     try? await Task.sleep(for: .milliseconds(Int(value("wait") ?? "") ?? 1500))
                     if let sheet = window.attachedSheet {
                         // A sheet's buttons and their keys: "\r" is the default (Return), "\u{1b}" Escape.
-                        func buttons(in view: NSView) -> [NSButton] {
+                        @MainActor func buttons(in view: NSView) -> [NSButton] {
                             view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
                         }
-                        let keys = sheet.contentView.map(buttons(in:))?.map { "\($0.title)=\($0.keyEquivalent.debugDescription)" } ?? []
+                        let keys = sheet.contentView.map { buttons(in: $0) }?.map { "\($0.title)=\($0.keyEquivalent.debugDescription)" } ?? []
                         Log.app.notice("debug.modelpack-render sheet buttons \(keys.joined(separator: ", "), privacy: .public)")
                         await capture(sheet, "\(value("name") ?? "modelpack-tools")-consent")
                     } else {

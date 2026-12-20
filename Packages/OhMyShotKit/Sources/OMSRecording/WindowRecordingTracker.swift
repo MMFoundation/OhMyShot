@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 import OMSCore
+import Synchronization
 
 public typealias WindowTrackingValidity = @MainActor () -> Bool
 
@@ -56,6 +57,10 @@ struct WindowTrackingPlan {
     private var previousFrame: CGRect?
     private var unconfirmedFrame: CGRect?
     private var lastMove: ContinuousClock.Instant?
+
+    var canDeferPoll: Bool {
+        applied.displayFrame != nil && unconfirmedFrame == nil && repair == nil && motionBackdrop == nil
+    }
 
     var pollInterval: Duration { unconfirmedFrame == nil ? .milliseconds(50) : .milliseconds(20) }
 
@@ -140,6 +145,85 @@ struct WindowTrackingPlan {
     }
 }
 
+/// Guard the next poll, independently of the admission check on every frame.
+/// A fresh observation of an unmoved window can replace a 50 ms poll. Retain
+/// a periodic check of the session even during a continuous stream of frames.
+struct WindowPollSchedule {
+    private var stable: WindowTrackingSource?
+    private let intervalSeconds: Double
+    private let latest: DispatchTime
+    private(set) var deadline: DispatchTime
+
+    init(interval: Duration, stable: WindowTrackingSource?, now: DispatchTime) {
+        self.stable = stable
+        intervalSeconds = interval / .seconds(1)
+        deadline = now + intervalSeconds
+        latest = now + .milliseconds(250)
+    }
+
+    mutating func postpone(for scene: WindowCaptureScene?, at now: DispatchTime) -> Bool {
+        guard let stable, stable.displayFrame != nil, deadline > now, deadline < latest else { return false }
+        guard let scene, stable.permits(scene) else {
+            // Movement, disappearance or a failed lookup needs a fresh poll,
+            // even if the next frame happens to match the original geometry.
+            self.stable = nil
+            return false
+        }
+        // Wait until the second half of an interval before rescheduling.
+        guard deadline <= now + intervalSeconds / 2 else { return false }
+        deadline = min(now + intervalSeconds, latest)
+        return true
+    }
+}
+
+/// The capture queue can postpone a poll without waking the main actor. A
+/// one-shot timer is armed only after the previous async update has finished.
+final class WindowTrackingTimer: Sendable {
+    private struct State {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        var schedule: WindowPollSchedule?
+    }
+
+    private let state = Mutex(State())
+
+    init() { state.withLock { $0.timer.activate() } }
+    deinit { cancel() }
+
+    func events() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        state.withLock { state in
+            state.timer.setEventHandler { continuation.yield(()) }
+            state.timer.setCancelHandler { continuation.finish() }
+        }
+        continuation.yield(())
+        return stream
+    }
+
+    func schedule(_ interval: Duration, stable: WindowTrackingSource?) {
+        state.withLock { state in
+            guard !state.timer.isCancelled else { return }
+            let schedule = WindowPollSchedule(interval: interval, stable: stable, now: .now())
+            state.schedule = schedule
+            state.timer.schedule(deadline: schedule.deadline)
+        }
+    }
+
+    func cancel() {
+        state.withLock { state in
+            state.schedule = nil
+            state.timer.cancel()
+        }
+    }
+
+    func observed(_ scene: WindowCaptureScene?) {
+        state.withLock { state in
+            if state.schedule?.postpone(for: scene, at: .now()) == true, let deadline = state.schedule?.deadline {
+                state.timer.schedule(deadline: deadline)
+            }
+        }
+    }
+}
+
 @MainActor
 final class WindowRecordingTracker {
     typealias Refresh = @MainActor (@escaping WindowTrackingValidity) async throws -> WindowTrackingSource
@@ -151,6 +235,7 @@ final class WindowRecordingTracker {
     private var plan: WindowTrackingPlan
     private let current: WindowTrackingValidity
     private let read: @Sendable () -> WindowCaptureScene?
+    private let timer: WindowTrackingTimer
     private let crop: Crop
     private let cachedFilter: CachedFilter?
     private let refresh: Refresh
@@ -163,7 +248,7 @@ final class WindowRecordingTracker {
 
     init(
         applied: WindowTrackingSource, isCurrent: @escaping WindowTrackingValidity,
-        read: @escaping @Sendable () -> WindowCaptureScene?,
+        read: @escaping @Sendable () -> WindowCaptureScene?, timer: WindowTrackingTimer = WindowTrackingTimer(),
         crop: @escaping Crop, cachedFilter: CachedFilter? = nil, refresh: @escaping Refresh,
         didApply: @escaping @MainActor (WindowTrackingSource) -> Void, onTargetClosed: @escaping @MainActor () -> Void = {},
         onFailure: @escaping @MainActor (any Error) -> Void, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
@@ -171,6 +256,7 @@ final class WindowRecordingTracker {
         plan = WindowTrackingPlan(applied: applied, supportsMotion: cachedFilter != nil)
         current = isCurrent
         self.read = read
+        self.timer = timer
         self.crop = crop
         self.cachedFilter = cachedFilter
         self.refresh = refresh
@@ -181,22 +267,30 @@ final class WindowRecordingTracker {
     }
 
     func start() {
+        guard active, task == nil else { return }
+        let ticks = timer.events()
         task = Task { [weak self] in
-            while self?.isCurrent == true {
+            for await _ in ticks {
+                guard self?.isCurrent == true else { return }
                 await self?.tick()
-                guard let interval = self?.plan.pollInterval else { return }
-                do { try await Task.sleep(for: interval) } catch { return }
+                guard let self, isCurrent else { return }
+                let stable = !missedLastTick && plan.canDeferPoll ? plan.applied : nil
+                timer.schedule(plan.pollInterval, stable: stable)
             }
         }
     }
 
     func cancel() {
         active = false
+        timer.cancel()
         task?.cancel()
         task = nil
     }
 
-    deinit { task?.cancel() }
+    deinit {
+        timer.cancel()
+        task?.cancel()
+    }
 
     private var isCurrent: Bool { active && !Task.isCancelled && current() }
 

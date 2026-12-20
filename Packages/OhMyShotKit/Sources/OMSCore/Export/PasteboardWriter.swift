@@ -19,9 +19,12 @@ public enum PasteboardWriter {
     ///   - png: the capture, already encoded.
     ///   - fileURL: also offered as a file when given, for apps that paste files rather than images.
     ///   - pasteboard: the clipboard; scripted checks and tests write to one of their own.
+    ///   - changeCount: when a file needed time to prepare, a later copy takes precedence.
     @MainActor
     @discardableResult
-    public static func write(png: Data, image: CGImage, fileURL: URL? = nil, to pasteboard: NSPasteboard = .general) -> Bool {
+    public static func write(
+        png: Data, image: CGImage, fileURL: URL? = nil, to pasteboard: NSPasteboard = .general, ifUnchangedSince changeCount: Int? = nil
+    ) -> Bool {
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         if image.width * image.height <= largestTIFF {
@@ -30,6 +33,7 @@ public enum PasteboardWriter {
         if let fileURL {
             item.setString(fileURL.absoluteString, forType: .fileURL)
         }
+        if let changeCount, pasteboard.changeCount != changeCount { return false }
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
     }
@@ -45,9 +49,11 @@ public enum PasteboardWriter {
 
     /// Puts several files on the clipboard, as Finder's Copy does with a selection.
     @MainActor
-    public static func write(fileURLs: [URL], to pasteboard: NSPasteboard = .general) {
+    @discardableResult
+    public static func write(fileURLs: [URL], to pasteboard: NSPasteboard = .general, ifUnchangedSince changeCount: Int? = nil) -> Bool {
+        if let changeCount, pasteboard.changeCount != changeCount { return false }
         pasteboard.clearContents()
-        pasteboard.writeObjects(fileURLs.map { $0 as NSURL })
+        return pasteboard.writeObjects(fileURLs.map { $0 as NSURL })
     }
 }
 

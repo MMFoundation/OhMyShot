@@ -2,7 +2,8 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 /// Stretches played faster or slower: the movie's clock against the recording's, across cuts and speeds, and the
 /// movie made so. One at a time, as the export tests are.

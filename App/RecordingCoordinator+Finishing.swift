@@ -257,26 +257,24 @@ extension RecordingCoordinator {
             let draft = await isolateVoiceIfWanted(in: draft)
             let file = try await makeFile(of: draft, as: output, at: destination)
             let targetBytes = plan?.choices.targetSizeBytes ?? 0
-            let sizeReport = targetBytes > 0
-                ? RecordingSizeReport(actualBytes: file.byteCount, targetBytes: targetBytes)
-                : nil
             let (resolvedTelemetry, recoveredDraftTelemetry) = await recordingTelemetry(for: draft, output: output, file: file, supplied: telemetry)
             if let resolvedTelemetry {
                 if output == .studio {
                     try await keepStudioRecording(
                         draft, file: file, plan: plan, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
                         recoveredDraftTelemetry: recoveredDraftTelemetry, interruption: interruption,
-                        sizeReport: sizeReport, isRecovery: isRecovery, probe: probe
+                        sizeReport: RecordingSizeReport.measuring(file.url, targetBytes: targetBytes), isRecovery: isRecovery, probe: probe
                     )
                     return .studio
                 }
                 try await keepCursorCameraVideoRecording(
                     draft, file: file, plan: plan, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
-                    interruption: interruption, sizeReport: sizeReport, copiesToClipboard: copiesToClipboard,
+                    interruption: interruption, targetBytes: targetBytes, copiesToClipboard: copiesToClipboard,
                     isRecovery: isRecovery, probe: probe
                 )
                 return .plain
             }
+            let sizeReport = RecordingSizeReport.measuring(file.url, targetBytes: targetBytes)
             let entry = try await deliver(
                 file, startedAt: draft.info?.startedAt ?? .now, appName: draft.info?.appName ?? plan?.appName,
                 pixelsPerPoint: draft.info?.pixelsPerPoint, displayID: displayID, countsAsRecording: plan != nil,
@@ -371,7 +369,7 @@ extension RecordingCoordinator {
     /// as usual, and keeps the non-destructive project editable in the Studio timeline editor afterward.
     private func keepCursorCameraVideoRecording(
         _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, displayID: CGDirectDisplayID,
-        resolvedTelemetry: StudioTelemetry, interruption: Interruption?, sizeReport: RecordingSizeReport?,
+        resolvedTelemetry: StudioTelemetry, interruption: Interruption?, targetBytes: Int,
         copiesToClipboard: Bool, isRecovery: Bool, probe: LatencyProbe
     ) async throws {
         var entry = try history.add(
@@ -442,6 +440,8 @@ extension RecordingCoordinator {
             }
         }
 
+        // Only now do we know which file survived: the rendered MP4 or the original after a failed render.
+        let sizeReport = RecordingSizeReport.measuring(history.fileURL(for: entry), targetBytes: targetBytes)
         if plan != nil { onRecordingCompleted?() }
         onKept?(entry)
         await present(entry, displayID: displayID, copiesToClipboard: copiesToClipboard, sizeReport: sizeReport)

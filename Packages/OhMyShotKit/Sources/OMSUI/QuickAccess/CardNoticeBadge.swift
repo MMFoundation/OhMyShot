@@ -10,6 +10,7 @@ final class CardNoticeBadge: NSView {
     private let label = NSTextField(labelWithString: "")
     private var symbolName: String?
     private var symbolColors: [NSColor]?
+    private var visibilityChange = 0
 
     private static let height: CGFloat = 24
 
@@ -51,32 +52,47 @@ final class CardNoticeBadge: NSView {
 
     /// Shows `text` after `symbol` (in the badge's ink, or in `colors`); fades in unless Reduce Motion is on.
     func show(_ text: String, symbol: String, colors: [NSColor]? = nil) {
+        visibilityChange += 1
         label.stringValue = text
         symbolName = symbol
         symbolColors = colors
         applyAppearance()
         needsLayout = true
         superview?.needsLayout = true
+        // A newly created card can receive its initial hover state before it has a window. There is no
+        // displayed frame to fade from, and the order of offscreen animation completions isn't meaningful.
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            isHidden = false
+            alphaValue = 1
+            return
+        }
         // A badge fading out comes back from where it is.
         if isHidden {
             isHidden = false
             alphaValue = 0
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.fade
+            context.duration = Theme.Motion.fade
             animator().alphaValue = 1
         }
     }
 
     func hide() {
         guard !isHidden else { return }
+        visibilityChange += 1
+        let change = visibilityChange
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            alphaValue = 0
+            isHidden = true
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.fade
+            context.duration = Theme.Motion.fade
             animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // Shown again meanwhile, it stays.
-                guard let self, self.alphaValue == 0 else { return }
+                guard let self, self.visibilityChange == change else { return }
                 self.isHidden = true
             }
         }

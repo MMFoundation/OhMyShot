@@ -47,13 +47,23 @@ public final class UploadJob: Identifiable {
 
     /// Begins the upload. Calling it again while one is running does nothing.
     public func start() {
+        start(snapshot: false, ifCurrent: nil)
+    }
+
+    /// A screenshot's path can be replaced by an edit even while a transfer is reading it.
+    /// Copy it before the first network request and check the captured revision again after copying.
+    func start(snapshot shouldSnapshot: Bool, ifCurrent isCurrent: (@MainActor () -> Bool)?) {
         guard task == nil else { return }
         state = .uploading(fraction: 0)
         let uploader = uploader, fileURL = fileURL, destination = destination, originalName = originalName, multipartSource = multipartSource
         task = Task { [weak self] in
             let outcome: State
             do {
-                let result = try await uploader.upload(fileAt: fileURL, to: destination, originalName: originalName, progress: { fraction in
+                let snapshot = shouldSnapshot ? try await Self.snapshot(fileURL, in: uploader.temporaryDirectory) : nil
+                defer { if let snapshot { try? FileManager.default.removeItem(at: snapshot) } }
+                try Task.checkCancellation()
+                guard isCurrent?() != false else { throw CancellationError() }
+                let result = try await uploader.upload(fileAt: snapshot ?? fileURL, to: destination, originalName: originalName ?? fileURL.lastPathComponent, progress: { fraction in
                     Task { @MainActor in self?.reportProgress(fraction) }
                 }, multipartSource: multipartSource)
                 multipartSource.release()
@@ -67,6 +77,20 @@ public final class UploadJob: Identifiable {
                 outcome = .failed(.invalidConfiguration(error.localizedDescription))
             }
             self?.state = outcome
+        }
+    }
+
+    @concurrent
+    private nonisolated static func snapshot(_ source: URL, in directory: URL) async throws -> URL {
+        try Task.checkCancellation()
+        let copy = directory.appending(path: "OhMyShot-upload-\(UUID().uuidString)").appendingPathExtension(source.pathExtension)
+        do {
+            guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw UploadError.fileUnreadable }
+            try FileManager.default.copyItem(at: source, to: copy)
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: copy)
+            throw UploadError.fileUnreadable
         }
     }
 

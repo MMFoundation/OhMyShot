@@ -6,7 +6,8 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 /// Covers advanced Studio editing features on top of v0.4.0 schemas:
 /// 1. Draggable/resizable speed stretches (`StudioProject.speeds`, audio micro-fade seam separation, timeline & undo)

@@ -3,7 +3,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import ImageIO
-import OMSCore
+import OMSMedia
 import UniformTypeIdentifiers
 
 /// Summary of an OhMyShot Studio or recording entry returned by `list_projects`.
@@ -417,9 +417,17 @@ public enum StudioMCPEditEngine {
               let size = try? await track.load(.naturalSize) else {
             return .text("Could not read movie duration or dimensions at \(sourceURL.path(percentEncoded: false)).", isError: true)
         }
-        let savedProject = (try? Data(contentsOf: folder.appending(path: StudioFiles.project)))
-            .flatMap { try? JSONDecoder().decode(StudioProject.self, from: $0) }
-            ?? StudioProject(zooms: AutoZoom.zooms(for: telemetry, duration: duration))
+        let projectFile = folder.appending(path: StudioFiles.project)
+        let savedProject: StudioProject
+        if fm.fileExists(atPath: projectFile.path(percentEncoded: false)) {
+            guard let data = try? Data(contentsOf: projectFile),
+                  let decoded = try? JSONDecoder().decode(StudioProject.self, from: data) else {
+                return .text("Cannot verify redactions in project.json. Open the project in Studio.", isError: true)
+            }
+            savedProject = decoded
+        } else {
+            savedProject = StudioProject(zooms: AutoZoom.zooms(for: telemetry, duration: duration))
+        }
 
         let document = StudioDocument(
             source: sourceURL, telemetry: telemetry, project: savedProject,
@@ -543,6 +551,7 @@ public enum StudioMCPEditEngine {
             "cuts": .array(cuts),
             "speeds": .array(speeds),
             "clips": .array(clips),
+            "redaction_review_required": .bool(project.requiresRedactionReview),
             "titles": .array(titles),
             "freeze_frames": .array(freezes),
             "can_undo": .bool(document.undoManager?.canUndo ?? false),
@@ -953,6 +962,7 @@ public enum StudioMCPEditEngine {
     // MARK: Frame Rendering & Video Export
 
     private static func renderFrame(document: StudioDocument, at time: Double, maxSide: Int) async -> MCPToolResult {
+        guard !document.project.requiresRedactionReview else { return .text(StudioProject.redactionDeliveryMessage, isError: true) }
         do {
             let composition = try await document.makeExportComposition()
             let clamped = min(max(0, time), max(0, composition.duration - 1.0 / 60.0))
@@ -963,6 +973,9 @@ public enum StudioMCPEditEngine {
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.02, preferredTimescale: 600)
             generator.maximumSize = CGSize(width: maxSide, height: maxSide)
             let cgImage = try await generator.image(at: CMTime(seconds: clamped, preferredTimescale: 600)).image
+            guard document.project.canDeliverMovie(exportedProject: composition.renderer.project) else {
+                throw StudioRedactionReviewRequired()
+            }
             guard let pngData = encodePNG(cgImage) else {
                 return .text("Failed to encode rendered frame as PNG.", isError: true)
             }
@@ -983,11 +996,21 @@ public enum StudioMCPEditEngine {
     }
 
     private static func exportVideo(document: StudioDocument, to destination: URL) async -> MCPToolResult {
+        guard !document.project.requiresRedactionReview else { return .text(StudioProject.redactionDeliveryMessage, isError: true) }
         do {
             let composition = try await document.makeExportComposition()
-            let movie = try await StudioExporter.export(composition, to: destination)
+            // A live project can be edited or undone during the render. Keep the prior destination
+            // intact until the final review check and never overwrite the editable source.
+            try AtomicFileCopy.refuseSaving(over: document.source, at: destination)
+            let temporary = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            let movie = try await StudioExporter.export(composition, to: temporary)
+            guard document.project.canDeliverMovie(exportedProject: composition.renderer.project) else {
+                throw StudioRedactionReviewRequired()
+            }
+            try await AtomicFileCopy.copy(from: temporary, to: destination)
             return .json(.object([
-                "output_path": .string(movie.url.path(percentEncoded: false)),
+                "output_path": .string(destination.path(percentEncoded: false)),
                 "pixel_width": .int(movie.pixelWidth),
                 "pixel_height": .int(movie.pixelHeight),
                 "duration": .double(movie.duration),

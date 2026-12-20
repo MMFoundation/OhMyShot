@@ -3,7 +3,8 @@ import CoreImage
 import Foundation
 import OMSCore
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 /// Covers issue #119 features: 10× sharp text zoom, single-click auto-zoom, continuous follow-mouse camera,
 /// multi-clip split/reorder/duplicate/delete/transitions, titles, freeze frames, direct trims, and silence detection.
@@ -232,6 +233,73 @@ struct StudioTimelineExpansionTests {
         #expect(doc.project.clips.count == 3)
         undo.undo()
         #expect(doc.project.clips.count == 2)
+    }
+
+    @Test func redactionsFollowSourceFramesThroughSplitDuplicatesSpeedTrimAndUndo() async throws {
+        let (doc, folder, undo) = try makeDocument()
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
+        doc.compositionLoader = { _, _ in throw CancellationError() }
+        undo.groupsByEvent = false
+        func step<T>(_ body: () -> T) -> T {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            return body()
+        }
+        let tail = try #require(step { doc.splitAt(5) })
+        step { doc.moveClip(tail, by: -1) }
+        let id = try #require(step { doc.addRedaction(at: 1) })
+        #expect(doc.project.redactions.first?.start == 6)
+        #expect(doc.project.redactions.first?.end == 8)
+        let duplicate = try #require(step { doc.duplicateClip(tail) })
+        step { doc.updateClip(duplicate, named: "Change Speed") { $0.speed = 2 } }
+        #expect(doc.redactionSpans.map(\.start) == [1, 5.5])
+        #expect(doc.redactionSpans.map(\.end) == [3, 6.5])
+        let second = try #require(doc.redactionSpans.last)
+        let resized = step { doc.editRedaction(second, edge: .start, shift: 0.25) }
+        #expect(resized?.start == 5.75)
+        #expect(doc.redactionSpans.map(\.start) == [1.5, 5.75])
+        #expect(doc.project.redactions.map(\.id) == [id])
+        var mask = try #require(doc.project.redactions.first)
+        mask.rect = CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.4)
+        step { doc.updateRedaction(mask) }
+        #expect(doc.redactionSpans.allSatisfy { $0.source.rect == mask.rect })
+        let right = try #require(step { doc.splitAt(2) })
+        #expect(doc.redactionSpans.map(\.start) == [1.5, 2, 5.75])
+        #expect(Set(doc.redactionSpans.map(\.id)).count == 3)
+        step { doc.updateClip(right, named: "Trim") { $0.sourceStart = 7.5 } }
+        #expect(doc.redactionSpans[1].end == 2.5)
+        step { doc.deleteClip(duplicate) }
+        #expect(doc.redactionSpans.count == 2)
+        undo.undo()
+        #expect(doc.redactionSpans.count == 3)
+        undo.undo()
+        #expect(doc.redactionSpans[1].end == 3)
+        try await doc.flushSave()
+        let saved = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+        #expect(saved.redactions == [mask] && !saved.requiresRedactionReview)
+    }
+
+    @Test func importedMasksMayOutlastTheOriginalAndRetainTheirSourceWhenDuplicated() async throws {
+        let asset = "clip-long.mov"
+        let clips: [StudioProject.TimelineClip] = [
+            .init(sourceStart: 0, sourceEnd: 2),
+            .init(mediaAsset: asset, sourceStart: 8, sourceEnd: 16, speed: 2),
+            .init(mediaAsset: "other.mov", sourceStart: 8, sourceEnd: 16)
+        ]
+        let (doc, folder, _) = try makeDocument(duration: 2, project: .init(clips: clips))
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
+        doc.compositionLoader = { _, _ in throw CancellationError() }
+        let id = try #require(doc.addRedaction(at: 3))
+        let mask = try #require(doc.project.redactions.first)
+        #expect(mask.mediaAsset == asset && mask.start == 10 && mask.end == 14)
+        #expect(doc.redactionSpans.map(\.start) == [3])
+        _ = doc.duplicateClip(clips[1].id)
+        #expect(doc.redactionSpans.map(\.start) == [3, 7])
+        doc.time = 8
+        #expect(doc.redactionSpan(for: id)?.start == 7)
+        let reopened = doc.project.opened(for: doc.telemetry, duration: 2)
+        #expect(reopened.redactions == [mask])
+        try await doc.flushSave()
     }
 
     @Test func trimStartAndTrimEndCutEdgesSafely() throws {

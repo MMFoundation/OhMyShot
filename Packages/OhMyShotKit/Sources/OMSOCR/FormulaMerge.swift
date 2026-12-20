@@ -128,7 +128,9 @@ public enum FormulaMerge {
     /// order. A piece's text is the line's own where it matches (`aligned`). A row with a piece that couldn't be read (nil,
     /// `readings`) stays as it was, Vision's reading of the formula and all: made of what was read, it would lose the words
     /// beside the formula, which were read right.
-    public static func lines(_ lines: [OCRLine], formulas: [Formula], plan: Plan, pieces read: [String?]) -> [OCRLine] {
+    public static func lines(
+        _ lines: [OCRLine], formulas: [Formula], plan: Plan, pieces read: [String?], pieceConfidence: [Float] = []
+    ) -> [OCRLine] {
         var cursors: [Int: Int] = [:]
         let pieces = plan.pieces.indices.map { index -> String in
             let piece = plan.pieces[index]
@@ -139,7 +141,16 @@ public enum FormulaMerge {
                 return again.replacingOccurrences(of: #"^([,;:])(?=\p{L})"#, with: "$1 ", options: .regularExpression)
             }
             cursors[piece.line] = match.end
-            var text = withEnds(of: again, on: match.text)
+            // A formula can confuse the full-line recognizer even in the prose next to it.
+            // Only accept a confident spelling correction. Keep the line's spaces, punctuation,
+            // numbers, and non-Latin characters intact.
+            let preferCrop = plan.latin && lines[piece.line].confidence < 0.5
+                && pieceConfidence.indices.contains(index) && pieceConfidence[index] >= 0.9
+                && again.count == match.text.count
+                && zip(again, match.text).allSatisfy { a, b in
+                    a == b || (a.isASCII && a.isLetter && b.isASCII && b.isLetter)
+                }
+            var text = withEnds(of: again, on: preferCrop ? again : match.text)
             // The period after a formula, cut off with the formula's edge, is still in the line's own reading.
             if piece.formulaBefore, let first = text.first, !enders.contains(first),
                let mark = line[cursor..<match.start].lastIndex(where: { !$0.isWhitespace }), enders.contains(line[mark]) {
@@ -345,7 +356,18 @@ public enum FormulaMerge {
                 }
             }
         }
-        guard let end = (1...n).min(by: { distance[m][$0] < distance[m][$1] }), distance[m][end] <= m / 3, from[m][end] < end else { return nil }
+        guard var end = (1...n).min(by: { distance[m][$0] < distance[m][$1] }),
+              distance[m][end] <= m / 3, from[m][end] < end else { return nil }
+        // Dropping a final letter costs as much as confusing it with a digit. Prefer
+        // an equally close full-length match at the same start, without consuming
+        // a formula glyph in place of punctuation cut off at the crop edge.
+        let full = from[m][end] + m
+        if full == end + 1, full <= n, from[m][full] == from[m][end],
+           distance[m][full] == distance[m][end],
+           piece[m - 1].isLetter || piece[m - 1].isNumber,
+           characters[text[end]].isLetter || characters[text[end]].isNumber {
+            end = full
+        }
         let first = text[from[m][end]], last = text[end - 1]
         return (String(characters[first...last]), first, last + 1)
     }

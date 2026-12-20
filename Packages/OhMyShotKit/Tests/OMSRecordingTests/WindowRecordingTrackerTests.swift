@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreMedia
+import Dispatch
 import OMSCore
 import Synchronization
 import Testing
@@ -187,6 +188,90 @@ struct WindowRecordingTrackerTests {
         #expect(!admits(scene(frame.offsetBy(dx: 1, dy: 0))))
         #expect(!admits(scene(frame), .zero))
         #expect(!WindowFrameAdmission.blocked.accepts(time))
+    }
+
+    @Test func stableFramesCanPostponeQuietWindowPollsButNeverBeyondTheHeartbeat() {
+        let now = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+        var schedule = WindowPollSchedule(interval: .milliseconds(50), stable: source(frame), now: now)
+        #expect(schedule.deadline == now + .milliseconds(50))
+        let early = schedule.postpone(for: scene(frame), at: now + .milliseconds(5))
+        #expect(!early)
+        for time in stride(from: 25, through: 200, by: 25) {
+            let extended = schedule.postpone(for: scene(frame), at: now + .milliseconds(time))
+            #expect(extended)
+            #expect(schedule.deadline == now + .milliseconds(time + 50))
+        }
+        let heartbeat = schedule.postpone(for: scene(frame), at: now + .milliseconds(220))
+        #expect(!heartbeat)
+        #expect(schedule.deadline == now + .milliseconds(250))
+        let overdue = schedule.postpone(for: scene(frame), at: now + .milliseconds(250))
+        #expect(!overdue)
+    }
+
+    @Test func missingOrMovingWindowsAndMotionConfirmationAlwaysGetAPoll() {
+        let now = DispatchTime.now()
+        for invalid in [nil, scene(frame, visible: false), scene(frame.offsetBy(dx: 1, dy: 0))] {
+            var poll = WindowPollSchedule(interval: .milliseconds(50), stable: source(frame), now: now)
+            let invalidChange = poll.postpone(for: invalid, at: now + .milliseconds(25))
+            #expect(!invalidChange)
+            let unexpected = poll.postpone(for: scene(frame), at: now + .milliseconds(30))
+            #expect(!unexpected)
+            #expect(poll.deadline == now + .milliseconds(50))
+        }
+        var motion = WindowTrackingPlan(applied: source(frame), supportsMotion: true)
+        #expect(motion.canDeferPoll)
+        _ = motion.update(for: scene(frame.offsetBy(dx: 20, dy: 0)), at: .now)
+        #expect(!motion.canDeferPoll)
+        var poll = WindowPollSchedule(interval: motion.pollInterval, stable: nil, now: now)
+        let confirmation = poll.postpone(for: scene(frame), at: now + .milliseconds(10))
+        #expect(!confirmation)
+        #expect(poll.deadline == now + .milliseconds(20))
+    }
+
+    @MainActor @Test func everyFrameChecksTheOwnerAndTwoMissedPollsStillCloseTheTarget() async {
+        let timer = WindowTrackingTimer()
+        let target = scene(frame)
+        let observed = Mutex<[WindowCaptureScene?]>([target, nil, nil, nil])
+        let gate = WindowFrameAdmission.window(source(frame), from: .zero, read: {
+            let current = observed.withLock { $0.removeFirst() }
+            timer.observed(current)
+            return current
+        })
+        var closed = 0
+        let tracker = WindowRecordingTracker(applied: source(frame), isCurrent: { true }, read: {
+            observed.withLock { $0.removeFirst() }
+        }, timer: timer, crop: { _, _ in Issue.record("Unexpected crop") }, refresh: { _ in
+            Issue.record("Unexpected refresh")
+            return source(frame)
+        }, didApply: { _ in }, onTargetClosed: { closed += 1 }, onFailure: { Issue.record($0) })
+        #expect(gate.accepts(.zero))
+        #expect(!gate.accepts(.zero))
+        await tracker.tick()
+        #expect(closed == 0)
+        await tracker.tick()
+        #expect(closed == 1)
+        #expect(observed.withLock { $0.isEmpty })
+    }
+
+    @MainActor @Test func aQuietWindowStillGetsPolledAndTimerCancellationIsFinal() async throws {
+        let reads = Mutex(0)
+        var closes = 0
+        let tracker = WindowRecordingTracker(applied: source(frame), isCurrent: { true }, read: {
+            reads.withLock { $0 += 1 }
+            return nil
+        }, crop: { _, _ in Issue.record("Unexpected crop") }, refresh: { _ in
+            Issue.record("Unexpected refresh")
+            return source(frame)
+        }, didApply: { _ in }, onTargetClosed: { closes += 1 }, onFailure: { Issue.record($0) })
+        tracker.start()
+        tracker.start()
+        let limit = ContinuousClock.now + .seconds(3)
+        while closes == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(closes == 1)
+        tracker.start()
+        await tracker.tick()
+        tracker.cancel()
+        #expect(reads.withLock { $0 } == 2)
     }
 
     @MainActor @Test func minimizingNeverClosesTheTargetAndRestoresTheBackdropWhenShown() async {

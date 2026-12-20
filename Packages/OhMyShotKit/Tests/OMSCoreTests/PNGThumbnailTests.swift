@@ -77,6 +77,17 @@ struct PNGThumbnailTests {
         #expect(Self.difference(thumbnail, image) < 0.01)
     }
 
+    @Test func anOffsetCropUsesTheOriginalPixelsAtTheFarEndOfAScrollingScreenshot() throws {
+        let image = try Self.picture(width: 173, height: 4096, alpha: 192)
+        let data = try Self.png(image)
+        let rect = CGRect(x: 67, y: 4000, width: 91, height: 96)
+        let result = try #require(PNGThumbnail.make(from: data, maxPixels: 96) { _, _ in rect })
+        let expected = try #require(image.cropping(to: rect))
+        #expect(result.width == 91 && result.height == 96)
+        #expect(Self.difference(result, expected) < 1)
+        #expect(PNGThumbnail.make(from: data, maxPixels: 96) { _, _ in rect.offsetBy(dx: 0, dy: 96) } == nil)
+    }
+
     @Test func transparencyIsKept() throws {
         let image = try Self.picture(width: 200, height: 100, alpha: 128)
         let thumbnail = try #require(Self.thumbnail(try Self.png(image), maxPixels: 100))

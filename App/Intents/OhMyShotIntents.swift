@@ -114,7 +114,6 @@ nonisolated enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertibl
     case noUploadDestination
     case unreadableImage
     case needsFormulaPack
-    case unsupportedMacOS
     case missingCustomShortcut
 
     var localizedStringResource: LocalizedStringResource {
@@ -123,7 +122,6 @@ nonisolated enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertibl
         case .noUploadDestination: "No upload destination is set up. Add one in OhMyShot’s Settings › Sharing."
         case .unreadableImage: "The image couldn’t be read."
         case .needsFormulaPack: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs."
-        case .unsupportedMacOS: "Replay requires macOS 27 or later."
         case .missingCustomShortcut: "This custom capture shortcut no longer exists. Choose another one in Shortcuts."
         }
     }

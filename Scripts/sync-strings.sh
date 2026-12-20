@@ -14,17 +14,23 @@ fi
 
 INTERMEDIATES=build/Build/Intermediates.noindex
 
-# sync <catalog> <directory holding the target's build intermediates>
+# sync <catalog> <one or more directories holding build intermediates>
 sync() {
   catalog=$1
-  objects="$INTERMEDIATES/$2/Objects-normal"
-  if [ ! -d "$objects" ]; then
-    echo "No build intermediates in $objects; build first." >&2
-    exit 1
-  fi
-  # One sync call with every file: a call marks stale whatever its files don't use.
+  shift
+  # Studio's timeline and its renderer use the same catalog. Supply both sets
+  # together so syncing one target never marks the other target's strings stale.
+  files=""
+  for target_dir in "$@"; do
+    objects="$INTERMEDIATES/$target_dir/Objects-normal"
+    if [ ! -d "$objects" ]; then
+      echo "No build intermediates in $objects; build first." >&2
+      exit 1
+    fi
+    files="$files $(find "$objects" -name '*.stringsdata' | sort)"
+  done
   set --
-  for file in $(find "$objects" -name '*.stringsdata' | sort); do
+  for file in $files; do
     set -- "$@" --stringsdata "$file"
   done
   xcrun xcstringstool sync "$catalog" "$@"
@@ -33,6 +39,8 @@ sync() {
 
 sync App/Localizable.xcstrings OhMyShot.build/Debug/OhMyShot.build
 sync Extensions/Share/Localizable.xcstrings OhMyShot.build/Debug/ShareExtension.build
-for target in OMSCore OMSCapture OMSUI OMSAnnotate OMSStudio; do
+for target in OMSCore OMSCapture OMSUI OMSAnnotate; do
   sync "Packages/OhMyShotKit/Sources/$target/Resources/Localizable.xcstrings" "OhMyShotKit.build/Debug/$target-t.build"
 done
+sync "Packages/OhMyShotKit/Sources/OMSStudio/Resources/Localizable.xcstrings" \
+  "OhMyShotRuntime.build/Debug/OMSStudio-t.build" "OhMyShotKit.build/Debug/OMSStudioUI-t.build"

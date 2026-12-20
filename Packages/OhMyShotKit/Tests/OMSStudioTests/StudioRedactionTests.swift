@@ -2,7 +2,8 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 @MainActor
 struct StudioRedactionTests {
@@ -67,6 +68,77 @@ struct StudioRedactionTests {
         undo.undo()
         #expect(document.project.redactions == [normalized])
         try await document.flushSave()
+    }
+
+    @Test func onlyAmbiguousLegacyTimesNeedIndividualReviewAndAnUpdatedMovie() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        #expect(StudioProject.canDeliverMovie(in: folder))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = folder.appending(path: StudioFiles.project)
+        let marker = folder.appending(path: "exported.json")
+        try JSONEncoder().encode(StudioProject()).write(to: settings)
+        #expect(StudioProject.canDeliverMovie(in: folder))
+        var mask = Mask(start: 0.3, end: 0.7, rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4))
+        mask.binding = nil
+        var old = StudioProject(redactions: [mask])
+        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 1)
+        #expect(!old.opened(for: telemetry, duration: 4).requiresRedactionReview)
+        old.clips = [.init(sourceStart: 0, sourceEnd: 2), .init(sourceStart: 2, sourceEnd: 4)]
+        #expect(!old.opened(for: telemetry, duration: 4).requiresRedactionReview)
+        old.clips.reverse()
+        try JSONEncoder().encode(old).write(to: settings)
+        try JSONEncoder().encode(old).write(to: marker)
+        #expect(!StudioProject.canDeliverMovie(in: folder))
+
+        let doc = document(old, folder: folder)
+        defer { doc.releasePreview() }
+        #expect(old.opened(for: telemetry, duration: 4) == doc.project)
+        #expect(doc.project.requiresRedactionReview && doc.hasUnexportedChanges)
+        #expect(doc.project.redactions.count == 2)
+        #expect(doc.project.redactions.map(\.start) == [0.3, 2.3])
+        #expect(doc.project.redactions.allSatisfy { $0.binding == .review })
+        let suggested = try #require(doc.project.redactions.last)
+        doc.deleteRedaction(mask.id)
+        #expect(doc.project.redactions.count == 2)
+        doc.reviewRedaction(mask.id, keep: true)
+        try await doc.flushSave()
+        #expect(doc.project.requiresRedactionReview)
+        let partiallyReviewed = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: settings))
+        #expect(partiallyReviewed.opened(for: telemetry, duration: 4) == doc.project)
+        await #expect(throws: StudioRedactionReviewRequired.self) { try await doc.makeExportComposition() }
+        doc.reviewRedaction(suggested.id, keep: false)
+        try await doc.flushSave()
+        let reopened = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: settings)).opened(for: telemetry, duration: 4)
+        #expect(!reopened.requiresRedactionReview && reopened.redactions.map(\.id) == [mask.id])
+        #expect(!StudioProject.canDeliverMovie(in: folder))
+        try Data().write(to: marker)
+        #expect(!StudioProject.canDeliverMovie(in: folder))
+        try JSONEncoder().encode(reopened).write(to: marker)
+        #expect(StudioProject.canDeliverMovie(in: folder))
+        var changed = reopened
+        changed.redactions[0].rect.origin.x += 0.1
+        #expect(!StudioProject.canDeliverMovie(in: folder, liveProject: changed))
+        try Data("broken".utf8).write(to: settings)
+        #expect(!StudioProject.canDeliverMovie(in: folder))
+    }
+
+    @Test func masksAreIsolatedBetweenMediaAndAspectFillUsesTheImportedDimensions() throws {
+        let rect = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+        let mask = Mask(start: 8, end: 10, rect: rect, mediaAsset: "clip-a.mov")
+        let renderer = renderer(StudioProject(padding: 0, cornerRadius: 0, shadow: 0, showsCursor: false, redactions: [mask]))
+        let source = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 100, height: 200))
+        let bounds = StudioRenderer.filledBounds(size: source.extent.size, in: renderer.layout.frame)
+        #expect(bounds == CGRect(x: 0, y: -110, width: 160, height: 320))
+        func sample(_ asset: String, at sourceTime: Double) -> [UInt8] {
+            pixel(renderer.externalClipImage(source: source, mediaAsset: asset, sourceTime: sourceTime, at: 1), 80, 50)
+        }
+        #expect(sample("clip-a.mov", at: 7.99)[0] > 245)
+        #expect(sample("clip-a.mov", at: 8)[0] < 5)
+        #expect(sample("clip-a.mov", at: 10)[0] > 245)
+        #expect(sample("clip-b.mov", at: 8)[0] > 245)
+        let primary = CIImage(color: .white).cropped(to: CGRect(origin: .zero, size: size))
+        #expect(pixel(renderer.image(source: primary, at: 1), 80, 50)[0] > 245)
     }
 
     @Test func interactiveCutEdgesAndImportedCutsKeepFiftyMilliseconds() async throws {
@@ -169,9 +241,9 @@ struct StudioRedactionTests {
         second.id = UUID()
         second.start = 1.5
         #expect(StudioRedactionLane.rows([first, second]).values.sorted() == [0, 1])
-        let end = StudioRedactionLane.edited(first, edge: .move, shift: 10, duration: 4)
+        let end = StudioRedactionSpan.edited(first, edge: .move, shift: 10, duration: 4)
         #expect(end.start == 3 && end.end == 4)
-        #expect(StudioRedactionLane.edited(first, edge: .end, shift: -5, duration: 4).end == 1.05)
+        #expect(StudioRedactionSpan.edited(first, edge: .end, shift: -5, duration: 4).end == 1.05)
         let dragged = StudioRedactionCanvas.edited(first.rect, handle: .body, dx: 2, dy: -1)
         #expect(abs(dragged.maxX - 1) < 1e-9 && dragged.minY == 0 && dragged.size == first.rect.size)
         let resized = StudioRedactionCanvas.edited(first.rect, handle: .bottomLeft, dx: -1, dy: 1)

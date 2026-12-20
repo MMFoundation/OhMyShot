@@ -44,6 +44,70 @@ struct ScrollingPanelTests {
 
     #if DEBUG
     @MainActor
+    @Test func emptyCaptureCancelsImmediatelyAndPendingProgressProtectsThePicture() {
+        let empty = ScrollingPanel()
+        var cancelled = 0
+        empty.onCancel = { cancelled += 1 }
+        empty.debugPressCancel()
+        #expect(cancelled == 1)
+        let waitingForPreview = ScrollingPanel(hasPendingPicture: { true })
+        waitingForPreview.onCancel = { cancelled += 1 }
+        waitingForPreview.requestCancel()
+        #expect(waitingForPreview.isConfirmingCancellation)
+        #expect(cancelled == 1)
+        waitingForPreview.debugPressCancel()
+        #expect(cancelled == 2)
+    }
+
+    @MainActor
+    @Test func delayedExpiryNeverAllowsALatePressToDiscardThePicture() {
+        let panel = ScrollingPanel()
+        panel.update(.init(step: .started, axis: nil, pictureWidth: 400, pictureHeight: 500,
+                           lostInARow: 0, isFull: false, preview: nil, views: 1))
+        var cancelled = 0
+        panel.onCancel = { cancelled += 1 }
+        let start = ContinuousClock.now
+        panel.requestCancel(at: start)
+        panel.requestCancel(at: start.advanced(by: .seconds(3)))
+        #expect(cancelled == 0 && panel.isConfirmingCancellation)
+        panel.requestCancel(at: start.advanced(by: .milliseconds(5999)))
+        #expect(cancelled == 1 && !panel.isConfirmingCancellation)
+        panel.requestCancel()
+        panel.debugPressCancel()
+        #expect(cancelled == 1)
+    }
+
+    @MainActor
+    @Test func doneAfterACancellationRequestStillKeepsThePictureOnce() {
+        let panel = ScrollingPanel(hasPendingPicture: { true })
+        var kept = 0
+        var cancelled = 0
+        panel.onDone = { kept += 1 }
+        panel.onCancel = { cancelled += 1 }
+        panel.requestCancel()
+        panel.debugPressDone()
+        panel.debugPressDone()
+        panel.requestCancel()
+        #expect(kept == 1 && cancelled == 0)
+        #expect(!panel.isConfirmingCancellation)
+    }
+
+    @MainActor
+    @Test func closingThePanelDoesNotArmTheNextCapture() {
+        let first = ScrollingPanel(hasPendingPicture: { true })
+        first.debugPressCancel()
+        #expect(first.isConfirmingCancellation)
+        first.close()
+        #expect(!first.isConfirmingCancellation)
+        let second = ScrollingPanel(hasPendingPicture: { true })
+        var cancelled = 0
+        second.onCancel = { cancelled += 1 }
+        second.requestCancel()
+        #expect(second.isConfirmingCancellation && cancelled == 0)
+        second.close()
+    }
+
+    @MainActor
     @Test func directionSelectorUpdatesDirectionAndNotifiesCallback() {
         let panel = ScrollingPanel()
         var chosen: [AutoScroller.Direction] = []

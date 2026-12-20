@@ -1,15 +1,6 @@
 {
-  "originHash" : "e6b5f36b4bd933ccfbadcb1486fe67d1dcd1b015f6c52b25de54f02f0a9af2ae",
+  "originHash" : "255190075d0776a9b877791d78066ac140ef96e1dc196fb48db4a59a5db81a5e",
   "pins" : [
-    {
-      "identity" : "keyboardshortcuts",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sindresorhus/KeyboardShortcuts",
-      "state" : {
-        "revision" : "772133d9dbe800fdac0473226822994c5c162c58",
-        "version" : "3.1.0"
-      }
-    },
     {
       "identity" : "mlx-swift",
       "kind" : "remoteSourceControl",

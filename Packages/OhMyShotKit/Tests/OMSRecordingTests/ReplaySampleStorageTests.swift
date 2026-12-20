@@ -6,6 +6,15 @@ import Testing
 @testable import OMSRecording
 
 struct ReplaySampleStorageTests {
+    @Test func onlyAnExplicitNotSyncFlagExcludesAKeyFrame() {
+        let sample = TestMedia.frame(at: 0)
+        #expect(ReplayRingBuffer.isSyncFrame(sample))
+        sample.sampleAttachments[0][.notSync] = kCFBooleanTrue
+        #expect(!ReplayRingBuffer.isSyncFrame(sample))
+        sample.sampleAttachments[0][.notSync] = kCFBooleanFalse
+        #expect(ReplayRingBuffer.isSyncFrame(sample))
+    }
+
     @Test func evictionReleasesPayloadsAndPreservesIndicesAcrossWrapAndGrowth() {
         final class Payload {
             let value: Int

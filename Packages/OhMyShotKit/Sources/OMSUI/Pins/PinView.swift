@@ -157,6 +157,7 @@ final class PinView: NSView, NSDraggingSource {
                 action(String(localized: "Copy \(format.title)", bundle: .module)) { $0.copyColor(format: format) }
             }
         }
+        action(String(localized: "Move to Group", bundle: .module)) { $0.showGroupMenu() }
         action(String(localized: "Lock", bundle: .module)) { $0.setLocked(true) }
         action(String(localized: "Close", bundle: .module)) { $0.closePin() }
         setAccessibilityCustomActions(actions)
@@ -665,6 +666,10 @@ final class PinView: NSView, NSDraggingSource {
     /// An accessory app's menu bar is not there to route ⌘ keys, so the pin answers its own.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let pin = pinWindow, pin.isKeyWindow, event.modifierFlags.contains(.command) else { return false }
+        if let menu = groupMenu(forKeyEquivalent: event) {
+            menu.popUp(beside: moreButton, outside: self)
+            return true
+        }
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "c" where modifiers == .command:
@@ -732,6 +737,22 @@ final class PinView: NSView, NSDraggingSource {
 
     @objc private func moreClicked(_ sender: NSView) {
         makeMenu().popUp(beside: sender, outside: self)
+    }
+
+    private func makeGroupMenu() -> NSMenu? {
+        guard let pin = pinWindow else { return nil }
+        return pin.groupController?.moveMenu(for: pin.pin.id)
+    }
+
+    /// AppKit clears the key equivalent of a submenu. Handle it on the focused pin, leaving ⌘G and ⇧⌘G to Find.
+    func groupMenu(forKeyEquivalent event: NSEvent) -> NSMenu? {
+        guard event.charactersIgnoringModifiers?.lowercased() == "g",
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .option] else { return nil }
+        return makeGroupMenu()
+    }
+
+    func showGroupMenu() {
+        makeGroupMenu()?.popUp(beside: moreButton, outside: self)
     }
 
     @objc private func closeClicked() {
@@ -848,6 +869,13 @@ final class PinView: NSView, NSDraggingSource {
         let borderItem = item(String(localized: "Border", bundle: .module), nil) { pin.toggleBorder() }
         borderItem.state = pin.showsBorder ? .on : .off
         menu.addItem(borderItem)
+        if let groupMenu = makeGroupMenu() {
+            let move = NSMenuItem(title: groupMenu.title, action: nil, keyEquivalent: "")
+            move.toolTip = "\(groupMenu.title) (⌥⌘G)"
+            move.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            move.submenu = groupMenu
+            menu.addItem(move)
+        }
         let lock = item(String(localized: "Lock", bundle: .module), "lock", key: "l", modifiers: [.command, .shift]) { pin.setLocked(true) }
         lock.toolTip = String(localized: "Clicks go through the pin to what is under it. Click the lock icon on the pin or unlock it from the menu bar.", bundle: .module)
         menu.addItem(lock)

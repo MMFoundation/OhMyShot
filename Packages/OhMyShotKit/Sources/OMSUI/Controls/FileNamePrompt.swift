@@ -21,20 +21,40 @@ public enum FileNamePrompt {
         }
     }
 
+    /// In-place annotation keeps its overlay and undo stack alive. A sheet stays above that panel and takes Escape
+    /// itself. Losing the display ends the sheet while the overlay hands its marks to the editor.
+    public static func ask(offering name: String, fileExtension: String, folder: String, on window: NSWindow) async -> String? {
+        guard !Task.isCancelled, window.attachedSheet == nil else { return nil }
+        let (alert, field) = prompt(offering: name, fileExtension: fileExtension, folder: folder)
+        return await withTaskCancellationHandler {
+            guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !Task.isCancelled else { return nil }
+            return FilenameTemplate.typedName(field.stringValue, fallback: name)
+        } onCancel: {
+            Task { @MainActor in
+                if let parent = alert.window.sheetParent { parent.endSheet(alert.window, returnCode: .cancel) }
+            }
+        }
+    }
+
     private static func run(offering name: String, fileExtension: String, folder: String) -> String? {
+        let (alert, field) = prompt(offering: name, fileExtension: fileExtension, folder: folder)
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return FilenameTemplate.typedName(field.stringValue, fallback: name)
+    }
+
+    private static func prompt(offering name: String, fileExtension: String, folder: String) -> (NSAlert, NSTextField) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Name the file", bundle: .module)
         alert.informativeText = String(localized: "It is saved in “\(folder)” as a .\(fileExtension) file.", bundle: .module)
         alert.addButton(withTitle: String(localized: "Save", bundle: .module))
-        alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: .module)).keyEquivalent = "\u{1b}"
         let field = NSTextField(string: name)
         field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
         field.lineBreakMode = .byTruncatingMiddle
         field.setAccessibilityLabel(String(localized: "File name", bundle: .module))
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return FilenameTemplate.typedName(field.stringValue, fallback: name)
+        return (alert, field)
     }
 }

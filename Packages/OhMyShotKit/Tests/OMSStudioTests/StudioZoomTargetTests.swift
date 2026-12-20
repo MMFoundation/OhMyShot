@@ -5,7 +5,8 @@ import Foundation
 import OMSCore
 import SwiftUI
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 /// A zoom aimed at a spot of the recording: kept with the project, held there by the framing whatever the pointer
 /// does, inside the recording, and framed alike in the preview and the export whatever the movie's padding, shape,

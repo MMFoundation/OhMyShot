@@ -1,0 +1,6 @@
+# actionlint 1.7.12 uses this list to extend its built-in runner labels.
+self-hosted-runner:
+  labels:
+    - namespace-profile-ohmyshot-build
+    # GitHub-hosted Xcode 27 image. Remove when bundled with actionlint.
+    - xcode-27

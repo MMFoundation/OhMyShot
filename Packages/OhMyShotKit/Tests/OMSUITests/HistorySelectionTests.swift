@@ -10,6 +10,7 @@ import Testing
 struct HistorySelectionTests {
     private func model(
         count: Int, editing: Set<String> = [], trashed: @escaping (HistoryItem) throws -> Void = { _ in },
+        canPreview: @escaping (HistoryItem, Bool) -> Bool = { _, _ in true },
         handOver: ((HistoryItem) -> URL?)? = nil, handOverAll: (([HistoryItem]) async -> [URL]?)? = nil
     ) throws -> (HistoryModel, [HistoryItem]) {
         let suite = "OMSUITests-\(UUID().uuidString)"
@@ -19,6 +20,7 @@ struct HistorySelectionTests {
             restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
             recognizeText: { _ in }, pin: { _ in }, moveToTrash: trashed
         )
+        actions.canPreview = canPreview
         actions.isBeingEdited = { editing.contains($0.fileName) }
         actions.fileToHandOver = handOver
         actions.filesToHandOver = handOverAll
@@ -26,6 +28,24 @@ struct HistorySelectionTests {
         let items = (0..<count).map { HistoryItem(kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil, fileName: "\($0).png") }
         model.items = items
         return (model, items)
+    }
+
+    @Test func aMovieAwaitingReviewCannotBeOpenedFromQuickLookOrItsNeighbors() throws {
+        var blockedAttempts = 0
+        let (history, items) = try model(count: 2, canPreview: { item, notify in
+            if item.kind != .recording { return true }
+            if notify { blockedAttempts += 1 }
+            return false
+        })
+        let movie = HistoryItem(kind: .recording, pixelWidth: 10, pixelHeight: 10, appName: nil, fileName: "review.mp4")
+        history.items = [items[0], movie, items[1]]
+        #expect(history.visiblePreviewURLs.map(\.lastPathComponent) == ["0.png", "1.png"])
+        #expect(blockedAttempts == 0)
+        history.quickLook(movie)
+        #expect(history.previewURL == nil)
+        #expect(blockedAttempts == 1)
+        history.quickLook(items[0])
+        #expect(history.previewURL?.lastPathComponent == "0.png")
     }
 
     @Test func aClickSelectsOneAndCommandClickAddsOrTakesAway() throws {
@@ -95,6 +115,21 @@ struct HistorySelectionTests {
         #expect(!attempted)
         #expect(model.selection == [items[0].id])
         #expect(model.trashFailure != nil)
+    }
+
+    @Test func combinedTextAndCompareUseOnlyTheVisibleSelectionInGridOrder() throws {
+        let (model, items) = try model(count: 3)
+        model.click(items[2].id, modifiers: [])
+        #expect(model.imageSelection(from: nil, minimum: 2).isEmpty)
+        model.click(items[0].id, modifiers: .command)
+        #expect(model.imageSelection(from: nil, minimum: 2, maximum: 2).map(\.id) == [items[0].id, items[2].id])
+        #expect(model.imageSelection(from: items[1], minimum: 2).isEmpty)
+        model.selectAll()
+        #expect(model.imageSelection(from: nil, minimum: 2).map(\.id) == items.map(\.id))
+        #expect(model.imageSelection(from: nil, minimum: 2, maximum: 2).isEmpty)
+        model.items = items + [HistoryItem(kind: .recording, pixelWidth: 1, pixelHeight: 1, appName: nil, fileName: "movie.mov")]
+        model.selectAll()
+        #expect(model.imageSelection(from: nil, minimum: 2).isEmpty)
     }
 
     /// Combine into Collage and Export as PDF take the selection in the grid's order, whatever order it was clicked in;

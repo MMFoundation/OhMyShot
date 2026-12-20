@@ -1,6 +1,6 @@
 import CoreImage
 import Foundation
-import OMSCore
+import OMSProcessSupport
 import OSLog
 import Vision
 

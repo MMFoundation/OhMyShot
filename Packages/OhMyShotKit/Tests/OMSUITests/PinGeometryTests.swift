@@ -1,9 +1,25 @@
+import AppKit
 import CoreGraphics
 import Testing
 @testable import OMSUI
 
 struct PinGeometryTests {
     let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+    @MainActor @Test func aHiddenGroupRecoversOnTheNearestRemainingDisplayWithoutRevealingItsPins() throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        let id = controller.pin(text: "Reference")
+        let group = try #require(controller.createGroup(named: "Session", moving: id))
+        let window = try #require(controller.window(for: id))
+        controller.setGroupHidden(true, id: group)
+        window.move(to: CGPoint(x: 2500, y: 400))
+        controller.displaysChanged(to: [(frame: screen, visible: screen)])
+        #expect(screen.contains(window.frame) && !window.isVisible && controller.capturedWindowIDs.isEmpty)
+        controller.setGroupHidden(false, id: group)
+        #expect(window.isVisible && screen.contains(window.frame) && controller.capturedWindowIDs.count == 1)
+    }
 
     @Test func aCaptureIsPinnedWhereItWasAtItsOwnSize() {
         let area = CGRect(x: 120.5, y: 300, width: 400, height: 250)

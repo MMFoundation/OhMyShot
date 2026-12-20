@@ -80,6 +80,13 @@ struct RecordingTrimBarTests {
         #expect(result.0 == dummyURL)
         #expect(result.1.timeRange == edit.timeRange)
 
-        controller.discardEditsAndClose()
+        let pending = try #require(controller.beginTimelineHandoff())
+        #expect(pending == edit)
+        #expect(controller.beginTimelineHandoff() == nil)
+        controller.finishTimelineHandoff(opened: false)
+        #expect(controller.hasUnkeptEdits && controller.edit == pending)
+        #expect(controller.beginTimelineHandoff() == pending)
+        controller.finishTimelineHandoff(opened: true)
+        #expect(!controller.hasUnkeptEdits)
     }
 }

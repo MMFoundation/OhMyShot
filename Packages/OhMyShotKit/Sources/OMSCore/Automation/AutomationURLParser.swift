@@ -10,19 +10,38 @@ public enum AutomationURLError: Error, Equatable, Sendable {
     case noSuchDisplay(Int)
     /// The area given lies outside its display.
     case areaOffDisplay(CGRect)
+    case displayChanged
 }
 
 extension AutomationRegion {
+    /// A request's screen at the time it was made. The same number can refer to a different screen
+    /// by the time a permission prompt or a countdown finishes.
+    public struct Target: Equatable, Sendable {
+        public let display: DisplayInfo
+        public let area: CGRect?
+
+        public func isAvailable(in layout: DisplayLayout) -> Bool {
+            layout.display(id: display.id) == display
+        }
+    }
+
     /// Where the area lies in AppKit's global space: on the display numbered `display`, else the one under
     /// `pointer`, else the primary. Nil when no area is given, and the user chooses one. An area reaching
     /// past its display is cut to it.
     public func area(in layout: DisplayLayout, pointer: CGPoint) throws(AutomationURLError) -> CGRect? {
-        guard let rect else { return nil }
+        guard rect != nil || display != nil else { return nil }
+        return try resolved(in: layout, pointer: pointer).area
+    }
+
+    /// Validate a numbered display even when the user will choose the area. Keep the resolved display
+    /// alongside its global rect so a delayed capture never looks the number up a second time.
+    public func resolved(in layout: DisplayLayout, pointer: CGPoint) throws(AutomationURLError) -> Target {
         let found = if let display { layout.display(number: display) } else { layout.display(at: pointer) ?? layout.primary }
         guard let found else { throw .noSuchDisplay(display ?? 1) }
+        guard let rect else { return Target(display: found, area: nil) }
         let area = layout.globalRect(fromLocal: rect, on: found).intersection(found.frame)
         guard !area.isNull, area.width >= 1, area.height >= 1 else { throw .areaOffDisplay(rect) }
-        return area
+        return Target(display: found, area: area)
     }
 }
 
@@ -55,7 +74,7 @@ public enum AutomationURLParser {
         let name = (url.host(percentEncoded: false) ?? "").lowercased()
         let runsPreset = name == "run-preset" || name == "custom-shortcut"
         do {
-            let parameters = try Parameters(url: url, runsPreset: runsPreset)
+            let parameters = try Parameters(url: url, command: name, runsPreset: runsPreset)
             if runsPreset { return .success(.runPreset(try parameters.preset())) }
             return .success(.command(try command(named: name, parameters: parameters)))
         } catch let error as AutomationURLError {
@@ -74,11 +93,13 @@ public enum AutomationURLParser {
         case "capture-previous-area":
             return .capturePreviousArea(action: try p.action())
         case "capture-fullscreen":
-            return .captureFullscreen(action: try p.action())
+            let region = try p.region()
+            guard region.rect == nil else { throw AutomationURLError.invalidParameter(name: "x", value: p.values["x"] ?? "") }
+            return .captureFullscreen(action: try p.action(), display: region.display, cursor: try p.bool("cursor"))
         case "capture-window":
             return .captureWindow(action: try p.action())
         case "self-timer":
-            return .selfTimer(action: try p.action())
+            return .selfTimer(action: try p.action(), region: try p.region(), seconds: try p.seconds(), cursor: try p.bool("cursor"))
         case "scrolling-capture":
             return .scrollingCapture(
                 try p.region(),
@@ -143,11 +164,15 @@ public enum AutomationURLParser {
 private struct Parameters {
     let values: [String: String]
 
-    init(url: URL, runsPreset: Bool) throws(AutomationURLError) {
+    init(url: URL, command: String, runsPreset: Bool) throws(AutomationURLError) {
         var parameters: [String: String] = [:]
         for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
             let key = item.name.lowercased()
-            if runsPreset, key == "id" || key == "name", parameters[key] != nil {
+            let selectsPreset = runsPreset && (key == "id" || key == "name")
+            let selectsTarget = (command == "capture-fullscreen" || command == "self-timer")
+                && ["display", "cursor", "x", "y", "width", "height"].contains(key)
+            let setsDelay = command == "self-timer" && key == "seconds"
+            if parameters[key] != nil, selectsPreset || selectsTarget || setsDelay {
                 throw .invalidParameter(name: key, value: item.value ?? "")
             }
             parameters[key] = item.value ?? ""
@@ -178,6 +203,14 @@ private struct Parameters {
             display = number
         }
         return AutomationRegion(rect: rect, display: display)
+    }
+
+    func seconds() throws(AutomationURLError) -> Int? {
+        guard let raw = values["seconds"] else { return nil }
+        guard let seconds = Int(raw), (1...99).contains(seconds) else {
+            throw .invalidParameter(name: "seconds", value: raw)
+        }
+        return seconds
     }
 
     private func rectangle() throws -> CGRect? {

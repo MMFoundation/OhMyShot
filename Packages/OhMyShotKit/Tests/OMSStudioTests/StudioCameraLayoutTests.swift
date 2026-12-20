@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
 
 /// The camera's layouts along the timeline: when each shows what, the change between them, the project's
 /// stretches, and how a recording's own fills of the frame become stretches.

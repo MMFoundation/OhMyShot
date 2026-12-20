@@ -68,9 +68,9 @@ extension CaptureCoordinator {
         _ choice: AllInOneChoice, windows: [WindowTarget], area: CGRect, display: DisplayInfo, frozen: CapturedFrame?,
         windowID: CGWindowID?, context: OverlayCaptureContext, desktopHide: TemporaryDesktopHide?
     ) {
-        remember(area, on: display)
+        if choice != .copyWithoutHistory { remember(area, on: display) }
         switch choice {
-        case .screenshot, .copyAndClose:
+        case .screenshot, .copyAndClose, .copyWithoutHistory:
             takeAllInOneScreenshot(choice, windows: windows, area: area, display: display, frozen: frozen,
                                    context: context, desktopHide: desktopHide)
         case .text:
@@ -94,7 +94,7 @@ extension CaptureCoordinator {
         _ choice: AllInOneChoice, windows: [WindowTarget], area: CGRect, display: DisplayInfo, frozen: CapturedFrame?,
         context: OverlayCaptureContext, desktopHide: TemporaryDesktopHide?
     ) {
-        previousArea = area
+        if choice != .copyWithoutHistory { previousArea = area }
         let followUp = context.followUp.doing(choice)
         if !windows.isEmpty {
             desktopHide?.release()

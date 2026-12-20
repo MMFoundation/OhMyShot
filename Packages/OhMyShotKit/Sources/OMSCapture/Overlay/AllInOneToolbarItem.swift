@@ -8,6 +8,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
     case capture
     case copy
     case copyAndClose
+    case copyWithoutHistory
     case save
     case markUp
     case pin
@@ -19,9 +20,8 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
     case scroll
     case record
 
-    /// Left out until it is chosen: Copy & Close, which the toolbar did without before, so a toolbar nobody chose stays
-    /// as it was.
-    public var isHiddenByDefault: Bool { self == .copyAndClose }
+    /// Both special copy actions are optional so existing toolbar layouts stay unchanged.
+    public var isHiddenByDefault: Bool { self == .copyAndClose || self == .copyWithoutHistory }
 
     /// Its name: its button's VoiceOver label (Capture's title), and its row in Customize Toolbar….
     public var title: String {
@@ -29,6 +29,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
         case .capture: String(localized: "Capture", bundle: .module)
         case .copy: String(localized: "Copy", bundle: .module)
         case .copyAndClose: String(localized: "Copy & Close", bundle: .module)
+        case .copyWithoutHistory: String(localized: "Copy Without History", bundle: .module)
         case .save: String(localized: "Save", bundle: .module)
         case .markUp: String(localized: "Mark Up", bundle: .module)
         case .pin: String(localized: "Pin", bundle: .module)
@@ -48,6 +49,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
         case .capture: "camera.viewfinder"
         case .copy: "doc.on.doc"
         case .copyAndClose: "arrow.right.doc.on.clipboard"
+        case .copyWithoutHistory: "lock.doc"
         case .save: "square.and.arrow.down"
         case .markUp: "pencil.and.scribble"
         case .pin: "pin"
@@ -71,6 +73,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
                 : String(localized: "Capture and copy the area (Return or ⌘C)", bundle: .module)
         case .copy: String(localized: "Capture and copy (⌘C)", bundle: .module)
         case .copyAndClose: String(localized: "Capture and copy, without a Quick Access card", bundle: .module)
+        case .copyWithoutHistory: String(localized: "Copy just the image this time. Skip history, saving and uploading.", bundle: .module)
         case .save: String(localized: "Capture and save to the export folder (⌘S)", bundle: .module)
         case .markUp: String(localized: "Mark up the area in place (E) · ⌘E opens in editor", bundle: .module)
         case .pin: String(localized: "Capture and pin to the screen (P)", bundle: .module)
@@ -90,6 +93,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
         case .capture: .screenshot(nil)
         case .copy: .screenshot(.copy)
         case .copyAndClose: .copyAndClose
+        case .copyWithoutHistory: .copyWithoutHistory
         case .save: .screenshot(.save)
         case .markUp: .markUp
         case .pin: .screenshot(.pin)
@@ -116,7 +120,7 @@ public enum AllInOneToolbarItem: String, CaseIterable, Sendable {
     var group: Group {
         switch self {
         case .capture: .capture
-        case .copy, .copyAndClose, .save, .markUp, .pin, .upload: .captureAnd
+        case .copy, .copyAndClose, .copyWithoutHistory, .save, .markUp, .pin, .upload: .captureAnd
         case .selfTimer, .text, .translate, .color, .scroll, .record: .otherWays
         }
     }

@@ -1,7 +1,9 @@
 # Build output
 /build/
 DerivedData/
-Packages/*/.build/
+/.build/
+Packages/**/.build/
+/Packages/Generated/mlx-swift/
 Tools/*/.build/
 # Model packs as Tools/model-packs/ppocr_pack.py assembles them, before they go to Hugging Face
 Tools/model-packs/build/

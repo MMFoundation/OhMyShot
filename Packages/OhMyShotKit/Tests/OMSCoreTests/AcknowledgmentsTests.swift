@@ -118,7 +118,11 @@ struct AcknowledgmentsTests {
     /// Xcode keeps to the app's committed versions when told to, but resolves a package they leave out as it likes.
     @Test func theAppsVersionsPinEveryPackage() throws {
         let packages = try resolvedPackages()
-        let pinned = Set(packages.filter { $0.source == Self.appPins }.map { Self.normalized($0.location) })
+        let mlx = "https://github.com/ml-explore/mlx-swift"
+        let pinned = Set(packages.filter {
+            $0.source == Self.appPins || ($0.source == "Packages/OhMyShotVLM/Package.resolved" && $0.location == mlx)
+        }.map { Self.normalized($0.location) })
+        #expect(pinned.contains(mlx))
         for package in packages where !pinned.contains(Self.normalized(package.location)) {
             Issue.record("\(package.location) (\(package.source)) isn't in \(Self.appPins): build, then copy the project's Package.resolved there (Docs/release.md)")
         }

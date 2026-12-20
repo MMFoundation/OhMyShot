@@ -69,13 +69,14 @@ struct RecordingControlBarTests {
         #expect(view.debugSizeText == nil)
     }
 
-    @Test func quickAccessCardDisplaysRecordingSizeReportWhenResting() async throws {
+    @Test(arguments: [6_500_000, 10_000_000, 12_300_000])
+    func quickAccessCardDisplaysRecordingSizeReportWhenResting(actualBytes: Int) {
         let context = CGContext(
             data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         let image = context.makeImage()!
-        let met = RecordingSizeReport(actualBytes: 6_500_000, targetBytes: 10_000_000)
+        let report = RecordingSizeReport(actualBytes: actualBytes, targetBytes: 10_000_000)
         let item = QuickAccessItem(
             id: UUID(),
             kind: .recording,
@@ -85,17 +86,18 @@ struct RecordingControlBarTests {
             pixelHeight: 1080,
             displayID: 1,
             duration: 12,
-            recordingSizeReport: met
+            recordingSizeReport: report
         )
         let card = CaptureCardView(item: item, size: .medium)
-        #expect(card.notice == met.badgeText)
-        #expect((card.accessibilityValue() as? String)?.contains(met.summary) == true)
+        #expect(card.notice == report.badgeText)
+        #expect((card.accessibilityValue() as? String)?.contains(report.summary) == true)
         card.setHovering(true)
-        for _ in 0..<40 where card.notice != nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
         #expect(card.notice == nil)
         card.setHovering(false)
-        #expect(card.notice == met.badgeText)
+        #expect(card.notice == report.badgeText)
+        card.setHovering(true)
+        #expect(card.notice == nil)
+        card.setHovering(false)
+        #expect(card.notice == report.badgeText)
     }
 }

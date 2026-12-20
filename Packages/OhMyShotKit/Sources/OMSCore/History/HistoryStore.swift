@@ -80,6 +80,11 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
     /// created directly by OhMyShot or records saved before this field existed.
     public let sourcePath: String?
 
+    /// An edit changes the visible picture even when the dimensions stay the same. The first
+    /// representation (including a pre-revision record) is identified by the original capture ID.
+    public let contentRevision: UUID?
+    public var effectiveContentRevision: UUID { contentRevision ?? id }
+
     /// Whether the capture is in Favorites.
     public var isFavorite: Bool { favorite == true }
 
@@ -99,7 +104,8 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         output: ScreenshotOutput? = nil,
         clipboardFormat: ClipboardFormat? = nil,
         area: RememberedArea? = nil,
-        sourcePath: String? = nil
+        sourcePath: String? = nil,
+        contentRevision: UUID? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -117,6 +123,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         self.clipboardFormat = clipboardFormat
         self.area = area
         self.sourcePath = sourcePath
+        self.contentRevision = contentRevision
     }
 
     /// The record added to Favorites, or taken out of them.
@@ -124,7 +131,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         HistoryItem(
             id: id, kind: kind, createdAt: createdAt, pixelWidth: pixelWidth, pixelHeight: pixelHeight, appName: appName, fileName: fileName,
             duration: duration, pixelsPerPoint: pixelsPerPoint, windowTitle: windowTitle, isTemplateNamed: isTemplateNamed,
-            favorite: favorite ? true : nil, output: output, clipboardFormat: clipboardFormat, area: area, sourcePath: sourcePath
+            favorite: favorite ? true : nil, output: output, clipboardFormat: clipboardFormat, area: area, sourcePath: sourcePath, contentRevision: contentRevision
         )
     }
 
@@ -133,7 +140,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         HistoryItem(
             id: id, kind: kind, createdAt: createdAt, pixelWidth: pixelWidth, pixelHeight: pixelHeight, appName: appName, fileName: fileName,
             duration: duration, pixelsPerPoint: pixelsPerPoint, windowTitle: windowTitle, isTemplateNamed: isTemplateNamed,
-            favorite: favorite, output: output, clipboardFormat: clipboardFormat, area: area, sourcePath: sourcePath
+            favorite: favorite, output: output, clipboardFormat: clipboardFormat, area: area, sourcePath: sourcePath, contentRevision: contentRevision
         )
     }
 }
@@ -228,8 +235,19 @@ public final class HistoryStore: Sendable {
         beginWrite()
         defer { endWrite() }
         guard !hasOriginal(item) else { throw PictureError.hasOriginal }
-        try data.write(to: fileURL(for: item), options: .atomic)
-        return try updated(item, pixelWidth: pixelWidth, pixelHeight: pixelHeight, duration: item.duration, pixelsPerPoint: pixelsPerPoint)
+        let sidecar = sidecarURL(forFileName: item.fileName)
+        let prior = try Data(contentsOf: sidecar)
+        var revised = item
+        do {
+            try AtomicFileCopy.stage(at: fileURL(for: item), checkCancellation: {}) { stage in
+                try data.write(to: stage)
+                revised = try updated(item, pixelWidth: pixelWidth, pixelHeight: pixelHeight, duration: item.duration, pixelsPerPoint: pixelsPerPoint)
+            }
+        } catch {
+            if revised != item { try prior.write(to: sidecar, options: .atomic) }
+            throw error
+        }
+        return revised
     }
 
     public enum PictureError: Error, Equatable, Sendable {
@@ -335,7 +353,7 @@ public final class HistoryStore: Sendable {
         removeEditExtras(of: item)
     }
 
-    /// The record with the new size, length, and scale, written beside the file when any of them changed. Whether it is
+    /// A new revision for each image or recording edit, including undo and same-size edits. Whether it is
     /// a favorite is read from the record as it is now: `item` may be from before it was added or taken out, as an
     /// editor's is.
     func updated(_ item: HistoryItem, pixelWidth: Int, pixelHeight: Int, duration: TimeInterval?, pixelsPerPoint: Double? = nil) throws -> HistoryItem {
@@ -348,7 +366,7 @@ public final class HistoryStore: Sendable {
             output: current?.output ?? item.output,
             clipboardFormat: current?.clipboardFormat ?? item.clipboardFormat,
             area: item.area,
-            sourcePath: item.sourcePath
+            sourcePath: item.sourcePath, contentRevision: UUID()
         )
         if updated != item { try writeRecord(updated) }
         return updated
@@ -478,6 +496,18 @@ public final class HistoryStore: Sendable {
         }
     }
 
+    /// Editable sources accompanying an already rendered picture. Only the rendered PNG is
+    /// published as the main file. Readers cannot discover the record until all three writes succeed.
+    public struct EditablePicture: Sendable {
+        public let original: Data
+        public let annotations: Data
+
+        public init(original: Data, annotations: Data) {
+            self.original = original
+            self.annotations = annotations
+        }
+    }
+
     /// Stores encoded image data under `name` (made unique) and returns its record. The file keeps a
     /// readable name, so dragging it out or revealing it shows the same name a saved copy would have.
     public func add(
@@ -493,12 +523,13 @@ public final class HistoryStore: Sendable {
         windowTitle: String? = nil,
         isTemplateNamed: Bool? = nil,
         area: RememberedArea? = nil,
-        date: Date = .now
+        date: Date = .now,
+        editable: EditablePicture? = nil
     ) throws -> HistoryItem {
         try add(
             name: name, fileExtension: fileExtension, kind: kind, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
             appName: appName, duration: duration, pixelsPerPoint: pixelsPerPoint, windowTitle: windowTitle, isTemplateNamed: isTemplateNamed,
-            area: area, date: date
+            area: area, date: date, editable: editable
         ) { try data.write(to: $0, options: .atomic) }
     }
 
@@ -509,7 +540,8 @@ public final class HistoryStore: Sendable {
     private func add(
         name: String, fileExtension: String, kind: HistoryItem.Kind, pixelWidth: Int, pixelHeight: Int, appName: String?,
         duration: TimeInterval?, pixelsPerPoint: Double? = nil, windowTitle: String? = nil, isTemplateNamed: Bool? = nil,
-        area: RememberedArea? = nil, sourcePath: String? = nil, date: Date, writeFile: (URL) throws -> Void, undoWrite: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+        area: RememberedArea? = nil, sourcePath: String? = nil, date: Date, editable: EditablePicture? = nil,
+        writeFile: (URL) throws -> Void, undoWrite: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) throws -> HistoryItem {
         beginWrite()
         defer { endWrite() }
@@ -541,10 +573,20 @@ public final class HistoryStore: Sendable {
                 try? manager.removeItem(at: record)
                 throw error
             }
+            var stagedExtras: [URL] = []
             do {
+                if let editable {
+                    let original = originalURL(for: item)
+                    let annotations = annotationsURL(for: item)
+                    try editable.original.write(to: original, options: .withoutOverwriting)
+                    stagedExtras.append(original)
+                    try editable.annotations.write(to: annotations, options: .withoutOverwriting)
+                    stagedExtras.append(annotations)
+                }
                 try writeRecord(item)
                 return item
             } catch {
+                for url in stagedExtras { try? manager.removeItem(at: url) }
                 do {
                     try undoWrite(url)
                 } catch let undo {

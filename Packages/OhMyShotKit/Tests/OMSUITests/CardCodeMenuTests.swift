@@ -34,7 +34,7 @@ struct CardCodeMenuTests {
     private func offered(by card: CaptureCardView) throws -> [(payload: String, opens: Bool)] {
         let menu = try #require(card.menu(for: try rightClick()))
         return menu.items.compactMap { item in
-            guard let payload = item.representedObject as? String, item.action == Selector(("codeClicked:")) else { return nil }
+            guard let payload = item.representedObject as? String, item.action.map(NSStringFromSelector) == "codeClicked:" else { return nil }
             return (payload, payload.hasPrefix("https://"))
         }
     }
@@ -98,7 +98,7 @@ struct CardCodeMenuTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         let menu = try #require(card.menu(for: try rightClick()))
-        let codeItems = menu.items.filter { $0.action == Selector(("codeClicked:")) }
+        let codeItems = menu.items.filter { $0.action.map(NSStringFromSelector) == "codeClicked:" }
         #expect(codeItems.map(\.title) == [
             "Copy Password for “StudioNet”",
             "Open Mail “hello@example.com”",

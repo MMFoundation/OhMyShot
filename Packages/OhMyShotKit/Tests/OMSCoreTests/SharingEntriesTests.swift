@@ -15,6 +15,15 @@ struct SharingEntriesTests {
         #expect(UploadMenu.upload.entries(state: .idle, hasLink: false, canDelete: false) == [.upload(named: nil)])
     }
 
+    @Test func replacingAnEarlierVersionRequiresAnExplicitUpload() {
+        let menu = UploadMenu(targets: [work, home])
+        #expect(menu.entries(state: .idle, hasLink: false, canDelete: false, offersCurrentVersion: true)
+            == [.uploadCurrentVersion(named: "Home"), .uploadTo([work, home])])
+        #expect(UploadMenu.upload.entries(state: .idle, hasLink: false, canDelete: false, offersCurrentVersion: true)
+            == [.uploadCurrentVersion(named: nil)])
+        #expect(menu.entries(state: .uploading, hasLink: false, canDelete: false, offersCurrentVersion: true) == [.cancelUpload])
+    }
+
     /// With several, Upload says where it goes, and Upload To lists every destination.
     @Test func severalDestinationsNameTheDefaultAndOfferTheChoice() {
         let menu = UploadMenu(targets: [work, home])

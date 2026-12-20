@@ -31,4 +31,18 @@ struct CopiedHUDTests {
         let clampedBottom = CopiedHUD.origin(for: CGSize(width: 120, height: 24), near: CGPoint(x: 200, y: 10), in: visible)
         #expect(clampedBottom.y >= 6 && clampedBottom.y + 24 <= visible.maxY - 6)
     }
+
+    @Test func narrowDisplayWrapsAutomationNoticesAndReleasesTheWidthOnALargerScreen() {
+        let hud = CopiedHUD()
+        let narrow = CGRect(x: -320, y: 0, width: 320, height: 480)
+        let wide = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let text = "Elige una pantalla conectada. La numeración empieza en 1."
+        for swatch: CGColor? in [nil, CGColor(gray: 0.2, alpha: 1)] {
+            let size = hud.layoutReading(text, swatch: swatch, in: narrow)
+            let origin = CopiedHUD.origin(for: size, near: CGPoint(x: -8, y: 15), in: narrow)
+            #expect(narrow.insetBy(dx: 6, dy: 6).contains(CGRect(origin: origin, size: size)))
+            let restored = hud.layoutReading(text, swatch: swatch, in: wide)
+            #expect(size.height > restored.height && size.width < restored.width)
+        }
+    }
 }

@@ -78,6 +78,9 @@ public final class Uploader: Sendable {
         defer { lease.end() }
 
         let name = isProbe ? fileURL.lastPathComponent : UploadNaming.name(for: fileURL, originalName: originalName, naming: destination.fileNaming)
+        // Keep the leaf name, but never replace an earlier upload (including one whose reply was lost).
+        // One directory per attempt, shared by every part of a multipart transfer. Probes already use UUIDs.
+        let directory = !isProbe && destination.fileNaming == .original ? UUID().uuidString.lowercased() : nil
 
         let session = URLSession(configuration: makeConfiguration())
         defer { session.finishTasksAndInvalidate() }
@@ -87,11 +90,13 @@ public final class Uploader: Sendable {
         do {
             let result: UploadResult
             switch destination.configuration {
-            case .s3(let settings):
+            case .s3(var settings):
+                if let directory { settings.keyPrefix += "/" + directory }
                 result = try await uploadToS3(fileURL, name: name, destination: destination, settings: settings, transport: transport,
                                               multipartSource: multipartSource, isProbe: isProbe)
             case .webDAV(let settings):
-                result = try await uploadToWebDAV(fileURL, name: name, destination: destination, settings: settings, transport: transport, isProbe: isProbe)
+                result = try await uploadToWebDAV(fileURL, name: name, directory: directory, destination: destination,
+                                                  settings: settings, transport: transport, isProbe: isProbe)
             case .customHTTP(let settings):
                 result = try await uploadWithCustomHTTP(fileURL, name: name, destination: destination, settings: settings, transport: transport, isProbe: isProbe)
             }
@@ -303,7 +308,7 @@ public enum UploadNaming {
         let shown = sanitized(originalName ?? fileURL.lastPathComponent)
         switch naming {
         case .original:
-            return shown.isEmpty ? randomName(extension: fileURL.pathExtension) : shown
+            return shown.isEmpty || shown == "." || shown == ".." ? randomName(extension: fileURL.pathExtension) : shown
         case .random:
             let ext = fileURL.pathExtension.isEmpty ? (shown as NSString).pathExtension : fileURL.pathExtension
             return randomName(extension: ext)

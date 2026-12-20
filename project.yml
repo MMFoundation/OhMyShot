@@ -8,13 +8,19 @@ options:
   developmentLanguage: en
   settingPresets: project
   groupSortPosition: top
+  localPackagesGroup: ""
+  postGenCommand: python3 -I Scripts/xcode-package-references.py
 
 packages:
+  OhMyShotSupport:
+    path: Packages/OhMyShotSupport
+  OhMyShotRuntime:
+    path: Packages/OhMyShotKit/Sources
   OhMyShotKit:
     path: Packages/OhMyShotKit
-  # The VLM pack's model on MLX, linked by the text reader alone (Packages/OhMyShotVLM/Package.swift).
+  # The model in TextReader uses one local copy of MLX.
   OhMyShotVLM:
-    path: Packages/OhMyShotVLM
+    path: Packages/OhMyShotVLM/Sources/OMSVLM
   # Updates for release builds (MIT). Only the app links it; its feed is set in Config/Release.xcconfig.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
@@ -35,6 +41,22 @@ targets:
       - path: Config
         buildPhase: none
     dependencies:
+      - package: OhMyShotRuntime
+        product: OMSRuntime
+        embed: true
+        codeSign: true
+      - package: OhMyShotRuntime
+        product: OMSRecognition
+        embed: true
+        codeSign: true
+      - package: OhMyShotSupport
+        product: OMSProcessSupport
+        embed: true
+        codeSign: true
+      - package: OhMyShotSupport
+        product: OMSPixels
+        embed: true
+        codeSign: true
       - package: OhMyShotKit
         product: OMSCore
       - package: OhMyShotKit
@@ -42,15 +64,13 @@ targets:
       - package: OhMyShotKit
         product: OMSCapture
       - package: OhMyShotKit
-        product: OMSUI
+        product: OMSStudioUI
       - package: OhMyShotKit
-        product: OMSOCR
+        product: OMSUI
       - package: OhMyShotKit
         product: OMSAnnotate
       - package: OhMyShotKit
         product: OMSRecording
-      - package: OhMyShotKit
-        product: OMSStudio
       - package: Sparkle
       - target: TextReader
         embed: true
@@ -66,21 +86,22 @@ targets:
         embed: true
         codeSign: true
     postBuildScripts:
-      # MLX's precompiled Metal kernels (the rest it compiles when first used), which the text reader finds in the
-      # app's Resources: a command-line tool has no resources of its own.
-      - name: Copy MLX's Metal library
+      # Keep the complete, byte-identical MLX library offline. The VLM helper unpacks
+      # it only when it needs its first Metal device.
+      - name: Pack MLX's Metal library
         # Only the files declared below: Xcode's script sandbox lets a script write nothing else.
         script: |
           set -e
           mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")" "$(dirname "$SCRIPT_OUTPUT_FILE_1")"
           cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-          cp "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+          /usr/bin/compression_tool -encode -a lzma -i "$SCRIPT_INPUT_FILE_1" -o "$SCRIPT_OUTPUT_FILE_1"
+          /usr/bin/compression_tool -decode -a lzma -i "$SCRIPT_OUTPUT_FILE_1" | cmp - "$SCRIPT_INPUT_FILE_1"
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/mlx-swift_Cmlx.bundle/Contents/Info.plist
           - $(BUILT_PRODUCTS_DIR)/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mlx-swift_Cmlx.bundle/Contents/Info.plist
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib.lzma
         basedOnDependencyAnalysis: true
 
   # Reads the text in captures for Capture History's search, in a process of its own (see main.swift).
@@ -93,10 +114,10 @@ targets:
     sources:
       - path: Helpers/TextReader
     dependencies:
-      - package: OhMyShotKit
-        product: OMSOCR
-      - package: OhMyShotKit
-        product: OMSCore
+      - package: OhMyShotRuntime
+        product: OMSRecognition
+      - package: OhMyShotSupport
+        product: OMSProcessSupport
       - package: OhMyShotVLM
         product: OMSVLM
 
@@ -110,12 +131,9 @@ targets:
     sources:
       - path: Helpers/MCPServer
     dependencies:
-      - package: OhMyShotKit
-        product: OMSCore
-      - package: OhMyShotKit
-        product: OMSStudio
-      - package: OhMyShotKit
-        product: OMSDesign
+      - package: OhMyShotRuntime
+        product: OMSRuntime
+        embed: false
 
   # OhMyShot in any app's Share menu: pictures to annotate or pin, handed over through the Share Inbox (see
   # Extensions/Share/ShareViewController.swift). Sandboxed, as extensions must be; the app is not.
@@ -129,8 +147,8 @@ targets:
       - path: Extensions/Share
       - path: App/AppIcon.icon
     dependencies:
-      - package: OhMyShotKit
-        product: OMSCore
+      - package: OhMyShotSupport
+        product: OMSProcessSupport
 
 schemes:
   OhMyShot:

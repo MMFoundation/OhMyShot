@@ -80,7 +80,9 @@ struct UploadDestinationEditor: View {
                 SettingsDivider()
                 EditorRow(
                     Text("File names", bundle: .module),
-                    info: Text("Random names (ten letters and digits) can’t be guessed from the link before it. A capture’s own name carries its date and time and often the app it came from, which anyone with the link can read.", bundle: .module),
+                    info: draft.fileNaming == .original
+                        ? Text("S3 and WebDAV keep the original name in a new folder for each upload. Custom HTTP follows the server’s rules. Anyone with the link may see the date, time and app in the file name.", bundle: .module)
+                        : Text("Random names (ten letters and digits) can’t be guessed from the link before it. A capture’s own name carries its date and time and often the app it came from, which anyone with the link can read.", bundle: .module),
                     fills: false
                 ) {
                     Picker(selection: $draft.fileNaming) {

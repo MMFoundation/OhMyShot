@@ -37,7 +37,7 @@ struct AllInOneToolbarTests {
         ])
         #expect(view.barChoiceCount == 12)
         #expect(view.primaryActionTitle == "Capture")
-        #expect(AllInOneToolbarItem.allCases.filter(\.isHiddenByDefault) == [.copyAndClose])
+        #expect(AllInOneToolbarItem.allCases.filter(\.isHiddenByDefault) == [.copyAndClose, .copyWithoutHistory])
     }
 
     /// Copy shows only while Settings leave copying to it, and Upload once a destination is set up, wherever they were
@@ -83,6 +83,17 @@ struct AllInOneToolbarTests {
         #expect(AllInOneChoice.screenshot(.pin).screenshotAction == .pin)
         #expect(AllInOneChoice.screenshot(nil).screenshotAction == nil)
         #expect(AllInOneChoice.markUp.screenshotAction == nil)
+    }
+
+    @Test func copyWithoutHistoryIsIndependentOfAutomaticCopyAndUpload() {
+        for showsCopy in [true, false] {
+            let (view, chose) = setup(ItemLayout(shown: ["copyWithoutHistory"]), offersUpload: true, showsCopy: showsCopy)
+            #expect(view.barRuns.joined().contains(.copyWithoutHistory))
+            view.debugClick(.copyWithoutHistory)
+            #expect(chose() == [.copyWithoutHistory])
+            #expect(AllInOneChoice.copyWithoutHistory.screenshotAction == .copy)
+            #expect(AllInOneChoice.copyWithoutHistory.usesWindowSnapshots)
+        }
     }
 
     /// Each chip takes the area as its key does.
@@ -254,12 +265,13 @@ struct OverlayAllInOneToolbarTests: OverlayControllerTestSupport {
     }
 
     /// A window taken with Copy & Close goes out as its own pixels, as one taken with Capture does.
-    @Test func copyAndCloseHandsOffTheWindowsOwnPixels() async throws {
+    @Test(arguments: [AllInOneToolbarItem.copyAndClose, .copyWithoutHistory])
+    func copyAndCloseHandsOffTheWindowsOwnPixels(button: AllInOneToolbarItem) async throws {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.freezesScreen = false
         var outcome: OverlayController.Outcome?
-        controller.begin(options: .init(allInOne: .init(toolbar: ItemLayout(shown: ["copyAndClose"])))) { outcome = $0 }
+        controller.begin(options: .init(allInOne: .init(toolbar: ItemLayout(shown: [button.rawValue])))) { outcome = $0 }
         let frame = CGRect(x: 100_150, y: 220, width: 250, height: 180)
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
         let pixels = try Self.solidFrame(on: Self.displayA, red: 0, green: 1, blue: 0)
@@ -275,12 +287,13 @@ struct OverlayAllInOneToolbarTests: OverlayControllerTestSupport {
         controller.overlayView(view, didMovePointerTo: CGPoint(x: frame.midX, y: frame.midY))
         controller.overlayView(view, didSelectWindows: [target], modifiers: [])
         let setup = try #require(controller.allInOneSetup)
-        setup.debugClick(.copyAndClose)
+        setup.debugClick(button)
         for _ in 0..<100 where outcome == nil { try await Task.sleep(for: .milliseconds(2)) }
-        guard case .allInOneWindowSnapshots(let snapshots, .copyAndClose, _, _, let attribution, _) = outcome else {
+        guard case .allInOneWindowSnapshots(let snapshots, let choice, _, _, let attribution, _) = outcome else {
             Issue.record("Expected the window's own pixels for Copy & Close, got \(String(describing: outcome))")
             return
         }
+        #expect(choice == button.choice)
         #expect(snapshots.map(\.target.id) == [target.id])
         #expect(snapshots.first?.frame.image === pixels.image)
         #expect(attribution == target)

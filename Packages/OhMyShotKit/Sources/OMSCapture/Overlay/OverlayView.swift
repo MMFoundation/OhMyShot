@@ -937,7 +937,13 @@ final class OverlayView: NSView {
             updateHintPill()
         }
         // A drag, and the keyboard's frame, have keys of their own; as the selection grows, the panel only keeps off it.
-        if keysBefore != (isDraggingSelection, isKeyboardFraming) { refreshShortcuts() } else { placeShortcuts() }
+        if keysBefore == (isDraggingSelection, isKeyboardFraming) {
+            placeShortcuts()
+        } else if purpose.takesPicture {
+            updateHelp()
+        } else {
+            refreshShortcuts()
+        }
     }
 
     /// Whether the pointer is over a floating bar, where the system's arrow shows and the crosshair and magnifier

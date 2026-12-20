@@ -18,6 +18,13 @@ final class UploadCoordinator {
     let center: UploadCenter
     /// Every finished upload, for Copy Link later, Settings' list, and deleting from the storage.
     let records: UploadRecordStore
+    var sourceVersion: @MainActor (UUID) -> UploadSourceVersion {
+        get { records.sourceVersion }
+        set {
+            records.sourceVersion = newValue
+            center.sourceVersion = newValue
+        }
+    }
     private let uploader: Uploader
     private let settings: SettingsStore
     private let quickAccess: QuickAccessController
@@ -26,7 +33,7 @@ final class UploadCoordinator {
     private typealias Prepare = @MainActor () async throws -> URL
     private enum Attempt {
         case preparing(UUID, Task<Void, Never>)
-        case preparationFailed(UploadDestination, Prepare, String)
+        case preparationFailed(UploadDestination, Prepare, String, UploadSourceVersion)
         case transferring
         case cancellingTransfer
 
@@ -45,6 +52,8 @@ final class UploadCoordinator {
     var confirmDeletion: @MainActor (_ title: String, _ message: String, _ button: String, _ destructive: Bool) -> Bool = UploadCoordinator.askToDelete
     /// Whether a capture's link went to the clipboard, for the card's wording and its Copy Link.
     private var linkCopied: Set<UUID> = []
+    /// A late reply must not take the clipboard back from a later request or a subsequent copy.
+    @ObservationIgnored private var pendingCopy: (capture: UUID, changeCount: Int)?
 
     struct LastFailure: Equatable {
         let captureID: UUID
@@ -81,13 +90,19 @@ final class UploadCoordinator {
         String(localized: "Set up a destination in Settings › Sharing.")
     }
 
-    init(settings: SettingsStore, quickAccess: QuickAccessController, records: UploadRecordStore = .standard()) {
+    convenience init(settings: SettingsStore, quickAccess: QuickAccessController, records: UploadRecordStore = .standard()) {
+        let secrets = KeychainSecretStore()
+        self.init(settings: settings, quickAccess: quickAccess, records: records,
+                  destinations: UploadDestinationStore(secrets: secrets), uploader: Uploader(secrets: secrets))
+    }
+
+    init(settings: SettingsStore, quickAccess: QuickAccessController, records: UploadRecordStore,
+         destinations: UploadDestinationStore, uploader: Uploader) {
         self.settings = settings
         self.quickAccess = quickAccess
         self.records = records
-        let secrets = KeychainSecretStore()
-        destinations = UploadDestinationStore(secrets: secrets)
-        uploader = Uploader(secrets: secrets)
+        self.destinations = destinations
+        self.uploader = uploader
         center = UploadCenter(store: destinations, uploader: uploader)
         center.onChange = { [weak self] id, status, destinationName in
             self?.transferChanged(id, status, destinationName: destinationName)
@@ -107,7 +122,7 @@ final class UploadCoordinator {
     @discardableResult
     func upload(captureID: UUID, fileURL: URL, destinationID: UUID? = nil) -> Bool {
         guard let destination = accept(captureID, destinationID) else { return false }
-        let started = startTransfer(captureID, fileURL, destination)
+        let started = startTransfer(captureID, fileURL, destination, version: sourceVersion(captureID))
         if started { showUploading(for: captureID) }
         return started
     }
@@ -115,6 +130,7 @@ final class UploadCoordinator {
     @discardableResult
     func upload(captureID: UUID, destinationID: UUID? = nil, prepare: @escaping @MainActor () async throws -> URL) -> Bool {
         guard let destination = accept(captureID, destinationID) else { return false }
+        let version = sourceVersion(captureID)
         let token = UUID()
         let task = Task { @MainActor [weak self] in
             let result: Result<URL, any Error>
@@ -127,9 +143,10 @@ final class UploadCoordinator {
                 result = .failure(Task.isCancelled ? CancellationError() : error)
             }
             guard let self, case .preparing(let current, _)? = self.attempts[captureID], current == token else { return }
+            guard version.matches(sourceVersion(captureID)) else { return refuseChangedSource(captureID) }
             switch result {
             case .success(let file):
-                guard matchesCurrentDestination(destination), startTransfer(captureID, file, destination) else {
+                guard matchesCurrentDestination(destination), startTransfer(captureID, file, destination, version: version) else {
                     refuseChangedDestination(captureID)
                     return
                 }
@@ -138,7 +155,7 @@ final class UploadCoordinator {
                 changed(captureID, nil, destinationName: destination.name)
             case .failure(let error):
                 let message = error.localizedDescription
-                attempts[captureID] = .preparationFailed(destination, prepare, message)
+                attempts[captureID] = .preparationFailed(destination, prepare, message, version)
                 changed(captureID, .failed(message: message), destinationName: destination.name)
             }
         }
@@ -150,6 +167,10 @@ final class UploadCoordinator {
 
     private func accept(_ captureID: UUID, _ destinationID: UUID?) -> UploadDestination? {
         guard stopping == nil, !isUploading(captureID) else { return nil }
+        guard sourceVersion(captureID) != .unavailable else {
+            tell(Self.unavailableMessage, near: captureID)
+            return nil
+        }
         guard let destination = destinationID.flatMap(destinations.destination(id:)) ?? (destinationID == nil ? destinations.defaultDestination : nil) else {
             if canUpload { tell(Self.destinationChangedMessage, near: captureID) }
             else { tellNoDestination() }
@@ -157,6 +178,7 @@ final class UploadCoordinator {
         }
         clearFailureNotice(for: captureID)
         center.forget(captureID: captureID)
+        pendingCopy = (captureID, pasteboard.changeCount)
         return destination
     }
 
@@ -166,9 +188,9 @@ final class UploadCoordinator {
         return current.configuration == original.configuration
     }
 
-    private func startTransfer(_ captureID: UUID, _ fileURL: URL, _ destination: UploadDestination) -> Bool {
+    private func startTransfer(_ captureID: UUID, _ fileURL: URL, _ destination: UploadDestination, version: UploadSourceVersion) -> Bool {
         center.start(captureID: captureID, fileURL: fileURL, originalName: fileURL.lastPathComponent, destinationID: destination.id) { [weak self] result, destination in
-            self?.finished(captureID, result, destination)
+            self?.finished(captureID, result, destination, version: version)
         }
     }
 
@@ -189,13 +211,16 @@ final class UploadCoordinator {
 
     func retry(captureID: UUID) {
         guard stopping == nil, !isUploading(captureID) else { return }
-        if case .preparationFailed(let original, let prepare, _)? = attempts[captureID] {
+        if case .preparationFailed(let original, let prepare, _, let version)? = attempts[captureID] {
+            guard version.matches(sourceVersion(captureID)) else { return refuseChangedSource(captureID) }
             guard matchesCurrentDestination(original) else { return refuseChangedDestination(captureID) }
             upload(captureID: captureID, destinationID: original.id, prepare: prepare)
             return
         }
+        guard center.isCurrent(captureID) else { return refuseChangedSource(captureID) }
         guard case .failed? = center.status(for: captureID) else { return }
         clearFailureNotice(for: captureID)
+        pendingCopy = (captureID, pasteboard.changeCount)
         guard center.retry(captureID: captureID) else { return refuseChangedDestination(captureID) }
         showUploading(for: captureID)
     }
@@ -204,16 +229,28 @@ final class UploadCoordinator {
         String(localized: "That destination was removed or changed. Choose Upload again to pick another.")
     }
 
+    private static var unavailableMessage: String {
+        String(localized: "Finish editing before uploading the current version.")
+    }
+
+    private func refuseChangedSource(_ captureID: UUID) {
+        refuse(captureID, message: String(localized: "The capture changed. Upload the current version instead."))
+    }
+
     private func refuseChangedDestination(_ captureID: UUID) {
+        refuse(captureID, message: Self.destinationChangedMessage)
+    }
+
+    private func refuse(_ captureID: UUID, message: String) {
         clearFailureNotice(for: captureID)
         if lastFailure?.captureID == captureID { lastFailure = nil }
         attempts[captureID] = nil
         center.forget(captureID: captureID)
         quickAccess.setUpload(nil, for: captureID)
-        tell(Self.destinationChangedMessage, near: captureID)
+        tell(message, near: captureID)
         ended?(captureID, .failed)
         #if DEBUG
-        debugStatus?(captureID, .failed(message: Self.destinationChangedMessage))
+        debugStatus?(captureID, .failed(message: message))
         #endif
     }
 
@@ -229,7 +266,7 @@ final class UploadCoordinator {
         switch attempts[captureID] {
         case .preparing(_, let task)?:
             task.cancel()
-        case .preparationFailed(let destination, _, _)?:
+        case .preparationFailed(let destination, _, _, _)?:
             attempts[captureID] = nil
             changed(captureID, nil, destinationName: destination.name)
         case .transferring?:
@@ -289,10 +326,34 @@ final class UploadCoordinator {
         !destinations.destinations.isEmpty && link(for: captureID) != nil
     }
 
+    /// An earlier version was uploaded, but its link is never offered for this picture.
+    func offersCurrentVersion(_ id: UUID) -> Bool {
+        guard records.latest(for: id) != nil, sourceVersion(id).isVersioned else { return false }
+        return link(for: id) == nil
+    }
+
+    /// Discard stale failures and badges as soon as an edit commits. An in-flight upload can still be
+    /// cancelled; its completion records the earlier version without offering the link.
+    func captureChanged(_ id: UUID) {
+        records.sourceDidChange()
+        guard !isUploading(id) else { return }
+        if case .preparationFailed(_, _, _, let version)? = attempts[id] {
+            guard !version.matches(sourceVersion(id)) else { return }
+            attempts[id] = nil
+        } else if center.isCurrent(id) { return }
+        center.forget(captureID: id)
+        if lastFailure?.captureID == id { lastFailure = nil }
+        if pendingFailedCaptureID == id {
+            clearFailureNotice(for: id)
+            ended?(id, .failed)
+        }
+        linkCopied.remove(id)
+        quickAccess.setUpload(nil, for: id)
+    }
+
     /// Copy Link on a card: the link of the capture's last upload, copied and said so.
     func copyLink(captureID: UUID) {
-        guard let link = link(for: captureID) else { return }
-        write(link)
+        guard let link = link(for: captureID), write(link) else { return }
         linkCopied.insert(captureID)
         quickAccess.setUpload(.finished(linkCopied: true), for: captureID)
         confirm(String(localized: "Link copied"), for: captureID, announcement: String(localized: "Link copied."))
@@ -302,8 +363,7 @@ final class UploadCoordinator {
 
     /// Copy Link in Settings' list.
     func copyLink(of record: UploadRecord) {
-        guard !record.isExpired() else { return }
-        write(record.link)
+        guard records.record(id: record.id) == record, !record.isExpired(), write(record.link) else { return }
         VoiceOver.announce(String(localized: "Link copied."))
     }
 
@@ -333,7 +393,10 @@ final class UploadCoordinator {
     /// The newest of a capture's uploads that has a way to be deleted, or a storage key from before storage locations were
     /// recorded. One whose answer had no deletion credential is passed over, so an older upload can still be deleted.
     private func deletionRecord(for captureID: UUID) -> UploadRecord? {
-        records.records.first { $0.captureID == captureID && ($0.remoteKey != nil || $0.removal != nil) }
+        let version = sourceVersion(captureID)
+        return records.records.first {
+            $0.captureID == captureID && version.matches($0.sourceVersion) && ($0.remoteKey != nil || $0.removal != nil)
+        }
     }
 
     private func deletionTarget(for record: UploadRecord) -> DeletionTarget {
@@ -402,7 +465,7 @@ final class UploadCoordinator {
     }
 
     func deleteFromStorage(captureID: UUID) {
-        guard let record = deletionRecord(for: captureID) ?? records.latest(for: captureID) else {
+        guard let record = deletionRecord(for: captureID) else {
             tell(String(localized: "This upload is no longer in the list."), near: captureID)
             return
         }
@@ -531,21 +594,29 @@ final class UploadCoordinator {
     func cardState(_ captureID: UUID) -> CardUpload? {
         switch attempts[captureID] {
         case .preparing?: .uploading(fraction: 0)
-        case .preparationFailed(_, _, let message)?: .failed(message: message)
+        case .preparationFailed(_, _, let message, let version)?: version.matches(sourceVersion(captureID)) ? .failed(message: message) : nil
         default: center.status(for: captureID).map { cardUpload($0, for: captureID) }
         }
     }
 
     // MARK: Events
 
-    private func finished(_ captureID: UUID, _ result: UploadResult, _ destination: UploadDestination) {
-        records.add(UploadRecord(captureID: captureID, date: .now, fileName: result.fileName, destination: destination, result: result))
+    private func finished(_ captureID: UUID, _ result: UploadResult, _ destination: UploadDestination, version: UploadSourceVersion) {
+        let record = UploadRecord(captureID: captureID, date: .now, fileName: result.fileName, destination: destination,
+                                  result: result, sourceVersion: version)
+        records.add(record)
         if case .cancellingTransfer? = attempts[captureID] { return }
         if lastFailure?.captureID == captureID { lastFailure = nil }
         clearFailureNotice(for: captureID)
-        let copies = settings.copyLinkAfterUpload
+        guard records.isCurrent(record) else {
+            linkCopied.remove(captureID)
+            quickAccess.setUpload(nil, for: captureID)
+            tell(String(localized: "An earlier version was uploaded. Its link is in Recent Uploads."), near: captureID)
+            return
+        }
+        let copies = settings.copyLinkAfterUpload && !record.isExpired() && pendingCopy?.capture == captureID
+            && pendingCopy?.changeCount == pasteboard.changeCount && write(result.link)
         if copies {
-            write(result.link)
             linkCopied.insert(captureID)
         } else {
             linkCopied.remove(captureID)
@@ -675,9 +746,9 @@ final class UploadCoordinator {
         copied.show(Self.noDestinationMessage, near: NSEvent.mouseLocation)
     }
 
-    private func write(_ link: URL) {
+    private func write(_ link: URL) -> Bool {
         pasteboard.clearContents()
-        pasteboard.setString(link.absoluteString, forType: .string)
+        return pasteboard.setString(link.absoluteString, forType: .string)
     }
 }
 

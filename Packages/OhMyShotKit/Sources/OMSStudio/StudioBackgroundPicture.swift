@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import OMSCore
+import OMSMedia
 import UniformTypeIdentifiers
 
 /// A picture chosen for a Studio movie's background, kept in the project's folder so it goes wherever the project

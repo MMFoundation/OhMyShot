@@ -38,4 +38,20 @@ struct PinsComeBackSettingTests {
         settings.historyRetention = .never
         #expect(!settings.pinsComeBack)
     }
+
+    @Test func includingPinsInScreenshotsNeverOptsIntoSavingTheirGroups() throws {
+        let suite = "OMSCoreTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.historyRetention = .never
+        settings.pinsAppearInCaptures = true
+        #expect(!SettingsStore(defaults: defaults).pinsComeBack)
+        settings.pinsComeBack = false
+        settings.historyRetention = .oneWeek
+        settings.pinsAppearInCaptures = false
+        settings.pinsAppearInCaptures = true
+        let reopened = SettingsStore(defaults: defaults)
+        #expect(reopened.pinsAppearInCaptures && !reopened.pinsComeBack)
+    }
 }

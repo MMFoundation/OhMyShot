@@ -6,6 +6,8 @@ import SwiftUI
 
 /// What the history window can do with an item.
 public struct HistoryActions {
+    /// The second argument is false when collecting the rest of the Quick Look navigation list.
+    public var canPreview: (HistoryItem, Bool) -> Bool = { _, _ in true }
     public var restore: (HistoryItem) -> Void
     public var copy: (HistoryItem) -> Void
     /// Async copy hook reporting whether copying actually succeeded before showing UI confirmation.
@@ -33,6 +35,8 @@ public struct HistoryActions {
     public var print: (HistoryItem, NSWindow?) -> Void = { _, _ in }
     /// Lays two or more screenshots out together in the Collage window, in the order given.
     public var combine: ([HistoryItem]) -> Void = { _ in }
+    public var copyCombinedText: (([HistoryItem], NSWindow?) -> Void)?
+    public var compareScreenshots: (([HistoryItem]) -> Void)?
     /// Asks where to save, then writes the screenshots as one PDF, a page each, in the order given.
     public var exportPDF: ([HistoryItem], NSWindow?) -> Void = { _, _ in }
     /// Moves the capture's file to the Trash, or erases it with Settings › General › Deleting; its record, marks, and
@@ -61,6 +65,7 @@ public struct HistoryActions {
         public var cancel: (HistoryItem) -> Void = { _ in }
         /// Whether an earlier upload of the capture left a link that still works.
         public var hasLink: (HistoryItem) -> Bool = { _ in false }
+        public var offersCurrentVersion: (HistoryItem) -> Bool = { _ in false }
         public var copyLink: (HistoryItem) -> Void = { _ in }
         /// Whether the capture's upload can be removed from its storage.
         public var canDeleteFromStorage: (HistoryItem) -> Bool = { _ in false }

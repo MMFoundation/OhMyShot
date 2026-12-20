@@ -144,7 +144,7 @@ struct ShortcutPanelOverlayTests {
         selection.begin(at: CGPoint(x: 300, y: 250))
         selection.drag(to: CGPoint(x: 420, y: 340))
         dragging.view.show(selection: selection, showsReading: true, isDragging: true)
-        #expect(keys(dragging.view) == ["⇧", "⌥", "Space", "←↑↓→", "⌫", "Esc"])
+        #expect(keys(dragging.view) == ["⇧", "⌥", "Space", "Tab", "←↑↓→", "⌫", "Esc"])
         let empty = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         dragging.view.show(selection: empty, showsReading: false, isDragging: false)
         #expect(keys(dragging.view).first == "⇧" && keys(dragging.view).contains("W"))
@@ -164,6 +164,81 @@ struct ShortcutPanelOverlayTests {
         #expect(keys(text.view) == ["←↑↓→", "↩", "Esc"])
         text.view.show(selection: empty, showsReading: false, isDragging: false)
         #expect(keys(text.view) == ["Space", "←↑↓→", "⇧↩", "?", "Esc"])
+    }
+
+    @Test func tabAdjustsBeforeAndDuringADragAndReturnConfirmsOnlyAfterFraming() throws {
+        for purpose: OverlayController.Purpose in [.screenshot, .annotate] {
+            let session = overlay(purpose)
+            let view = session.view
+            let tab = try #require(view.debugShortcuts.first { $0.key == KeyCap.tab })
+            #expect(tab.label == "Adjust selection, then ↩")
+            #expect(view.keyHelp.contains(OverlayView.adjustAreaHelp))
+            #expect(!keys(view).contains(KeyCap.returnKey))
+            var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
+            selection.begin(at: CGPoint(x: 300, y: 250))
+            selection.drag(to: CGPoint(x: 420, y: 340))
+            view.show(selection: selection, showsReading: true, isDragging: true)
+            #expect(view.debugShortcuts.contains(tab))
+            #expect(!keys(view).contains(KeyCap.returnKey))
+            #expect(view.keyHelp.contains(OverlayView.adjustAreaHelp))
+            #expect(view.keyHelp.contains("Hold Space to move"))
+            view.keyDown(with: try key(44, "?", modifiers: .shift))
+            #expect(view.debugKeys.contains("Press Tab before or during a drag"))
+            #expect(view.debugKeys.contains("Then press Return to confirm."))
+            view.keyDown(with: try key(48, "\t"))
+            #expect(session.recorder.heard == ["size"])
+            #expect(!view.showsKeys)
+        }
+    }
+
+    @Test func tabDoesNotPromiseAnAdjustableAreaInOtherModes() throws {
+        var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
+        selection.begin(at: CGPoint(x: 300, y: 250))
+        selection.drag(to: CGPoint(x: 420, y: 340))
+        for purpose: OverlayController.Purpose in [.screenshot, .text, .scroll, .record] {
+            let session = overlay(purpose)
+            let view = session.view
+            if purpose == .screenshot {
+                view.reset(pointer: Self.middle, mode: .area, windows: [], showsToolbar: true, purpose: .screenshot,
+                           allInOne: true, shortcutHints: .always)
+                #expect(view.debugShortcuts.first { $0.key == KeyCap.tab }?.label == "Next window")
+            }
+            #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
+            view.show(selection: selection, showsReading: true, isDragging: true)
+            #expect(!keys(view).contains(KeyCap.tab))
+            #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
+            #expect(!view.keyHelp.contains("Tab to cycle windows"))
+            view.keyDown(with: try key(48, "\t"))
+            #expect(!session.recorder.heard.contains("size"))
+            if purpose == .screenshot {
+                view.show(selection: SelectionModel(bounds: Self.display.frame, pixelsPerPoint: 2), showsReading: false, isDragging: false)
+                #expect(view.keyHelp.contains("Tab to cycle windows"))
+                view.markSelection(window: false, areaOnly: true)
+                #expect(!keys(view).contains(KeyCap.tab))
+                #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
+            }
+        }
+    }
+
+    @Test func adjustmentHintAndExpandedHelpFitANarrowScreen() throws {
+        let display = DisplayInfo(
+            id: 8, name: "Narrow", frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+            pixelSize: CGSize(width: 640, height: 960), backingScale: 2, maximumPotentialEDR: 1
+        )
+        let view = OverlayView(display: display)
+        let recorder = Recorder()
+        view.delegate = recorder
+        view.reset(pointer: CGPoint(x: 120, y: 400), mode: .area, windows: [], showsToolbar: false,
+                   purpose: .screenshot, shortcutHints: .always)
+        var selection = SelectionModel(bounds: display.frame, pixelsPerPoint: display.pixelsPerPoint)
+        selection.begin(at: CGPoint(x: 40, y: 300))
+        selection.drag(to: CGPoint(x: 120, y: 400))
+        view.show(selection: selection, showsReading: true, isDragging: true)
+        let panel = try #require(view.debugShortcutFrame)
+        #expect(view.bounds.insetBy(dx: OverlayView.shortcutInset, dy: OverlayView.shortcutInset).contains(panel))
+        #expect(view.debugShortcuts.contains { $0.key == KeyCap.tab && $0.label.contains("↩") })
+        view.keyDown(with: try key(44, "?", modifiers: .shift))
+        #expect(view.showsKeys && view.bounds.contains(view.keyList.layer.frame))
     }
 
     /// Settings say when the panel shows: always from the moment the overlay opens, with ? showing the keys in full
@@ -313,6 +388,8 @@ struct ShortcutPanelOverlayTests {
         sizing.frame = allInOne.bounds
         allInOne.addSubview(sizing)
         #expect(keys(allInOne) == ["↩", "Tab", "←↑↓→", "?", "Esc"])
+        #expect(allInOne.debugShortcuts.first?.label == sizing.primaryActionTitle)
+        #expect(allInOne.debugShortcuts.first { $0.key == KeyCap.tab }?.label == "Type a size")
     }
 
     /// While Mark Up waits for the pictures of the windows it marks up, the overlay answers only Escape, which cancels:

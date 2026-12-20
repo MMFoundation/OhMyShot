@@ -1,5 +1,6 @@
 import Foundation
 import OMSCore
+import OMSOCR
 import OSLog
 
 /// Keeps Vision's text models compiled for the Neural Engine while the app runs, so that no reading has to compile
@@ -36,6 +37,12 @@ final class TextModelWarmup {
             do { try await Task.sleep(for: delay) } catch { return }
             await self?.checkNow()
         }
+    }
+
+    func stop() {
+        watch = nil
+        pending?.cancel()
+        pending = nil
     }
 
     private func checkNow() async {
@@ -85,5 +92,59 @@ final class TextModelWarmup {
         if gone { watch = nil }
         failures = 0
         check(after: Self.delay)
+    }
+}
+
+/// Core ML caches Vision's compilation by app identity. Run the same executable without
+/// starting AppKit so the warmed cache is the app's and Vision's allocations leave on exit.
+nonisolated enum VisionWarmupWorker {
+    private static let argument = "--ohmyshot-warm-vision"
+
+    static func runIfRequested() {
+        let args = CommandLine.arguments.dropFirst()
+        guard args.first == argument else { return }
+        guard args.count == 2, let encoded = args.last,
+              let languages = try? JSONDecoder().decode([Locale.Language].self, from: Data(encoded.utf8)),
+              !languages.isEmpty else { exit(EXIT_FAILURE) }
+
+        let parent = getppid()
+        guard parent > 1 else { exit(EXIT_FAILURE) }
+        let monitor = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+        monitor.setEventHandler { exit(EXIT_FAILURE) }
+        monitor.resume()
+        guard getppid() == parent else { exit(EXIT_FAILURE) }
+        Task.detached(priority: .utility) {
+            let success = try? await VisionPipeline.warmModel(languages)
+            exit(success == true ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+        withExtendedLifetime(monitor) { dispatchMain() }
+    }
+
+    @concurrent
+    static func warm(_ languages: [Locale.Language]) async -> Bool {
+        guard !Task.isCancelled, let executable = Bundle.main.executableURL,
+              let encoded = try? JSONEncoder().encode(languages) else { return false }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [argument, String(decoding: encoded, as: UTF8.self)]
+        process.qualityOfService = .utility
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { completed in
+                process.terminationHandler = { child in
+                    completed.resume(returning: child.terminationReason == .exit && child.terminationStatus == EXIT_SUCCESS)
+                }
+                do {
+                    try process.run()
+                    if Task.isCancelled, process.isRunning { process.terminate() }
+                } catch {
+                    Log.capture.error("Could not launch Vision warmup: \(Log.kind(of: error), privacy: .public)")
+                    completed.resume(returning: false)
+                }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
     }
 }

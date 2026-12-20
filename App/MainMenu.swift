@@ -103,7 +103,7 @@ enum MainMenu {
         window.addItem(withTitle: String(localized: "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: String(localized: "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(.separator())
-        window.addItem(withTitle: String(localized: "Show Movie Inspector"), action: Selector(("toggleInspector:")), keyEquivalent: "i")
+        window.addItem(withTitle: String(localized: "Show Movie Inspector"), action: #selector(NSSplitViewController.toggleInspector(_:)), keyEquivalent: "i")
         window.addItem(.separator())
         window.addItem(withTitle: String(localized: "Bring All to Front"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window

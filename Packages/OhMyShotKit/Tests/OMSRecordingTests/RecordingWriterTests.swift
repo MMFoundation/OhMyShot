@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import Testing
+import VideoToolbox
 @testable import OMSRecording
 
 struct RecordingFormatTests {
@@ -20,6 +21,28 @@ struct RecordingFormatTests {
 
     @Test func hevcWhenPreferred() {
         #expect(RecordingFormat.choose(width: 1920, height: 1080, framesPerSecond: 60, prefersHEVC: true).codec == .hevc)
+    }
+
+    @Test func realtimeRecordingKeepsTheRequestedQualityAndHardwareProfile() throws {
+        for codec in [RecordingFormat.Codec.h264, .hevc] {
+            let profile = codec == .h264 ? AVVideoProfileLevelH264HighAutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel as String
+            for quality in [0.45, 0.6, 0.8] {
+                let format = RecordingFormat(codec: codec, width: 1920, height: 1080, framesPerSecond: 60, quality: quality)
+                let settings = format.videoSettings
+                #expect(settings[AVVideoWidthKey] as? Int == 1920)
+                #expect(settings[AVVideoHeightKey] as? Int == 1080)
+                #expect(settings[AVVideoCodecKey] as? AVVideoCodecType == codec.avCodec)
+                let properties = try #require(settings[AVVideoCompressionPropertiesKey] as? [String: Any])
+                #expect(properties[AVVideoProfileLevelKey] as? String == profile)
+                #expect(properties[AVVideoQualityKey] as? Double == quality)
+                #expect(properties[AVVideoExpectedSourceFrameRateKey] as? Int == 60)
+                #expect(properties[AVVideoMaxKeyFrameIntervalDurationKey] as? Int == 2)
+                #expect(properties[AVVideoAllowFrameReorderingKey] as? Bool == false)
+                #expect(properties[kVTCompressionPropertyKey_RealTime as String] as? Bool == true)
+                let encoder = try #require(settings[AVVideoEncoderSpecificationKey] as? [String: Bool])
+                #expect(encoder[kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String] == true)
+            }
+        }
     }
 
     @Test func sidesAreMadeEvenNeverLarger() {
@@ -75,6 +98,36 @@ struct RecordingWriterTests {
         // Those 60, and the last once more a frame before the end.
         #expect(statistics.framesRepeated == 1)
         #expect(try await TestMedia.frameCount(of: url) == 61)
+    }
+
+    @Test func delayedSamplesUseOnlyThePausesThatPrecedeThem() async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try TestMedia.writer(url: url, audio: RecordingAudio(system: true, microphone: nil), framesPerSecond: 60)
+        try await TestMedia.append(TestMedia.frame(at: 0), to: writer)
+        let initial = await writer.currentStatistics
+        #expect(abs(initial.duration.seconds - 1.0 / 60) < 0.0001)
+        for (start, end) in [(1.0, 2.0), (3.0, 4.5)] {
+            await writer.pause(at: TestMedia.time(start))
+            await writer.resume(at: TestMedia.time(end))
+        }
+        for time in [0.5, 1.8, 2.1, 4.2, 4.5, 5.0] {
+            try await TestMedia.append(TestMedia.frame(at: time), to: writer)
+            try await TestMedia.append(TestMedia.audio(at: time), to: .systemAudio, of: writer)
+        }
+        let live = await writer.currentStatistics
+        #expect(live.framesWhilePaused == 2)
+        #expect(live.framesWritten == 5)
+        #expect(live.framesDropped == 0)
+        #expect(live.audioBuffersWritten == 4)
+        #expect(live.audioBuffersDropped == 2)
+        #expect(abs(live.duration.seconds - (2.5 + 1.0 / 60)) < 0.0001)
+        let finished = try await writer.finish(at: TestMedia.time(6))
+        #expect(finished.pauses == live.pauses)
+        #expect(finished.pauses.map(\.duration.seconds) == [1, 1.5])
+        #expect(abs(finished.duration.seconds - 3.5) < 0.0001)
+        #expect(await writer.currentStatistics == finished)
+        #expect(abs(try await TestMedia.timing(of: url).duration - 3.5) < 0.05)
     }
 
     @Test func stoppingWhilePausedEndsWhereThePauseBegan() async throws {

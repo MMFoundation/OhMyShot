@@ -48,6 +48,19 @@ struct UploadLiveTests {
         return data
     }
 
+    private func stored(_ result: UploadResult, under root: String, prefix: String, name: String) throws -> URL {
+        let key = try #require(result.remoteKey)
+        let directory = try #require(key.split(separator: "/").dropLast().last)
+        #expect(UUID(uuidString: String(directory)) != nil)
+        #expect(key == "\(prefix)/\(directory)/\(name)")
+        return lab.appending(path: root).appending(path: key)
+    }
+
+    private func containsFile(_ name: String, under folder: String) -> Bool {
+        let contents = FileManager.default.enumerator(atPath: lab.appending(path: folder).path(percentEncoded: false))
+        return contents?.contains { ($0 as? NSString)?.lastPathComponent == name } ?? false
+    }
+
     // MARK: S3
 
     @Test func s3RejectsAWrongSecretAndAcceptsTheRightOne() async throws {
@@ -69,7 +82,7 @@ struct UploadLiveTests {
         let name = "CleanShot 2026-10-16 at 14.02.11 微信+a#b.png"
         let result = try await up.upload(fileAt: file, to: good, originalName: name)
         print("LIVE s3 link ->", result.link.absoluteString)
-        let stored = lab.appending(path: "s3root/bk/shots/\(name)")
+        let stored = try stored(result, under: "s3root/bk", prefix: "shots", name: name)
         #expect(try Data(contentsOf: stored) == content)
     }
 
@@ -98,7 +111,8 @@ struct UploadLiveTests {
         try secrets.setSecret("wonderland", field: SecretField.webDAVPassword, of: destination.id)
         let result = try await uploader(secrets).upload(fileAt: file, to: destination, originalName: "微 x+y#z.png")
         print("LIVE dav link ->", result.link.absoluteString)
-        #expect(try Data(contentsOf: lab.appending(path: "davroot/n1/n 2/n3/微 x+y#z.png")) == content)
+        let stored = try stored(result, under: "davroot", prefix: "n1/n 2/n3", name: "微 x+y#z.png")
+        #expect(try Data(contentsOf: stored) == content)
         let basic = "Basic " + Data("alice:wonderland".utf8).base64EncodedString()
         #expect(try await fetch(result.link, headers: ["Authorization": basic]) == content)
 
@@ -195,8 +209,7 @@ struct UploadLiveTests {
         let started = Date()
         let (result, memory) = try await sampled { try await up.upload(fileAt: file, to: destination, originalName: "big.bin") }
         print(String(format: "LIVE big s3 (230 MB): %.1fs, ", Date().timeIntervalSince(started)) + memory.summary)
-        _ = result
-        let stored = lab.appending(path: "s3root/bk/big/big.bin")
+        let stored = try stored(result, under: "s3root/bk", prefix: "big", name: "big.bin")
         #expect(try FileManager.default.attributesOfItem(atPath: stored.path())[.size] as? Int == (230 << 20) + 3)
         #expect(memory.footprintGrowth < 60, "footprint grew by \(memory.footprintGrowth) MB")
     }
@@ -230,7 +243,7 @@ struct UploadLiveTests {
         try await cancelMidway(up, file: file, to: try s3Destination(secrets, prefix: "cancel"), temp: lab.appending(path: "tmp"), label: "s3, 900 MB")
         // The multipart upload was aborted: no object appeared, and the server holds no parts of it.
         try await Task.sleep(for: .milliseconds(500))
-        #expect(!FileManager.default.fileExists(atPath: lab.appending(path: "s3root/bk/cancel/cancelled.bin").path()))
+        #expect(!containsFile("cancelled.bin", under: "s3root/bk/cancel"))
     }
 
     // MARK: Multipart and delete
@@ -242,17 +255,16 @@ struct UploadLiveTests {
         let destination = try s3Destination(secrets, prefix: "mp")
         let progress = Mutex<[Double]>([])
         let result = try await up.upload(fileAt: file, to: destination, originalName: "mp-identical.bin") { fraction in progress.withLock { $0.append(fraction) } }
-        let stored = lab.appending(path: "s3root/bk/mp/mp-identical.bin")
+        let stored = try stored(result, under: "s3root/bk", prefix: "mp", name: "mp-identical.bin")
         let mine = try await SigV4Signer.sha256(ofFileAt: file)
         let theirs = try await SigV4Signer.sha256(ofFileAt: stored)
         #expect(mine == theirs)
-        #expect(result.remoteKey == "mp/mp-identical.bin")
         print("LIVE multipart 135 MB: stored hash matches \(mine == theirs), \(progress.withLock { $0.count }) progress reports, last \(progress.withLock { $0.last ?? 0 })")
         #expect(progress.withLock { $0.count } <= 101)
         // A wrong secret is refused at the first request, with nothing left on the server.
         let bad = try s3Destination(secrets, secret: "WRONGSECRET", prefix: "mp-bad")
         await #expect(throws: UploadError.self) { try await up.upload(fileAt: file, to: bad, originalName: "mp-bad.bin") }
-        #expect(!FileManager.default.fileExists(atPath: lab.appending(path: "s3root/bk/mp-bad/mp-bad.bin").path()))
+        #expect(!containsFile("mp-bad.bin", under: "s3root/bk/mp-bad"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: lab.appending(path: "tmp").path()).isEmpty)
     }
 
@@ -262,7 +274,7 @@ struct UploadLiveTests {
         let up = try uploader(secrets)
         let destination = try s3Destination(secrets, prefix: "del dir")
         let result = try await up.upload(fileAt: file, to: destination, originalName: "to remove 微.png")
-        let stored = lab.appending(path: "s3root/bk/del dir/to remove 微.png")
+        let stored = try stored(result, under: "s3root/bk", prefix: "del dir", name: "to remove 微.png")
         #expect(FileManager.default.fileExists(atPath: stored.path(percentEncoded: false)))
         let record = UploadRecord(captureID: nil, date: .now, fileName: result.fileName, destination: destination, result: result)
         try await up.delete(record, from: destination)
@@ -284,7 +296,7 @@ struct UploadLiveTests {
         try secrets.setSecret("wonderland", field: SecretField.webDAVPassword, of: destination.id)
         let up = try uploader(secrets)
         let result = try await up.upload(fileAt: file, to: destination, originalName: "gone 微.png")
-        let stored = lab.appending(path: "davroot/del/d 2/gone 微.png")
+        let stored = try stored(result, under: "davroot", prefix: "del/d 2", name: "gone 微.png")
         #expect(FileManager.default.fileExists(atPath: stored.path(percentEncoded: false)))
         let record = UploadRecord(captureID: nil, date: .now, fileName: result.fileName, destination: destination, result: result)
         try await up.delete(record, from: destination)

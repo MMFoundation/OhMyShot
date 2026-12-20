@@ -22,6 +22,8 @@ final class ScreenshotFiles {
     var recordingCopied: ((UUID) -> Void)?
     /// A picture could not be made for the clipboard, which stays as it was: said by the pointer, where a beep said nothing.
     var copyFailed: (() -> Void)?
+    /// Integration checks use a private pasteboard without disturbing the system clipboard.
+    lazy var pasteboard = NSPasteboard.general
 
     init(settings: SettingsStore, history: HistoryStore, captureProfile: @escaping (HistoryItem) -> OutputProfile? = { _ in nil }) {
         self.settings = settings
@@ -73,18 +75,30 @@ final class ScreenshotFiles {
 
     /// `fileToHandOver` for several captures at once (History's Copy), converted off the main actor: every file, or why
     /// one of them could not be made, and then none.
-    func filesToHandOver(_ captures: [(url: URL, scale: Double?)]) async -> Result<[URL], ExportFailure> {
+    func filesToHandOver(_ entries: [HistoryItem], forClipboard: Bool = false) async -> Result<[URL], ExportFailure> {
         defer { sweepConvertedCopies() }
-        let inputs = captures.map { capture in
-            (capture.url, capture.scale, history.item(forFileAt: capture.url).flatMap(captureProfile)?.output ?? output)
+        let inputs = entries.map { entry in
+            (history.fileURL(for: entry), entry.pixelsPerPoint, captureProfile(entry)?.output ?? output)
         }
-        let result = await Self.stagedHandovers(inputs)
-        return Self.logged(result, "Converting captures", captures.map(\.url.lastPathComponent).joined(separator: ", "))
+        let result = await Self.stagedHandovers(inputs, forClipboard: forClipboard)
+        // A deletion followed by a same-name replacement must never substitute another capture in this selection.
+        if case .success = result, !entries.allSatisfy({ isCurrent($0) }) {
+            return .failure(.converting(CocoaError(.fileReadUnknown)))
+        }
+        return Self.logged(result, "Converting captures", entries.map(\.fileName).joined(separator: ", "))
     }
 
-    @concurrent private nonisolated static func stagedHandovers(_ captures: [(URL, Double?, ScreenshotOutput)]) async -> Result<[URL], ExportFailure> {
+    private func isCurrent(_ entry: HistoryItem) -> Bool {
+        guard let current = history.item(forFileAt: history.fileURL(for: entry)) else { return false }
+        return current.id == entry.id && current.effectiveContentRevision == entry.effectiveContentRevision
+    }
+
+    @concurrent private nonisolated static func stagedHandovers(
+        _ captures: [(URL, Double?, ScreenshotOutput)], forClipboard: Bool
+    ) async -> Result<[URL], ExportFailure> {
         Result {
-            try captures.map { url, scale, output in
+            if forClipboard { return try ExportedFiles.filesForClipboard(captures) }
+            return try captures.map { url, scale, output in
                 try Task.checkCancellation()
                 return try stagedHandover(url, scale: scale, output: output)
             }
@@ -157,6 +171,44 @@ final class ScreenshotFiles {
         FileManager.default.displayName(atPath: directory.path(percentEncoded: false))
     }
 
+    /// A Save confirmed on the live annotation overlay. Until the requested file is written, even a cancelled
+    /// delivery or a failed History write gives the proposed sequence number back.
+    final class PreparedSave {
+        private let settings: SettingsStore
+        private let reservation: SettingsStore.ReservedFileName
+        let date: Date
+        let name: String
+        let directory: URL
+        let output: ScreenshotOutput
+        var suggestedName: String { reservation.name }
+        fileprivate var used = false
+
+        init(settings: SettingsStore, reservation: SettingsStore.ReservedFileName, date: Date, name: String, directory: URL, output: ScreenshotOutput) {
+            self.settings = settings
+            self.reservation = reservation
+            self.date = date
+            self.name = name
+            self.directory = directory
+            self.output = output
+        }
+
+        isolated deinit {
+            if !used { settings.release(reservation) }
+        }
+    }
+
+    func prepareSave(on window: NSWindow, appName: String?, windowTitle: String?, output: ScreenshotOutput) async -> PreparedSave? {
+        let date = Date.now, directory = settings.exportDirectory
+        let reservation = settings.reserveFileName(date: date, appName: appName, windowTitle: windowTitle)
+        guard let name = await FileNamePrompt.ask(
+            offering: reservation.name, fileExtension: output.format.fileExtension, folder: Self.folderName(directory), on: window
+        ), !Task.isCancelled else {
+            settings.release(reservation)
+            return nil
+        }
+        return PreparedSave(settings: settings, reservation: reservation, date: date, name: name, directory: directory, output: output)
+    }
+
     // MARK: Saving
 
     /// Saves a copy of a capture to the export folder: a screenshot as `saveScreenshot` saves it, asking for the name
@@ -210,11 +262,11 @@ final class ScreenshotFiles {
     /// - Returns: where it went, that it was cancelled, or why it failed, which the caller shows.
     func saveScreenshot(
         fileAt url: URL, entry: HistoryItem? = nil, scale: Double? = nil, picture: Picture? = nil, asks: Bool,
-        output overrideOutput: ScreenshotOutput? = nil
+        output overrideOutput: ScreenshotOutput? = nil, prepared: PreparedSave? = nil
     ) async -> SaveOutcome {
         let entry = entry ?? history.item(forFileAt: url)
         return await save(.file(url, picture), entry: entry, scale: scale ?? entry?.pixelsPerPoint, asks: asks,
-                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output)
+                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output, prepared: prepared)
     }
 
     /// The same for a picture that has no file of its own.
@@ -223,16 +275,22 @@ final class ScreenshotFiles {
     }
 
     private func save(
-        _ source: Source, entry: HistoryItem?, scale: Double?, asks: Bool, output overrideOutput: ScreenshotOutput? = nil
+        _ source: Source, entry: HistoryItem?, scale: Double?, asks: Bool, output overrideOutput: ScreenshotOutput? = nil,
+        prepared: PreparedSave? = nil
     ) async -> SaveOutcome {
         guard !Task.isCancelled else { return .cancelled }
-        let output = overrideOutput ?? output
+        let output = prepared?.output ?? overrideOutput ?? output
         // A capture left as it is, a PNG, is copied: what the history holds is what is saved.
         let copied: URL? = if case .file(let url, _) = source, output.isUnchanged { url } else { nil }
         let fileExtension = copied?.pathExtension ?? output.format.fileExtension
-        let directory = settings.exportDirectory
-        let offered = offeredName(for: entry, fileURL: source.fileURL)
-        guard let name = await saveName(offering: offered.text, asks: asks, fileExtension: fileExtension, directory: directory) else {
+        let directory = prepared?.directory ?? settings.exportDirectory
+        let offered = prepared.map { Name(text: $0.suggestedName, reserved: nil) } ?? offeredName(for: entry, fileURL: source.fileURL)
+        let name: String
+        if let prepared {
+            name = prepared.name
+        } else if let chosen = await saveName(offering: offered.text, asks: asks, fileExtension: fileExtension, directory: directory) {
+            name = chosen
+        } else {
             gaveUp(offered)
             return Self.logged(.cancelled, "Saving")
         }
@@ -248,6 +306,7 @@ final class ScreenshotFiles {
         let outcome = await SaveOutcome.saving(into: directory) {
             try Self.writeScreenshot(copied: copied, encodedData: encodedData, directory: directory, name: name, fileExtension: fileExtension)
         }
+        prepared?.used = outcome.url != nil && name == offered.text
         if outcome.url == nil { gaveUp(offered) } else { didName(name, offered: offered) }
         return Self.logged(outcome, "Saving")
     }
@@ -404,9 +463,10 @@ final class ScreenshotFiles {
     /// a file reference instead of the picture when both are offered. A recording, a movie or a GIF, goes as its
     /// file, as Finder's Copy does: a GIF's picture alone would paste as its first frame.
     func copy(fileAt url: URL) {
-        let profile = history.item(forFileAt: url).flatMap(captureProfile) ?? defaultProfile
+        let entry = history.item(forFileAt: url)
+        let profile = entry.flatMap(captureProfile) ?? defaultProfile
         if copyImmediately(fileAt: url, profile: profile) != nil { return }
-        Task { await copyToClipboard(fileAt: url, profile: profile) }
+        Task { await copyToClipboard(fileAt: url, expectedID: entry?.id, profile: profile) }
     }
 
     /// The fast paths retain their synchronous behavior for capture and automation callers.
@@ -414,7 +474,7 @@ final class ScreenshotFiles {
     private func copyImmediately(fileAt url: URL, profile overrideProfile: OutputProfile? = nil) -> Bool? {
         guard !Task.isCancelled else { return false }
         guard !HistoryStore.isRecording(url) else {
-            PasteboardWriter.write(fileURL: url)
+            guard PasteboardWriter.write(fileURL: url, to: pasteboard) else { return false }
             // After the write, which the clipboard's change count then tells apart from a later copy.
             if let entry = history.item(forFileAt: url) { recordingCopied?(entry.id) }
             return true
@@ -432,16 +492,18 @@ final class ScreenshotFiles {
                 Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to copy it")
                 return false
             }
-            return !Task.isCancelled && PasteboardWriter.write(png: data, image: image)
+            return !Task.isCancelled && PasteboardWriter.write(png: data, image: image, to: pasteboard)
         }
         return nil
     }
 
     /// Returns only once the clipboard owns the capture, so its card can safely close.
-    func copyToClipboard(fileAt url: URL, profile overrideProfile: OutputProfile? = nil) async -> Bool {
+    func copyToClipboard(fileAt url: URL, expectedID: UUID? = nil, profile overrideProfile: OutputProfile? = nil) async -> Bool {
         let entry = history.item(forFileAt: url)
+        if let expectedID, entry?.id != expectedID { return false }
         let profile = overrideProfile ?? entry.flatMap(captureProfile) ?? defaultProfile
         if let copied = copyImmediately(fileAt: url, profile: profile) { return copied }
+        let changeCount = profile.clipboardFormat == .fileAndPicture ? pasteboard.changeCount : nil
         guard let loaded = await Self.load(url) else {
             Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to copy it")
             return false
@@ -449,7 +511,7 @@ final class ScreenshotFiles {
         let png = url.pathExtension.lowercased() == "png" ? loaded.data : nil
         return await copy(
             Picture(loaded.image), png: png, name: url.deletingPathExtension().lastPathComponent,
-            scale: entry?.pixelsPerPoint, historyFile: url, profile: profile
+            scale: entry?.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
         )
     }
 
@@ -458,17 +520,18 @@ final class ScreenshotFiles {
     /// - Parameters:
     ///   - png: the picture already encoded, as it is, if it is.
     ///   - name: the file's name, if one is made.
-    ///   - historyFile: the capture's file in the history, which is the clipboard's file when Settings leave it as it is
-    ///     and the history keeps captures.
+    ///   - source: the record read before asynchronous file loading, so a late result cannot copy a replacement.
     ///   - withFile: false for a picture that is to go alone (a pin's).
     @discardableResult
     func copy(
-        _ picture: Picture, png: Data?, name: String, scale: Double?, historyFile: URL? = nil, withFile: Bool = true,
-        profile overrideProfile: OutputProfile? = nil
+        _ picture: Picture, png: Data?, name: String, scale: Double?, source: HistoryItem? = nil, withFile: Bool = true,
+        profile overrideProfile: OutputProfile? = nil, ifUnchangedSince previousCount: Int? = nil
     ) async -> Bool {
         guard !Task.isCancelled else { return false }
         let profile = overrideProfile ?? defaultProfile
         let output = profile.output
+        let withFile = withFile && profile.clipboardFormat == .fileAndPicture
+        let changeCount = previousCount ?? (withFile ? pasteboard.changeCount : nil)
         var shown = picture.image
         var data = png
         if output.changesPicture {
@@ -482,16 +545,16 @@ final class ScreenshotFiles {
         if data == nil { data = try? await ImageExporter.encode(shown, as: .png, pixelsPerPoint: scale) }
         guard let data else { copyFailed?(); return false }
         var file: URL?
-        if withFile, profile.clipboardFormat == .fileAndPicture {
-            // The history's file only where it stays: with History off, a capture leaves it when its card closes.
-            if output.isUnchanged, let historyFile, settings.historyRetention != .never {
-                file = historyFile
-            } else {
-                file = try? await ExportedFiles.fileOffMain(forClipboard: picture.image, hdr: picture.hdr, named: name, pixelsPerPoint: scale, output: output)
-                sweepConvertedCopies()
-            }
+        if withFile {
+            // A file URL may be read much later than the PNG, even after the user has reverted a redaction.
+            file = try? await ExportedFiles.fileOffMain(
+                forClipboard: picture.image, hdr: picture.hdr, named: name, pixelsPerPoint: scale, output: output, png: data
+            )
+            guard file != nil else { copyFailed?(); return false }
+            sweepConvertedCopies()
         }
-        return !Task.isCancelled && PasteboardWriter.write(png: data, image: shown, fileURL: file)
+        if withFile, let source, !isCurrent(source) { copyFailed?(); return false }
+        return !Task.isCancelled && PasteboardWriter.write(png: data, image: shown, fileURL: file, to: pasteboard, ifUnchangedSince: changeCount)
     }
 
     /// Reads a picture file with its bytes, off the main actor.

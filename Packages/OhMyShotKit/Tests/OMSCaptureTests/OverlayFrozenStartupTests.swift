@@ -47,19 +47,24 @@ struct OverlayFrozenStartupTests {
             return await startupFrame(frame, waitsForRelease: captureSuspends, release: release)
         }
         controller.injectedFramePresented = { signalFramePresented.yield($0) }
-        controller.begin(mode: .window) { _ in }
+        var events: [String] = []
+        let probe = HotkeyLatencyProbe(mode: .window, frozen: holdsStill, start: .now) { events.append($0) }
+        controller.begin(mode: .window, options: .init(startup: probe)) { _ in }
         let panel = try #require(controller.debugPanel(for: display.id))
         if captureSuspends {
             var captureStartedIterator = captureStarted.makeAsyncIterator()
             #expect(await captureStartedIterator.next() == display.id)
             #expect(panel.ignoresMouseEvents == holdsStill)
             #expect(!controller.hasFrames)
+            #expect(events.isEmpty == holdsStill)
             resume.finish()
         }
         var framePresentedIterator = framePresented.makeAsyncIterator()
         #expect(await framePresentedIterator.next() == display.id)
         #expect(controller.hasFrames)
         #expect(!panel.ignoresMouseEvents)
+        #expect(events.count == 1)
+        #expect(events.first?.contains(" success ") == true)
     }
 
     private func startupFrame(
@@ -96,7 +101,9 @@ struct OverlayFrozenStartupTests {
         }
         let (outcomes, completion) = AsyncStream<Bool>.makeStream()
         defer { completion.finish() }
-        controller.begin { value in
+        var events: [String] = []
+        let probe = HotkeyLatencyProbe(mode: .area, frozen: true, start: .now) { events.append($0) }
+        controller.begin(options: .init(startup: probe)) { value in
             if case .cancelled = value { completion.yield(true) }
             else { completion.yield(false) }
         }
@@ -105,6 +112,8 @@ struct OverlayFrozenStartupTests {
         #expect(result == true, "Expected the watchdog to cancel the frozen startup")
         #expect(!controller.isActive)
         #expect(!controller.hasFrames)
+        #expect(events.count == 1)
+        #expect(events.first?.contains(" failed ") == true)
     }
 }
 #endif

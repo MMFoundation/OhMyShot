@@ -218,7 +218,8 @@ final class ShortcutActions {
             date: .now,
             fileName: result.fileName,
             destination: destination,
-            result: result
+            result: result,
+            sourceVersion: .untracked
         ))
         return result.link
     }
@@ -277,8 +278,8 @@ private extension AutomationCommand {
     /// What a capture command does with the capture once it is kept, beside what Settings say; nil for any other command.
     var captureAction: CaptureAction? {
         switch self {
-        case .captureArea(_, let action), .capturePreviousArea(let action), .captureFullscreen(let action), .captureWindow(let action),
-             .selfTimer(let action):
+        case .captureArea(_, let action), .capturePreviousArea(let action), .captureFullscreen(let action, _, _), .captureWindow(let action),
+             .selfTimer(let action, _, _, _):
             action
         default:
             nil

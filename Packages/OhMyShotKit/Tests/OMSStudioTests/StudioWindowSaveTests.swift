@@ -3,7 +3,8 @@ import CoreGraphics
 import Foundation
 import OMSCore
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
+@testable import OMSStudioUI
 
 private actor StudioSaveOutcomeGate {
     private var continuation: CheckedContinuation<SaveOutcome, Never>?
@@ -75,6 +76,48 @@ struct StudioWindowSaveTests {
         doc.addRedaction(at: 0)
         #expect(editor.requiresExternalCopy)
         try await doc.flushSave()
+    }
+
+    @Test func oldMovieCannotEscapeThroughStudioOrAutomaticCloseBeforeReview() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "source.mp4")
+        var mask = StudioProject.RedactionMask(start: 0.1, end: 0.25, rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.3))
+        mask.binding = nil
+        let project = StudioProject(redactions: [mask], clips: [
+            .init(sourceStart: 0.5, sourceEnd: 1), .init(sourceStart: 0, sourceEnd: 0.5)
+        ])
+        let doc = StudioDocument(
+            source: source, telemetry: StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 1), project: project,
+            duration: 1, recordingSize: CGSize(width: 160, height: 100), folder: folder, hasBeenExported: true, background: { _, _ in nil }
+        )
+        doc.compositionLoader = { _, _ in throw CancellationError() }
+        let editor = StudioWindowController(
+            document: doc, title: "Review", swatches: [], movie: source,
+            actions: .init(
+                keep: { _, _ in Issue.record("Export before review"); return source },
+                copy: { _ in Issue.record("Copy before review") },
+                save: { _ in Issue.record("Save before review"); return source },
+                progress: { _ in }, makeGIF: { _, _ in Issue.record("GIF before review") }
+            )
+        )
+        #expect(doc.project.requiresRedactionReview)
+        #if DEBUG
+        #expect(await editor.debugExport() == nil)
+        #endif
+        editor.makeGIF()
+        #expect(!editor.isMakingGIF)
+        #expect(editor.saveCopy(source) == nil)
+        let (closed, completion) = AsyncStream<Void>.makeStream()
+        editor.closeIfSaved { saved in
+            if saved { completion.yield() }
+            completion.finish()
+        }
+        #expect(await waitForEvent(closed))
+        #expect(doc.hasUnexportedChanges)
+        let saved = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+        #expect(saved.requiresRedactionReview && saved == doc.project)
     }
 
     @Test func deleteInAnInspectorControlDoesNotRemoveTheTimelineSelection() async throws {

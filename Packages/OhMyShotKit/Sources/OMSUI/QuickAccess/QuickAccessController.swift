@@ -12,6 +12,7 @@ public final class QuickAccessController {
     }
 
     public struct Actions {
+        public var canPreview: (QuickAccessItem) -> Bool = { _ in true }
         public var copy: (QuickAccessItem) async -> Bool
         /// Saves a copy to the export location and says how it went: where it went, cancelled, or why it failed, which
         /// the card then shows. Converting a large capture takes a while, so a card marks itself saved when this returns.
@@ -81,6 +82,7 @@ public final class QuickAccessController {
             public var copyLink: (QuickAccessItem) -> Void = { _ in }
             /// Whether the capture has a link from an upload to copy.
             public var hasLink: (QuickAccessItem) -> Bool = { _ in false }
+            public var offersCurrentVersion: (QuickAccessItem) -> Bool = { _ in false }
             /// Whether the capture's upload can be removed from its storage, and the card offers to.
             public var canDeleteFromStorage: (QuickAccessItem) -> Bool = { _ in false }
             /// Asks, then removes the capture's upload from its storage.
@@ -433,7 +435,7 @@ public final class QuickAccessController {
             present(entering: nil, on: displayID)
         }
         // The preview, if it shows this card, shows the new picture.
-        if selectedID == item.id { stack?.quickLook.replace(with: item.fileURL) }
+        if selectedID == item.id { refreshPreview() }
     }
 
     /// Shows on capture `id`'s card why a copy of it could not be saved, or made to be dragged out, shared, or uploaded,
@@ -900,6 +902,7 @@ public final class QuickAccessController {
         let sharing = actions.sharing
         stack.uploadMenu = sharing.menu
         stack.hasLink = sharing.hasLink
+        stack.offersCurrentVersion = sharing.offersCurrentVersion
         stack.canDeleteFromStorage = sharing.canDeleteFromStorage
         stack.currentUpload = sharing.current
         stack.currentFailure = { [weak self] item in self?.failure(for: item.id) }
@@ -916,7 +919,10 @@ public final class QuickAccessController {
         stack.onMoveStack = { [weak self] phase in self?.moveStack(phase) }
         stack.onEdgeHoverChange = { [weak self] hovering in self?.handleEdgeHoverChange(hovering) }
         stack.onEdgeRevealClick = { [weak self] in self?.handleEdgeRevealClick() }
-        stack.quickLook.onMove = { [weak self] offset in self?.move(by: offset)?.fileURL }
+        stack.quickLook.onMove = { [weak self] offset in
+            guard let self, let next = move(by: offset), actions.canPreview(next) else { return nil }
+            return next.fileURL
+        }
         stack.quickLook.onClose = { [weak self] in self?.previewClosed() }
         stack.quickLook.onOwnershipLost = { [weak self] in self?.endKeyboard() }
         let panel = QuickAccessPanel()
@@ -1461,7 +1467,7 @@ public final class QuickAccessController {
     /// Keeps Quick Look synchronized when the previewed card is dismissed, trashed, or removed.
     private func syncPreviewAfterChange() {
         guard let stack, stack.quickLook.isShowing else { return }
-        if let selectedID, let current = item(selectedID), !isTrashing(selectedID) {
+        if let selectedID, let current = item(selectedID), !isTrashing(selectedID), actions.canPreview(current) {
             stack.quickLook.replace(with: current.fileURL)
         } else {
             quickLookFocusReturn = nil
@@ -1663,6 +1669,7 @@ public final class QuickAccessController {
             stack.quickLook.close()
             return
         }
+        guard actions.canPreview(item) else { return }
         _ = beginStackQuickLookFocusReturn(for: item.id)
         focus(on: item.id)
         stack.quickLook.show(item.fileURL)
@@ -1677,6 +1684,7 @@ public final class QuickAccessController {
 
     private func refreshPreview() {
         guard let selectedID, let item = item(selectedID), stack?.quickLook.isShowing == true else { return }
+        guard actions.canPreview(item) else { stack?.quickLook.close(); return }
         stack?.quickLook.replace(with: item.fileURL)
     }
 }

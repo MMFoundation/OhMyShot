@@ -155,18 +155,16 @@ The tools are Sparkle's, in the package's artifacts once the project has resolve
 
 ## The package versions
 
-The generated project isn't committed, so the package versions it resolves are kept in `Config/Package.resolved`, a copy
-of the project's own `OhMyShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
-`Scripts/bootstrap.sh` puts it into a project that has none (a new checkout), and `Scripts/release.sh` builds with it
-and nothing else (`-onlyUsePackageVersionsFromResolvedFile`), on a Mac and in CI alike. It has to agree with the
-packages' own `Package.resolved` files and with `project.yml`. `Scripts/acknowledgments.py` and AcknowledgmentsTests
-stop at a package it leaves out (Xcode resolves that one as it likes, even when told to keep to the file) or pins at
-another version. A release also stops after its build when a checkout isn't at its committed version or the notices
-don't match (`acknowledgments.py --check`).
+The generated project uses the Xcode pins in `Config/Package.resolved`. Bootstrap copies them into a new project.
+Release builds always use the committed pins with `-onlyUsePackageVersionsFromResolvedFile`. The VLM package
+separately pins the upstream MLX checkout in `Packages/OhMyShotVLM/Package.resolved`. Bootstrap resolves that
+file with `--only-use-versions-from-resolved-file` and verifies the reviewed MLX revision before preparing its
+local copy. Both graphs must agree on shared dependencies. `Scripts/acknowledgments.py --check` verifies
+package versions and the third-party notices against the actual sources used by the build.
 
 To change a package's version, change it (in a package's `Package.swift`, in `project.yml`, or with Xcode's File ›
 Packages › Update to Latest Package Versions). Bring the packages' own files along with `swift package resolve` (or
-`update`) with `--package-path Packages/OhMyShotKit` and `Packages/OhMyShotVLM` (which pins OhMyShotKit's packages too),
+`update`) with `--package-path Packages/OhMyShotKit` and `Packages/OhMyShotVLM`,
 build, copy the project's file back, and make the notices again (step 3 below):
 
 ```sh
@@ -192,10 +190,10 @@ allowed included, and a version outside a package's requirements stopped the bui
    - fetches the current appcast and stops if its build number isn't higher than the feed's,
    - builds the Release app for Apple silicon (every target, the packages' too), stripped and without the debugging
      entitlement (`get-task-allow`) that a development identity adds, with the package versions in
-     `Config/Package.resolved` alone and through Xcode's compilation cache in `build/CompilationCache.noindex`
+     `Config/Package.resolved` and `Packages/OhMyShotVLM/Package.resolved`, using Xcode’s compilation cache in `build/CompilationCache.noindex`
      (Releasing from CI › The caches), and stops if the notices don't match them,
    - signs every piece again with Developer ID from the inside out, as Sparkle's documentation does: Sparkle's XPC
-     services, Autoupdate, Updater.app, and framework (they come signed ad hoc), the text reader, the Share extension,
+     services, Autoupdate, Updater.app, and framework (they come signed ad hoc), the private frameworks, the text reader, the MCP tool, the Share extension,
      then the app, each with the hardened runtime, a secure timestamp, and its own entitlements,
    - stops if any piece of code in the app isn't signed with Developer ID and the hardened runtime, or can still be
      debugged,
@@ -225,8 +223,55 @@ release compiled MLX and the rest for Intel too, half of all its compiling, for 
 now gives `ARCHS=arm64` to every target.
 
 `Scripts/release.sh --check` makes only the checks of step 4 that need no Mac (nothing uncommitted, the tag, the
-section in CHANGELOG.md, the feed's build number, and with `--publish` gh), and `Scripts/release.sh --build-only` only
-its build and the notices' check, signing nothing: the release workflow's preflight and CI run them.
+section in CHANGELOG.md, the feed's build number, and with `--publish` gh). CI runs
+`Scripts/release.sh --build-only`, including the notices and updater checks, without distribution signing.
+
+Both command-line Release builds use `Config/ReleaseBuild.xcconfig` for the app, the packages and the helpers.
+Keep the complete application bundle together. The MCP executable, share extension and text reader resolve
+their private frameworks from the containing app. Moving individual executables out of the app will break them.
+
+The local package in `Packages/OhMyShotKit/Sources/Package.swift` provides the Studio and OCR frameworks
+and their small support libraries. The parent package links the capture code, Studio windows and other UI
+only into the app. The headless CLI can still render with the app closed. The release script checks the build
+log for missing Swift module dependencies so an incomplete target graph fails CI even if it happens to link.
+
+Run `Scripts/bootstrap.sh` before opening the project in Xcode. It prepares the same local packages used by
+`Scripts/build.sh` and `Scripts/release.sh --build-only`. XcodeGen's post-generation step removes duplicate
+folder references for local Swift packages. Otherwise Xcode can open a source directory as a folder before
+loading its package and report a missing product. The script checks the project graph before writing it.
+The IDE shows all local packages under Package Dependencies. To check the IDE path, clean the build folder,
+build OhMyShot for My Mac and inspect both Resolve Packages and Build under Reports.
+
+OMSPixels and OMSProcessSupport are explicit dynamic products of OhMyShotSupport. The app embeds one copy
+of each. The share extension handles incoming files and skips App Intents extraction. The app keeps extraction
+enabled. `Scripts/tests/test_app_intents.py` compares every declared action and automatic shortcut with the
+metadata inside the built application.
+
+MLX 0.32.3 uses C++17 spellings in five generated headers for an older Metal dialect. Bootstrap exports the
+pinned Git tree and both submodules from `build/SourcePackages/MLXSource`, then applies the reviewed patches
+under `Scripts/patches` to a temporary copy. It updates only changed files in the ignored directory
+`Packages/Generated/mlx-swift`. The Xcode manifest beside the model sources links that package directly.
+The standalone test and verification package keeps the original upstream dependency.
+
+The Metal patch supplies assertion messages, uses template specialization and preserves constant conditions.
+The Xcode patch removes a missing exclude, uses Swift’s caller isolation for MLX task locals and avoids an unused
+binding. Xcode treats this dependency as local, so the patch limits the exception for 64-to-32-bit conversion
+diagnostics to upstream Cmlx C++ files. The project keeps its Swift and Metal diagnostics. When updating MLX,
+review both patches and the revision in `Scripts/pack-mlx-kernels.py`. After building, run
+`python3 -BI -m unittest discover -s Scripts/tests -p test_pack_mlx_kernels.py`. The test compiles all kernels
+with C++17 extensions treated as errors and compares the AIR output with upstream at the same source path.
+
+For Release the script also reads the generated C++ kernel strings, compresses them as one LZMA stream
+and verifies the decoded bytes. A separate Clang file overlay in `build/Generated/MLX` applies to Cmlx alone.
+The reader decodes the text once on first use. Standalone SwiftPM builds use MLX's original sources.
+To reproduce the packaged size, run `Scripts/release.sh --build-only`. Its final size includes both tools,
+the share extension, bundled resources, private frameworks and local signatures.
+
+`Scripts/compact-frameworks.py` removes Swift import files from the embedded copies of the private OMS
+frameworks after linking. The staged release gets signed in the usual inside-out sequence. A local build
+uses Xcode's selected identity or ad hoc signing again for the changed frameworks and the app. It verifies
+the copy before replacing the build product. The original compiler products and Debug builds keep their
+modules. See the [size and validation results](perf.md#installed-size).
 
 ## The installer disk image
 
@@ -322,11 +367,11 @@ submission still ends at Apple, but the app it was made of goes with the job: re
 ### CI and the caches
 
 `.github/workflows/ci.yml` builds every push to main that changes more than Markdown and `Docs/` (and runs by hand from
-Actions › CI): `Scripts/release.sh --build-only`, a release's build without the signing, so a commit that a release
+Actions › CI): `Scripts/release.sh --build-only`, a release's build without distribution signing, so a commit that a release
 couldn't build, or whose notices don't match its packages, shows at once. A push while a build runs waits for it. The
 build keeps two caches, which the release workflow restores:
 
-- `build/SourcePackages`, the packages' checkouts, under the hash of `Config/Package.resolved`.
+- `build/SourcePackages`, the Xcode and MLX checkouts, keyed by the Xcode and VLM lockfiles.
 - `build/CompilationCache.noindex`, Xcode's compilation cache (`COMPILATION_CACHE_ENABLE_CACHING`), saved under each
   commit, and restored from the latest one made with the same Xcode build. A compile whose inputs (its sources, the
   modules it imports, its flags, the compiler) are those of one in the cache is replayed instead of run, and comes out
@@ -358,8 +403,19 @@ upload of 15 MB. A release with no cache at all would take about 8 minutes.
 
 ### The tests
 
-The workflows run the Python release-check tests, but not the Swift package tests: run `Scripts/test.sh` on a Mac
-before a release. The package tests were tried on GitHub's
+Pull requests to main and pushes that run CI use a hosted Mac for the offline script checks and a
+permission-free set of Swift suites. `python3 -I Scripts/ci-swift-tests.py` checks the test report for
+missing suites, skips and failures. The main branch build still runs the distribution checks separately.
+
+Run `Scripts/test.sh --no-parallel` on a physical Mac for both packages. Keep the desktop unlocked
+through the window tests. Quick Look runs an AppKit event loop, so Swift Build hosts the native
+keyboard and mouse tests in a separate target. Check the summary for each target and count skipped
+tests separately. The opt-in capture and OCR checks are described in [the performance log](perf.md)
+and [the OCR notes](ocr.md). Run
+`Scripts/test-capture-delivery.sh` for the application target's synthetic delivery check. It uses a
+private pasteboard and a temporary history directory.
+
+The package tests were tried on GitHub's
 macOS runners, which are virtual machines, on 2026-11-05: the VLM package's passed (in 4½ minutes), but much of
 OhMyShotKit's needs a Mac. Vision's text recognition failed in 9 OCR tests (`e5rtError("e5rt_e5_compiler_compile call
 failed")`), as did Live Text in a pin (PinViewTests) and a studio export's colors (StudioExportTests), and the recording

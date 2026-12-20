@@ -4,6 +4,7 @@ import OMSCore
 import QuartzCore
 import Testing
 @testable import OMSStudio
+@testable import OMSRecording
 
 @MainActor
 struct StudioPrivacyTests {

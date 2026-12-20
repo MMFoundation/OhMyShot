@@ -33,7 +33,7 @@ struct SettingsStoreTests {
         #expect(settings.replayShowsSaveToast)
         #expect(settings.replayPlaysSaveSound)
         #expect(settings.replayTargetMode == .activeDisplay)
-        #expect(settings.replayDisplayIDs.isEmpty)
+        #expect(settings.replayDisplays.count == 0)
         #expect(!settings.replayPauseInLowPowerMode)
 
         settings.replayEnabled = true
@@ -46,7 +46,11 @@ struct SettingsStoreTests {
         settings.replayShowsSaveToast = false
         settings.replayPlaysSaveSound = false
         settings.replayTargetMode = .selectedDisplays
-        settings.replayDisplayIDs = [1, 2]
+        let display = DisplayInfo(
+            id: 1, name: "Studio", frame: .zero, pixelSize: .zero, backingScale: 2, maximumPotentialEDR: 1,
+            identity: .init(uuid: UUID(), vendor: 1, model: 2, serial: 3, isBuiltIn: false)
+        )
+        settings.replayDisplays.toggle(display, in: DisplayLayout(displays: [display]), revision: 1)
         settings.replayPauseInLowPowerMode = true
 
         let reopened = SettingsStore(defaults: defaults)
@@ -60,7 +64,8 @@ struct SettingsStoreTests {
         #expect(!reopened.replayShowsSaveToast)
         #expect(!reopened.replayPlaysSaveSound)
         #expect(reopened.replayTargetMode == .selectedDisplays)
-        #expect(reopened.replayDisplayIDs == [1, 2])
+        #expect(reopened.replayDisplays.remembered == settings.replayDisplays.remembered)
+        #expect(reopened.replayDisplays.count == 1)
         #expect(reopened.replayPauseInLowPowerMode)
 
         reopened.resetToDefaults()
@@ -69,7 +74,7 @@ struct SettingsStoreTests {
         #expect(reopened.replayDuration == .seconds30)
         #expect(reopened.replayHUDPosition == .topRight)
         #expect(reopened.replayTargetMode == .activeDisplay)
-        #expect(reopened.replayDisplayIDs.isEmpty)
+        #expect(reopened.replayDisplays.count == 0)
     }
 
     /// The recording bar opens with the last of Video and GIF; a Studio take is never kept for the next.

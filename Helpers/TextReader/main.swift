@@ -37,13 +37,13 @@
 // {"id": "…", "error": "…"}. The process exits once its input ends and every picture is
 // read.
 //
-// The messages are OMSCore's (`TextReaderWire`), which the app sends and reads with: the fields of a job and an answer
+// The messages are OMSProcessSupport's (`TextReaderWire`), which the app sends and reads with: the fields of a job and an answer
 // are declared once, there, for both sides.
 
 import CoreGraphics
 import Foundation
 import ImageIO
-import OMSCore
+import OMSProcessSupport
 import OMSOCR
 import OMSVLM
 
@@ -72,14 +72,14 @@ extension TextReaderWire.Ending {
     }
 }
 
-extension TextReaderTool.FoundFormula.Kind {
+extension TextReaderWire.FoundFormula.Kind {
     /// A formula's region kind: only display and inline regions are read as formulas (`Kind.isFormula`).
     nonisolated init(_ kind: LayoutFinder.Region.Kind) {
         self = kind == .display ? .display : .inline
     }
 }
 
-extension TextReaderTool.FoundTable.Kind {
+extension TextReaderWire.FoundTable.Kind {
     nonisolated init(_ kind: TableMerge.Table.Kind) {
         switch kind {
         case .table: self = .table
@@ -134,6 +134,14 @@ var vlmReaders: [String: PaddleOCRVLReader] = [:]
 
 func vlmReader(for pack: String) throws -> PaddleOCRVLReader {
     if let reader = vlmReaders[pack] { return reader }
+    // A missing application resource or a full temp volume does not invalidate a model pack.
+    if vlmReaders.isEmpty, let executable = Bundle.main.executableURL {
+        let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+        if contents.lastPathComponent == "Contents" {
+            let kernels = contents.appending(path: "Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib.lzma")
+            try PaddleOCRVLReader.prepareMetalLibrary(at: kernels)
+        }
+    }
     let reader: PaddleOCRVLReader
     do { reader = try PaddleOCRVLReader.load(from: URL(filePath: pack, directoryHint: .isDirectory)) }
     catch { throw UnloadablePack(path: pack) }
@@ -371,7 +379,7 @@ for try await line in FileHandle.standardInput.bytes.lines {
         case .lines(let pack):
             let file = try picture(of: job)
             let lines = try await reader(for: pack).recognize(fileAt: file).lines
-            sendFinal(Answer(id: job.id, lines: lines.map { TextReaderTool.Line(text: $0.text, box: $0.box, confidence: $0.confidence) }), for: job)
+            sendFinal(Answer(id: job.id, lines: lines.map { TextReaderWire.Line(text: $0.text, box: $0.box, confidence: $0.confidence) }), for: job)
         case .elements:
             let id = job.id
             let found = try await elements(
@@ -381,8 +389,8 @@ for try await line in FileHandle.standardInput.bytes.lines {
             }
             sendFinal(Answer(
                 id: job.id,
-                formulas: (found?.formulas ?? []).map { TextReaderTool.FoundFormula(kind: .init($0.kind), box: $0.box, latex: $0.latex) },
-                tables: (found?.tables ?? []).map { TextReaderTool.FoundTable(kind: .init($0.kind), box: $0.box, rows: $0.rows, whole: $0.isWhole) },
+                formulas: (found?.formulas ?? []).map { TextReaderWire.FoundFormula(kind: .init($0.kind), box: $0.box, latex: $0.latex) },
+                tables: (found?.tables ?? []).map { TextReaderWire.FoundTable(kind: .init($0.kind), box: $0.box, rows: $0.rows, whole: $0.isWhole) },
                 tablesLeft: found.map { $0.left > 0 ? $0.left : nil } ?? nil
             ), for: job, vlmUsed: found?.vlmUsed == true)
         case .text:

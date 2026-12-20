@@ -1,8 +1,27 @@
 import CoreGraphics
+import Foundation
+
+/// A display's device identity. A direct display ID, its name and its place in the layout can all be reused.
+public struct DisplayIdentity: Hashable, Codable, Sendable {
+    public let uuid: UUID
+    public let vendor: UInt32
+    public let model: UInt32
+    public let serial: UInt32
+    public let isBuiltIn: Bool
+
+    public init(uuid: UUID, vendor: UInt32, model: UInt32, serial: UInt32, isBuiltIn: Bool) {
+        self.uuid = uuid
+        self.vendor = vendor
+        self.model = model
+        self.serial = serial
+        self.isBuiltIn = isBuiltIn
+    }
+}
 
 /// One attached display.
 public struct DisplayInfo: Sendable, Equatable, Identifiable {
     public let id: CGDirectDisplayID
+    public let identity: DisplayIdentity?
     public let name: String
     /// Frame in AppKit's global space: points, origin at the bottom-left corner of the primary display, y up.
     public let frame: CGRect
@@ -18,9 +37,11 @@ public struct DisplayInfo: Sendable, Equatable, Identifiable {
         frame: CGRect,
         pixelSize: CGSize,
         backingScale: CGFloat,
-        maximumPotentialEDR: CGFloat
+        maximumPotentialEDR: CGFloat,
+        identity: DisplayIdentity? = nil
     ) {
         self.id = id
+        self.identity = identity
         self.name = name
         self.frame = frame
         self.pixelSize = pixelSize
@@ -91,7 +112,7 @@ public struct DisplayLayout: Sendable, Equatable {
 
     /// Displays numbered the way CleanShot's URL API numbers them: 1 is the primary display.
     public func display(number: Int) -> DisplayInfo? {
-        displays.indices.contains(number - 1) ? displays[number - 1] : nil
+        number > 0 && number <= displays.count ? displays[number - 1] : nil
     }
 
     /// Converts a rect in a display's local space (points, bottom-left origin, as the URL API takes

@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import Observation
-import OMSCore
+import OMSProcessSupport
 import OSLog
 
 /// A Studio recording open in the Studio window: the recording, what the pointer did, and the project being
@@ -48,7 +48,7 @@ public final class StudioDocument {
     /// time, since a hosted window's can be put in place after the window is made.
     @ObservationIgnored public var undoManagerProvider: (() -> UndoManager?)?
 
-    var undoManager: UndoManager? {
+    @_spi(StudioUI) public var undoManager: UndoManager? {
         undoManagerProvider?()
     }
 
@@ -174,7 +174,8 @@ public final class StudioDocument {
         let camera = folder.appending(path: StudioFiles.camera)
         cameraMovie = telemetry.camera != nil && FileManager.default.fileExists(atPath: camera.path(percentEncoded: false)) ? camera : nil
         soundFiles = StudioSound.files(in: folder)
-        hasUnexportedChanges = !hasBeenExported || pictureGone
+        hasUnexportedChanges = !hasBeenExported || pictureGone || opened.requiresRedactionReview
+            || project.redactions.contains { $0.binding == nil }
         // Pictures chosen for the background the last time it was open and since put aside can't be taken back
         // with Undo any more: only the one in use stays, with any the project as saved names, in a form this
         // version may not read. Opened on defaults because the project couldn't be read, every picture stays.
@@ -227,7 +228,7 @@ public final class StudioDocument {
 
     /// Where everything goes in the movie as the project is now, no larger than `largestSide` (or the project's
     /// export limit when nil).
-    func movieLayout(largestSide: Double? = nil) -> StudioRenderer.Layout {
+    @_spi(StudioUI) public func movieLayout(largestSide: Double? = nil) -> StudioRenderer.Layout {
         StudioRenderer.layout(
             recordingSize: recordingSize, project: project, hasCamera: hasCamera,
             largestSide: largestSide ?? project.resolvedOutputMaxSide
@@ -322,6 +323,9 @@ public final class StudioDocument {
     public func makeExportComposition(project snapshot: StudioProject? = nil) async throws -> StudioComposition {
         try Task.checkCancellation()
         let exported = snapshot ?? project
+        guard !exported.requiresRedactionReview, !project.requiresRedactionReview else { throw StudioRedactionReviewRequired() }
+        if exported.migratedRedactions == true, hasPendingSave { try await flushSave() }
+        guard !project.requiresRedactionReview else { throw StudioRedactionReviewRequired() }
         let matte = exported.camera.background == .original ? nil : makeMatte(.export)
         return try await composition(project: exported, largestSide: exported.resolvedOutputMaxSide, cameraMatte: matte)
     }
@@ -332,13 +336,13 @@ public final class StudioDocument {
         })
     }
 
-    func previewFailed(_ message: String) {
+    @_spi(StudioUI) public func previewFailed(_ message: String) {
         isPlaying = false
         previewState = .failed(message)
     }
 
     /// Releases preview work on close. An export has its own snapshot and task and is not cancelled here.
-    func releasePreview() {
+    @_spi(StudioUI) public func releasePreview() {
         generation += 1
         rebuild?.cancel()
         previewBuild?.cancel()
@@ -734,7 +738,7 @@ public final class StudioDocument {
     }
 
     /// Whether `zoom` is fully in in the frame the preview shows: there, done coming in, and not under a stronger one.
-    func isFullyIn(_ zoom: StudioProject.Zoom) -> Bool {
+    @_spi(StudioUI) public func isFullyIn(_ zoom: StudioProject.Zoom) -> Bool {
         guard let track = composition?.renderer.track else { return false }
         let time = shownTime
         return time >= zoom.start && time <= zoom.end && abs(track.frame(at: time).zoom - zoom.scale) < 0.01
@@ -1069,19 +1073,30 @@ public final class StudioDocument {
 
     @discardableResult
     public func addRedaction(at time: Double) -> UUID? {
-        guard time.isFinite, duration > 0 else { return nil }
-        let start = min(max(0, time), max(0, duration - StudioProject.minimumKeptDuration))
-        let crop = project.effectiveCrop
+        let target = isMultiClip ? StudioComposition.clipSegments(clips: project.clips, primaryDuration: duration)
+            .last(where: { $0.movieStart <= time }) : nil
+        return addRedaction(at: time, segment: target)
+    }
+
+    @discardableResult
+    @_spi(StudioUI) public func addRedaction(at time: Double, segment: StudioComposition.Segment?) -> UUID? {
+        guard time.isFinite, duration > 0, !isMultiClip || segment != nil else { return nil }
+        let limit = segment.map { $0.sourceStart + $0.sourceDuration } ?? duration
+        let lower = segment?.sourceStart ?? 0
+        let start = min(max(lower, segment?.sourceTime(at: time) ?? time), max(lower, limit - StudioProject.minimumKeptDuration))
+        let timelineStart = segment.map { $0.movieStart + (start - $0.sourceStart) / $0.speed } ?? start
         let rect: CGRect
-        if let renderer = composition?.renderer {
-            let view = renderer.view(at: start)
-            let upper = renderer.spot(atMovie: CGPoint(x: renderer.layout.frame.minX, y: renderer.layout.frame.maxY), in: view)
-            let lower = renderer.spot(atMovie: CGPoint(x: renderer.layout.frame.maxX, y: renderer.layout.frame.minY), in: view)
-            rect = CGRect(x: upper.x, y: upper.y, width: lower.x - upper.x, height: lower.y - upper.y)
+        if let frame = composition?.renderer.layout.frame,
+           let bounds = redactionBounds(for: segment, at: timelineStart), bounds.width > 0, bounds.height > 0 {
+            rect = CGRect(x: (frame.minX - bounds.minX) / bounds.width, y: (bounds.maxY - frame.maxY) / bounds.height,
+                          width: frame.width / bounds.width, height: frame.height / bounds.height)
         } else {
-            rect = crop
+            rect = segment?.mediaAsset == nil ? project.effectiveCrop : CGRect(x: 0, y: 0, width: 1, height: 1)
         }
-        let mask = StudioProject.RedactionMask(start: start, end: min(duration, start + 2), rect: rect.insetBy(dx: rect.width * 0.3, dy: rect.height * 0.35))
+        let mask = StudioProject.RedactionMask(
+            start: start, end: min(limit, start + 2 * (segment?.speed ?? 1)),
+            rect: rect.insetBy(dx: rect.width * 0.3, dy: rect.height * 0.35), mediaAsset: segment?.mediaAsset
+        )
         guard let mask = mask.normalized(duration: duration) else { return nil }
         change(named: String(localized: "Add Redaction", bundle: .module)) { project.redactions.append(mask) }
         selection = .redaction(mask.id)
@@ -1090,13 +1105,25 @@ public final class StudioDocument {
 
     public func updateRedaction(_ mask: StudioProject.RedactionMask) {
         guard let index = project.redactions.firstIndex(where: { $0.id == mask.id }),
-              let mask = mask.normalized(duration: duration), mask != project.redactions[index] else { return }
-        change(named: String(localized: "Edit Redaction", bundle: .module)) { project.redactions[index] = mask }
+              var edited = mask.normalized(duration: duration), mask.mediaAsset == project.redactions[index].mediaAsset else { return }
+        edited.binding = project.redactions[index].binding
+        guard edited != project.redactions[index] else { return }
+        change(named: String(localized: "Edit Redaction", bundle: .module)) { project.redactions[index] = edited }
+    }
+
+    /// Legacy suggestions must be resolved individually. A drag or an incidental Delete key cannot approve one.
+    @_spi(StudioUI) public func reviewRedaction(_ id: UUID, keep: Bool) {
+        guard let index = project.redactions.firstIndex(where: { $0.id == id && $0.binding == .review }) else { return }
+        change(named: String(localized: "Review Redaction", bundle: .module)) {
+            if keep { project.redactions[index].binding = .source }
+            else { project.redactions.remove(at: index) }
+        }
+        save()
     }
 
     /// Takes the redaction away, named as removing a zoom, a speed, or a layout is, and leaves nothing chosen in its place.
     public func deleteRedaction(_ id: UUID) {
-        guard project.redactions.contains(where: { $0.id == id }) else { return }
+        guard project.redactions.contains(where: { $0.id == id && $0.binding != .review }) else { return }
         change(named: String(localized: "Remove Redaction", bundle: .module)) { project.redactions.removeAll { $0.id == id } }
         if selection == .redaction(id) { selection = .none }
     }

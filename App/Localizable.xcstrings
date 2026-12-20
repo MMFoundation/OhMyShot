@@ -655,6 +655,75 @@
         }
       }
     },
+    "An area needs x, y, width, and height." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un área requiere x, y, width y height."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indiquez x, y, width et height pour définir une zone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲には x、y、width、height が必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定区域需要 x、y、width 和 height。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定區域需要 x、y、width 和 height。"
+          }
+        }
+      }
+    },
+    "An earlier version was uploaded. Its link is in Recent Uploads." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha subido una versión anterior. El enlace está en «Subidas recientes»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une version antérieure a été téléversée. Son lien se trouve dans « Téléversements récents »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のバージョンをアップロードしました。リンクは「最近のアップロード」にあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已上传旧版本，可在「最近上传」中查看链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已上傳舊版本，可在「最近的上傳」中查看連結。"
+          }
+        }
+      }
+    },
     "An extra action for the screenshot, on top of what Settings does after a capture." : {
       "localizations" : {
         "es" : {
@@ -2124,6 +2193,41 @@
         }
       }
     },
+    "Check Screen Recording and microphone access for Instant Replay." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba los permisos de grabación de pantalla y micrófono para la repetición instantánea."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez les autorisations d’enregistrement de l’écran et du micro pour la relecture instantanée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リプレイに必要な画面収録とマイクの権限を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查即时回放的屏幕录制和麦克风权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查即時回放的螢幕錄製和麥克風權限。"
+          }
+        }
+      }
+    },
     "Check for Updates…" : {
       "localizations" : {
         "es" : {
@@ -2154,6 +2258,146 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檢查更新項目…"
+          }
+        }
+      }
+    },
+    "Check the URL command and its parameters." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba el comando URL y sus parámetros."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez la commande URL et ses paramètres."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL コマンドとパラメータを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查 URL 命令及其参数。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查 URL 指令與參數。"
+          }
+        }
+      }
+    },
+    "Choose a connected display, starting at 1." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una pantalla conectada. La numeración empieza en 1."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un écran connecté. La numérotation commence à 1."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済みのディスプレイを 1 から始まる番号で指定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择已连接的显示器，编号从 1 开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇已連接的顯示器，編號從 1 開始。"
+          }
+        }
+      }
+    },
+    "Choose a display in the replay panel to start buffering." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una pantalla en el panel de repetición para empezar a almacenar vídeo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un écran dans le panneau de relecture pour démarrer la mise en mémoire tampon."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リプレイパネルでディスプレイを選択して記録を開始してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在回放面板中选择显示器以开始缓冲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在回放面板中選擇顯示器以開始緩衝。"
+          }
+        }
+      }
+    },
+    "Choose a new area before repeating a capture." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige otra área antes de repetir la captura."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionnez une nouvelle zone avant de refaire la capture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度撮影する前に新しい範囲を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新选择区域后再截图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新選擇區域後再截圖。"
           }
         }
       }
@@ -2977,6 +3221,41 @@
         }
       }
     },
+    "Copied without adding to history." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha copiado sin añadir al historial."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie effectuée sans ajout à l’historique."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "履歴に残さずコピーしました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拷贝，未存入历史。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拷貝，未存入記錄。"
+          }
+        }
+      }
+    },
     "Copy" : {
       "localizations" : {
         "es" : {
@@ -3319,6 +3598,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取圖片，未能列印。"
+          }
+        }
+      }
+    },
+    "Couldn’t recognize text on page %lld. Try again or turn off Searchable text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido reconocer el texto de la página %lld. Vuelve a intentarlo o desactiva «Texto que se puede buscar»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de reconnaître le texte de la page %lld. Réessayez ou désactivez « Texte consultable »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldページ目のテキストを認識できませんでした。再試行するか、「検索可能なテキスト」をオフにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别第 %lld 页的文字。请重试或关闭“可搜索文字”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識第 %lld 頁的文字。請重試或關閉「可搜尋的文字」。"
           }
         }
       }
@@ -3703,6 +4016,41 @@
         }
       }
     },
+    "Discard Scrolling Capture" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar captura con desplazamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abandonner la capture avec défilement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクロール撮影を破棄"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃滚动截图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄捲動截圖"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "es" : {
@@ -3733,6 +4081,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉"
+          }
+        }
+      }
+    },
+    "Display %lld is unavailable. Request cancelled." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla %lld no está disponible. Se canceló la solicitud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran %lld est indisponible. Demande annulée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスプレイ%lldが見つからないため、操作をキャンセルしました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到显示器 %lld，已取消本次操作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到顯示器 %lld，已取消這次操作。"
           }
         }
       }
@@ -4381,6 +4763,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完成捲動擷取"
+          }
+        }
+      }
+    },
+    "Finish editing before uploading the current version." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina de editar antes de subir la versión actual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez les modifications avant de téléverser la version actuelle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集を終えてから現在のバージョンをアップロードしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先完成编辑，再上传当前版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先完成編輯，再上傳目前的版本。"
           }
         }
       }
@@ -5037,6 +5453,40 @@
         }
       }
     },
+    "Instant Replay Overlay" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panel flotante de repetición instantánea"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commandes flottantes du replay instantané"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インスタントリプレイのオーバーレイ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即时回放悬浮控件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即時回放浮動控制項"
+          }
+        }
+      }
+    },
     "Instant Replay Paused" : {
       "localizations" : {
         "es" : {
@@ -5237,6 +5687,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回放麥克風已取消靜音。"
+          }
+        }
+      }
+    },
+    "Instant Replay resumed on %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha reanudado la repetición instantánea en %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relecture instantanée reprise sur %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ でインスタントリプレイを再開しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 %@ 上恢复即时回放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 %@ 上恢復即時回放。"
           }
         }
       }
@@ -9866,40 +10351,6 @@
         }
       }
     },
-    "Replay requires macOS 27 or later." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Repetición requiere macOS 27 o posterior."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le replay nécessite macOS 27 ou une version ultérieure."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リプレイにはmacOS 27以降が必要です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "回放需要 macOS 27 或更高版本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重播需要 macOS 27 或以上版本。"
-          }
-        }
-      }
-    },
     "Replay saved (%@)." : {
       "localizations" : {
         "es" : {
@@ -9930,6 +10381,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已儲存回放（%@）。"
+          }
+        }
+      }
+    },
+    "Replay will resume when a selected display reconnects." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La repetición se reanudará cuando se vuelva a conectar una pantalla seleccionada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La relecture reprendra dès qu’un écran sélectionné sera reconnecté."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したディスプレイが再接続されるとリプレイが再開します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选显示器重新连接后将恢复回放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選顯示器重新連接後會恢復回放。"
           }
         }
       }
@@ -10342,40 +10828,6 @@
         }
       }
     },
-    "Save Last 15 Seconds" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guardar los últimos 15 segundos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrer les 15 dernières secondes"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直近15秒を保存"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存储最后 15 秒"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存最後 15 秒"
-          }
-        }
-      }
-    },
     "Save Replay" : {
       "localizations" : {
         "es" : {
@@ -10474,6 +10926,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存重播暫存的最後 15 秒。"
+          }
+        }
+      }
+    },
+    "Save the recent rolling clip buffered by Instant Replay." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda el último clip almacenado en el búfer de la repetición instantánea."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistre le dernier extrait mis en mémoire tampon par le replay instantané."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インスタントリプレイで一時保存されている直近のクリップを保存します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存即时回放最近缓存的片段。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存即時回放最近暫存的片段。"
           }
         }
       }
@@ -10966,6 +11452,76 @@
         }
       }
     },
+    "Set cursor to true or false." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Establece cursor en true o false."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réglez cursor sur true ou false."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cursor を true または false に設定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请将 cursor 设为 true 或 false。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請將 cursor 設為 true 或 false。"
+          }
+        }
+      }
+    },
+    "Set the timer to a whole number from 1 to 99 seconds." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa un número entero de 1 a 99 segundos para el temporizador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réglez le minuteur sur un nombre entier de 1 à 99 secondes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タイマーを 1〜99 秒の整数で指定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请将倒计时设为 1 到 99 之间的整数秒。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請將倒數計時設為 1 到 99 之間的整數秒。"
+          }
+        }
+      }
+    },
     "Set up a destination in Settings › Sharing." : {
       "localizations" : {
         "es" : {
@@ -11342,6 +11898,40 @@
         }
       }
     },
+    "Show or hide the Instant Replay quick control overlay." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra u oculta el panel flotante de controles rápidos de la repetición instantánea."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche ou masque les commandes flottantes du replay instantané."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インスタントリプレイのクイック操作パネルを表示または非表示にします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示或隐藏即时回放的悬浮快捷控件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示或隱藏即時回放的浮動快速控制項。"
+          }
+        }
+      }
+    },
     "Skip This Version" : {
       "localizations" : {
         "es" : {
@@ -11678,6 +12268,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Studio 錄製僅部分儲存"
+          }
+        }
+      }
+    },
+    "Studio couldn’t open the recording. Try again or save your edits in the recording window." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio no ha podido abrir la grabación. Inténtalo de nuevo o guarda los cambios en la ventana de grabación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio n’a pas pu ouvrir l’enregistrement. Réessayez ou enregistrez vos modifications dans la fenêtre de l’enregistrement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio で収録を開けませんでした。もう一度試すか、収録ウインドウで編集内容を保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio 无法打开录屏。请重试，或在录屏窗口中保存修改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio 無法打開錄影。請再試一次，或在錄影視窗中儲存修改。"
           }
         }
       }
@@ -12057,6 +12681,40 @@
         }
       }
     },
+    "The capture changed. Upload the current version instead." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La captura ha cambiado. Sube la versión actual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La capture a changé. Téléversez la version actuelle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャが変更されました。現在のバージョンをアップロードしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截图已更改，请上传当前版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截圖已變更，請上傳目前的版本。"
+          }
+        }
+      }
+    },
     "The capture couldn’t be added to History. It’s open in the editor." : {
       "localizations" : {
         "es" : {
@@ -12291,6 +12949,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法開啟刪除連結，該上傳記錄仍保留在列表中。"
+          }
+        }
+      }
+    },
+    "The display changed. Choose the area again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla ha cambiado. Vuelve a seleccionar el área."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran a changé. Sélectionnez à nouveau la zone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスプレイが変更されました。範囲を選び直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器已更改，请重新选择区域。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示器已變更，請重新選擇區域。"
           }
         }
       }
@@ -12805,6 +13498,41 @@
         }
       }
     },
+    "The requested area is outside the display." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El área solicitada está fuera de la pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La zone demandée est hors de l’écran."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定した範囲は画面外です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定区域在屏幕范围之外。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定區域在螢幕範圍之外。"
+          }
+        }
+      }
+    },
     "The saved deletion link isn’t a valid web address. No link was opened." : {
       "localizations" : {
         "es" : {
@@ -13179,6 +13907,40 @@
         }
       }
     },
+    "Toggle Instant Replay" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar o desactivar la repetición"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer ou désactiver le replay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リプレイのオン／オフ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启或关闭即时回放"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟或關閉即時回放"
+          }
+        }
+      }
+    },
     "Tools" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -13312,6 +14074,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請稍後再試。"
+          }
+        }
+      }
+    },
+    "Turn Instant Replay background buffering on or off." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa o desactiva el almacenamiento en búfer en segundo plano de la repetición instantánea."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active ou désactive la mise en mémoire tampon du replay instantané en arrière-plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インスタントリプレイのバックグラウンドでの一時保存をオンまたはオフにします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启或关闭即时回放的后台缓冲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟或關閉即時回放的背景緩衝。"
           }
         }
       }

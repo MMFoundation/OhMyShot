@@ -1,5 +1,4 @@
 import MLX
-import MLXNN
 
 // PaddleOCR-VL's language model (ERNIE-4.5-0.3B: grouped-query attention, SwiGLU, RMS norms) with the rotary
 // positions of Qwen2-VL's kind, as mlx-vlm 0.7.4 has it (models/paddleocr_vl/language.py): each position has a time,
@@ -34,27 +33,26 @@ final class KeyValueCache {
     }
 }
 
-final class TextAttention: Module {
-    @ModuleInfo(key: "q_proj") var queryProjection: Linear
-    @ModuleInfo(key: "k_proj") var keyProjection: Linear
-    @ModuleInfo(key: "v_proj") var valueProjection: Linear
-    @ModuleInfo(key: "o_proj") var outProjection: Linear
-
+struct TextAttention {
+    let queryProjection: InferenceMatrix
+    let keyProjection: InferenceMatrix
+    let valueProjection: InferenceMatrix
+    let outProjection: InferenceMatrix
     let heads: Int
     let keyValueHeads: Int
     let headDimensions: Int
     let scale: Float
 
-    init(_ configuration: PaddleOCRVLConfiguration) {
-        heads = configuration.heads
-        keyValueHeads = configuration.keyValueHeads
-        headDimensions = configuration.headDimensions
+    init(_ config: PaddleOCRVLConfiguration, weights: inout InferenceWeights, key: String) throws {
+        heads = config.heads
+        keyValueHeads = config.keyValueHeads
+        headDimensions = config.headDimensions
         scale = 1 / Float(headDimensions).squareRoot()
-        let dimensions = configuration.hiddenSize
-        _queryProjection.wrappedValue = Linear(dimensions, heads * headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(dimensions, keyValueHeads * headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(dimensions, keyValueHeads * headDimensions, bias: false)
-        _outProjection.wrappedValue = Linear(heads * headDimensions, dimensions, bias: false)
+        let dimensions = config.hiddenSize
+        queryProjection = try weights.matrix("\(key).q_proj", input: dimensions, output: heads * headDimensions, bias: false)
+        keyProjection = try weights.matrix("\(key).k_proj", input: dimensions, output: keyValueHeads * headDimensions, bias: false)
+        valueProjection = try weights.matrix("\(key).v_proj", input: dimensions, output: keyValueHeads * headDimensions, bias: false)
+        outProjection = try weights.matrix("\(key).o_proj", input: heads * headDimensions, output: dimensions, bias: false)
     }
 
     /// `cos`, `sin`: [1, 1, length, head dimensions] in the model's type.
@@ -72,15 +70,19 @@ final class TextAttention: Module {
     }
 }
 
-final class TextMLP: Module {
-    @ModuleInfo(key: "gate_proj") var gate: Linear
-    @ModuleInfo(key: "up_proj") var up: Linear
-    @ModuleInfo(key: "down_proj") var down: Linear
+private let silu: @Sendable (MLXArray) -> MLXArray = compile(shapeless: true) { x in
+    x * sigmoid(x)
+}
 
-    init(dimensions: Int, hidden: Int) {
-        _gate.wrappedValue = Linear(dimensions, hidden, bias: false)
-        _up.wrappedValue = Linear(dimensions, hidden, bias: false)
-        _down.wrappedValue = Linear(hidden, dimensions, bias: false)
+struct TextMLP {
+    let gate: InferenceMatrix
+    let up: InferenceMatrix
+    let down: InferenceMatrix
+
+    init(dimensions: Int, hidden: Int, weights: inout InferenceWeights, key: String) throws {
+        gate = try weights.matrix("\(key).gate_proj", input: dimensions, output: hidden, bias: false)
+        up = try weights.matrix("\(key).up_proj", input: dimensions, output: hidden, bias: false)
+        down = try weights.matrix("\(key).down_proj", input: hidden, output: dimensions, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -88,17 +90,18 @@ final class TextMLP: Module {
     }
 }
 
-final class TextLayer: Module {
-    @ModuleInfo(key: "self_attn") var attention: TextAttention
-    @ModuleInfo var mlp: TextMLP
-    @ModuleInfo(key: "input_layernorm") var inputNorm: RMSNorm
-    @ModuleInfo(key: "post_attention_layernorm") var postAttentionNorm: RMSNorm
+struct TextLayer {
+    let attention: TextAttention
+    let mlp: TextMLP
+    let inputNorm: TextRMSNorm
+    let postAttentionNorm: TextRMSNorm
 
-    init(_ configuration: PaddleOCRVLConfiguration) {
-        _attention.wrappedValue = TextAttention(configuration)
-        _mlp.wrappedValue = TextMLP(dimensions: configuration.hiddenSize, hidden: configuration.intermediateSize)
-        _inputNorm.wrappedValue = RMSNorm(dimensions: configuration.hiddenSize, eps: configuration.rmsNormEpsilon)
-        _postAttentionNorm.wrappedValue = RMSNorm(dimensions: configuration.hiddenSize, eps: configuration.rmsNormEpsilon)
+    init(_ config: PaddleOCRVLConfiguration, weights: inout InferenceWeights, index: Int) throws {
+        let key = "language_model.model.layers.\(index)"
+        attention = try TextAttention(config, weights: &weights, key: "\(key).self_attn")
+        mlp = try TextMLP(dimensions: config.hiddenSize, hidden: config.intermediateSize, weights: &weights, key: "\(key).mlp")
+        inputNorm = try TextRMSNorm(&weights, "\(key).input_layernorm", configuration: config)
+        postAttentionNorm = try TextRMSNorm(&weights, "\(key).post_attention_layernorm", configuration: config)
     }
 
     func callAsFunction(_ x: MLXArray, cos: MLXArray, sin: MLXArray, cache: KeyValueCache) -> MLXArray {
@@ -107,32 +110,35 @@ final class TextLayer: Module {
     }
 }
 
-final class TextModel: Module {
-    @ModuleInfo(key: "embed_tokens") var embedTokens: Embedding
+struct TextModel {
+    let embedTokens: InferenceMatrix
     let layers: [TextLayer]
-    @ModuleInfo var norm: RMSNorm
+    let norm: TextRMSNorm
 
-    init(_ configuration: PaddleOCRVLConfiguration) {
-        _embedTokens.wrappedValue = Embedding(embeddingCount: configuration.vocabularySize, dimensions: configuration.hiddenSize)
-        layers = (0..<configuration.layers).map { _ in TextLayer(configuration) }
-        _norm.wrappedValue = RMSNorm(dimensions: configuration.hiddenSize, eps: configuration.rmsNormEpsilon)
+    init(_ config: PaddleOCRVLConfiguration, weights: inout InferenceWeights) throws {
+        embedTokens = try weights.matrix("language_model.model.embed_tokens", input: config.hiddenSize,
+                                         output: config.vocabularySize, bias: false)
+        layers = try (0..<config.layers).map { try TextLayer(config, weights: &weights, index: $0) }
+        norm = try TextRMSNorm(&weights, "language_model.model.norm", configuration: config)
     }
 }
 
-final class LanguageModel: Module {
-    @ModuleInfo var model: TextModel
-    @ModuleInfo(key: "lm_head") var head: Linear
+struct LanguageModel {
+    let model: TextModel
+    let head: InferenceMatrix
 
-    /// The head's frequencies, float32 (a leading underscore: not a weight).
-    let _inverseFrequencies: MLXArray
+    /// The head's frequencies, float32.
+    let inverseFrequencies: MLXArray
     /// Of the frequencies, how many follow the time, the row, and the column, in that order.
     let sections: [Int]
 
-    init(_ configuration: PaddleOCRVLConfiguration) {
-        _model.wrappedValue = TextModel(configuration)
-        _head.wrappedValue = Linear(configuration.hiddenSize, configuration.vocabularySize, bias: false)
+    init(_ configuration: PaddleOCRVLConfiguration, weights: inout InferenceWeights) throws {
+        model = try TextModel(configuration, weights: &weights)
+        head = try weights.matrix("language_model.lm_head", input: configuration.hiddenSize,
+                                  output: configuration.vocabularySize, bias: false)
+
         let dimensions = configuration.headDimensions
-        _inverseFrequencies = 1 / pow(
+        inverseFrequencies = 1 / pow(
             MLXArray(configuration.ropeTheta), MLXArray.arange(0, dimensions, step: 2).asType(.float32) / Float(dimensions))
         sections = configuration.ropeScaling.mropeSection
     }
@@ -140,7 +146,7 @@ final class LanguageModel: Module {
     /// `positions`: [3, length] (time, row, column), the same in all three for text. The cos and sin of each
     /// position's angles, [1, 1, length, head dimensions], in `type`.
     func rotary(_ positions: MLXArray, type: DType) -> (MLXArray, MLXArray) {
-        let angles = positions.asType(.float32).expandedDimensions(axis: -1) * _inverseFrequencies
+        let angles = positions.asType(.float32).expandedDimensions(axis: -1) * inverseFrequencies
         var start = 0
         var parts: [MLXArray] = []
         for (axis, count) in sections.enumerated() {

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import OMSStudio
+@testable import OMSRecording
 
 /// How a Studio recording writes the pointer down, at the times and places its events carry, and how drags
 /// place zooms.
@@ -79,6 +80,26 @@ struct StudioPointerTests {
         let samples = recorder.stop().samples
         #expect(times(samples) == [0, 0.01, 0.02, 0.033, 0.04], "\(samples)")
         #expect(samples.map(\.cursor) == [0, 0, 0, 1, 1])
+    }
+
+    @Test func pointerLocationIsQueriedOnlyWhenTheTimerNeedsIt() {
+        let recorder = recorder()
+        var reads = 0
+        func location() -> CGPoint {
+            reads += 1
+            return screen(30, 10)
+        }
+        recorder.sample(at: 0, location: location(), cursor: 0)
+        recorder.move(at: 0.01, location: screen(11, 10))
+        recorder.sample(at: 0.017, location: location(), cursor: 0)
+        #expect(reads == 1)
+        recorder.move(at: 0.02, location: screen(21, 10))
+        recorder.sample(at: 0.033, location: location(), cursor: 1)
+        #expect(reads == 2)
+        recorder.pause()
+        recorder.sample(at: 0.05, location: location(), cursor: 2)
+        #expect(reads == 2)
+        #expect(recorder.stop().samples.map(\.x) == [30, 11, 21, 30])
     }
 
     @Test func theTimerReadsThePointerWhereNoEventsCome() {

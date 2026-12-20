@@ -13,6 +13,8 @@ extension SharingEntry {
         case .copyError: String(localized: "Copy Error", bundle: .module)
         case .upload(nil): String(localized: "Upload", bundle: .module)
         case .upload(let name?): String(localized: "Upload to \(name)", bundle: .module)
+        case .uploadCurrentVersion(nil): String(localized: "Upload Current Version", bundle: .module)
+        case .uploadCurrentVersion(let name?): String(localized: "Upload Current Version to \(name)", bundle: .module)
         case .uploadTo: String(localized: "Upload To", bundle: .module)
         case .copyLink: String(localized: "Copy Link", bundle: .module)
         case .deleteFromStorage: String(localized: "Delete from Storage…", bundle: .module)
@@ -39,7 +41,7 @@ extension SharingEntry {
         case .cancelUpload: "xmark.circle"
         case .retryUpload: "arrow.clockwise"
         case .copyError: "doc.on.clipboard"
-        case .upload, .uploadTo: "icloud.and.arrow.up"
+        case .upload, .uploadCurrentVersion, .uploadTo: "icloud.and.arrow.up"
         case .copyLink: "link"
         case .deleteFromStorage: "icloud.slash"
         }

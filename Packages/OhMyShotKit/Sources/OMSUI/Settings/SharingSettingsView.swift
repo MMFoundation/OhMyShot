@@ -68,7 +68,7 @@ struct SharingSettingsView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
                                 if index > 0 { Divider() }
-                                RecordRow(record: record, actions: actions)
+                                RecordRow(record: record, records: records, actions: actions)
                             }
                         }
                         .frame(minWidth: 280, maxWidth: 360)
@@ -242,6 +242,7 @@ struct SharingSettingsView: View {
 /// One finished upload in the list: its name, where it went and when, and its actions.
 private struct RecordRow: View {
     let record: UploadRecord
+    let records: UploadRecordStore
     let actions: SettingsDependencies.UploadRecordActions
 
     var body: some View {
@@ -255,6 +256,10 @@ private struct RecordRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if !records.isCurrent(record) {
+                    (record.sourceVersion == nil ? Text("Version unknown", bundle: .module) : Text("Earlier version", bundle: .module))
+                        .font(.caption.weight(.medium))
+                }
             }
             Spacer(minLength: 8)
             Button { actions.copyLink(record) } label: { Text("Copy Link", bundle: .module) }

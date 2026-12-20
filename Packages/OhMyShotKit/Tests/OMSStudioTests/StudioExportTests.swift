@@ -3,9 +3,11 @@ import CoreImage
 import CoreMedia
 import CoreText
 import Foundation
+import ImageIO
+import OMSRecording
 import Testing
 import VideoToolbox
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
 
 /// One at a time: with a third encoder session at once the same settings made movies two or three times as
 /// large, which the tests that count bytes would measure (Docs/perf.md, "Studio movie quality").
@@ -82,11 +84,11 @@ struct StudioExportTests {
 
     /// A second of 320 × 200 at 30 fps in two flat colors, a gray on the left and an orange on the right,
     /// tagged Rec. 709 as ScreenCaptureKit's frames are.
-    private static func twoColorMovie() async throws -> URL {
+    private static func twoColorMovie(width: Int = 320, height: Int = 200) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 200,
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
             AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
@@ -94,8 +96,8 @@ struct StudioExportTests {
             AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0],
         ])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 320,
-            kCVPixelBufferHeightKey as String: 200,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
         ])
         writer.add(input)
         writer.startWriting()
@@ -108,10 +110,10 @@ struct StudioExportTests {
             CVPixelBufferLockBaseAddress(pixels, [])
             let row = CVPixelBufferGetBytesPerRow(pixels)
             let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
-            for y in 0..<200 {
-                for x in 0..<320 {
+            for y in 0..<height {
+                for x in 0..<width {
                     // BGRA: a gray of 100 on the left, an orange (230, 120, 40) on the right.
-                    let (red, green, blue): (UInt8, UInt8, UInt8) = x < 160 ? (100, 100, 100) : (230, 120, 40)
+                    let (red, green, blue): (UInt8, UInt8, UInt8) = x < width / 2 ? (100, 100, 100) : (230, 120, 40)
                     let pixel = base + y * row + x * 4
                     pixel[0] = blue
                     pixel[1] = green
@@ -398,8 +400,9 @@ struct StudioExportTests {
                 let composition = try await StudioComposition.make(
                     source: AVURLAsset(url: source), renderer: renderer, cuts: cuts, camera: .init(asset: AVURLAsset(url: camera), start: start)
                 )
-                let valid = try await composition.videoComposition.isValid(
-                    for: composition.asset, timeRange: CMTimeRange(start: .zero, duration: try await composition.asset.load(.duration)), validationDelegate: nil
+                let (allTracks, duration) = try await composition.asset.load(.tracks, .duration)
+                let valid = composition.videoComposition.isValid(
+                    for: allTracks, assetDuration: duration, timeRange: CMTimeRange(start: .zero, duration: duration), validationDelegate: nil
                 )
                 #expect(valid, "camera from \(start) s, cuts \(cuts)")
                 // The camera is there from the first frame to the last.
@@ -573,6 +576,73 @@ struct StudioExportTests {
         try await StudioExporter.withMovie(current: nil, composition: { composition }, progress: { _ in }) { movie, _ in
             try await verify(movie: movie)
         }
+    }
+
+    @Test func bothSourcesAreRedactedBeforeDissolveInPreviewMovieAndDecodedGIF() async throws {
+        let primary = try await Self.twoColorMovie()
+        defer { try? FileManager.default.removeItem(at: primary) }
+        let imported = try await Self.twoColorMovie(width: 160, height: 320)
+        let movie = primary.deletingPathExtension().appendingPathExtension("mp4")
+        let gif = primary.deletingPathExtension().appendingPathExtension("gif")
+        defer { for file in [imported, movie, gif] { try? FileManager.default.removeItem(at: file) } }
+        let clipName = imported.lastPathComponent
+        let rect = CGRect(x: 0.1, y: 0.2, width: 0.25, height: 0.6)
+        let project = StudioProject(
+            padding: 0, cornerRadius: 0, shadow: 0, framesPerSecond: 30, showsCursor: false,
+            redactions: [
+                .init(start: 0.7, end: 1, rect: rect),
+                .init(start: 0, end: 0.4, rect: rect, mediaAsset: clipName)
+            ],
+            clips: [
+                .init(sourceStart: 0.5, sourceEnd: 1),
+                .init(mediaAsset: clipName, sourceStart: 0, sourceEnd: 0.8, speed: 2, transitionIn: .crossfade, transitionDuration: 0.15)
+            ]
+        )
+        let renderer = StudioRenderer(telemetry: .init(width: 320, height: 200, pixelsPerPoint: 1), project: project,
+                                      duration: 1, recordingSize: CGSize(width: 320, height: 200), background: nil)
+        let composition: StudioComposition
+        do {
+            composition = try await StudioComposition.make(
+                source: AVURLAsset(url: primary), renderer: renderer, cuts: [], clips: project.clips,
+                mediaFolder: primary.deletingLastPathComponent()
+            )
+        } catch { Issue.record(error, "Composition setup"); return }
+        #expect(composition.externalSizes[clipName] == CGSize(width: 160, height: 320))
+        do { _ = try await StudioExporter.export(composition, to: movie) }
+        catch { Issue.record(error, "Movie export"); return }
+        do { _ = try await GIFMaker.make(from: movie, to: gif, options: .init(framesPerSecond: 20)) }
+        catch { Issue.record(error, "GIF conversion"); return }
+        let images = try #require(CGImageSourceCreateWithURL(gif as CFURL, nil))
+        // The blend spans 0.35 to 0.5. At 0.4 its source times are 0.9 and 0.1.
+        for (time, covered) in [(0.1, false), (0.3, true), (0.4, true), (0.5, true), (0.7, false)] {
+            for file in [nil, movie, gif] {
+                let sample: CGImage
+                do {
+                    if file == gif {
+                        sample = try Self.gifFrame(images, at: time)
+                    } else {
+                        sample = try await Self.redactionFrame(composition: composition, movie: file, time: time)
+                    }
+                } catch {
+                    Issue.record(error, "Failed to read \(file?.pathExtension ?? "preview") at \(time) s")
+                    continue
+                }
+                let gray = try Self.gray(of: sample, x: 80, y: 100)
+                #expect(covered ? gray < 12 : gray > 80, "At \(time) s, gray = \(gray)")
+                #expect(try Self.color(of: sample, x: 240, y: 100)[0] > 190)
+            }
+        }
+    }
+
+    private static func gifFrame(_ images: CGImageSource, at time: Double) throws -> CGImage {
+        var elapsed = 0.0
+        for index in 0..<CGImageSourceGetCount(images) {
+            let properties = CGImageSourceCopyPropertiesAtIndex(images, index, nil) as? [CFString: Any]
+            let gif = try #require(properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+            elapsed += try #require((gif[kCGImagePropertyGIFUnclampedDelayTime] ?? gif[kCGImagePropertyGIFDelayTime]) as? Double)
+            if time < elapsed - 1e-6 { return try #require(CGImageSourceCreateImageAtIndex(images, index, nil)) }
+        }
+        throw StudioError.noVideo
     }
 
     @concurrent private static func redactionFrame(composition: StudioComposition, movie: URL?, time: Double) async throws -> CGImage {

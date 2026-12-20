@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import OMSCore
+import OMSProcessSupport
 import UniformTypeIdentifiers
 
 /// What OhMyShot offers in any app's Share menu: the pictures being shared go to the annotation editor,

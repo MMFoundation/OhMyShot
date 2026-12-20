@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import OMSCore
 import OMSDesign
@@ -27,6 +28,8 @@ public final class PinController {
         public let requiresBackground: Bool
         /// Incremented whenever the pin's own pixels are replaced in place (edited or transformed).
         public let imageRevision: UInt64
+        /// Only for a file pin. Computed from the very bytes decoded for the window, and dropped on pixel edits.
+        let sourceDigest: Data?
         /// Optional custom capture shortcut output profile captured at pin time.
         public let output: ScreenshotOutput?
         /// Optional custom capture shortcut clipboard format captured at pin time.
@@ -34,7 +37,7 @@ public final class PinController {
 
         init(
             id: UUID, content: Content, origin: Origin, pinnedAt: Date = .now, onBackground: Data? = nil, requiresBackground: Bool? = nil,
-            imageRevision: UInt64 = 0, output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
+            imageRevision: UInt64 = 0, sourceDigest: Data? = nil, output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
         ) {
             self.id = id
             self.content = content
@@ -43,6 +46,7 @@ public final class PinController {
             self.onBackground = onBackground
             self.requiresBackground = requiresBackground ?? (onBackground != nil)
             self.imageRevision = imageRevision
+            self.sourceDigest = sourceDigest
             self.output = output
             self.clipboardFormat = clipboardFormat
         }
@@ -65,22 +69,34 @@ public final class PinController {
             return read
         }
 
-        /// A picture pin's own picture as a file to drag out: the file it was opened from while that is there, else a
-        /// PNG of it in the temporary folder. Nil for a text or color pin, or when the PNG cannot be written.
-        public func ownFile() -> URL? {
+        /// Read once so a replacement while the picture is decoding cannot become the version the pin trusts.
+        @concurrent public nonisolated static func loadFile(
+            at url: URL, fallbackScale: CGFloat
+        ) async -> (picture: ImageLoader.Loaded, digest: Data)? {
+            guard let bytes = try? Data(contentsOf: url), let picture = ImageLoader.load(data: bytes, fallbackScale: fallbackScale) else { return nil }
+            return (picture, Data(SHA256.hash(data: bytes)))
+        }
+
+        /// Preserve an untouched file's format only when the independent copy actually contains the pinned bytes.
+        /// A path can be replaced before the drop, even by a file of the same size and date.
+        public func ownFile(in folder: URL = ExportedFiles.standardFolder) -> URL? {
             guard case .image(let image, let scale) = content else { return nil }
-            if pinnedAt != .distantPast, case .file(let url) = origin, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-                return url
-            }
-            let suffix = imageRevision > 0 ? "-\(imageRevision)" : ""
-            let tempURL = FileManager.default.temporaryDirectory.appending(path: "OhMyShot Pin \(id.uuidString)\(suffix).png")
-            if FileManager.default.fileExists(atPath: tempURL.path(percentEncoded: false)) {
-                return tempURL
-            }
+            let directory = folder.appending(path: "Pins", directoryHint: .isDirectory)
+                .appending(path: UUID().uuidString, directoryHint: .isDirectory)
             do {
-                try ImageExporter.write(ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale)), to: tempURL)
-                return tempURL
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                if case .file(let url) = origin, let sourceDigest, pinnedAt != .distantPast,
+                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                   let bytes = try? Data(contentsOf: url), Data(SHA256.hash(data: bytes)) == sourceDigest {
+                    let copy = directory.appending(path: url.lastPathComponent)
+                    try ImageExporter.write(bytes, to: copy)
+                    return copy
+                }
+                let copy = directory.appending(path: "OhMyShot Pin \(id.uuidString).png")
+                try ImageExporter.write(ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale)), to: copy)
+                return copy
             } catch {
+                try? FileManager.default.removeItem(at: directory)
                 return nil
             }
         }
@@ -170,15 +186,23 @@ public final class PinController {
     private let textReader = PinTextReader()
     private var windowLease: ActiveResources.Lease?
     public private(set) var areHidden = false
-    private let archive = PinArchive()
+    private(set) var groups: [PinGroup] = []
+    private let archive: PinArchive
+    private var restoreRequest = UUID()
+    let groupMenuTarget = StatusItemMenuTarget()
     /// Whether the pins are kept for the next launch, as Settings says; asked again when Settings changes.
     private var isKeeping: Bool
     /// The next write of what is kept, a moment after a change, so a whole drag or zoom writes once.
     private var pendingSave: Task<Void, Never>?
 
-    public init(settings: SettingsStore, actions: Actions) {
+    public convenience init(settings: SettingsStore, actions: Actions) {
+        self.init(settings: settings, actions: actions, archive: PinArchive())
+    }
+
+    init(settings: SettingsStore, actions: Actions, archive: PinArchive) {
         self.settings = settings
         self.actions = actions
+        self.archive = archive
         isKeeping = settings.pinsComeBack
     }
 
@@ -191,7 +215,7 @@ public final class PinController {
     /// when Settings leaves pins out of captures.
     public var capturedWindowIDs: Set<CGWindowID> {
         guard settings.pinsAppearInCaptures, !areHidden else { return [] }
-        return Set(windows.map { CGWindowID($0.windowNumber) })
+        return Set(windows.filter { !isHidden($0) }.map { CGWindowID($0.windowNumber) })
     }
 
     private var appearance: PinAppearance {
@@ -205,9 +229,10 @@ public final class PinController {
     @discardableResult
     public func pin(
         _ image: CGImage, scale: CGFloat, origin: Origin, over area: CGRect? = nil, onBackground: Data? = nil,
-        output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
+        sourceDigest: Data? = nil, output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
     ) -> UUID {
-        open(.image(image, scale: scale.isFinite && scale > 0 ? scale : 1), origin: origin, over: area, onBackground: onBackground, output: output, clipboardFormat: clipboardFormat)
+        open(.image(image, scale: scale.isFinite && scale > 0 ? scale : 1), origin: origin, over: area, onBackground: onBackground,
+             sourceDigest: sourceDigest, output: output, clipboardFormat: clipboardFormat)
     }
 
     /// Pins text on a card, centered on the pointer's display.
@@ -224,7 +249,7 @@ public final class PinController {
 
     private func open(
         _ content: Content, origin: Origin, over area: CGRect?, onBackground: Data? = nil,
-        output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
+        sourceDigest: Data? = nil, output: ScreenshotOutput? = nil, clipboardFormat: ClipboardFormat? = nil
     ) -> UUID {
         if areHidden { setHidden(false) }
         let size = PinWindow.baseSize(of: content)
@@ -235,7 +260,8 @@ public final class PinController {
         if area == nil {
             placed.frame = PinGeometry.cascaded(placed.frame, avoiding: windows.map(\.frame), in: visible)
         }
-        let pin = Pin(id: UUID(), content: content, origin: origin, onBackground: onBackground, output: output, clipboardFormat: clipboardFormat)
+        let pin = Pin(id: UUID(), content: content, origin: origin, onBackground: onBackground,
+                      sourceDigest: sourceDigest, output: output, clipboardFormat: clipboardFormat)
         let window = add(pin, frame: placed.frame, zoom: placed.zoom)
         window.show()
         if isKeeping, case .image(let image, _) = content { archive.keepPicture(image, onBackground: onBackground, id: pin.id) }
@@ -245,8 +271,10 @@ public final class PinController {
     }
 
     /// A pin's window, not yet shown, in front of the others once it is.
-    private func add(_ pin: Pin, frame: CGRect, zoom: CGFloat, opacity: CGFloat = 1) -> PinWindow {
+    private func add(_ pin: Pin, frame: CGRect, zoom: CGFloat, opacity: CGFloat = 1, groupID: UUID? = nil) -> PinWindow {
         let window = PinWindow(pin: pin, frame: frame, zoom: zoom, opacity: opacity, appearance: appearance, actions: actions, textReader: textReader)
+        window.groupController = self
+        if let groupID, group(id: groupID) != nil { window.groupID = groupID }
         window.onClose = { [weak self] in self?.close($0) }
         window.onCloseAll = { [weak self] in self?.closeAll() }
         window.onChange = { [weak self] in self?.changed() }
@@ -288,10 +316,10 @@ public final class PinController {
         guard let pin = record.pin(picture: picture, onBackground: snapshot.onBackground) else { return false }
         if areHidden { setHidden(false) }
         let restoredFrame = PinGeometry.recovered(record.frame, on: Self.screens) ?? record.frame
-        let window = add(pin, frame: restoredFrame, zoom: record.zoom, opacity: record.opacity)
+        let window = add(pin, frame: restoredFrame, zoom: record.zoom, opacity: record.opacity, groupID: record.groupID)
         window.restoreState(from: snapshot)
         if record.locked { window.setLocked(true) }
-        window.show()
+        window.setWindowHidden(isHidden(window))
         if isKeeping, let picture {
             archive.keepPicture(picture, onBackground: snapshot.onBackground, id: pin.id, revision: pin.imageRevision)
         }
@@ -303,13 +331,21 @@ public final class PinController {
     /// Opens the pins that were open when the app last quit, where they were (on the nearest display when theirs is
     /// gone) and hidden if they were. While Settings doesn't keep pins, removes what an earlier launch kept instead.
     public func restore() {
-        guard isKeeping else { return archive.removeAll() }
-        archive.load { [weak self] manifest, pictures, onBackground in self?.reopen(manifest, pictures: pictures, onBackground: onBackground) }
+        let request = UUID()
+        restoreRequest = request
+        guard isKeeping, settings.pinsComeBack else { return archive.removeAll() }
+        archive.load { [weak self] manifest, pictures, onBackground in
+            guard let self, restoreRequest == request, isKeeping, settings.pinsComeBack else { return }
+            reopen(manifest, pictures: pictures, onBackground: onBackground)
+        }
     }
 
     private func reopen(_ manifest: PinArchive.Manifest, pictures: [UUID: CGImage], onBackground: [UUID: Data]) {
         // A pin opened while these were read keeps the pins shown or hidden as they are now.
-        let hidden = windows.isEmpty ? manifest.hidden : areHidden
+        if windows.isEmpty { areHidden = manifest.hidden }
+        for group in manifest.groups ?? [] where !groups.contains(where: { $0.id == group.id }) {
+            groups.append(group)
+        }
         let screens = Self.screens
         for record in manifest.pins where !windows.contains(where: { $0.pin.id == record.id }) {
             guard let pin = record.pin(picture: pictures[record.id], onBackground: onBackground[record.id]) else { continue }
@@ -318,15 +354,14 @@ public final class PinController {
             // Its size from its own size and zoom, its top left corner where it was.
             let kept = CGRect(x: record.frame.minX, y: record.frame.maxY - base.height * zoom, width: base.width * zoom, height: base.height * zoom)
             let frame = PinGeometry.recovered(kept, on: screens) ?? kept
-            let window = add(pin, frame: frame, zoom: zoom, opacity: record.opacity)
+            let window = add(pin, frame: frame, zoom: zoom, opacity: record.opacity, groupID: record.groupID)
             if record.shadowOverride != nil || record.borderOverride != nil || record.isTransformed != nil {
                 window.restoreArchiveOverrides(shadow: record.shadowOverride, border: record.borderOverride, isTransformed: record.isTransformed)
             }
             if record.locked { window.setLocked(true) }
-            if !hidden { window.show() }
+            if !isHidden(window) { window.setWindowHidden(false) }
         }
         guard !windows.isEmpty else { return }
-        areHidden = hidden
         changed()
     }
 
@@ -334,6 +369,7 @@ public final class PinController {
     /// kept goes.
     public func keepingChanged() {
         guard settings.pinsComeBack != isKeeping else { return }
+        restoreRequest = UUID()
         isKeeping = settings.pinsComeBack
         guard isKeeping else {
             pendingSave?.cancel()
@@ -350,12 +386,16 @@ public final class PinController {
 
     /// The app is quitting: what changed and isn't written yet is, and every write asked for is finished first.
     public func finishKeeping() {
+        keepingChanged()
         if pendingSave != nil { saveNow(waits: true) } else { archive.finish() }
     }
 
     /// The displays changed: a pin no longer on any of them moves onto the nearest, inside its visible frame.
     public func displaysChanged() {
-        let screens = Self.screens
+        displaysChanged(to: Self.screens)
+    }
+
+    func displaysChanged(to screens: [(frame: CGRect, visible: CGRect)]) {
         for window in windows {
             guard let moved = PinGeometry.recovered(window.frame, on: screens) else { continue }
             window.move(by: CGVector(dx: moved.minX - window.frame.minX, dy: moved.minY - window.frame.minY))
@@ -370,10 +410,72 @@ public final class PinController {
     public func setHidden(_ hidden: Bool) {
         guard hidden != areHidden, !windows.isEmpty || !hidden else { return }
         areHidden = hidden
-        for window in windows {
-            window.setWindowHidden(hidden)
-        }
+        applyVisibility()
+    }
+
+    // MARK: Groups
+
+    func group(id: UUID) -> PinGroup? {
+        groups.first { $0.id == id }
+    }
+
+    private func isHidden(_ window: PinWindow) -> Bool {
+        areHidden || window.groupID.flatMap { group(id: $0) }?.isHidden == true
+    }
+
+    /// Apply the global mask without changing any group. Order from back to front so revealing a group
+    /// restores its original position among the other windows, including locked pins and their badges.
+    private func applyVisibility() {
+        for window in windows { window.setWindowHidden(isHidden(window)) }
         changed()
+    }
+
+    private func groupName(_ proposed: String, excluding id: UUID? = nil) -> String? {
+        let name = proposed.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.localizedCaseInsensitiveCompare(PinGroup.ungrouped) != .orderedSame,
+              !groups.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+        return name
+    }
+
+    @discardableResult
+    func createGroup(named proposed: String, moving pinID: UUID? = nil) -> UUID? {
+        guard let name = groupName(proposed) else { return nil }
+        let member = pinID.flatMap { window(for: $0) }
+        guard pinID == nil || member != nil else { return nil }
+        let group = PinGroup(name: name)
+        groups.append(group)
+        member?.groupID = group.id
+        if member != nil { applyVisibility() } else { changed() }
+        return group.id
+    }
+
+    @discardableResult
+    func renameGroup(_ id: UUID, to proposed: String) -> Bool {
+        guard let index = groups.firstIndex(where: { $0.id == id }), let name = groupName(proposed, excluding: id) else { return false }
+        groups[index].name = name
+        for window in windows where window.groupID == id { window.updateAccessibilityValue() }
+        changed()
+        return true
+    }
+
+    func movePin(_ pinID: UUID, to groupID: UUID?) {
+        guard let window = window(for: pinID), window.groupID != groupID else { return }
+        if let groupID, group(id: groupID) == nil { return }
+        window.groupID = groupID
+        applyVisibility()
+    }
+
+    func setGroupHidden(_ hidden: Bool, id: UUID) {
+        guard let index = groups.firstIndex(where: { $0.id == id }), groups[index].isHidden != hidden else { return }
+        groups[index].isHidden = hidden
+        applyVisibility()
+    }
+
+    func deleteGroup(_ id: UUID) {
+        guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups.remove(at: index)
+        for window in windows where window.groupID == id { window.groupID = nil }
+        applyVisibility()
     }
 
     public func unlockAll() {
@@ -521,7 +623,8 @@ public final class PinController {
             onBackground[window.pin.id] = window.pin.onBackground
         }
         archive.save(
-            PinArchive.Manifest(hidden: areHidden, pins: windows.compactMap(\.record)), pictures: pictures, onBackground: onBackground, waits: waits
+            PinArchive.Manifest(hidden: areHidden, pins: windows.compactMap(\.record), groups: groups.isEmpty ? nil : groups),
+            pictures: pictures, onBackground: onBackground, waits: waits
         )
     }
 

@@ -8,6 +8,11 @@ let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("MemberImportVisibility"),
 ]
 
+let runtime = Target.Dependency.product(name: "OMSRuntime", package: "OhMyShotRuntime")
+let recognition = Target.Dependency.product(name: "OMSRecognition", package: "OhMyShotRuntime")
+let processSupport = Target.Dependency.product(name: "OMSProcessSupport", package: "OhMyShotSupport")
+let pixels = Target.Dependency.product(name: "OMSPixels", package: "OhMyShotSupport")
+
 let package = Package(
     name: "OhMyShotKit",
     defaultLocalization: "en",
@@ -15,88 +20,61 @@ let package = Package(
     products: [
         .library(name: "OMSCore", targets: ["OMSCore"]),
         .library(name: "OMSDesign", targets: ["OMSDesign"]),
+        .library(name: "OMSStudioUI", targets: ["OMSStudioUI"]),
         .library(name: "OMSCapture", targets: ["OMSCapture"]),
         .library(name: "OMSUI", targets: ["OMSUI"]),
-        .library(name: "OMSOCR", targets: ["OMSOCR"]),
         .library(name: "OMSAnnotate", targets: ["OMSAnnotate"]),
         .library(name: "OMSRecording", targets: ["OMSRecording"]),
-        .library(name: "OMSStudio", targets: ["OMSStudio"]),
-        // For the VLM pack's package (Packages/OhMyShotVLM), which resamples pictures as the formula pack does.
-        .library(name: "OMSPixels", targets: ["OMSPixels"]),
     ],
     dependencies: [
+        .package(name: "OhMyShotRuntime", path: "Sources"),
+        .package(path: "../OhMyShotSupport"),
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", .upToNextMinor(from: "3.1.0")),
     ],
     targets: [
-        // Pixel work that has to be fast in debug builds too, where nothing else in the app is optimized: it is
-        // built with optimization always. Depends on nothing of ours.
-        .target(
-            name: "OMSPixels",
-            swiftSettings: swiftSettings + [.unsafeFlags(["-O"])]
-        ),
-        // Models, geometry, settings, permissions, automation. No UI framework state; UI-facing
-        // types opt into the main actor explicitly.
         .target(
             name: "OMSCore",
-            dependencies: ["OMSPixels"],
+            dependencies: [runtime, processSupport, pixels],
             resources: [.process("Resources")],
             swiftSettings: swiftSettings
         ),
-        // The look every window and panel shares: the Theme tokens, the reading capsule, hover tags, the selection's
-        // chrome, VoiceOver announcements. AppKit, and nothing else of ours, so Core stays free of UI state. Not tied
-        // to the main actor: layers drawn off it read the tokens too; what touches views opts in explicitly.
+        .target(name: "OMSDesign", dependencies: [runtime], swiftSettings: swiftSettings),
+        // Studio's windows and timeline are linked only into the app, never the headless CLI.
         .target(
-            name: "OMSDesign",
-            swiftSettings: swiftSettings
+            name: "OMSStudioUI",
+            dependencies: ["OMSCore", "OMSDesign", runtime, processSupport],
+            swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
-        // ScreenCaptureKit, the selection overlay, window catalog, selection model. Main-actor by default.
         .target(
             name: "OMSCapture",
-            dependencies: ["OMSCore", "OMSDesign", "OMSPixels"],
+            dependencies: ["OMSCore", "OMSDesign", runtime, processSupport, pixels],
             resources: [.process("Resources")],
             swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
-        // Menu bar, settings, onboarding, shortcuts, the OCR panel. Main-actor by default.
         .target(
             name: "OMSUI",
-            dependencies: ["OMSCore", "OMSDesign", "OMSOCR", "KeyboardShortcuts"],
+            dependencies: ["OMSCore", "OMSDesign", runtime, processSupport, recognition, pixels, "KeyboardShortcuts"],
             resources: [.process("Resources")],
-            swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
+            // Also optimize the UI for size in Release builds outside Scripts/release.sh.
+            swiftSettings: swiftSettings + [
+                .defaultIsolation(MainActor.self),
+                .unsafeFlags(["-Osize"], .when(configuration: .release)),
+            ]
         ),
-        // Text recognition engines and what turns their output into text. Pure computation: not tied to
-        // the main actor, so recognition and post-processing never block the UI.
-        .target(
-            name: "OMSOCR",
-            dependencies: ["OMSPixels"],
-            swiftSettings: swiftSettings
-        ),
-        // The annotation canvas the editor and in-place annotation share. Main-actor by default; the
-        // document and its renderer are nonisolated, so exports render off the main actor.
         .target(
             name: "OMSAnnotate",
-            dependencies: ["OMSCore", "OMSDesign"],
+            dependencies: ["OMSCore", "OMSDesign", runtime, processSupport],
             resources: [.process("Resources")],
             swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
-        // Screen recording: the stream, the movie writer, and what makes the kept file. Not tied to the main
-        // actor: samples are written on the stream's own queue; what the app drives is main-actor explicitly.
         .target(
             name: "OMSRecording",
-            dependencies: ["OMSCore"],
+            dependencies: ["OMSCore", runtime, processSupport],
             swiftSettings: swiftSettings
-        ),
-        // Studio recordings: what the pointer did while recording, the zooms and the cursor drawn from it,
-        // the compositor that films the recording again, and the Studio window. Main-actor by default; the
-        // project and the compositor are nonisolated, so exports render off the main actor.
-        .target(
-            name: "OMSStudio",
-            dependencies: ["OMSCore", "OMSDesign"],
-            resources: [.process("Resources")],
-            swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(
             name: "OMSCoreTests",
-            dependencies: ["OMSCore", "OMSPixels"],
+            dependencies: ["OMSCore", runtime, processSupport, pixels],
             swiftSettings: swiftSettings
         ),
         .testTarget(
@@ -106,7 +84,7 @@ let package = Package(
         ),
         .testTarget(
             name: "OMSOCRTests",
-            dependencies: ["OMSOCR", "OMSPixels"],
+            dependencies: [recognition, pixels],
             resources: [.copy("Resources")],
             swiftSettings: swiftSettings
         ),
@@ -127,12 +105,19 @@ let package = Package(
         ),
         .testTarget(
             name: "OMSStudioTests",
-            dependencies: ["OMSStudio"],
+            dependencies: ["OMSCore", runtime, processSupport, "OMSRecording", "OMSStudioUI"],
             swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(
             name: "OMSUITests",
-            dependencies: ["OMSUI", "OMSOCR"],
+            dependencies: ["OMSUI", recognition, "OMSCapture"],
+            swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
+        ),
+        // Quick Look starts and stops NSApplication in OMSUITests. Host native
+        // keyboard and mouse interactions in a fresh process with its own key window.
+        .testTarget(
+            name: "OMSControlInteractionTests",
+            dependencies: ["OMSUI", recognition, "OMSCore", runtime, processSupport],
             swiftSettings: swiftSettings + [.defaultIsolation(MainActor.self)]
         ),
     ]

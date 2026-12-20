@@ -734,9 +734,12 @@ public final class SettingsStore {
         didSet { defaults.set(replayTargetMode.rawValue, forKey: Key.replayTargetMode) }
     }
 
-    /// Remembered display IDs when `replayTargetMode == .selectedDisplays`.
-    public var replayDisplayIDs: [UInt32] {
-        didSet { defaults.set(replayDisplayIDs.map(Int.init), forKey: Key.replayDisplayIDs) }
+    /// Only stable identities go to disk. A legacy list of display numbers proves no device's identity.
+    public var replayDisplays: ReplayDisplaySelection {
+        didSet {
+            defaults.set(replayDisplays.stored, forKey: Key.replayDisplays)
+            defaults.removeObject(forKey: Key.replayDisplayIDs)
+        }
     }
 
     /// Whether Instant Replay automatically pauses background buffering while macOS Low Power Mode is active.
@@ -1071,8 +1074,6 @@ public final class SettingsStore {
             .replayHUDPosition: Default.replayHUDPosition.rawValue,
             .replayShowsSaveToast: true,
             .replayPlaysSaveSound: true,
-            .replayTargetMode: Default.replayTargetMode.rawValue,
-            .replayDisplayIDs: [Int](),
             .replayPauseInLowPowerMode: false,
             .quickAccessCorner: Default.quickAccessCorner.rawValue,
             .quickAccessSize: Default.quickAccessSize.rawValue,
@@ -1179,8 +1180,11 @@ public final class SettingsStore {
         replayHUDPosition = defaults.string(forKey: Key.replayHUDPosition).flatMap(ReplayHUDPosition.init(rawValue:)) ?? Default.replayHUDPosition
         replayShowsSaveToast = defaults.bool(forKey: Key.replayShowsSaveToast)
         replayPlaysSaveSound = defaults.bool(forKey: Key.replayPlaysSaveSound)
-        replayTargetMode = defaults.string(forKey: Key.replayTargetMode).flatMap(ReplayTargetMode.init(rawValue:)) ?? Default.replayTargetMode
-        replayDisplayIDs = (defaults.array(forKey: Key.replayDisplayIDs.rawValue) as? [Int] ?? []).compactMap { UInt32(exactly: $0) }
+        let replayMode = defaults.string(forKey: Key.replayTargetMode)
+        let hasDisplayChoice = defaults.object(forKey: Key.replayDisplayIDs) != nil || defaults.data(forKey: Key.replayDisplays) != nil
+        replayTargetMode = replayMode.flatMap(ReplayTargetMode.init(rawValue:))
+            ?? (replayMode != nil || hasDisplayChoice ? .selectedDisplays : Default.replayTargetMode)
+        replayDisplays = ReplayDisplaySelection(stored: defaults.data(forKey: Key.replayDisplays))
         replayPauseInLowPowerMode = defaults.bool(forKey: Key.replayPauseInLowPowerMode)
         hidesDesktopIcons = defaults.bool(forKey: Key.hidesDesktopIcons)
         let remembersArea = defaults.bool(forKey: Key.allInOneRemembersArea)
@@ -1406,7 +1410,7 @@ public final class SettingsStore {
         replayShowsSaveToast = fresh.replayShowsSaveToast
         replayPlaysSaveSound = fresh.replayPlaysSaveSound
         replayTargetMode = fresh.replayTargetMode
-        replayDisplayIDs = fresh.replayDisplayIDs
+        replayDisplays = fresh.replayDisplays
         replayPauseInLowPowerMode = fresh.replayPauseInLowPowerMode
         windowShadow = fresh.windowShadow
         windowBackground = fresh.windowBackground
@@ -1577,6 +1581,7 @@ public final class SettingsStore {
         case replayPlaysSaveSound
         case replayTargetMode
         case replayDisplayIDs
+        case replayDisplays
         case replayPauseInLowPowerMode
         case copyAfterCapture
         case hidesDesktopIcons

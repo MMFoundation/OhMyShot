@@ -1,5 +1,5 @@
+import Foundation
 import MLX
-import MLXNN
 
 // PaddleOCR-VL's vision tower (a SigLIP encoder that takes pictures at their own size), as mlx-vlm 0.7.4 has it
 // (models/paddleocr_vl/vision.py), for one picture: one segment, so its attention needs no mask. Weight names are
@@ -12,33 +12,35 @@ func rotated(_ x: MLXArray, cos: MLXArray, sin: MLXArray) -> MLXArray {
     return x * cos + turned * sin
 }
 
-final class VisionEmbeddings: Module {
-    @ModuleInfo(key: "patch_embedding") var patchEmbedding: Conv2d
-    @ModuleInfo(key: "position_embedding") var positionEmbedding: Embedding
-
-    /// The side of the grid the position embeddings were learned on: 27 for 384-pixel pictures of 14-pixel patches.
+struct VisionEmbeddings {
+    let patchWeight: MLXArray
+    let patchBias: MLXArray
+    let patchSize: Int
+    let positionEmbedding: InferenceMatrix
     let side: Int
 
-    init(_ configuration: PaddleOCRVLConfiguration.Vision) {
-        side = configuration.imageSize / configuration.patchSize
-        _patchEmbedding.wrappedValue = Conv2d(
-            inputChannels: configuration.channels, outputChannels: configuration.hiddenSize,
-            kernelSize: .init(configuration.patchSize), stride: .init(configuration.patchSize)
-        )
-        _positionEmbedding.wrappedValue = Embedding(embeddingCount: side * side, dimensions: configuration.hiddenSize)
+    init(_ config: PaddleOCRVLConfiguration.Vision, weights: inout InferenceWeights) throws {
+        patchSize = config.patchSize
+        side = config.imageSize / patchSize
+        let prefix = "visual.embeddings"
+        patchWeight = try weights.tensor("\(prefix).patch_embedding.weight",
+                                         [config.hiddenSize, patchSize, patchSize, config.channels])
+        patchBias = try weights.tensor("\(prefix).patch_embedding.bias", [config.hiddenSize])
+        positionEmbedding = try weights.matrix("\(prefix).position_embedding", input: config.hiddenSize,
+                                               output: side * side, bias: false)
     }
 
     /// `patches`: [count, channels, patch, patch] in the patch convolution's type, row by row of the grid.
     func callAsFunction(_ patches: MLXArray, height: Int, width: Int) -> MLXArray {
-        let type = patchEmbedding.weight.dtype
-        let embedded = patchEmbedding(patches.transposed(0, 2, 3, 1)).asType(type)
+        let features = conv2d(patches.transposed(0, 2, 3, 1), patchWeight, stride: .init(patchSize))
+        let embedded = (features + patchBias).asType(patchWeight.dtype)
         return embedded.reshaped(patches.dim(0), -1) + positions(height: height, width: width)
     }
 
     /// The learned grid of position embeddings stretched to `height` × `width` patches (mlx-vlm's
     /// `bilinear_interpolate`, corners not aligned), in the order of the patches.
     func positions(height: Int, width: Int) -> MLXArray {
-        let table = positionEmbedding(MLXArray.arange(side * side))
+        let table = positionEmbedding.embeddings(MLXArray.arange(side * side))
         let dimensions = table.dim(-1)
         func samples(_ count: Int) -> MLXArray {
             count == 1 ? MLXArray([Float(0)]) : (MLXArray.arange(count).asType(.float32) + 0.5) * Float(side) / Float(count) - 0.5
@@ -62,18 +64,17 @@ final class VisionEmbeddings: Module {
     }
 }
 
-final class VisionAttention: Module {
-    @ModuleInfo var qkv: Linear
-    @ModuleInfo(key: "out_proj") var outProjection: Linear
-
+struct VisionAttention {
+    let qkv: InferenceMatrix
+    let outProjection: InferenceMatrix
     let heads: Int
     let scale: Float
 
-    init(dimensions: Int, heads: Int) {
+    init(dimensions: Int, heads: Int, weights: inout InferenceWeights, key: String) throws {
         self.heads = heads
         scale = 1 / Float(dimensions / heads).squareRoot()
-        _qkv.wrappedValue = Linear(dimensions, dimensions * 3, bias: true)
-        _outProjection.wrappedValue = Linear(dimensions, dimensions, bias: true)
+        qkv = try weights.matrix("\(key).qkv", input: dimensions, output: dimensions * 3)
+        outProjection = try weights.matrix("\(key).out_proj", input: dimensions, output: dimensions)
     }
 
     /// `x`: [length, dimensions]; `cos`, `sin`: [1, length, 1, head dimensions] in float32.
@@ -89,13 +90,22 @@ final class VisionAttention: Module {
     }
 }
 
-final class VisionMLP: Module {
-    @ModuleInfo var fc1: Linear
-    @ModuleInfo var fc2: Linear
+// Preserve MLX's expression order and shapeless compilation for both GELU variants.
+private let geluApproximate: @Sendable (MLXArray) -> MLXArray = compile(shapeless: true) { x in
+    0.5 * x * (1 + tanh(sqrt(2 / Float.pi) * (x + 0.044715 * x ** 3)))
+}
 
-    init(dimensions: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(dimensions, hidden)
-        _fc2.wrappedValue = Linear(hidden, dimensions)
+private let gelu: @Sendable (MLXArray) -> MLXArray = compile(shapeless: true) { x in
+    x * (1 + erf(x / sqrt(2))) / 2
+}
+
+struct VisionMLP {
+    let fc1: InferenceMatrix
+    let fc2: InferenceMatrix
+
+    init(dimensions: Int, hidden: Int, weights: inout InferenceWeights, key: String) throws {
+        fc1 = try weights.matrix("\(key).fc1", input: dimensions, output: hidden)
+        fc2 = try weights.matrix("\(key).fc2", input: hidden, output: dimensions)
     }
 
     /// GELU's tanh approximation (mlx-vlm's `approx="precise"`, the model's `gelu_pytorch_tanh`).
@@ -104,17 +114,20 @@ final class VisionMLP: Module {
     }
 }
 
-final class VisionLayer: Module {
-    @ModuleInfo(key: "layer_norm1") var norm1: LayerNorm
-    @ModuleInfo(key: "layer_norm2") var norm2: LayerNorm
-    @ModuleInfo(key: "self_attn") var attention: VisionAttention
-    @ModuleInfo var mlp: VisionMLP
+struct VisionLayer {
+    let norm1: VisionLayerNorm
+    let norm2: VisionLayerNorm
+    let attention: VisionAttention
+    let mlp: VisionMLP
 
-    init(_ configuration: PaddleOCRVLConfiguration.Vision) {
-        _norm1.wrappedValue = LayerNorm(dimensions: configuration.hiddenSize, eps: 1e-6)
-        _norm2.wrappedValue = LayerNorm(dimensions: configuration.hiddenSize, eps: 1e-6)
-        _attention.wrappedValue = VisionAttention(dimensions: configuration.hiddenSize, heads: configuration.heads)
-        _mlp.wrappedValue = VisionMLP(dimensions: configuration.hiddenSize, hidden: configuration.intermediateSize)
+    init(_ config: PaddleOCRVLConfiguration.Vision, weights: inout InferenceWeights, index: Int) throws {
+        let key = "visual.layers.\(index)"
+        norm1 = try VisionLayerNorm(&weights, "\(key).layer_norm1", dimensions: config.hiddenSize)
+        norm2 = try VisionLayerNorm(&weights, "\(key).layer_norm2", dimensions: config.hiddenSize)
+        attention = try VisionAttention(dimensions: config.hiddenSize, heads: config.heads, weights: &weights,
+                                        key: "\(key).self_attn")
+        mlp = try VisionMLP(dimensions: config.hiddenSize, hidden: config.intermediateSize, weights: &weights,
+                            key: "\(key).mlp")
     }
 
     func callAsFunction(_ x: MLXArray, cos: MLXArray, sin: MLXArray) -> MLXArray {
@@ -124,19 +137,18 @@ final class VisionLayer: Module {
 }
 
 /// Four neighboring patches (2 × 2) into one of the language model's embeddings.
-final class VisionProjector: Module {
-    @ModuleInfo(key: "pre_norm") var norm: LayerNorm
-    @ModuleInfo(key: "linear_1") var linear1: Linear
-    @ModuleInfo(key: "linear_2") var linear2: Linear
-
+struct VisionProjector {
+    let norm: VisionLayerNorm
+    let linear1: InferenceMatrix
+    let linear2: InferenceMatrix
     let mergeSize: Int
 
-    init(dimensions: Int, output: Int, mergeSize: Int) {
+    init(dimensions: Int, output: Int, mergeSize: Int, weights: inout InferenceWeights) throws {
         self.mergeSize = mergeSize
         let merged = dimensions * mergeSize * mergeSize
-        _norm.wrappedValue = LayerNorm(dimensions: dimensions, eps: 1e-6)
-        _linear1.wrappedValue = Linear(merged, merged, bias: true)
-        _linear2.wrappedValue = Linear(merged, output, bias: true)
+        norm = try VisionLayerNorm(&weights, "visual.projector.pre_norm", dimensions: dimensions)
+        linear1 = try weights.matrix("visual.projector.linear_1", input: merged, output: merged)
+        linear2 = try weights.matrix("visual.projector.linear_2", input: merged, output: output)
     }
 
     func callAsFunction(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
@@ -149,21 +161,21 @@ final class VisionProjector: Module {
     }
 }
 
-final class VisionModel: Module {
-    @ModuleInfo var embeddings: VisionEmbeddings
+struct VisionModel {
+    let embeddings: VisionEmbeddings
     let layers: [VisionLayer]
-    @ModuleInfo(key: "post_layernorm") var postNorm: LayerNorm
-    @ModuleInfo var projector: VisionProjector
-
+    let postNorm: VisionLayerNorm
+    let projector: VisionProjector
     let headDimensions: Int
 
-    init(_ configuration: PaddleOCRVLConfiguration.Vision, output: Int) {
-        headDimensions = configuration.hiddenSize / configuration.heads
-        _embeddings.wrappedValue = VisionEmbeddings(configuration)
-        layers = (0..<configuration.layers).map { _ in VisionLayer(configuration) }
-        _postNorm.wrappedValue = LayerNorm(dimensions: configuration.hiddenSize, eps: configuration.layerNormEpsilon)
-        _projector.wrappedValue = VisionProjector(
-            dimensions: configuration.hiddenSize, output: output, mergeSize: configuration.mergeSize)
+    init(_ config: PaddleOCRVLConfiguration.Vision, output: Int, weights: inout InferenceWeights) throws {
+        headDimensions = config.hiddenSize / config.heads
+        embeddings = try VisionEmbeddings(config, weights: &weights)
+        layers = try (0..<config.layers).map { try VisionLayer(config, weights: &weights, index: $0) }
+        postNorm = try VisionLayerNorm(&weights, "visual.post_layernorm", dimensions: config.hiddenSize,
+                                       epsilon: config.layerNormEpsilon)
+        projector = try VisionProjector(dimensions: config.hiddenSize, output: output,
+                                        mergeSize: config.mergeSize, weights: &weights)
     }
 
     /// The angles of each patch's row and column: half the head's frequencies turn with the row, half with the

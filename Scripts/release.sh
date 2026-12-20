@@ -14,7 +14,7 @@
 #                                         tag, the notes, the feed; with --publish, gh too), as the release
 #                                         workflow's preflight runs them on Linux. Builds nothing.
 #        Scripts/release.sh --build-only  only the build a release makes, and the notices' check, as CI builds main:
-#                                         no version checks, nothing signed, nothing in build/release/<version>/.
+#                                         no distribution signing, notarization or publication.
 #
 # The build is a Release build for Apple silicon that compiles through Xcode's compilation cache in
 # build/CompilationCache.noindex, which CI keeps from one build of main to the next and hands to the release workflow:
@@ -35,7 +35,8 @@
 #   NOTARY_ISSUER      and its issuer ID (none for an individual key)
 #   SPARKLE_KEY_FILE   the Sparkle private key as generate_keys -x exports it, instead of the keychain account
 set -eu
-cd "$(dirname "$0")/.."
+# Match the physical source paths used by the Release C++ file overlay.
+cd -P "$(dirname "$0")/.."
 
 fail() {
   echo "release: $*" >&2
@@ -162,9 +163,7 @@ fi
 if ! xcodebuild -showComponent MetalToolchain 2>/dev/null | grep -q "Status: installed"; then
   fail "Xcode's Metal Toolchain isn't installed: xcodebuild -downloadComponent MetalToolchain"
 fi
-if [ ! -d OhMyShot.xcodeproj ] || [ project.yml -nt OhMyShot.xcodeproj/project.pbxproj ]; then
-  Scripts/bootstrap.sh
-fi
+Scripts/bootstrap.sh --if-needed
 
 rm -rf "$OUT"
 mkdir -p "$OUT/archives"
@@ -183,6 +182,7 @@ mkdir -p "$(dirname "$PINS")"
 cp Config/Package.resolved "$PINS"
 
 echo "Building OhMyShot $VERSION ($BUILD)..."
+python3 -I Scripts/pack-mlx-kernels.py
 for app in build/Build/Products/Release/*.app build/Build/Products/Release/*.appex; do
   if [ -d "$app" ]; then xattr -cr "$app"; fi
 done
@@ -193,6 +193,8 @@ done
 # The compilation cache keeps to 2 GB (about two builds' worth), dropping what the last builds didn't use. The log
 # lists every task (with "Cache hit" or "Cache miss" after each compile) and ends with their times by kind, which
 # Scripts/build-summary.sh sums up for CI.
+# Apply size optimization to package targets too. Swift and native MLX code use
+# link-time optimization without changing floating-point rules.
 STARTED=$(date +%s)
 xcodebuild \
   -project OhMyShot.xcodeproj \
@@ -201,9 +203,7 @@ xcodebuild \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath build \
   -onlyUsePackageVersionsFromResolvedFile \
-  ARCHS=arm64 \
-  DEPLOYMENT_POSTPROCESSING=YES \
-  STRIP_INSTALLED_PRODUCT=YES \
+  -xcconfig Config/ReleaseBuild.xcconfig \
   CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   COMPILATION_CACHE_ENABLE_CACHING=YES \
   COMPILATION_CACHE_CAS_PATH="$PWD/build/CompilationCache.noindex" \
@@ -217,6 +217,14 @@ if grep "^error:" "$OUT/build.log" | grep -qv "failed with exit code 0 but produ
   grep "^error:" "$OUT/build.log" >&2
   fail "the build reported errors: $OUT/build.log"
 fi
+# Shared products must be visible to the Swift scanner as well as the linker.
+if grep -E "warning: 'OMS[^']*' is missing a dependency on .* because dependency scan of Swift module" "$OUT/build.log" >&2; then
+  fail "the Swift scanner found an undeclared OhMyShot dependency: $OUT/build.log"
+fi
+# Check the actual compiler report. The IDE issue list can miss package diagnostics.
+if grep -E 'warning: .*\[-Wc\+\+17-extensions\]|warning: Metadata extraction skipped\. No AppIntents.framework dependency found' "$OUT/build.log" >&2; then
+  fail "check the MLX Metal headers or App Intents target configuration: $OUT/build.log"
+fi
 # The notices name every package the app was just built with, at the version it was built with.
 if ! python3 -I Scripts/acknowledgments.py --check; then
   [ $DRY_RUN = 1 ] || fail "App/Acknowledgments.md doesn't match the packages the app was built with"
@@ -227,11 +235,13 @@ fi
 python3 -I Scripts/check-release-updater.py "build/Build/Products/Release/OhMyShot.app" \
   --version "$VERSION" --build "$BUILD" || fail "the built app does not have the required website updater"
 if [ $BUILD_ONLY = 1 ]; then
-  echo "Built build/Build/Products/Release/OhMyShot.app as a release builds it, before signing: $OUT/build.log"
+  python3 -I Scripts/compact-frameworks.py --local-build
+  echo "Built build/Build/Products/Release/OhMyShot.app before distribution signing. See $OUT/build.log"
   exit 0
 fi
 APP="$OUT/OhMyShot.app"
 ditto build/Build/Products/Release/OhMyShot.app "$APP"
+python3 -I Scripts/compact-frameworks.py --staged "$APP"
 
 # Signed again from the inside out, as Sparkle's documentation does it: Sparkle's helpers come signed ad hoc, and
 # every piece needs the identity, the hardened runtime, and (for a release) a secure timestamp. Each keeps its own

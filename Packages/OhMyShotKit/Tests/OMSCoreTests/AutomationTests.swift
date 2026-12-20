@@ -22,6 +22,67 @@ struct AutomationURLParserTests {
         #expect(parse("OHMYSHOT://Capture-Fullscreen?action=save") == .success(.captureFullscreen(action: .save)))
     }
 
+    @Test func fullscreenBindsTheRequestedDisplayAndCursorWithoutChangingLegacyActions() throws {
+        let layout = DisplayLayoutTests.layout(externalAt: CGPoint(x: -3440, y: 50))
+        let command = try parse("ohmyshot://capture-fullscreen?display=2&cursor=TRUE&action=pin").get()
+        #expect(command == .captureFullscreen(action: .pin, display: 2, cursor: true))
+        let region = try #require(command.screenRegion)
+        let target = try region.resolved(in: layout, pointer: CGPoint(x: 10, y: 10))
+        #expect(target.display == layout.displays[1])
+        #expect(target.area == nil)
+        #expect(!target.isAvailable(in: DisplayLayout(displays: [DisplayLayoutTests.builtIn])))
+        #expect(parse("ohmyshot://capture-fullscreen?cursor=0&future=yes") == .success(.captureFullscreen(action: nil, cursor: false)))
+        let legacy = try parse("ohmyshot://capture-fullscreen").get()
+        #expect(legacy == .captureFullscreen(action: nil))
+        #expect(try legacy.screenRegion?.resolved(in: layout, pointer: CGPoint(x: -10, y: 100)).display.id == 2)
+    }
+
+    @Test func timerAcceptsWholeSecondsAndOneShotPointerOverrides() throws {
+        let region = AutomationRegion(rect: CGRect(x: 4, y: 8, width: 100, height: 90), display: 2)
+        for seconds in [1, 7, 99] {
+            let url = "ohmyshot://self-timer?x=4&y=8&width=100&height=90&display=2&seconds=\(seconds)&cursor=no&action=copy"
+            let command = try parse(url).get()
+            #expect(command == .selfTimer(action: .copy, region: region, seconds: seconds, cursor: false))
+            let layout = DisplayLayoutTests.layout(externalAt: CGPoint(x: -3440, y: -200))
+            let target = try #require(command.screenRegion).resolved(in: layout, pointer: CGPoint(x: 10, y: 10))
+            #expect(target.area == CGRect(x: -3436, y: -192, width: 100, height: 90))
+            #expect(target.display.id == 2)
+            #expect(!target.isAvailable(in: DisplayLayoutTests.layout(externalAt: CGPoint(x: 1728, y: 0))))
+        }
+    }
+
+    @Test func timerWithoutCoordinatesStillAsksForASelection() throws {
+        #expect(parse("ohmyshot://self-timer") == .success(.selfTimer(action: nil)))
+        #expect(parse("ohmyshot://self-timer?action=annotate") == .success(.selfTimer(action: .annotate)))
+        let command = try parse("ohmyshot://self-timer?seconds=8&display=2&cursor=1").get()
+        #expect(command == .selfTimer(action: nil, region: .init(display: 2), seconds: 8, cursor: true))
+        let layout = DisplayLayoutTests.layout(externalAt: CGPoint(x: 1728, y: 0))
+        let target = try #require(command.screenRegion).resolved(in: layout, pointer: .zero)
+        #expect(target.display.id == 2 && target.area == nil)
+    }
+
+    @Test func invalidTargetsCannotBecomeInteractiveOrFallBackToThePointer() throws {
+        for command in ["capture-fullscreen", "self-timer"] {
+            for value in ["", "0", "-1", "1.5", "two", "99999999999999999999999"] {
+                #expect(parse("ohmyshot://\(command)?display=\(value)") == .failure(.invalidParameter(name: "display", value: value)))
+            }
+            #expect(parse("ohmyshot://\(command)?cursor=maybe") == .failure(.invalidParameter(name: "cursor", value: "maybe")))
+            #expect(parse("ohmyshot://\(command)?display=2&DISPLAY=1") == .failure(.invalidParameter(name: "display", value: "1")))
+            #expect(parse("ohmyshot://\(command)?x=3&y=4&height=40") == .failure(.missingParameter("width")))
+            let request = try parse("ohmyshot://\(command)?display=2&action=save").get()
+            let region = try #require(request.screenRegion)
+            #expect(throws: AutomationURLError.noSuchDisplay(2)) {
+                try region.area(in: DisplayLayout(displays: [DisplayLayoutTests.builtIn]), pointer: .zero)
+            }
+        }
+        for value in ["", "0", "100", "2.5", "-1", "3s"] {
+            #expect(parse("ohmyshot://self-timer?seconds=\(value)") == .failure(.invalidParameter(name: "seconds", value: value)))
+        }
+        #expect(parse("ohmyshot://self-timer?x=NaN&y=1&width=2&height=2") == .failure(.invalidParameter(name: "x", value: "NaN")))
+        #expect(parse("ohmyshot://self-timer?x=0&y=1&width=0&height=2") == .failure(.invalidParameter(name: "width", value: "0")))
+        #expect(parse("ohmyshot://self-timer?seconds=3&seconds=8") == .failure(.invalidParameter(name: "seconds", value: "8")))
+    }
+
     @Test func partialRegionIsRejected() {
         #expect(parse("ohmyshot://capture-area?x=10&y=20") == .failure(.missingParameter("width")))
     }

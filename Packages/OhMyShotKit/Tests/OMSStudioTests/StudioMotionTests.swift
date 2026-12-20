@@ -1,7 +1,7 @@
 import CoreImage
 import Foundation
 import Testing
-@testable import OMSStudio
+@_spi(StudioUI) @testable import OMSStudio
 
 struct StudioMotionTests {
     /// A pointer moving right at 200 pt/s from (100, 100) for `seconds`, read 60 times a second.

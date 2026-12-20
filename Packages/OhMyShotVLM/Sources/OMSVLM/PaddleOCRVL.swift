@@ -1,15 +1,14 @@
 import Foundation
 import MLX
-import MLXNN
 
 /// The model's two halves under the names its weights have.
-final class PaddleOCRVLModel: Module {
-    @ModuleInfo var visual: VisionModel
-    @ModuleInfo(key: "language_model") var languageModel: LanguageModel
+struct PaddleOCRVLModel {
+    let visual: VisionModel
+    let languageModel: LanguageModel
 
-    init(_ configuration: PaddleOCRVLConfiguration) {
-        _visual.wrappedValue = VisionModel(configuration.vision, output: configuration.hiddenSize)
-        _languageModel.wrappedValue = LanguageModel(configuration)
+    init(_ configuration: PaddleOCRVLConfiguration, weights: inout InferenceWeights) throws {
+        visual = try VisionModel(configuration.vision, output: configuration.hiddenSize, weights: &weights)
+        languageModel = try LanguageModel(configuration, weights: &weights)
     }
 }
 
@@ -42,15 +41,18 @@ public final class PaddleOCRVL {
     public static func load(from folder: URL) throws -> PaddleOCRVL {
         let configuration = try JSONDecoder().decode(
             PaddleOCRVLConfiguration.self, from: Data(contentsOf: folder.appending(path: "config.json")))
-        let model = PaddleOCRVLModel(configuration)
-        let weights = try loadArrays(url: folder.appending(path: "model.safetensors"))
-        if let quantization = configuration.quantization {
-            quantize(model: model) { path, _ in
-                weights["\(path).scales"] == nil ? nil : (quantization.groupSize, quantization.bits, .affine)
-            }
+        try configuration.validate()
+        let arrays = try loadArrays(url: folder.appending(path: "model.safetensors"))
+        // Every encoder and decoder layer owns weights. Reject unreasonable layer
+        // counts before reserving either array from an untrusted configuration.
+        guard configuration.layers <= arrays.count, configuration.vision.layers <= arrays.count else {
+            throw InferenceWeights.Failure.invalidConfiguration
         }
-        try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
-        eval(model)
+        var weights = InferenceWeights(arrays, quantization: configuration.quantization)
+        let model = try PaddleOCRVLModel(configuration, weights: &weights)
+        try weights.verifyComplete()
+        eval(Array(arrays.values))
+
         return PaddleOCRVL(configuration: configuration, model: model)
     }
 
@@ -92,7 +94,7 @@ public final class PaddleOCRVL {
 
     /// The picture's embeddings, [tokens, dimensions].
     func seen(_ picture: PaddleOCRVLPicture) -> MLXArray {
-        let type = model.visual.embeddings.patchEmbedding.weight.dtype
+        let type = model.visual.embeddings.patchWeight.dtype
         let patch = PaddleOCRVLPicture.patchSize
         let values = MLXArray(picture.values, [picture.height * picture.width, 3, patch, patch]).asType(type)
         return model.visual(values, height: picture.height, width: picture.width)
@@ -144,7 +146,7 @@ public final class PaddleOCRVL {
         let language = model.languageModel
         let caches = language.model.layers.map { _ in KeyValueCache() }
 
-        let embedded = language.model.embedTokens(MLXArray(tokens.map(Int32.init)).expandedDimensions(axis: 0))
+        let embedded = language.model.embedTokens.embeddings(MLXArray(tokens.map(Int32.init)).expandedDimensions(axis: 0))
         let start = prompt.before.count
         let features = seen(picture).asType(embedded.dtype).expandedDimensions(axis: 0)
         let merged = concatenated([embedded[0..., ..<start], features, embedded[0..., (start + picture.tokens)...]], axis: 1)
@@ -157,7 +159,7 @@ public final class PaddleOCRVL {
             if shouldStop() { return (generation.tokens, .stopped) }
             let token = logits[0, -1].argMax().item(Int.self)
             if let ending = generation.accept(token, endToken: configuration.endToken) { return (generation.tokens, ending) }
-            let next = language.model.embedTokens(MLXArray([Int32(token)]).expandedDimensions(axis: 0))
+            let next = language.model.embedTokens.embeddings(MLXArray([Int32(token)]).expandedDimensions(axis: 0))
             let at = MLXArray([Int32](repeating: Int32(position), count: 3), [3, 1])
             logits = language(next, positions: at, caches: caches)
             position += 1

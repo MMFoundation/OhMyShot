@@ -38,6 +38,16 @@ final class CompositionRoot {
     /// Uploads to the user's own storage; idle unless one is in flight.
     lazy var uploads: UploadCoordinator = {
         let uploads = UploadCoordinator(settings: settings, quickAccess: quickAccess)
+        uploads.sourceVersion = { [weak self] id in
+            guard let self else { return .unavailable }
+            guard let entry = history.item(id: id) else { return .untracked }
+            if entry.kind == .recording {
+                return recordings.canDeliverRecording(id: id, at: history.fileURL(for: entry), notify: false)
+                    ? .recording(entry.effectiveContentRevision) : .unavailable
+            }
+            guard !annotations.hasUnkeptChanges(for: id) else { return .unavailable }
+            return .screenshot(entry.effectiveContentRevision)
+        }
         uploads.restoreCard = { [weak self] id in
             guard let self, let entry = history.item(id: id) else { return false }
             quickAccess.restore(entry, on: displays.layout.pointerDisplay?.id ?? 0)
@@ -317,6 +327,8 @@ final class CompositionRoot {
     /// Combine into Collage's window, while it is open.
     var collageWindow: CollageWindowController?
     var collageRequestID: UUID?
+    var comparisonWindow: ScreenshotComparisonWindowController?
+    var pdfExportTask: Task<Void, Never>?
     var observations: [Task<Void, Never>] = []
     /// Vision's text models, compiled again in the background once a cleaner or a macOS update takes them.
     private var textModelWarmup: TextModelWarmup?
@@ -427,8 +439,9 @@ final class CompositionRoot {
             // first: the app is listed in the shareable content only once it has windows.
             overlay.prepare()
             shareableContent.refresh()
-            replay?.startIfPersisted()
         }
+        // Replay also restores its paused state when access is unavailable.
+        replay?.startIfPersisted()
     }
 
     /// Optional local MCP bridge for AI-assisted Studio video editing (instantiated only when `settings.mcpEnabled` is on).
@@ -632,6 +645,12 @@ final class CompositionRoot {
     }
 
     private func wireCaptureDelivery() {
+        captures.onCopyWithoutHistory = { [weak self] success in
+            let message = success
+                ? String(localized: "Copied without adding to history.")
+                : String(localized: "Couldn’t copy the picture. The clipboard is unchanged.")
+            self?.failureNotice.show(message, near: NSEvent.mouseLocation)
+        }
         captures.onCaptured = { [weak self] item, forceQuickAccess in
             self?.runWithoutUpdateReminder { self?.didCapture(item, forceQuickAccess: forceQuickAccess) }
         }
@@ -909,7 +928,6 @@ final class CompositionRoot {
             guard let self else { return }
             shareableContent.refresh()
             captures.displaysChanged(to: layout)
-            captures.cancelSelfTimer()
             overlay.prepare()
             quickAccess.displaysChanged()
             pins.displaysChanged()
@@ -920,6 +938,7 @@ final class CompositionRoot {
     }
 
     func prepareForTermination() {
+        textModelWarmup?.stop()
         mcpBridgeStorage?.stop()
         usageTelemetry?.stop()
         clearOnboardingEscapeMonitor()
@@ -930,6 +949,9 @@ final class CompositionRoot {
         pins.finishKeeping()
         if guidesStorage?.isActive == true { guidesStorage?.stop() }
         liveTranslationStorage?.stop()
+        pdfExportTask?.cancel()
+        comparisonWindow?.close()
+        textCopier.cancelCombinedText()
         textReader.stop()
         textCapture.releaseIdleModels(force: true)
         TextReaderTool.terminateAllActiveProcesses()
@@ -950,6 +972,15 @@ final class CompositionRoot {
         }) { waiting += 1 }
         // An upload still going is cancelled, and quitting waits until its transfer has stopped and cleaned up.
         if uploads.cancelAll(then: finished) { waiting += 1 }
+        // Wait for the staged PDF to be removed before terminating the process.
+        if let pdfExportTask {
+            waiting += 1
+            pdfExportTask.cancel()
+            Task {
+                await pdfExportTask.value
+                finished()
+            }
+        }
         if replay?.finishBeforeQuitting(finished) == true { waiting += 1 }
         // The count's own share: what still waits calls `done` when it ends.
         waiting -= 1

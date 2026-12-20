@@ -25,8 +25,10 @@ public enum SavePanel {
     }
 
     /// Asks where to save a PDF of screenshots and how large its pages are, starting from `pageSize`.
-    /// - Returns: the place chosen and the page size, or nil when the person cancelled.
-    public static func askForPDF(name: String, pageSize: PDFExport.PageSize, directory: URL) async -> (url: URL, pageSize: PDFExport.PageSize)? {
+    /// Searchable text is a per-export choice. Image-only stays the default even after a searchable export.
+    public static func askForPDF(
+        name: String, pageSize: PDFExport.PageSize, directory: URL
+    ) async -> (url: URL, pageSize: PDFExport.PageSize, searchable: Bool)? {
         await onRunLoop { runForPDF(name: name, pageSize: pageSize, directory: directory) }
     }
 
@@ -74,7 +76,9 @@ public enum SavePanel {
         return (url, chosenOutput(for: url, options: options.output))
     }
 
-    private static func runForPDF(name: String, pageSize: PDFExport.PageSize, directory: URL) -> (url: URL, pageSize: PDFExport.PageSize)? {
+    private static func runForPDF(
+        name: String, pageSize: PDFExport.PageSize, directory: URL
+    ) -> (url: URL, pageSize: PDFExport.PageSize, searchable: Bool)? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = defaultFileName(name: name, type: .pdf)
@@ -85,7 +89,7 @@ public enum SavePanel {
         panel.accessoryView = accessory
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return (url, accessory.pageSize)
+        return (url, accessory.pageSize, accessory.searchable)
     }
 
     /// The name the panel starts with: `name` and the extension of `type`. A screenshot's is the one every other way of
@@ -265,6 +269,8 @@ final class PictureSaveOptionsView: NSView {
 /// The Save panel's choice of page size for a PDF of screenshots. AppKit, as the picture options are.
 final class PDFPageSizeView: NSView {
     private let popUp = NSPopUpButton()
+    private let textOption = NSButton(checkboxWithTitle: String(localized: "Searchable text", bundle: .module), target: nil, action: nil)
+    var searchable: Bool { textOption.state == .on }
 
     var pageSize: PDFExport.PageSize {
         (popUp.selectedItem?.representedObject as? String).flatMap(PDFExport.PageSize.init(rawValue:)) ?? .picture
@@ -278,6 +284,13 @@ final class PDFPageSizeView: NSView {
         }
         popUp.selectItem(at: PDFExport.PageSize.allCases.firstIndex(of: pageSize) ?? 0)
         popUp.setAccessibilityLabel(String(localized: "Page Size", bundle: .module))
+        textOption.state = .off
+        textOption.setAccessibilityIdentifier("pdf.searchableText")
+        textOption.toolTip = String(
+            localized: "Recognize text on this Mac using the exported images. Lines that overlap redactions are omitted.",
+            bundle: .module
+        )
+        textOption.setAccessibilityHelp(textOption.toolTip)
         let note = NSTextField(wrappingLabelWithString: String(
             localized: "One screenshot a page, in the order History shows them, written as Settings › Screenshots writes every copy.",
             bundle: .module
@@ -287,6 +300,7 @@ final class PDFPageSizeView: NSView {
         note.preferredMaxLayoutWidth = 360
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: String(localized: "Page Size:", bundle: .module)), popUp],
+            [NSGridCell.emptyContentView, textOption],
             [NSGridCell.emptyContentView, note],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -315,5 +329,73 @@ final class PDFPageSizeView: NSView {
         case .a4: String(localized: "A4", bundle: .module)
         case .letter: String(localized: "US Letter", bundle: .module)
         }
+    }
+}
+
+/// Delayed so small image-only exports finish without flashing a second window.
+public final class PDFExportProgress: NSObject, NSWindowDelegate {
+    private let total: Int
+    private let cancel: () -> Void
+    private let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    private let bar = NSProgressIndicator()
+    private let label = NSTextField(labelWithString: "")
+    private let button = NSButton()
+    private var presentation: Task<Void, Never>?
+
+    public init(total: Int, cancel: @escaping () -> Void) {
+        self.total = total
+        self.cancel = cancel
+        super.init()
+        panel.title = String(localized: "Exporting PDF…", bundle: .module)
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        bar.isIndeterminate = false
+        bar.minValue = 0
+        bar.maxValue = Double(total)
+        bar.setAccessibilityLabel(panel.title)
+        button.title = String(localized: "Cancel", bundle: .module)
+        button.bezelStyle = .rounded
+        button.keyEquivalent = "\u{1b}"
+        button.target = self
+        button.action = #selector(cancelExport)
+        update(completed: 0)
+        let row = NSStackView(views: [label, NSView(), button])
+        row.orientation = .horizontal
+        let stack = NSStackView(views: [bar, row])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 16, right: 20)
+        bar.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        row.widthAnchor.constraint(equalTo: bar.widthAnchor).isActive = true
+        panel.contentView = stack
+        panel.setContentSize(stack.fittingSize)
+        panel.center()
+        presentation = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    public func update(completed: Int) {
+        bar.doubleValue = Double(completed)
+        label.stringValue = String(localized: "Page \(min(completed + 1, total)) of \(total)", bundle: .module)
+    }
+
+    public func finish() {
+        presentation?.cancel()
+        panel.delegate = nil
+        panel.close()
+    }
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        cancelExport()
+        return false
+    }
+
+    @objc private func cancelExport() {
+        guard button.isEnabled else { return }
+        button.isEnabled = false
+        cancel()
     }
 }

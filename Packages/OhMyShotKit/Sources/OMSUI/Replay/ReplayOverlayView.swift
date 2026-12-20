@@ -140,7 +140,8 @@ struct ReplayOverlayView: View {
         case .off: Text("Replay is off", bundle: .module)
         case .starting: Text("Starting replay…", bundle: .module)
         case .waiting: Text("Waiting for the first frame…", bundle: .module)
-        case .paused: Text("Paused in Low Power Mode", bundle: .module)
+        case .paused: model.isPausedLowPower
+            ? Text("Paused in Low Power Mode", bundle: .module) : Text("Replay paused", bundle: .module)
         case .unavailable: Text("Replay isn’t buffering", bundle: .module)
         case .saving: Text("Saving replay…", bundle: .module)
         case .ready:
@@ -158,9 +159,19 @@ struct ReplayOverlayView: View {
         let limit = lengthName(model.duration)
         switch model.phase {
         case .off: return Text("Keep up to \(limit). Nothing is saved until you ask.", bundle: .module)
-        case .paused: return Text("Buffering resumes when Low Power Mode ends.", bundle: .module)
-        case .unavailable: return Text("Check the capture display, then try again.", bundle: .module)
+        case .paused:
+            if let reason = model.displayPause { return Text(verbatim: reason) }
+            return Text("Buffering resumes when Low Power Mode ends.", bundle: .module)
+        case .unavailable:
+            if let reason = model.accessWarning { return Text(verbatim: reason) }
+            return Text("Check the capture display, then try again.", bundle: .module)
         default:
+            if model.hasDisconnectedDisplays {
+                return Text("Only connected selections are buffering. The others resume on reconnect.", bundle: .module)
+            }
+            if model.hasTemporaryDisplay {
+                return Text("Choose unidentified displays again after disconnecting or restarting.", bundle: .module)
+            }
             return model.captureDisplayCount > 1
                 ? Text("Keeps up to \(limit). One clip is saved per display.", bundle: .module)
                 : Text("Keeps up to \(limit).", bundle: .module)
@@ -298,12 +309,18 @@ struct ReplayOverlayView: View {
                 Divider()
                 ForEach(model.displays) { display in
                     Button {
-                        model.onToggleDisplay?(display.id)
+                        model.onToggleDisplay?(display)
                     } label: {
                         if display.isSelected { Label(display.name, systemImage: "checkmark") }
                         else { Text(verbatim: display.name) }
                     }
-                    .disabled(display.isSelected && model.displays.filter(\.isSelected).count == 1)
+                    .disabled(display.isSelected && !model.hasDisconnectedDisplays && model.displays.filter(\.isSelected).count == 1)
+                }
+            }
+            if model.hasDisconnectedDisplays {
+                Divider()
+                Button { model.onForgetDisconnected?() } label: {
+                    Text("Forget Disconnected Displays", bundle: .module)
                 }
             }
         } label: {

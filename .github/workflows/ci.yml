@@ -1,5 +1,5 @@
 # For every push to main that touches the app: builds it as a release does (Scripts/release.sh --build-only, which
-# signs nothing), so a push that a release couldn't build, or whose notices don't match its packages, shows at once.
+# skips distribution signing), so a push that a release couldn't build, or whose notices don't match its packages, shows at once.
 # The build keeps Xcode's compilation cache for the next one, and the release workflow starts from it, so a release
 # compiles only what changed since main's last build. Docs/release.md, Releasing from CI, has the rest.
 name: CI
@@ -8,6 +8,8 @@ on:
   push:
     branches: [main]
     paths-ignore: ["*.md", "Docs/**"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,8 +25,36 @@ defaults:
     shell: bash
 
 jobs:
+  # Public PR code runs on a fresh hosted Mac without signing credentials, release caches or publish steps.
+  # The package here needs Xcode 27 but not the app's Metal toolchain. Full media tests stay on a real Mac.
+  swift-tests:
+    name: Swift and sampling checks
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select a macOS 27 SDK
+        run: |
+          if [[ -d /Applications/Xcode_27.2.app ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          [[ ${sdk%%.*} -ge 27 ]]
+      - name: Test the CI and sampling scripts offline
+        run: python3 -B -m unittest discover -s Scripts/tests -p 'test_ci_*.py' -v
+      - name: Verify every required Swift suite
+        timeout-minutes: 25
+        run: python3 -I Scripts/ci-swift-tests.py
+
   build:
     name: Build
+    if: github.event_name != 'pull_request'
     runs-on: namespace-profile-ohmyshot-build
     timeout-minutes: 60
     steps:
@@ -37,12 +67,12 @@ jobs:
         with:
           xcode: ${{ vars.RELEASE_XCODE || '27.2' }}
 
-      # The packages' checkouts, at the versions in Config/Package.resolved.
+      # The Xcode and MLX checkouts, at the two sets of pinned revisions.
       - name: Cache the packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/SourcePackages
-          key: source-packages-${{ hashFiles('Config/Package.resolved') }}
+          key: source-packages-${{ hashFiles('Config/Package.resolved', 'Packages/OhMyShotVLM/Package.resolved') }}
 
       # The latest build's, of this commit's parent as a rule. Saved below under this commit, as a cache can't change.
       - name: Restore the compilation cache

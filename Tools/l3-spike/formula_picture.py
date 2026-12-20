@@ -2,7 +2,9 @@
 transformers' PPFormulaNetImageProcessor (torchvision, antialiased uint8 resizing).
 
 formula_picture.py CORPUS_DIR [GLOB]          compares the two on every picture
-formula_picture.py CORPUS_DIR GLOB --dump DIR writes each picture's pixel values (float32, 3 × 768 × 768) to DIR
+formula_picture.py CORPUS_DIR GLOB --dump DIR writes Swift's reference pixels (float32, 3 × 768 × 768) to DIR.
+The dump includes the application's bounded resize for aspect ratios of 16 or more. The comparison with
+the upstream processor retains its original two resizes for all pictures.
 
 Resampling is PIL's: a separable filter (triangle for bilinear, cubic with a = -0.5 for bicubic) widened by the scale
 when shrinking, its weights in 22-bit fixed point, the rows first, then the columns, rounded to 8 bits after each.
@@ -83,22 +85,27 @@ def crop_margin(img):
     return img[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
 
 
-def prepare(img):
+def prepare(img, *, bounded=False):
     """H × W × 3 uint8 RGB to 3 × SIZE × SIZE float32, as the pack's config.json describes it."""
     if is_dark(img):
         img = 255 - img
     img = crop_margin(img)
     h, w = img.shape[:2]
     short, long = min(h, w), max(h, w)
-    new_long = int(SIZE * long / short)
-    h, w = (new_long, SIZE) if w <= h else (SIZE, new_long)
-    img = resample(img, h, w, "bilinear")
-    th, tw = min(h, SIZE), min(w, SIZE)
-    if (th, tw) != (h, w):
+    # FormulaPicture.scales avoids an intermediate strip at least 12,288 pixels wide.
+    if bounded and long >= 16 * short:
+        fitted = max(1, int(SIZE * short / long))
+        th, tw = (SIZE, fitted) if h > w else (fitted, SIZE)
+    else:
+        new_long = int(SIZE * long / short)
+        h, w = (new_long, SIZE) if w <= h else (SIZE, new_long)
+        img = resample(img, h, w, "bilinear")
+        th, tw = min(h, SIZE), min(w, SIZE)
         if h > w:
             tw = int(w * th / h)
         elif w > h:
             th = int(h * tw / w)
+    if (th, tw) != (h, w):
         img = resample(img, th, tw, "bicubic")
     h, w = img.shape[:2]
     top, left = (SIZE - h) // 2, (SIZE - w) // 2
@@ -116,7 +123,7 @@ if __name__ == "__main__":
     if dump:
         dump.mkdir(parents=True, exist_ok=True)
         for png in sorted(corpus.glob(pattern)):
-            prepare(np.array(Image.open(png).convert("RGB"))).astype("<f4").tofile(dump / f"{png.stem}.f32")
+            prepare(np.array(Image.open(png).convert("RGB")), bounded=True).astype("<f4").tofile(dump / f"{png.stem}.f32")
         raise SystemExit
     from transformers import AutoProcessor
 

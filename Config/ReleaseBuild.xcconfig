@@ -1,0 +1,32 @@
+// Command-line Release settings for the entire build graph, including SwiftPM.
+// Unlike Release.xcconfig (the app target), these apply to libraries and helpers too.
+
+ARCHS = arm64
+SWIFT_COMPILATION_MODE = wholemodule
+SWIFT_OPTIMIZATION_LEVEL = -Osize
+GCC_OPTIMIZATION_LEVEL = z
+LLVM_LTO = YES
+STRINGS_FILE_OUTPUT_ENCODING = binary
+ASSETCATALOG_COMPILER_OPTIMIZATION = space
+DEPLOYMENT_POSTPROCESSING = YES
+
+// Keep the final executables and dynamic libraries stripped. A SwiftPM
+// intermediate can be LLVM bitcode, which strip cannot process.
+OMS_STRIP_mh_object = NO
+STRIP_INSTALLED_PRODUCT = $(OMS_STRIP_$(MACH_O_TYPE):default=YES)
+// Retain the public entry points of private frameworks. Their local symbols
+// remain available in the separate dSYMs for crash reports.
+OMS_SYMBOLS_mh_dylib = non-global
+STRIP_STYLE = $(OMS_SYMBOLS_$(MACH_O_TYPE):default=$(inherited))
+SWIFT_LTO = YES
+
+// MLX and OMSVLM are statically linked into the reader. Their internal entry
+// points can be discarded after linking. Keep Swift interfaces to the shared
+// frameworks intact, and keep the same floating-point and Metal settings.
+OMS_LINK_MLX = -experimental-hermetic-seal-at-link
+OMS_LINK_OMSVLM = -experimental-hermetic-seal-at-link
+OTHER_SWIFT_FLAGS = $(inherited) $(OMS_LINK_$(PRODUCT_MODULE_NAME))
+// Scripts/pack-mlx-kernels.py prepares the read-only overlay for both Release scripts.
+OMS_MLX_OVERLAY = $(BUILD_DIR)/../../Generated/MLX/overlay.json
+OMS_CXX_Cmlx = -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination -ivfsoverlay "$(OMS_MLX_OVERLAY)"
+OTHER_CPLUSPLUSFLAGS = $(inherited) $(OMS_CXX_$(PRODUCT_MODULE_NAME))

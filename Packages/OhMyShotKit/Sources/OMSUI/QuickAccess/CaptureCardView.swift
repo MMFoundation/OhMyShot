@@ -28,6 +28,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var fileForDrag: (() -> URL?)?
     var uploadMenu: () -> UploadMenu = { .hidden }
     var hasLink: () -> Bool = { false }
+    var offersCurrentVersion: () -> Bool = { false }
     var canDeleteFromStorage: () -> Bool = { false }
     var pictureOffer: () -> PictureChangeOffer = { .unsupported }
     var cardCount: () -> Int = { 1 }
@@ -1348,7 +1349,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         for entry in sharingEntries() {
             guard case .uploadTo(let targets) = entry else {
                 // The plain Upload shows the key it has.
-                let key: CardCommand? = if case .upload = entry { .upload } else { nil }
+                let key: CardCommand? = switch entry {
+                case .upload, .uploadCurrentVersion: .upload
+                default: nil
+                }
                 add(entry.menuTitle, entry.symbolName, #selector(sharingEntryClicked(_:)), key).representedObject = entry
                 continue
             }
@@ -1376,7 +1380,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .failed?: .failed
         case .finished?, nil: .idle
         }
-        return uploadMenu().entries(state: state, hasLink: hasLink(), canDelete: canDeleteFromStorage())
+        return uploadMenu().entries(state: state, hasLink: hasLink(), canDelete: canDeleteFromStorage(), offersCurrentVersion: offersCurrentVersion())
     }
 
     /// Does what an upload entry of the menu or VoiceOver says; Upload To is a destination's own entry.
@@ -1385,7 +1389,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .cancelUpload: onCommand?(.cancelUpload)
         case .retryUpload: onCommand?(.retryUpload)
         case .copyError: copyError()
-        case .upload: onCommand?(.upload)
+        case .upload, .uploadCurrentVersion: onCommand?(.upload)
         case .uploadTo: break
         case .copyLink: onCommand?(.copyLink)
         case .deleteFromStorage: onCommand?(.deleteFromStorage)

@@ -1846,9 +1846,12 @@ whose models don't include PaddleOCR-VL), written from mlx-vlm 0.7.4's `paddleoc
 (SigLIP-like, 27 layers, the learned 27 × 27 position grid stretched bilinearly to the picture's patches, 2-D rotary
 positions, no attention mask for one picture), the 2 × 2 projector, and ERNIE-4.5-0.3B with three-part rotary positions
 (16, 24, and 24 of 64 frequencies for time, row, and column; text has one number in all three, the picture's tokens
-their row and column after the text before them). Weights are loaded as mlx-vlm wrote them, and a module is quantized
-where the file has its `.scales` (every linear layer and embedding but the vision MLP's second layer, whose input, 4304
-wide, isn't a multiple of 64). The picture: PIL's bicubic scaling (OMSPixels' `Resample.antialiased`, as the formula pack's)
+their row and column after the text before them). The reader binds the tensors in the pack directly to the
+inference layers. It checks their names, shapes and types before use. Matrices with `.scales` use the stored
+affine weights, scales, biases, group size and bit depth. The vision MLP's second projection remains dense
+because its input width of 4304 isn't a multiple of 64. No weights are requantized. This removes MLXNN's training
+and layer initialization machinery from the reader. The picture uses PIL's bicubic scaling
+(OMSPixels' `Resample.antialiased`, as the formula pack's)
 to whole 28-pixel blocks between 144 and 1280 of them (`smart_resize`, Python's rounding of halves to even), (v / 255 −
 0.5) / 0.5. No tokenizer: the pack holds the prompts already tokenized (`prompts.json`) and the tokens as strings
 (`vocabulary.json`), turned back to text as the tokenizer's decoder does (`▁` a space, runs of byte tokens one UTF-8
@@ -1861,13 +1864,25 @@ read are the same, 331 of 331. On the spike's corpus: text in the bench's 40 pic
 over the 38 it finished), tables 261 of 261 cells and 10 of 10 in shape, as Python's; 0.46 s a picture at the median
 against Python's 0.40.
 
-**MLX in the app.** Only the text reader links it: the app's own process never loads MLX. Its precompiled Metal kernels
-(`default.metallib`, 2.4 MB; MLX compiles the rest the first time each is used) are copied into the app's Resources by a
-build phase (a command-line tool has no resources of its own), where MLX finds them through the main bundle. Building
-needs Xcode's Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`, 839 MB); SwiftPM can't compile Metal, so
-`swift build` checks the package and its tests (which need no GPU) but can't run the model (`vlm-check` finds a
-`mlx.metallib` copied beside it). MLX keeps the buffers a reading let go of for the next without bound (three readings
-grew the footprint by 4 GB): the reader caps that cache at 256 MB and empties it after each reading.
+**MLX in the app.** Only the text reader links MLX. Xcode's Metal Toolchain builds `default.metallib`.
+An app build phase compresses the complete library with LZMA and verifies the decoded bytes. For the first
+VLM task the reader gives MLX a private temporary file and initializes the GPU before removing that file.
+The loaded library remains usable for later jobs. An unreadable app resource leaves the user's pack intact.
+Release builds also pack the generated sources that MLX compiles on demand. See [Release builds](release.md)
+for the build steps. A Vision-only job requires neither the temporary file nor the unpacked source buffer.
+
+After an app build, `Scripts/test.sh` loads the Release or Debug Metal archive for the numerical GPU test.
+It resolves the prepared source package and avoids compiling an unused second Metal bundle. To test another
+build, set `OMS_TEST_METALLIB` to its compressed archive. For the standalone reader see
+[vlm-check](../Tools/l3-spike/README.md).
+
+```sh
+OMS_TEST_METALLIB="$PWD/build/Build/Products/Release/OhMyShot.app/Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib.lzma" \
+  Scripts/test.sh --no-parallel
+```
+
+MLX can retain buffers between readings without bound. Three readings once grew the footprint by 4 GB.
+The reader caps that cache at 256 MB and empties it after each reading.
 
 **Finding tables and charts.** The formula pack's layout model (PP-DocLayoutV3) has classes for both, 21 (table) and 3
 (chart); the pack holds the same file, with `layout.json` naming those two, and `LayoutFinder` (`FormulaFinder` before)
@@ -2467,3 +2482,26 @@ the listed version's place (`ModelPackStore.standIn`), while the update is offer
 never taken. It leaves the shared files to the update as before, the first time it is seen without one under way. It
 goes once the listed version is installed, or at once if the reader finds it can't be read. Settings › Text offers
 Remove beside Update meanwhile. Packs without `readsEarlier` (the formula pack's version 1) go as they did.
+
+## Code rereads and formulas (2026-12-20)
+
+The Latin code pass can read up to eight disjoint crops in one strip. A crop must fit within
+1536 × 256 pixels and all crops must fit in one 1024-pixel-high batch. Empty, uncertain or misplaced
+readings use the original region again. A line-number gutter keeps the original geometry. The
+[measurement log](perf.md#staged-changes-on-apple-silicon-2026-12-20) has timings and character error
+rates for the 34 generated images.
+
+On the dark formula page, Vision read the word *discriminant* correctly in isolation, then the merge
+reinstated an incorrect reading from the whole line. The merge now accepts a Latin fragment with
+confidence at least 0.9 if the original line was below 0.5 and only ASCII letters differ in the
+aligned text. Spaces, punctuation, digits and CJK characters keep their original alignment. When a
+truncated match ties the complete one, matching the final letter against a digit can preserve a
+version number that would otherwise be lost.
+
+For a pixel comparison, generate the images with `Tools/l3-spike/render.py` and the reference
+arrays with `Tools/l3-spike/formula_picture.py CORPUS 'f*_*.png' --dump PIXELS`. Dump mode follows
+the app's one-step resize at aspect ratios of 16 or higher. The separate upstream comparison
+still runs the processor's two-step resize. Only the three variants of f17 used the bounded path
+in this run. With the original error limits, all 212,336,640 float values across 120 images matched.
+The version 2 formula pack reached its end token on all 120 images. End-of-sequence checks do not
+measure the correctness of every LaTeX expression.

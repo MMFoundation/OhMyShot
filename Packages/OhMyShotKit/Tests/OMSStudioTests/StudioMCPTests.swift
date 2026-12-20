@@ -149,6 +149,61 @@ struct StudioMCPTests {
         #expect(doc.project.textOverlays.count == 1)
     }
 
+    @Test func pendingRedactionReviewBlocksFramesAndVideoInBothLiveAndHeadlessProjects() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let package = dir.appending(path: "Review.omsstudio", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let movie = package.appending(path: StudioPackage.movieFileName)
+        try await writeSyntheticMovie(to: movie)
+        let telemetry = StudioTelemetry(width: 320, height: 180, pixelsPerPoint: 1)
+        try JSONEncoder().encode(telemetry).write(to: package.appending(path: StudioFiles.telemetry))
+        var legacyMask = StudioProject.RedactionMask(start: 0.2, end: 0.5, rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.3))
+        legacyMask.binding = nil
+        let legacy = StudioProject(redactions: [legacyMask], clips: [
+            .init(sourceStart: 1, sourceEnd: 2), .init(sourceStart: 0, sourceEnd: 1)
+        ])
+        try JSONEncoder().encode(legacy).write(to: package.appending(path: StudioFiles.project))
+        let doc = StudioDocument(
+            source: movie, telemetry: telemetry, project: legacy, duration: 2,
+            recordingSize: CGSize(width: 320, height: 180), folder: package, hasBeenExported: true, background: { _, _ in nil }
+        )
+        let host = MockMCPHost(document: doc)
+        let destination = dir.appending(path: "blocked.mp4")
+        try Data("unchanged".utf8).write(to: destination)
+        for live in [false, true] {
+            for name in ["render_frame", "export_video"] {
+                var arguments: [String: MCPJSONValue] = [
+                    "time": .double(0.4), "output_path": .string(destination.path(percentEncoded: false))
+                ]
+                if !live { arguments["project_path"] = .string(package.path(percentEncoded: false)) }
+                let request = MCPRequest(id: .int(1), method: "tools/call", params: .object([
+                    "name": .string(name), "arguments": .object(arguments)
+                ]))
+                let response = try #require(await StudioMCPEditEngine.handle(request, host: live ? host : nil))
+                #expect(response.result?["isError"]?.boolValue == true)
+                let content = response.result?["content"]?.arrayValue ?? []
+                #expect(content.first?["text"]?.stringValue == StudioProject.redactionDeliveryMessage)
+                #expect(!content.contains { $0["type"]?.stringValue == "image" })
+            }
+        }
+        #expect(try Data(contentsOf: destination) == Data("unchanged".utf8))
+        let backup = dir.appending(path: "Backup.omsstudio")
+        // The imported video's source interval extends past the duration of the primary movie.
+        let external = "extra.mp4"
+        try await writeSyntheticMovie(to: package.appending(path: external), duration: 3, width: 160, height: 320)
+        var edited = doc.project
+        edited.clips.append(.init(mediaAsset: external, sourceStart: 2, sourceEnd: 3, speed: 2))
+        edited.redactions.append(.init(start: 2.1, end: 2.7, rect: legacyMask.rect, mediaAsset: external))
+        try StudioPackage.export(sourceMovie: movie, studioFolder: package, project: edited, to: backup)
+        let imported = try StudioPackage.importPackage(
+            at: backup, toMovieURL: dir.appending(path: "copy.mp4"), studioFolder: dir.appending(path: "studio")
+        )
+        #expect(imported.project.requiresRedactionReview && imported.project.redactions == edited.redactions)
+        #expect(imported.project.opened(for: imported.telemetry, duration: 2).redactions == edited.redactions)
+        #expect(FileManager.default.fileExists(atPath: dir.appending(path: "studio").appending(path: external).path))
+    }
+
     @Test func headlessPackageEditRenderFrameAndExportWorkEndToEnd() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "oms-mcp-headless-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

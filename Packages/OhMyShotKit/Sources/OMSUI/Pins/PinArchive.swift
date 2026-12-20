@@ -42,14 +42,19 @@ nonisolated final class PinArchive: Sendable {
         /// Whether a picture pin was rotated or flipped in place (its archived PNG already holds the transformed image).
         var isTransformed: Bool?
         var imageRevision: UInt64?
+        var sourceDigest: Data?
         var output: ScreenshotOutput?
         var clipboardFormat: ClipboardFormat?
+        /// Absent in old archives and for ungrouped pins. A group never owns a separate copy of a picture.
+        var groupID: UUID?
     }
 
     struct Manifest: Codable, Equatable, Sendable {
         var hidden: Bool
         /// Back to front, as they are stacked: the last is in front.
         var pins: [Record]
+        /// This archive alone keeps group names and visibility, with the same lifetime as the pins.
+        var groups: [PinGroup]?
     }
 
     let folder: URL
@@ -225,7 +230,7 @@ extension PinArchive.Record {
     /// it by (a profile of its own) is kept as it looks, in extended sRGB; nil when it can't be.
     init?(
         _ pin: PinController.Pin, frame: CGRect, zoom: CGFloat, opacity: CGFloat, locked: Bool,
-        shadowOverride: Bool? = nil, borderOverride: Bool? = nil, isTransformed: Bool? = nil
+        shadowOverride: Bool? = nil, borderOverride: Bool? = nil, isTransformed: Bool? = nil, groupID: UUID? = nil
     ) {
         let content: Content
         switch pin.content {
@@ -244,7 +249,7 @@ extension PinArchive.Record {
             id: pin.id, content: content, origin: pin.origin, frame: frame, zoom: zoom, opacity: opacity, locked: locked,
             pinnedAt: pin.pinnedAt.timeIntervalSinceReferenceDate, requiresBackground: pin.requiresBackground,
             shadowOverride: shadowOverride, borderOverride: borderOverride, isTransformed: isTransformed, imageRevision: pin.imageRevision,
-            output: pin.output, clipboardFormat: pin.clipboardFormat
+            sourceDigest: pin.sourceDigest, output: pin.output, clipboardFormat: pin.clipboardFormat, groupID: groupID
         )
     }
 
@@ -259,7 +264,7 @@ extension PinArchive.Record {
             id: id, content: content, origin: origin, pinnedAt: pinnedAt, onBackground: onBackground,
             requiresBackground: requiresBackground ?? (onBackground != nil),
             imageRevision: imageRevision ?? (picture == nil ? 0 : UInt64.random(in: (1 << 63)...UInt64.max)),
-            output: output, clipboardFormat: clipboardFormat
+            sourceDigest: sourceDigest, output: output, clipboardFormat: clipboardFormat
         )
     }
 

@@ -2250,6 +2250,40 @@
         }
       }
     },
+    "Check the redactions in Studio and export an updated movie before sharing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa las ocultaciones en Studio y exporta el vídeo actualizado antes de compartirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez les masquages dans Studio et exportez la vidéo mise à jour avant de la partager."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有する前に Studio で墨消しを確認し、最新の動画を書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享前，请在 Studio 中复核遮盖并重新导出影片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享前，請在 Studio 中確認遮蔽並重新輸出影片。"
+          }
+        }
+      }
+    },
     "Choose Image…" : {
       "localizations" : {
         "es" : {
@@ -3341,6 +3375,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色彩調整"
+          }
+        }
+      }
+    },
+    "Confirm Redaction" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar ocultación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmer le masquage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "墨消しを確定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认遮盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認遮蔽"
+          }
+        }
+      }
+    },
+    "Confirm Removal" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar eliminación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmer la suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除を確定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認移除"
           }
         }
       }
@@ -5875,6 +5977,40 @@
         }
       }
     },
+    "Incoming clip" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clip entrante"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan entrant"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "後のクリップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后一片段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "後一片段"
+          }
+        }
+      }
+    },
     "Insert" : {
       "localizations" : {
         "es" : {
@@ -7708,6 +7844,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原始"
+          }
+        }
+      }
+    },
+    "Outgoing clip" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clip saliente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan sortant"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前のクリップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前一片段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前一片段"
           }
         }
       }
@@ -9578,6 +9748,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試儲存"
+          }
+        }
+      }
+    },
+    "Review Redaction" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar ocultación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier le masquage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "墨消しを確認"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复核遮盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查遮蔽"
+          }
+        }
+      }
+    },
+    "Review redactions before export" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa las ocultaciones antes de exportar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez les masquages avant l’exportation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出す前に墨消しを確認"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出前复核遮盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出前檢查遮蔽"
           }
         }
       }
@@ -11996,6 +12234,40 @@
         }
       }
     },
+    "These frames are outside the current edit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estos fotogramas quedan fuera del montaje actual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ces images ne figurent pas dans le montage actuel."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのフレームは現在の編集範囲外です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前剪辑未包含这些画面。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前的剪輯未包含這些畫面。"
+          }
+        }
+      }
+    },
     "This file isn’t a valid OhMyShot Studio project package." : {
       "localizations" : {
         "es" : {
@@ -12026,6 +12298,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此檔案不是有效的 OhMyShot Studio 專案套件。"
+          }
+        }
+      }
+    },
+    "This older project may have used different times for the same redaction. Check each suggested area before exporting." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En este proyecto antiguo, la misma ocultación puede aparecer en momentos distintos. Revisa cada zona propuesta antes de exportar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans cet ancien projet, un même masquage peut apparaître à des instants différents. Vérifiez chaque zone proposée avant l’exportation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のバージョンで作成したため、墨消しのタイミングがずれている可能性があります。書き出す前に候補の領域を一つずつ確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旧项目中的遮盖时间可能有偏差。请在导出前逐一核对建议的遮盖区域。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊專案中的遮蔽時間可能有偏差。請在輸出前逐一核對建議的遮蔽區域。"
+          }
+        }
+      }
+    },
+    "This redaction follows the same source frames in every clip." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ocultación se aplica a los mismos fotogramas de origen en todos los clips."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce masquage s’applique aux mêmes images sources dans tous les plans."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この墨消しは、すべてのクリップで元の素材の同じフレームに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有片段中来自同一素材的相同画面都会同步遮盖。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有片段中來自同一素材的相同畫面都會同步遮蔽。"
           }
         }
       }

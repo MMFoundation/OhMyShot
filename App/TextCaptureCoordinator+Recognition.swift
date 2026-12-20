@@ -64,9 +64,15 @@ extension TextCaptureCoordinator {
     /// read on this Mac, never by the cloud model: in the text reader, with the second reading, formula, and VLM packs
     /// installed, so the app is no larger after it (Docs/perf.md, M5 — power gate), or here while the reader isn't in
     /// the app. For a shortcut's Recognize Text in Image, and Copy Text on a Quick Access card or in Capture History.
-    func text(ofPictureAt url: URL, joinLines: Bool, ownsTemporaryInput: Bool = false) async throws -> String? {
+    func text(ofPictureAt url: URL, joinLines: Bool, ownsTemporaryInput: Bool = false, reportingFailures: Bool = false) async throws -> String? {
         guard let reader = readers?() else {
             defer { if ownsTemporaryInput { try? FileManager.default.removeItem(at: url) } }
+            // Batch reading distinguishes a blank page from an unreadable one, and can read a long PNG in bands.
+            if reportingFailures {
+                let lines = try await pipeline.recognize(fileAt: url).lines
+                let text = TextAssembler.assemble(lines, options: .init(joinsWrappedLines: joinLines))
+                return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+            }
             guard let loaded = await Self.load(.file(url), fallbackScale: 1) else { return nil }
             return await text(in: loaded.image, joinLines: joinLines)
         }
@@ -80,7 +86,8 @@ extension TextCaptureCoordinator {
             return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         } catch let failure as TextReaderTool.Failure {
             if case .invalidPack(let folder) = failure { reader.onInvalidPack?(folder) }
-            // As Capture Text's own reading does: no text, rather than an error.
+            if reportingFailures { throw failure }
+            // Preserve the single-picture actions' existing no-text feedback.
             Log.capture.error("Recognizing a picture's text failed: \(String(describing: failure), privacy: .public)")
             return nil
         }

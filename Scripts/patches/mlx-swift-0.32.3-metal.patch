@@ -1,0 +1,131 @@
+--- a/complex.h
++++ b/complex.h
+@@ -154,9 +154,9 @@
+ using complex32_t = complex_t<half>;
+ using complex64_t = complex_t<float>;
+
+-static_assert(sizeof(complex32_t) == 2 * sizeof(half));
+-static_assert(sizeof(complex64_t) == 2 * sizeof(float));
+-static_assert(sizeof(complex_t<bfloat16_t>) == 2 * sizeof(bfloat16_t));
++static_assert(sizeof(complex32_t) == 2 * sizeof(half), "complex component size");
++static_assert(sizeof(complex64_t) == 2 * sizeof(float), "complex component size");
++static_assert(sizeof(complex_t<bfloat16_t>) == 2 * sizeof(bfloat16_t), "complex component size");
+
+ template <typename T>
+ constexpr complex_t<T> operator-(complex_t<T> x) {
+@@ -296,8 +296,8 @@
+ }
+
+ static_assert(
+-    (complex_t<half>{1.0h, 2.0h} * complex_t<half>{3.0h, 4.0h}).real == -5.0h);
++    (complex_t<half>{1.0h, 2.0h} * complex_t<half>{3.0h, 4.0h}).real == -5.0h, "complex product");
+ static_assert(
+     (complex_t<bfloat16_t>{bfloat16_t(1.0f), bfloat16_t(2.0f)} *
+      complex_t<bfloat16_t>{bfloat16_t(3.0f), bfloat16_t(4.0f)})
+-        .real == bfloat16_t(-5.0f));
++        .real == bfloat16_t(-5.0f), "complex product");
+--- a/utils.h
++++ b/utils.h
+@@ -77,10 +77,10 @@
+
+ template <typename T>
+ struct Limits<complex_t<T>> {
+-  inline static constexpr constant complex_t<T> max = complex_t<T>(
++  static constexpr constant complex_t<T> max = complex_t<T>(
+       metal::numeric_limits<T>::infinity(),
+       metal::numeric_limits<T>::infinity());
+-  inline static constexpr constant complex_t<T> min = complex_t<T>(
++  static constexpr constant complex_t<T> min = complex_t<T>(
+       -metal::numeric_limits<T>::infinity(),
+       -metal::numeric_limits<T>::infinity());
+ };
+--- a/sort.h
++++ b/sort.h
+@@ -36,17 +36,34 @@
+       metal::numeric_limits<float>::quiet_NaN());
+ };
+
+-template <typename T>
++template <typename T, typename = void>
+ struct LessThan {
+   static constexpr constant T init = Init<T>::v;
+   METAL_FUNC bool operator()(T a, T b) const thread {
+-    if constexpr (metal::is_floating_point_v<T>) {
++    return a < b;
++  }
++};
++
++template <typename T>
++struct LessThan<T, metal::enable_if_t<metal::is_floating_point_v<T>>> {
++  static constexpr constant T init = Init<T>::v;
++  METAL_FUNC bool operator()(T a, T b) const thread {
++    {
+       bool an = metal::isnan(a);
+       bool bn = metal::isnan(b);
+       if (an | bn) {
+         return (!an) & bn;
+       }
+-    } else if constexpr (metal::is_same_v<T, complex64_t>) {
++    }
++    return a < b;
++  }
++};
++
++template <typename T>
++struct LessThan<T, metal::enable_if_t<metal::is_same_v<T, complex64_t>>> {
++  static constexpr constant T init = Init<T>::v;
++  METAL_FUNC bool operator()(T a, T b) const thread {
++    {
+       bool an = metal::isnan(a.real) || metal::isnan(a.imag);
+       bool bn = metal::isnan(b.real) || metal::isnan(b.imag);
+       if (an | bn) {
+--- a/steel/utils/integral_constant.h
++++ b/steel/utils/integral_constant.h
+@@ -101,12 +101,13 @@
+ }
+
+ template <int start, int stop, int step, typename F>
+-constexpr void const_for_loop(F f) {
+-  if constexpr (start < stop) {
+-    constexpr auto idx = Int<start>{};
+-    f(idx);
+-    const_for_loop<start + step, stop, step, F>(f);
+-  }
++constexpr metal::enable_if_t<(start >= stop)> const_for_loop(F) {}
++
++template <int start, int stop, int step, typename F>
++constexpr metal::enable_if_t<(start < stop)> const_for_loop(F f) {
++  constexpr auto idx = Int<start>{};
++  f(idx);
++  const_for_loop<start + step, stop, step, F>(f);
+ }
+
+ #undef integral_const_binop
+--- a/steel/attn/kernels/steel_attention.h
++++ b/steel/attn/kernels/steel_attention.h
+@@ -358,7 +358,7 @@
+
+           STEEL_PRAGMA_UNROLL
+           for (short jj = 0; jj < stile_t::MMAFrag_t::kElemsPerFrag; jj++) {
+-            if constexpr (is_bool) {
++            if (is_bool) {
+               Stile.frag_at(i, j)[jj] =
+                   mfrag[jj] ? Stile.frag_at(i, j)[jj] : neg_inf;
+             } else {
+@@ -428,7 +428,7 @@
+       for (short id = 0; id < TD; id++) {
+         STEEL_PRAGMA_UNROLL
+         for (short ik = 0; ik < TK; ik++) {
+-          if constexpr (BD >= 128) {
++          if (BD >= 128) {
+             simdgroup_barrier(mem_flags::mem_none);
+           }
+
+@@ -438,6 +438,6 @@
+           Vtile.template load<T, 1, 1, LDV_tgp, 1>(
+               &Vs[Vs_offset + kk * LDV_tgp + dd]);
+
+-          if constexpr (BD >= 128) {
++          if (BD >= 128) {
+             simdgroup_barrier(mem_flags::mem_none);
+           }

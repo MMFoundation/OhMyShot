@@ -29,9 +29,9 @@ public enum AutomationCommand: Equatable, Sendable {
     case allInOne(AutomationRegion)
     case captureArea(AutomationRegion, action: CaptureAction?)
     case capturePreviousArea(action: CaptureAction?)
-    case captureFullscreen(action: CaptureAction?)
+    case captureFullscreen(action: CaptureAction?, display: Int? = nil, cursor: Bool? = nil)
     case captureWindow(action: CaptureAction?)
-    case selfTimer(action: CaptureAction?)
+    case selfTimer(action: CaptureAction?, region: AutomationRegion = .init(), seconds: Int? = nil, cursor: Bool? = nil)
     case scrollingCapture(AutomationRegion, start: Bool, autoscroll: Bool)
     case pin(file: URL?)
     case recordScreen(AutomationRegion)
@@ -61,6 +61,19 @@ public enum AutomationCommand: Equatable, Sendable {
     case openHistory
     case restoreRecentlyClosed
     case openSettings(tab: SettingsTab)
+
+    /// The display and optional area to resolve before a screen command can affect another capture.
+    /// File-based recognition ignores the area because it never reads the screen.
+    public var screenRegion: AutomationRegion? {
+        switch self {
+        case .captureFullscreen(_, let display, _): AutomationRegion(display: display)
+        case .allInOne(let region), .captureArea(let region, _), .selfTimer(_, let region, _, _),
+             .scrollingCapture(let region, _, _), .recordScreen(let region), .captureText(nil, let region, _),
+             .captureFormula(nil, let region), .annotateArea(let region), .translateArea(let region):
+            region
+        default: nil
+        }
+    }
 
     /// Whether the command captures the screen, which needs Screen Recording.
     public var readsScreen: Bool {

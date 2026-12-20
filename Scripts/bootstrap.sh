@@ -8,6 +8,12 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   exit 1
 fi
 
+# SwiftPM package targets in the IDE do not inherit the app's compiler flags.
+python3 -I Scripts/pack-mlx-kernels.py --prepare
+if [ "${1:-}" = --if-needed ] && [ -f OhMyShot.xcodeproj/project.pbxproj ] &&
+    [ ! project.yml -nt OhMyShot.xcodeproj/project.pbxproj ]; then
+  exit 0
+fi
 xcodegen generate --quiet
 # The package versions the app is built with, which the generated project would otherwise resolve afresh: only into a
 # project that has none yet, so versions Xcode has resolved since stay until they're copied back (Docs/release.md).

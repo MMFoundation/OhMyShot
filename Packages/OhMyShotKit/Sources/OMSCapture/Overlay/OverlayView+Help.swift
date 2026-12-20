@@ -7,6 +7,10 @@ extension OverlayView {
         String(localized: "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels.", bundle: .module)
     }
 
+    static var adjustAreaHelp: String {
+        String(localized: "Press Tab before or during a drag to adjust the selection. Then press Return to confirm.", bundle: .module)
+    }
+
     /// The keys of what is being chosen, for VoiceOver's help and for ? to show: the purpose's while an area is chosen, and
     /// while pointing at a window, the window controls.
     func updateHelp() {
@@ -14,14 +18,14 @@ extension OverlayView {
         if purpose == .measure, delegate?.pinnedMeasurements(for: self) != nil {
             help = Sentences.joined(help, String(localized: "P pins the measurement to the screen. Right-click to pin one of its lines, or to clear pinned measurements.", bundle: .module))
         }
-        if isAllInOne, mode == .area {
+        if isAllInOne, mode == .area, !isDraggingSelection {
             let selectionKeys = toolbar.areaOnly
                 ? String(localized: "Area only. Press Space or click Auto for automatic selection.", bundle: .module)
                 : String(localized: "Press Space or A for area only. Use Tab to cycle windows and Return to choose.", bundle: .module)
             help = Sentences.joined(help, selectionKeys)
         }
         if supportsKeyboardFraming { help = keyboardFramingHelp(after: help) }
-        if selfTimerDelay != nil {
+        if selfTimerDelay != nil, !isDraggingSelection {
             help = Sentences.joined(help, String(localized: "Press D or 1–5 to change the Self-Timer delay for this capture.", bundle: .module))
         }
         setAccessibilityHelp(help)
@@ -107,9 +111,7 @@ extension OverlayView {
         var rows: [ShortcutPanel.Row] = []
         if purpose != .text { rows.append(Self.keepShapeRow) }
         if snapsToText { rows.append(Self.placeFreelyRow) }
-        if purpose.opensSizeControl(allInOne: isAllInOne) {
-            rows.append(ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Type a size", bundle: .module)))
-        }
+        if let adjustAreaRow { rows.append(adjustAreaRow) }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: isAllInOne ? String(localized: "Back to Auto", bundle: .module) : Self.chooseAWindow))
         if opensWindowChooser, !isAllInOne { rows.append(Self.allWindowsRow) }
         if purpose.recallsLastArea { rows.append(Self.lastAreaRow) }
@@ -140,8 +142,13 @@ extension OverlayView {
         }
     }
 
-    /// During a drag: Shift's shape, Option's center (but in Capture Text), Space to move it, Command's free edges where
-    /// they snap, the arrows on the corner, and Delete to start over.
+    /// Tab keeps the selection adjustable even if the drag has already started. Once framed, the frame
+    /// lists Return for its primary action and Tab for its size fields instead.
+    private var adjustAreaRow: ShortcutPanel.Row? {
+        guard purpose.opensSizeControl(allInOne: isAllInOne) else { return nil }
+        return ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Adjust selection, then ↩", bundle: .module))
+    }
+
     private var dragRows: [ShortcutPanel.Row] {
         var rows: [ShortcutPanel.Row] = []
         if purpose != .text {
@@ -149,6 +156,7 @@ extension OverlayView {
             rows.append(ShortcutPanel.Row(key: KeyCap.option, label: String(localized: "Hold to grow from center", bundle: .module)))
         }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Hold to move", bundle: .module)))
+        if let adjustAreaRow { rows.append(adjustAreaRow) }
         if snapsToText { rows.append(Self.placeFreelyRow) }
         return rows + [
             Self.moveCornerRow,
@@ -202,7 +210,10 @@ extension OverlayView {
         if mode == .window {
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
-        let help = areaSelectionHelp
+        var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
+            ? String(localized: "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over.", bundle: .module)
+            : areaSelectionHelp
+        if purpose.opensSizeControl(allInOne: isAllInOne) { help = Sentences.joined(help, Self.adjustAreaHelp) }
         guard snapsToText else { return help }
         return Sentences.joined(help, String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module))
     }
@@ -217,9 +228,9 @@ extension OverlayView {
         switch purpose {
         case .text where selectsLiveTranslation: Self.liveTranslationHelp
         case .text: String(localized: "Drag over text to copy it. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
-        case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to choose a window instead. Press Escape to cancel.", bundle: .module)
+        case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
         case .screenshot where isAllInOne: String(localized: "Drag to select an area. In Auto, you can also click a window. Press W to choose a window, F to capture the whole screen, E to mark up, O to copy text, T to translate, S for a scrolling capture, R to record, D for a self-timer, I to pick a color, or M to measure. Press Escape to cancel.", bundle: .module)
-        case .screenshot: String(localized: "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to capture a window instead. Press Escape to cancel.", bundle: .module)
+        case .screenshot: String(localized: "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to capture a window instead. Press Escape to cancel.", bundle: .module)
         case .color: String(localized: "Click or press Return to copy the color under the crosshair; with Option, see it in every notation. Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift. Press Escape to cancel.", bundle: .module)
         case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement, Return copies it and closes, F captures the screen with the measurement on it, and Tab switches between points and pixels. T cycles edge tolerance; plus and minus adjust it. The arrow keys move a pixel. Press Escape to cancel.", bundle: .module)
         case .record: String(localized: "Drag over an area to record it, or click to record the whole screen. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)

@@ -679,6 +679,34 @@ struct PictureExportTests {
         #expect(try decode(Data(contentsOf: copies.last!)).image.width == 20)
     }
 
+    @Test func clipboardBatchesAreIndependentAndIncompleteCopiesLeaveNoFiles() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = folder.appending(path: "Exports")
+        let source = folder.appending(path: "Sample.png")
+        let red = try picture(16, 8, color: [255, 0, 0, 255])
+        let original = try ImageExporter.encoded(red, as: .png)
+        try original.write(to: source)
+        let count = ExportedFiles.clipboardFilesKept + 2
+        let inputs = Array(repeating: (source, Double?.some(1), ScreenshotOutput.standard), count: count)
+        let batch = try ExportedFiles.filesForClipboard(inputs, in: cache)
+        #expect(Set(batch).count == count)
+        try ImageExporter.encoded(picture(16, 8), as: .png).write(to: source, options: .atomic)
+        for file in batch { #expect(try Data(contentsOf: file) == original) }
+        let missing = folder.appending(path: "Missing.png")
+        #expect(throws: (any Error).self) {
+            try ExportedFiles.filesForClipboard([(source, 1, .standard), (missing, 1, .standard)], in: cache)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: cache.appending(path: "Clipboard").path).count == 1)
+        #expect(throws: (any Error).self) {
+            try ExportedFiles.file(forClipboard: red, named: "Failure", pixelsPerPoint: 1, output: .standard, png: original, in: source)
+        }
+        ExportedFiles.removeOld(in: cache, now: Date.now.addingTimeInterval(ExportedFiles.lifetime + 1))
+        let next = try ExportedFiles.filesForClipboard([(source, 1, .standard)], in: cache)
+        #expect(next != [batch[0]])
+        for file in batch { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+    }
+
     @Test func wideGamutExtendedSpaceFallsBackToDisplayP3AndPinCacheSeparatesRevisions() throws {
         // Extended-range RGB falls back to Display P3 (not sRGB) when convertsToSRGB is false.
         let extended = try #require(CGColorSpace(name: CGColorSpace.extendedSRGB))

@@ -1,0 +1,47 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -244,7 +244,8 @@
+ let cmlx = Target.target(
+     name: "Cmlx",
+     path: "Source/Cmlx",
+-    exclude: platformExcludes + [
++    // The package test loads the actual Metal archive from the built app.
++    exclude: platformExcludes + (Context.environment["OMS_TEST_USE_APP_MLX"] == "1" ? ["mlx-generated/metal"] : []) + [
+         // vendor docs
+         "vendor-README.md",
+
+@@ -281,7 +282,6 @@
+         "mlx/python",
+         "mlx/setup.py",
+         "mlx/tests",
+-        "mlx/build",
+
+         // build variants (we are opting _out_ of these)
+         "mlx/mlx/io/no_safetensors.cpp",
+@@ -305,6 +305,7 @@
+         .headerSearchPath("mlx-generated/cuda"),
+     ],
+     cxxSettings: cxxSettings + [
++        .unsafeFlags(["-Wno-shorten-64-to-32"]),
+         .headerSearchPath("mlx"),
+         .headerSearchPath("mlx-c"),
+         .headerSearchPath("json/single_include/nlohmann"),
+@@ -361,6 +362,7 @@
+             ],
+             exclude: mlxSwiftExcludes,
+             swiftSettings: [
++                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                 .enableExperimentalFeature("StrictConcurrency")
+             ]
+         ),
+--- a/Source/MLX/MLXArray+maskFill.swift
++++ b/Source/MLX/MLXArray+maskFill.swift
+@@ -6,7 +6,7 @@
+     /// Scalar masked-score fill (`-finfo(dtype).max`) constructed directly in
+     /// `dtype`, so masked positions vanish under softmax — no `asType` to forget.
+     public static func maskFill(for dtype: DType) -> MLXArray {
+-        guard let info = dtype.finfo else {
++        guard dtype.finfo != nil else {
+             fatalError("maskFill requires a floating-point dtype, got \(dtype)")
+         }
+         return -dtype.greatestFiniteMagnitudeArray

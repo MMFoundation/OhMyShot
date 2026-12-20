@@ -15,7 +15,10 @@ with all its translations:
 | `App/Localizable.xcstrings` | The app target: menus, notifications, Shortcuts actions |
 | `App/InfoPlist.xcstrings` | What macOS shows when it asks for the camera, the microphone, or the local network |
 | `Extensions/Share/Localizable.xcstrings` | The Share menu extension |
-| `Packages/OhMyShotKit/Sources/<module>/Resources/Localizable.xcstrings` | Each package module: `OMSCore`, `OMSCapture`, `OMSUI`, `OMSAnnotate`, `OMSStudio` |
+| `Packages/OhMyShotKit/Sources/<module>/Resources/Localizable.xcstrings` | The catalogs for `OMSCore`, `OMSCapture`, `OMSUI`, `OMSAnnotate` and `OMSStudio` |
+
+`OMSStudio` and `OMSStudioUI` share the Studio catalog. `Scripts/sync-strings.sh` collects both targets'
+extracted strings in one invocation so editing a window keeps the renderer's translations and vice versa.
 
 The languages offered in Settings › General › Language are the ones in `App/Localizable.xcstrings`. A new
 language appears there once that catalog has it, so you don't need to change any code.

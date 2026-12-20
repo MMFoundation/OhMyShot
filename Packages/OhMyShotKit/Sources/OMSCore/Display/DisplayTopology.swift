@@ -1,4 +1,5 @@
 import AppKit
+import ColorSync
 import CoreGraphics
 import Observation
 import OSLog
@@ -8,6 +9,8 @@ import OSLog
 @Observable
 public final class DisplayTopology {
     public private(set) var layout: DisplayLayout
+    /// Changes even when the replacement has identical geometry and no usable serial number.
+    public private(set) var revision: UInt64 = 0
 
     /// Runs after each change, for example to dismiss an overlay sized for the old arrangement.
     @ObservationIgnored public var onChange: ((DisplayLayout) -> Void)?
@@ -26,6 +29,7 @@ public final class DisplayTopology {
     }
 
     public func rebuild() {
+        revision &+= 1
         let next = Self.currentLayout()
         guard next != layout else { return }
         layout = next
@@ -57,7 +61,20 @@ extension DisplayInfo {
             frame: screen.frame,
             pixelSize: pixelSize,
             backingScale: screen.backingScaleFactor,
-            maximumPotentialEDR: screen.maximumPotentialExtendedDynamicRangeColorComponentValue
+            maximumPotentialEDR: screen.maximumPotentialExtendedDynamicRangeColorComponentValue,
+            identity: DisplayIdentity.current(for: id)
+        )
+    }
+}
+
+extension DisplayIdentity {
+    public static func current(for id: CGDirectDisplayID) -> DisplayIdentity? {
+        guard let value = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+              let uuid = UUID(uuidString: CFUUIDCreateString(nil, value) as String),
+              uuid != UUID(uuidString: "00000000-0000-0000-0000-000000000000") else { return nil }
+        return DisplayIdentity(
+            uuid: uuid, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
+            serial: CGDisplaySerialNumber(id), isBuiltIn: CGDisplayIsBuiltin(id) != 0
         )
     }
 }

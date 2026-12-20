@@ -73,7 +73,7 @@
     <td width="50%" valign="top">
       <h3>🪶 Idle means idle</h3>
       In the menu bar it runs no timers, polls nothing, and holds no capture streams or event taps:
-      <b>0 wakeups</b> and <b>26 MB</b> after launch. Every number is <a href="#power-budget">measured and published</a>, misses included.
+      <b>0 idle wakeups</b> and <b>26–27 MB</b> across three samples with OCR models cached. See the <a href="#power-budget">measurements and targets</a>.
     </td>
     <td width="50%" valign="top">
       <h3>🔤 Text in pixels is data</h3>
@@ -106,13 +106,18 @@
       <h3>📸 Screenshots</h3>
       Area, window (with or without its shadow, on a background), full display, the previous area, and an interactive
       self-timer (<code>D</code> or <code>1</code>–<code>5</code> on screen, <code>Esc</code> to cancel). Areas can
-      cross displays, and the screen freezes while you choose. All-In-One sets up any of them from one bar.
+      cross displays, and the screen freezes while you choose. Capture Area takes the shot when you release the mouse.
+      For a closer fit, press <code>Tab</code> before releasing, adjust the selection, then press <code>Return</code>.
+      All-In-One keeps the selection adjustable by default. Add <b>Copy Without History</b> in Customize Toolbar
+      for a one-time image copy that skips History, saving and uploads.
     </td>
     <td width="50%" valign="top">
       <h3>🗂️ Quick Access and Capture History</h3>
       A card for each capture (dockable to any of the four screen corners) to copy, save, mark up, pin, upload, or drag
       out, plus a searchable history with text-in-image search, date and app filters, multi-select, 5-second Undo Trash,
-      and multi-column collages.
+      and multi-column collages. Select multiple screenshots to <b>Copy Combined Text</b> in grid order, or two to
+      <b>Compare Selected Screenshots</b> with a shared zoom level. Enable <b>Searchable text</b> when exporting a PDF
+      to recognize the rendered pages on this Mac.
     </td>
   </tr>
   <tr>
@@ -139,12 +144,16 @@
       and mute, camera (with background blur or removal), clicks, and keys. Record Audio keeps the sound alone as an M4A, and
       Voice Isolation can take the background noise out of the microphone. Studio edits recordings with timeline audio
       waveforms, master fades, non-destructive crop, draggable speed stretches (0.5×–4×) and cuts, cursor-following or
-      fixed zooms, and portable <code>.omsstudio</code> project packages. On macOS 27, with Replay on, the last 15
-      seconds can be saved at any time.
+      fixed zooms, and portable <code>.omsstudio</code> project packages. On macOS 15 or later, turn on Instant Replay
+      to buffer the last 15 seconds to 5 minutes. Set the Quick Save length separately in Settings › Recording.
+      Both lengths default to 30 seconds. With Selected Displays, replay pauses if every selected display disconnects
+      and resumes only when it recognizes a selected display. Studio redactions follow the same source frames through
+      edits. Review ambiguous masks in older projects before export.
     </td>
     <td width="50%" valign="top">
       <h3>📌 Pins, color, and measuring</h3>
-      Always-on-top pictures, text, and wide-gamut colors (restore up to 5 recently closed pins); a screen color picker
+      Group pinned pictures, text and wide-gamut colors by project, hide or show each group, and restore up to
+      five recently closed pins. Tools include a screen color picker
       and a pixel ruler that snaps to edges. <a href="Docs/measurement-snapping.md">Edge snapping →</a>
     </td>
   </tr>
@@ -157,17 +166,20 @@
     <td width="50%" valign="top">
       <h3>☁️ Sharing</h3>
       Uploads to your own S3-compatible (including Cloudflare R2), WebDAV, or custom HTTP storage (ShareX
-      <code>.sxcu</code> import supported); printing, email, and the Share menu.
+      <code>.sxcu</code> import supported), printing, email, and the Share menu. After editing, upload the current
+      version to get a matching link. Manage earlier uploads in Settings › Sharing › Recent uploads.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>⚙️ Automation &amp; CleanShot X migration</h3>
-      Drop-in CleanShot X URL compatibility: swap <code>cleanshot://</code> to <code>ohmyshot://</code> in existing
-      scripts and workflows, plus OhMyShot commands (<code>capture-formula</code>, <code>annotate-area</code>,
-      <code>translate-area</code>, <code>pick-color</code>, <code>measure</code>, <code>draw-on-screen</code>,
-      <code>save-replay</code>, <code>pin-from-clipboard</code>, <code>toggle-pins</code>), Shortcuts and Spotlight
-      actions, and a Raycast extension. <a href="Docs/automation.md">URL commands →</a>
+      Replace <code>cleanshot://</code> with <code>ohmyshot://</code> for supported commands. Fullscreen and
+      timed captures accept a display number and a cursor setting. A timer can also capture a specific area
+      after 1–99 seconds. Use <code>save-replay</code> to save the full available buffer. Other OhMyShot commands
+      include <code>capture-formula</code>, <code>annotate-area</code>, <code>translate-area</code>, <code>pick-color</code>,
+      <code>measure</code>, <code>draw-on-screen</code>, <code>pin-from-clipboard</code>, and <code>toggle-pins</code>.
+      OhMyShot also offers Shortcuts and Spotlight actions and a Raycast extension.
+      <a href="Docs/automation.md">URL commands and examples →</a>
     </td>
     <td width="50%" valign="top">
       <h3>🌐 Languages</h3>
@@ -188,24 +200,21 @@ System Settings › General › Login Items & Extensions › Sharing) and in Fin
 
 ## Power budget
 
-Every milestone is gated on measured numbers. The latest, with Debug builds on an Apple silicon Mac running macOS 27 beta
-(a 6K ultrawide beside a built-in XDR display):
+On an M3 Max running macOS 27.3, an isolated Release copy used 26–27 MB after launch with the Vision cache ready.
+After the first OCR warmup, the app settled at 27 MB. The [measurement log](Docs/perf.md) gives each workload, build and limitation.
 
-| Metric | Target | Measured |
+| Metric | Target | 2026-12-20 checks |
 | --- | --- | --- |
-| Idle CPU after launch (60 s average) | 0.0% | 0.06–0.09%, from macOS updating the menu bar; no timers of the app's own |
-| Idle wakeups | < 1 per second | **0** ✅ |
-| Memory after launch | < 30 MB | **26 MB** ✅ |
-| Memory after use, idle | < 60 MB | 57 MB after recording ✅; 68 MB after reading formulas and tables ❌ |
-| Shortcut → selection overlay | p95 < 50 ms | **p95 9.8 ms** ✅ |
-| Shortcut → frozen picture | p95 < 150 ms | **p95 47.7 ms** ✅ |
-| Text from a 1000 × 600 px area | < 300 ms | p50 187 ms ✅, p95 370 ms ❌ |
-| Recording 1080p at 60 fps | < 15% CPU | 15.7% ❌ |
-| App size, without model packs | < 30 MB | 37 MB installed (v0.5.0 release: 14.5 MB DMG / 18.2 MB ZIP) ❌ |
+| Idle CPU and wakeups, 60 intervals | 0.0% and < 1/s | 0.000–0.025% and 0 with models cached |
+| Memory after launch | < 30 MB | 26–27 MB with models cached |
+| Memory after cold OCR preparation | < 60 MB | 27 MB after both workers exited |
+| Shortcut to selection / frozen image | p95 < 50 / 150 ms | Real shortcut timing pending |
+| Local OCR on 34 generated images | < 300 ms for a typical 1000 × 600 region | Per-run p50 248–259 ms, p95 420–440 ms across mixed sizes |
+| 1080p60 scrolling test window | < 15% CPU | 9.76% independent, 11.00% tracked, no writer drops |
+| Application without model packs | < 30 MB | 29.40 MB before distribution signing |
 
-Model packs run in a helper process that exits when it is done, so they cost the app's own memory nothing. The full
-log, with methods, dates, and caveats, is in [Docs/perf.md](Docs/perf.md); measure your own Mac with
-`Scripts/power-sample.sh` and `Scripts/latency.sh`.
+Use `Scripts/power-sample.sh` and `Scripts/latency.sh` to check your own Mac. The recording fixture uses a
+synthetic moving pattern and no audio. The OCR corpus includes code, multiple languages and a tall page.
 
 ## Getting started
 
@@ -220,7 +229,7 @@ Releases are signed with a Developer ID and notarized by Apple, and the app keep
 
 ### Requirements
 
-- macOS 15 Sequoia or later on Apple silicon (Liquid Glass, HDR dual-capture, and Vision document table recognition use macOS 26+ APIs; Screen Replay requires macOS 27+)
+- macOS 15 Sequoia or later on Apple silicon, including Instant Replay. Liquid Glass, HDR dual-capture, and Vision document table recognition use macOS 26+ APIs.
 - Xcode 27 or later (the app is built with the macOS 27 SDK), with its Metal Toolchain (the VLM pack's MLX kernels
   need it): `xcodebuild -downloadComponent MetalToolchain`
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
@@ -230,11 +239,13 @@ Releases are signed with a Developer ID and notarized by Apple, and the app keep
 ```sh
 git clone https://github.com/MMFoundation/OhMyShot.git
 cd OhMyShot
-Scripts/bootstrap.sh   # generate OhMyShot.xcodeproj from project.yml
+Scripts/bootstrap.sh   # prepare pinned MLX sources and generate OhMyShot.xcodeproj
 Scripts/run.sh         # build the Debug app ("OhMyShot Dev") and launch it
 Scripts/test.sh        # run both packages' unit tests (OhMyShotKit, OhMyShotVLM)
 ```
 
+After bootstrap, open `OhMyShot.xcodeproj` to build directly in Xcode. Bootstrap prepares an ignored local
+copy of the pinned MLX sources for the IDE and the release build. See [Build details](Docs/release.md).
 `build.sh` and `run.sh` regenerate the project when `project.yml` changes. Debug builds use their own bundle
 identifier (`….ohmyshot.dev`), URL scheme (`ohmyshot-dev://`), and default shortcuts (⌃⌥⌘ plus a digit), so they
 can run next to a release build without fighting over permissions or shortcuts.

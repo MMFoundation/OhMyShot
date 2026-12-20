@@ -6,6 +6,7 @@ import OMSCore
 import QuartzCore
 import Testing
 @testable import OMSStudio
+@testable import OMSRecording
 
 extension StudioExportTests {
     /// The compositor draws a few frames at once and hands back the last one where nothing changed: neither may
@@ -125,6 +126,28 @@ extension StudioExportTests {
                 for y in 0..<height { data.append((base + y * row).assumingMemoryBound(to: UInt8.self), count: used) }
             }
             return data
+        }
+
+        @Test func aMaskCoversTheWholeFreezeEvenAfterItsOriginalEnd() async throws {
+            let source = try await Self.movie()
+            defer { try? FileManager.default.removeItem(at: source) }
+            let project = StudioProject(
+                padding: 0, cornerRadius: 0, shadow: 0, framesPerSecond: 10, showsCursor: false,
+                redactions: [.init(start: 0.2, end: 0.5, rect: CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.6))],
+                freezeFrames: [.init(at: 0.3, duration: 1.0)]
+            )
+            let renderer = StudioRenderer(
+                telemetry: .init(width: 320, height: 200, pixelsPerPoint: 1), project: project,
+                duration: 6, recordingSize: CGSize(width: 320, height: 200), background: nil
+            )
+            let composition = try await StudioComposition.make(
+                source: AVURLAsset(url: source), renderer: renderer, cuts: [], freezeFrames: project.freezeFrames
+            )
+            let frames = try await Self.composedFrames(composition)
+            let held = frames.filter { $0.time.seconds > 0.3 && $0.time.seconds < 1.3 }
+            #expect(!held.isEmpty && held.allSatisfy { $0.bytes[100 * 320 + 80] < 22 })
+            let later = try #require(frames.first { $0.time.seconds > 1.6 })
+            #expect(later.bytes[100 * 320 + 80] > 60)
         }
 
         @Test func framesHandedBackAreTheOnesThatWouldBeDrawn() async throws {

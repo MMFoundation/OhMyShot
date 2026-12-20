@@ -105,4 +105,32 @@ struct IssueFeaturesSettingsTests {
         let threshold = RecordingSizeTarget.autoStopThresholdBytes(forTargetBytes: 10_000_000)
         #expect(threshold > 9_000_000 && threshold < 10_000_000)
     }
+
+    @Test func recordingReportMeasuresTheFileLeftAfterRenderOrFallback() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Recording.mp4")
+        let target = RecordingSizeTarget.bytes(forMB: 10)
+        #expect(RecordingSizeReport.measuring(file, targetBytes: target) == nil)
+        for bytes in [target - 1, target, target + 1] {
+            let next = folder.appending(path: "Render.mp4")
+            try Data().write(to: next)
+            let handle = try FileHandle(forWritingTo: next)
+            try handle.truncate(atOffset: UInt64(bytes))
+            try handle.close()
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            try FileManager.default.moveItem(at: next, to: file)
+            let report = try #require(RecordingSizeReport.measuring(file, targetBytes: target))
+            #expect(report.actualBytes == bytes)
+            #expect(report.metTarget == (bytes <= target))
+            #expect(report.overageBytes == max(0, bytes - target))
+        }
+        #expect(RecordingSizeReport.measuring(file, targetBytes: 0) == nil)
+        let missing = folder.appending(path: "Failed render.mp4")
+        #expect(throws: (any Error).self) {
+            try AtomicFileCopy.perform(from: missing, to: file, copy: { try FileManager.default.copyItem(at: $0, to: $1) })
+        }
+        #expect(RecordingSizeReport.measuring(file, targetBytes: target)?.actualBytes == target + 1)
+    }
 }

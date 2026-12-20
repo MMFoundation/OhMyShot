@@ -12,6 +12,7 @@ import OMSCore
 import OMSOCR
 import OMSRecording
 import OMSStudio
+import OMSStudioUI
 import OMSUI
 import OSLog
 import ScreenCaptureKit

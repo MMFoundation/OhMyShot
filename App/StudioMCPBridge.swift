@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import OMSCore
 import OMSStudio
+import OMSStudioUI
 
 /// Connects the embedded `ohmyshot-mcp` server to live Studio windows and Capture History while Settings › Automation
 /// › Enable local MCP server is on, through a `StudioMCPListener` on the local user-only Unix domain socket
@@ -61,7 +62,8 @@ final class StudioMCPBridge: StudioMCPHost {
                 pixelHeight: entry.pixelHeight,
                 isOpenInStudio: openIDs.contains(entry.id),
                 hasStudioProject: history.hasStudioProject(entry),
-                filePath: history.fileURL(for: entry).path(percentEncoded: false)
+                filePath: recordings.canDeliverRecording(id: entry.id, at: history.fileURL(for: entry), notify: false)
+                    ? history.fileURL(for: entry).path(percentEncoded: false) : nil
             ))
         }
         return results
@@ -108,14 +110,14 @@ final class StudioMCPBridge: StudioMCPHost {
             guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
                 throw NSError(domain: "StudioMCP", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(filePath)"])
             }
-            let beforeIDs = Set(recordings.studioWindows.keys)
             if url.pathExtension.lowercased() == StudioPackage.fileExtension {
+                let beforeIDs = Set(recordings.studioWindows.keys)
                 await recordings.importStudioPackage(at: url)
-            } else {
-                await recordings.openExternalVideoInTimelineEditor(at: url)
-            }
-            if let opened = recordings.studioWindows.first(where: { !beforeIDs.contains($0.key) }) ?? recordings.studioWindows.first {
-                return (opened.key.uuidString, opened.value.studio)
+                if let opened = recordings.studioWindows.first(where: { !beforeIDs.contains($0.key) }) {
+                    return (opened.key.uuidString, opened.value.studio)
+                }
+            } else if let id = await recordings.openExternalVideoInTimelineEditor(at: url), let controller = recordings.studioWindows[id] {
+                return (id.uuidString, controller.studio)
             }
             throw NSError(domain: "StudioMCP", code: 500, userInfo: [NSLocalizedDescriptionKey: "Could not open \(filePath) in Studio."])
         }

@@ -93,8 +93,11 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         NSPanel(contentRect: CGRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     }
 
-    private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<300 {
+    private func waitFor(
+        timeout: Duration = .seconds(3), _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -468,6 +471,17 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         previewPanel: QLPreviewPanel
     ) async throws {
         try await focusCard(scenario.focused.id, in: stack)
+        // The click and the Space key are distinct events. Allow WindowServer to finish
+        // transferring key status to the nonactivating card panel before sending Space.
+        var since: ContinuousClock.Instant?
+        try await waitFor {
+            guard NSApp.isActive, NSApp.keyWindow === panel, panel.firstResponder === stack else {
+                since = nil
+                return false
+            }
+            guard let start = since else { since = .now; return false }
+            return start.duration(to: .now) >= .milliseconds(120)
+        }
         #expect(cards.selectedID == scenario.focused.id)
         #expect(selectedCardIDs(in: stack) == [scenario.focused.id])
         #expect(NSApp.keyWindow === panel)
@@ -476,13 +490,16 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
 
         try sendKey(" ", code: 49, to: panel)
         try await waitFor { stack.quickLook.isShowing }
+        try await waitFor { (previewPanel.currentController as AnyObject?) === stack }
+        try await waitFor { previewPanel.currentPreviewItem?.previewItemURL == scenario.focused.fileURL }
+        // Quick Look loads the image asynchronously. The key responder can be a sibling
+        // of its image view, so inspect the panel's content and verify focus separately.
+        try await waitFor(timeout: .seconds(10)) { hasImagePreview(in: previewPanel.contentView) }
         try await waitFor { NSApp.keyWindow === previewPanel }
-        try await waitFor {
-            (previewPanel.currentController as AnyObject?) === stack
-                && previewPanel.currentPreviewItem?.previewItemURL == scenario.focused.fileURL
-                && hasImagePreview(in: previewPanel.firstResponder as? NSView)
-        }
         #expect(stack.quickLook.isShowing)
+        #expect((previewPanel.currentController as AnyObject?) === stack)
+        #expect(previewPanel.currentPreviewItem?.previewItemURL == scenario.focused.fileURL)
+        #expect(hasImagePreview(in: previewPanel.contentView))
         #expect(NSApp.keyWindow === previewPanel)
         #expect(!panel.isKeyWindow)
         #expect(cards.selectedID == scenario.focused.id)
@@ -549,36 +566,70 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         let policy = app.activationPolicy()
         let previousApp = NSWorkspace.shared.frontmostApplication
         defer { app.setActivationPolicy(policy); previousApp?.activate() }
-        let needsEventLoop = !app.isRunning
-        if needsEventLoop {
-            await withCheckedContinuation { started in
-                RunLoop.main.perform {
-                    MainActor.assumeIsolated {
-                        started.resume()
-                        app.run()
-                    }
+        if app.isRunning { return try await withPreviewWindow(run) }
+        let (stopped, loop) = AsyncStream<Void>.makeStream()
+        await withCheckedContinuation { started in
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    started.resume()
+                    app.run()
+                    loop.finish()
                 }
             }
         }
-        defer {
-            if needsEventLoop {
-                app.stop(nil)
-                if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
-                                                 windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
-                    app.postEvent(wake, atStart: true)
-                }
-            }
+        var failure: (any Error)?
+        do { try await withPreviewWindow(run) } catch { failure = error }
+        // stop() only requests a stop. Wait for run() to return before restoring
+        // activation or starting the next test with a half-stopped event loop.
+        app.stop(nil)
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            app.postEvent(wake, atStart: true)
         }
+        for await _ in stopped {}
+        if let failure { throw failure }
+    }
+
+    private func withPreviewWindow(_ run: (NSWindow) async throws -> Void) async throws {
+        let app = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 160, height: 100), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         AppActivation.bringForward(window)
         defer { window.close() }
-        try await waitFor { app.isActive && app.keyWindow === window }
+        // Let AppActivation's queued key-window correction finish before the test moves
+        // focus to the stack, otherwise the host can reclaim it from Quick Look.
+        await withCheckedContinuation { ready in DispatchQueue.main.async { ready.resume() } }
+        try await waitFor {
+            app.isActive && app.keyWindow === window
+                && NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        }
         try await run(window)
     }
 
-    @Test func escapeFromQuickLookReturnsKeyCommandsToVisibleCardStack() async throws {
-        try await withQuickLookHost { _ in try await exerciseEscape() }
+    // Quick Look has a single shared panel. Keep the foreground app and the event loop
+    // stable between its two native scenarios, even when the previous app activates slowly.
+    private nonisolated struct PreviewHost: SuiteTrait, TestScoping {
+        @TaskLocal static var window: NSWindow?
+
+        func provideScope(
+            for test: Test, testCase: Test.Case?, performing function: @concurrent @Sendable () async throws -> Void
+        ) async throws {
+            try await QuickAccessWindowTests.QuickAccessFocusTests().withQuickLookHost { window in
+                try await Self.$window.withValue(window) { try await function() }
+            }
+        }
+    }
+
+    @Suite(.serialized, PreviewHost())
+    struct NativePreview {
+        @Test func escapeFromQuickLookReturnsKeyCommandsToVisibleCardStack() async throws {
+            try await QuickAccessWindowTests.QuickAccessFocusTests().exerciseEscape()
+        }
+
+        @Test func anotherResponderTakingQuickLookControlDoesNotReturnKeyboardToStack() async throws {
+            let history = try #require(PreviewHost.window)
+            try await QuickAccessWindowTests.QuickAccessFocusTests().exerciseTakeover(in: history)
+        }
     }
 
     private final class OtherPreviewController: NSView, QLPreviewPanelDataSource {
@@ -590,7 +641,10 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         }
 
         nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-            MainActor.assumeIsolated { panel.dataSource = self }
+            MainActor.assumeIsolated {
+                panel.dataSource = self
+                panel.reloadData()
+            }
         }
 
         nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
@@ -604,38 +658,39 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         }
     }
 
-    @Test func anotherResponderTakingQuickLookControlDoesNotReturnKeyboardToStack() async throws {
-        try await withQuickLookHost { history in
-            let other = OtherPreviewController()
-            history.contentView = other
-            try await withQuickLookFixture { context in
-                let quickLook = context.stack.quickLook
-                let callbacks = observeQuickLookCallbacks(quickLook)
-                let preview: QLPreviewPanel = QLPreviewPanel.shared()
-                let hidesOnDeactivate = preview.hidesOnDeactivate
-                defer { preview.orderOut(nil) }
-                try await focusAndOpenQuickLook(context.scenario, cards: context.cards, stack: context.stack,
-                                                panel: context.panel, previewPanel: preview)
-                let otherURL = context.scenario.focused.fileURL.deletingLastPathComponent().appending(path: "external.png")
-                try context.scenario.previewPNG.write(to: otherURL)
-                other.url = otherURL
-                history.makeFirstResponder(other)
-                history.makeKeyAndOrderFront(nil)
-                try await waitFor { (preview.currentController as AnyObject?) === other && callbacks.ownershipLost == 1 }
-                #expect(preview.isVisible)
-                #expect((preview.dataSource as AnyObject?) === other)
-                #expect(preview.currentPreviewItem?.previewItemURL == otherURL)
-                #expect(preview.hidesOnDeactivate == hidesOnDeactivate)
-                #expect(!quickLook.isShowing)
-                #expect(quickLook.url == nil)
-                #expect(context.cards.selectedID == nil)
-                preview.orderOut(nil)
-                try await waitFor { !preview.isVisible && NSApp.keyWindow === history }
-                #expect(!context.panel.isKeyWindow)
-                #expect(callbacks.closed == 0)
-                #expect(callbacks.ownershipLost == 1)
-                try expectDisposableHistoryUnchanged(context)
-            }
+    private func exerciseTakeover(in history: NSWindow) async throws {
+        defer { history.contentView = nil }
+        let other = OtherPreviewController()
+        history.contentView = other
+        try await withQuickLookFixture { context in
+            let quickLook = context.stack.quickLook
+            let callbacks = observeQuickLookCallbacks(quickLook)
+            let preview: QLPreviewPanel = QLPreviewPanel.shared()
+            let hidesOnDeactivate = preview.hidesOnDeactivate
+            defer { preview.orderOut(nil) }
+            try await focusAndOpenQuickLook(context.scenario, cards: context.cards, stack: context.stack,
+                                            panel: context.panel, previewPanel: preview)
+            let otherURL = context.scenario.focused.fileURL.deletingLastPathComponent().appending(path: "external.png")
+            try context.scenario.previewPNG.write(to: otherURL)
+            other.url = otherURL
+            history.makeFirstResponder(other)
+            history.makeKeyAndOrderFront(nil)
+            try await waitFor { (preview.currentController as AnyObject?) === other && callbacks.ownershipLost == 1 }
+            // Ownership can change before the shared panel publishes the new item.
+            try await waitFor { preview.currentPreviewItem?.previewItemURL == otherURL }
+            #expect(preview.isVisible)
+            #expect((preview.dataSource as AnyObject?) === other)
+            #expect(preview.currentPreviewItem?.previewItemURL == otherURL)
+            #expect(preview.hidesOnDeactivate == hidesOnDeactivate)
+            #expect(!quickLook.isShowing)
+            #expect(quickLook.url == nil)
+            #expect(context.cards.selectedID == nil)
+            preview.orderOut(nil)
+            try await waitFor { !preview.isVisible && NSApp.keyWindow === history }
+            #expect(!context.panel.isKeyWindow)
+            #expect(callbacks.closed == 0)
+            #expect(callbacks.ownershipLost == 1)
+            try expectDisposableHistoryUnchanged(context)
         }
     }
 
@@ -650,6 +705,7 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
             let stack = try #require(cards.stack)
             let panel = try #require(cards.debugPanel as? QuickAccessPanel)
             let previewPanel: QLPreviewPanel = QLPreviewPanel.shared()
+            defer { if previewPanel.isVisible { previewPanel.orderOut(nil) } }
             try await focusAndOpenQuickLook(scenario, cards: cards, stack: stack, panel: panel, previewPanel: previewPanel)
             try await closeQuickLookAndReturnFocus(scenario, cards: cards, stack: stack, panel: panel, previewPanel: previewPanel)
             try await deleteAndCopyVisibleNeighbor(scenario, cards: cards, stack: stack, panel: panel, copies: copies)

@@ -26,7 +26,16 @@ public final class UploadCenter {
         let fileURL: URL
         let originalName: String?
         let destinationID: UUID
+        let version: UploadSourceVersion
+        /// The particular file handed to the uploader (possibly a converted copy).
+        let fileRevision: String?
         let finished: @MainActor (UploadResult, UploadDestination) -> Void
+
+        var stillHasFile: Bool {
+            guard version.isVersioned else { return true }
+            guard let fileRevision else { return false }
+            return (try? ExportedFiles.revision(of: fileURL)) == fileRevision
+        }
     }
 
     private struct Entry {
@@ -38,6 +47,7 @@ public final class UploadCenter {
     @ObservationIgnored private let store: UploadDestinationStore
     @ObservationIgnored private let uploader: Uploader
     private var entries: [UUID: Entry] = [:]
+    @ObservationIgnored public var sourceVersion: @MainActor (UUID) -> UploadSourceVersion = { _ in .untracked }
 
     /// Told when a capture's upload begins, moves, ends, or is dropped (nil), with the destination's name.
     @ObservationIgnored public var onChange: ((_ captureID: UUID, _ status: UploadStatus?, _ destinationName: String) -> Void)?
@@ -53,7 +63,7 @@ public final class UploadCenter {
     ///   - originalName: The name the person knows the capture by; history files are stored under others.
     ///   - destinationID: nil for the default destination.
     ///   - finished: Runs once, on the main actor, when the file is up, with its result and destination. It
-    ///     is where a link is copied and announced; a retry runs it too.
+    ///     also records a completed transfer of an older version for removal from storage.
     /// - Returns: false when there is no such destination, or the capture is already uploading.
     @discardableResult
     public func start(
@@ -66,15 +76,26 @@ public final class UploadCenter {
         guard let destination = destinationID.flatMap(store.destination(id:)) ?? (destinationID == nil ? store.defaultDestination : nil) else {
             return false
         }
-        return begin(captureID, Request(fileURL: fileURL, originalName: originalName, destinationID: destination.id, finished: finished), destination)
+        let version = sourceVersion(captureID)
+        guard version != .unavailable else { return false }
+        let revision = version.isVersioned ? try? ExportedFiles.revision(of: fileURL) : nil
+        return begin(captureID, Request(fileURL: fileURL, originalName: originalName, destinationID: destination.id,
+                                        version: version, fileRevision: revision, finished: finished), destination)
+    }
+
+    public func isCurrent(_ captureID: UUID) -> Bool {
+        guard let entry = entries[captureID] else { return false }
+        if case .failed = entry.job.state, entry.request.fileRevision != nil, !entry.request.stillHasFile { return false }
+        return entry.request.version.matches(sourceVersion(captureID))
     }
 
     public func canRetry(captureID: UUID) -> Bool {
-        entries[captureID].flatMap(retryDestination) != nil
+        isCurrent(captureID) && entries[captureID].flatMap(retryDestination) != nil
     }
 
     private func retryDestination(_ entry: Entry) -> UploadDestination? {
-        guard case .failed = entry.job.state, let current = store.destination(id: entry.request.destinationID) else { return nil }
+        guard case .failed = entry.job.state, entry.request.stillHasFile,
+              let current = store.destination(id: entry.request.destinationID) else { return nil }
         if let identity = entry.job.destination.storageIdentity { return current.storageIdentity == identity ? current : nil }
         return current.configuration == entry.job.destination.configuration ? current : nil
     }
@@ -83,7 +104,7 @@ public final class UploadCenter {
     @discardableResult
     public func retry(captureID: UUID) -> Bool {
         guard
-            let entry = entries[captureID], let destination = retryDestination(entry)
+            isCurrent(captureID), let entry = entries[captureID], let destination = retryDestination(entry)
         else { return false }
         return begin(captureID, entry.request, destination, multipartSource: entry.job.multipartSource)
     }
@@ -92,7 +113,15 @@ public final class UploadCenter {
         if let running = entries[captureID], !running.job.state.isFinal { return false }
         let job = UploadJob(fileURL: request.fileURL, destination: destination, originalName: request.originalName, uploader: uploader, multipartSource: multipartSource)
         entries[captureID] = Entry(job: job, request: request, observer: nil)
-        job.start()
+        if request.version.isVersioned {
+            // A recording can be several GB. MultipartSource holds one open file across its parts.
+            let snapshot = if case .screenshot = request.version { true } else { false }
+            job.start(snapshot: snapshot, ifCurrent: { [weak self] in
+                self?.isCurrent(captureID) == true && request.stillHasFile
+            })
+        } else {
+            job.start()
+        }
         entries[captureID]?.observer = Task { [weak self] in
             // Ends with the job: the observation finishes once the state is final.
             let progress = observeValuesUntilNil { () -> UploadStatus? in
@@ -122,11 +151,11 @@ public final class UploadCenter {
         case .finished(let result):
             Log.upload.notice("Upload finished")
             entry.request.finished(result, job.destination)
-            onChange?(captureID, .finished(link: result.link), job.destination.name)
+            onChange?(captureID, status(for: captureID), job.destination.name)
         case .failed(let error):
             // What the server said is the person's to read on the card, not for the log.
             Log.upload.error("Upload failed")
-            onChange?(captureID, .failed(message: error.localizedDescription), job.destination.name)
+            onChange?(captureID, isCurrent(captureID) ? .failed(message: error.localizedDescription) : nil, job.destination.name)
         case .cancelled, .waiting, .uploading:
             Log.upload.notice("Upload cancelled")
             entries[captureID] = nil
@@ -138,6 +167,7 @@ public final class UploadCenter {
 
     public func status(for captureID: UUID) -> UploadStatus? {
         guard let entry = entries[captureID] else { return nil }
+        guard !entry.job.state.isFinal || isCurrent(captureID) else { return nil }
         switch entry.job.state {
         case .waiting: return .uploading(fraction: 0)
         case .uploading(let fraction): return .uploading(fraction: fraction)

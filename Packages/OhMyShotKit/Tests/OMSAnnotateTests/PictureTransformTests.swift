@@ -52,6 +52,36 @@ struct PictureTransformTests {
 
     // MARK: Orientation
 
+    @Test func searchableTextExclusionsFollowCropRotationExportScaleAndMagnifiers() throws {
+        var document = makeDocument()
+        document.canvas = CGRect(x: 100, y: 20, width: 100, height: 80)
+        document.items.append(Annotation(shape: .magnifier(.init(
+            source: CGPoint(x: 170, y: 60), center: CGPoint(x: 125, y: 45), radius: 16
+        )), style: Style()))
+        let rotated = try #require(document.applying(.rotateRight))
+        let exclusions = try rotated.visibleRedactions(imageSize: CGSize(width: 80, height: 100),
+                                                        exportSize: CGSize(width: 40, height: 50))
+        #expect(exclusions.count == 2)
+        #expect(exclusions[0] == CGRect(x: 14, y: 24, width: 12, height: 22))
+        #expect(exclusions[1].contains(CGPoint(x: 27.5, y: 12.5)))
+        #expect(!exclusions.contains { $0.contains(CGPoint(x: 3, y: 45)) })
+        #expect(throws: CocoaError.self) {
+            try rotated.visibleRedactions(imageSize: CGSize(width: 100, height: 80), exportSize: CGSize(width: 50, height: 40))
+        }
+    }
+
+    @Test func searchableTextExclusionsCoverBalancedAndUnbalancedBackdropPlacements() throws {
+        for balanced in [false, true] {
+            var document = makeDocument()
+            document.backdrop = Backdrop(fill: .blur, padding: 0.1, inset: 0.05, balanced: balanced)
+            let edges = EdgeAnalysis(opaque: true, edgeColor: .white, content: CGRect(x: 25, y: 10, width: 168, height: 68))
+            let output = try #require(document.backdropLayout(edges: edges)).output.integral
+            let exclusions = try document.visibleRedactions(imageSize: output.size, exportSize: output.size)
+            let region = CGRect(x: 150 - output.minX, y: 50 - output.minY, width: 40, height: 20)
+            #expect(exclusions.count == 1 && exclusions[0].contains(region))
+        }
+    }
+
     @Test func eachOperationComposesOnTopOfTheOrientationBeforeIt() {
         let source = CGSize(width: 30, height: 20)
         let probe = CGPoint(x: 7, y: 3)
@@ -216,7 +246,7 @@ struct PictureTransformTests {
     @Test func theCaptureIsTurnedPixelForPixel() throws {
         let grid = makeGrid(width: 3, height: 2)
         let document = AnnotationDocument(pixelSize: CGSize(width: 3, height: 2), scale: 1)
-        #expect(try #require(document.picture(from: grid)) === grid)
+        #expect(document.picture(from: grid) === grid)
 
         // (x, y) of the capture is at (height - 1 - y, x) once turned right.
         let rightDocument = try #require(document.applying(.rotateRight))

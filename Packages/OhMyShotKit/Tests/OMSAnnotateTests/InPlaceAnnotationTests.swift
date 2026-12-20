@@ -86,6 +86,110 @@ struct InPlaceAnnotationTests {
         #expect(result.area == CGRect(x: 80, y: 40, width: 100, height: 60))
     }
 
+    @Test func cancellingTheNameKeepsTheSameCanvasAndUndoStepsUntilOneConfirmedSave() async throws {
+        var prompts = 0, delivered: [InPlaceAnnotationView.Result] = [], others = 0
+        var actions = InPlaceAnnotationView.Actions(
+            copy: { _ in others += 1 }, save: { _ in others += 1 }, openInEditor: { _ in others += 1 }, cancel: { others += 1 }
+        )
+        actions.prepareSave = { result, _ in
+            prompts += 1
+            if prompts == 1 { return nil }
+            return { delivered.append(result) }
+        }
+        let view = InPlaceAnnotationView(
+            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
+        )
+        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = view
+        window.makeFirstResponder(view.canvas)
+        let session = view.session
+        // Two drags are separate AppKit events. These two synthetic draws otherwise share one run-loop event.
+        session.undoManager.groupsByEvent = false
+        for x in [170, 215] {
+            session.undoManager.beginUndoGrouping()
+            var doc = session.document
+            doc.items.append(Annotation(shape: .rectangle(Box(rect: CGRect(x: x, y: 90, width: 20, height: 20))), style: Style()))
+            session.commit(doc, actionName: "Draw")
+            session.undoManager.endUndoGrouping()
+        }
+        let marks = session.document.items
+        view.canvas.save(nil)
+        view.canvas.save(nil)
+        view.canvas.copy(nil)
+        await view.preparingSave?.value
+        #expect(prompts == 1 && delivered.isEmpty && others == 0)
+        #expect(view.session === session && window.firstResponder === view.canvas)
+        view.canvas.undo(nil)
+        #expect(session.document.items == [marks[0]])
+        view.canvas.redo(nil)
+        #expect(session.document.items == marks)
+        view.canvas.save(nil)
+        await view.preparingSave?.value
+        view.canvas.save(nil)
+        #expect(prompts == 2 && delivered.count == 1 && others == 0)
+        #expect(delivered.first?.document.items.count == 2)
+    }
+
+    @Test func losingTheDisplayWhileNamingHandsMarksToTheEditorOnceEvenIfThePromptAnswersLate() async throws {
+        var resume: CheckedContinuation<Void, Never>?
+        var opens = 0, others = 0
+        var actions = InPlaceAnnotationView.Actions(
+            copy: { _ in others += 1 }, save: { _ in others += 1 },
+            openInEditor: { result in opens += result.document.items.count }, cancel: { others += 1 }
+        )
+        actions.prepareSave = { _, _ in
+            await withCheckedContinuation { resume = $0 }
+            return { others += 1 }
+        }
+        let view = InPlaceAnnotationView(
+            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
+        )
+        var doc = view.session.document
+        doc.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
+        view.session.commit(doc, actionName: "Draw")
+        view.canvas.save(nil)
+        let task = try #require(view.preparingSave)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while resume == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let answer = try #require(resume)
+        view.openInEditorIfMarked()
+        view.openInEditorIfMarked()
+        answer.resume()
+        await task.value
+        #expect(task.isCancelled && opens == 1 && others == 0)
+    }
+
+    @Test func cancellingTheNameDoesNotCountTowardsDiscardingMarks() async throws {
+        var discarded = 0
+        var actions = InPlaceAnnotationView.Actions(
+            copy: { _ in Issue.record("Unexpected copy") }, save: { _ in Issue.record("Unexpected save") },
+            openInEditor: { _ in Issue.record("Unexpected editor") }, cancel: { discarded += 1 }
+        )
+        actions.prepareSave = { _, _ in nil }
+        let view = InPlaceAnnotationView(
+            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
+        )
+        var doc = view.session.document
+        doc.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
+        view.session.commit(doc, actionName: "Draw")
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ))
+        view.toolbar.onAction?(.cancel)
+        view.canvas.save(nil)
+        view.keyDown(with: escape)
+        await view.preparingSave?.value
+        view.keyDown(with: escape)
+        #expect(discarded == 0 && view.hasMarks)
+        view.keyDown(with: escape)
+        view.toolbar.onAction?(.cancel)
+        #expect(discarded == 1)
+    }
+
     @Test func aDisplayChangeWithOnlyAnEmptyTextMarkKeepsNothing() {
         var actions = 0
         let annotator = InPlaceAnnotationView(

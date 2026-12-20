@@ -47,6 +47,61 @@ struct PasteboardWriterTests {
         #expect(urls?.first?.lastPathComponent == "OhMyShot Test.jpg")
     }
 
+    @Test func lateSingleOrMultiFileCopyDoesNotOverwriteANewerClipboardValue() throws {
+        let pasteboard = makePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let (image, png) = try picture()
+        let file = URL(filePath: "/tmp/OhMyShot-\(UUID().uuidString).png")
+        let previous = pasteboard.changeCount
+        pasteboard.clearContents()
+        #expect(pasteboard.setString("newer", forType: .string))
+        let current = pasteboard.changeCount
+        #expect(!PasteboardWriter.write(png: png, image: image, fileURL: file, to: pasteboard, ifUnchangedSince: previous))
+        #expect(!PasteboardWriter.write(fileURLs: [file, file], to: pasteboard, ifUnchangedSince: previous))
+        #expect(pasteboard.changeCount == current && pasteboard.string(forType: .string) == "newer")
+        #expect(PasteboardWriter.write(png: png, image: image, fileURL: file, to: pasteboard, ifUnchangedSince: current))
+        #expect(pasteboard.data(forType: .png) == png)
+    }
+
+    @Test func clipboardFileAndPictureKeepTheirPixelsAfterRevertDeletionAndNameReuse() throws {
+        let pasteboard = makePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HistoryStore(directory: root.appending(path: "History"))
+        let (image, png) = try picture()
+        let source = try #require(CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        source.setFillColor(CGColor(gray: 0, alpha: 1))
+        source.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let original = try ImageExporter.encoded(#require(source.makeImage()), as: .png)
+        func addOriginal() throws -> HistoryItem {
+            try store.add(data: original, name: "Sample", fileExtension: "png", kind: .screenshot,
+                          pixelWidth: image.width, pixelHeight: image.height, appName: nil)
+        }
+        let entry = try addOriginal()
+        let marked = try store.replaceImage(of: entry, with: png, pixelWidth: image.width, pixelHeight: image.height, annotations: Data())
+        let file = try ExportedFiles.file(forClipboard: image, named: "Sample", pixelsPerPoint: 1, output: .standard, png: png, in: root)
+        #expect(PasteboardWriter.write(png: png, image: image, fileURL: file, to: pasteboard))
+        func check() throws {
+            let snapshot = try #require(pasteboard.string(forType: .fileURL).flatMap(URL.init(string:)))
+            let data = try #require(pasteboard.data(forType: .png))
+            #expect(data == png)
+            let decoded = try #require(ImageLoader.load(contentsOf: snapshot))
+            #expect(try color(of: decoded.image) == color(of: image))
+            #expect(try Data(contentsOf: snapshot) == data)
+        }
+        try store.restoreOriginal(of: marked)
+        try check()
+        store.delete(entry)
+        try check()
+        let replacement = try addOriginal()
+        #expect(replacement.fileName == entry.fileName && replacement.id != entry.id)
+        try check()
+    }
+
     @Test func theTIFFAskedForIsCompressedAndThePicture() throws {
         let pasteboard = makePasteboard()
         defer { pasteboard.releaseGlobally() }

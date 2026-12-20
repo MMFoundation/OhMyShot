@@ -164,7 +164,7 @@ extension DebugHooks {
             }
         case "upload-seed":
             // Adds a record for the newest capture without uploading: name=, dest=<destination name>, expired=1,
-            // key=<remote key>, link=, deletion=. For states that are hard to reach by uploading.
+            // key=<remote key>, link=, deletion=, version=unknown|earlier. Defaults to the current revision.
             let destination = value("dest").flatMap { name in uploads.destinations.destinations.first { $0.name == name } } ?? uploads.destinations.defaultDestination
             guard let destination else { return true }
             let name = value("name") ?? "seeded.png"
@@ -174,7 +174,14 @@ extension DebugHooks {
                 expiresAt: value("expired") == "1" ? .now.addingTimeInterval(-3600) : value("expires").flatMap(Double.init).map { .now.addingTimeInterval($0) },
                 remoteKey: value("key")
             )
-            uploads.records.add(UploadRecord(captureID: latestCaptureID(), date: .now.addingTimeInterval(-Double(value("ago").flatMap(Int.init) ?? 300)), fileName: name, destination: destination, result: result))
+            let captureID = latestCaptureID()
+            let version: UploadSourceVersion? = switch value("version") {
+            case "unknown": nil
+            case "earlier": .screenshot(UUID())
+            default: captureID.map { uploads.sourceVersion($0) }
+            }
+            uploads.records.add(UploadRecord(captureID: captureID, date: .now.addingTimeInterval(-Double(value("ago").flatMap(Int.init) ?? 300)),
+                                            fileName: name, destination: destination, result: result, sourceVersion: version))
             Log.app.notice("debug.upload-seed \(name, privacy: .public)")
         case "upload-forget-all":
             uploads.forgetAllRecords()

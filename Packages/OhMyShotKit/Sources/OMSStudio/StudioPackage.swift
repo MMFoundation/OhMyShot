@@ -209,7 +209,7 @@ nonisolated public enum StudioPackage {
         guard duration.isFinite, duration > 0 else { return input }
         var project = input
         project.cuts = StudioProject.normalizedCuts(project.cuts, duration: duration)
-        project.redactions = project.redactions.compactMap { $0.normalized(duration: duration) }
+        project.normalizeRedactions(primaryDuration: duration)
         return project
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Testing
-@testable import OMSCore
+@testable import OMSMedia
 
 struct KeystrokeCaptionTests {
     private func key(_ code: Int, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], label: String? = nil, repeating: Bool = false) -> Keystroke {

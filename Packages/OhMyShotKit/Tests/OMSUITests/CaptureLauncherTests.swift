@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import KeyboardShortcuts
+import OMSCapture
 import OMSCore
 import SwiftUI
 import Testing
@@ -103,6 +104,28 @@ struct CaptureLauncherTests {
         #expect(launcher.toolTiles.map(\.title) == ["Capture Formula"])
         #expect(launcher.activeEntries.map(\.title) == ["Cancel Scrolling Capture"])
     }
+
+    #if DEBUG
+    @Test(arguments: [true, false])
+    func launcherAndPreviewShareOneCancellationRequest(launcherFirst: Bool) throws {
+        let panel = ScrollingPanel(hasPendingPicture: { true })
+        var cancelled = 0
+        panel.onCancel = { cancelled += 1 }
+        let launcher = model([
+            .init(title: "Cancel Scrolling Capture",
+                  currentTitle: { panel.isConfirmingCancellation ? "Discard Scrolling Capture" : "Cancel Scrolling Capture" },
+                  isHidden: { cancelled > 0 }) { panel.requestCancel() },
+        ])
+        let menu = try #require(launcher.activeEntries.first)
+        if launcherFirst { menu.perform() } else { panel.debugPressCancel() }
+        #expect(menu.currentTitle?() == "Discard Scrolling Capture")
+        #expect(cancelled == 0)
+        if launcherFirst { panel.debugPressCancel() } else { menu.perform() }
+        #expect(launcher.activeEntries.isEmpty)
+        menu.perform()
+        #expect(cancelled == 1)
+    }
+    #endif
 
     /// The arrow keys cross the launcher as it is laid out: tiles four to a row, then the rows two to a row.
     @Test func arrowKeysFollowTheLayoutAndKeepTheirSide() {
@@ -602,12 +625,12 @@ struct CaptureLauncherTests {
         // Replay active alongside update, then without update.
         controller.setReplayActive(true)
         #expect(button.toolTip == nil)
-        #expect(button.accessibilityLabel() == String(localized: "\(appName), keeping last 15 seconds", bundle: .module))
+        #expect(button.accessibilityLabel() == String(localized: "\(appName), Instant Replay on", bundle: .module))
         #expect(button.accessibilityHelp() == String(localized: "Update to Version 1.2.3…", bundle: .module))
 
         controller.setUpdateVersion(nil)
         #expect(button.toolTip == nil)
-        #expect(button.accessibilityLabel() == String(localized: "\(appName), keeping last 15 seconds", bundle: .module))
+        #expect(button.accessibilityLabel() == String(localized: "\(appName), Instant Replay on", bundle: .module))
         #expect(button.accessibilityHelp() == nil)
 
         controller.setReplayActive(false)

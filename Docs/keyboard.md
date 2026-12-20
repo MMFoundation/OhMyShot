@@ -13,6 +13,13 @@ Keys marked *held* do their work while held down, during a drag or as it ends.
 Capture Area (and its Copy, Save, Annotate, Pin, and Upload variants), Annotate Area, the Self-Timer's
 choosing, Capture Text, Record Screen, and Scrolling Capture open the same overlay. A drag chooses an area.
 
+**Adjust an area before taking the shot.** Capture Area (⇧⌘4 by default) captures when you release the mouse.
+Press **Tab** before dragging or while the mouse button is still down to keep the selection adjustable.
+Move or resize it, then press **Return**. To get an adjustable frame every time, drag in
+[All-In-One](#all-in-one) (⇧⌘5 by default) with *Go straight to Mark Up* off.
+These are the release build’s defaults. If macOS uses those keys, turn off the matching screenshot shortcuts
+in System Settings › Keyboard or assign different keys in OhMyShot › Settings › Shortcuts.
+
 | Key | What it does |
 | --- | --- |
 | Arrows | Move the crosshair one captured pixel, ten with Shift. During a drag, they move the corner being dragged. |
@@ -21,7 +28,7 @@ choosing, Capture Text, Record Screen, and Scrolling Capture open the same overl
 | Command *held* | With Snap the selection to text on, places the edges freely until the mouse button goes up. |
 | Space | Before a drag, switches between choosing an area and choosing a window. During a drag, moves the area. |
 | W | Opens the window chooser (Capture Area and Record Screen). |
-| Tab | Opens the size control, to type a size or keep a shape (Capture Area and Annotate Area). |
+| Tab | Before or during an area drag, opens the [adjustable frame](#the-size-control-tab) in Capture Area, Annotate Area, and the Self-Timer. |
 | L | Brings back the last area taken since OhMyShot opened (Capture Area, Annotate Area, Record Screen, Scrolling Capture, All-In-One). |
 | C | Copies the color under the crosshair and ends the capture; Option-C opens the color card instead (Capture Area, Annotate Area, the Self-Timer). |
 | Delete | During a drag, starts the drag over. A right-click does the same. |
@@ -60,13 +67,16 @@ After Space, or in a purpose that starts on windows:
 
 ### The size control (Tab)
 
+Before a drag, the frame starts around the crosshair. During a drag, it uses the selection on the display
+where the drag began. Drag inside to move it or drag an edge or corner to resize it.
+
 | Key | What it does |
 | --- | --- |
-| Return | Captures the area (Annotate Area marks it up in place). |
+| Return | Confirms the frame. Capture Area takes the shot, Annotate Area opens Mark Up, and Self-Timer starts its countdown. |
 | Arrows | Move the area a point, ten with Shift. With Option, they move its right or bottom edge. |
 | B | On a frozen screen, fits the area to the edges of what it holds. |
 | B again, Command-Z | Put back the area as it was before B. |
-| Tab | Goes to the width, to type it. In the fields, Return sets the size and Escape puts it back. |
+| Tab | Moves to the width, then the height, in pixels. In a field, Return applies the size and Escape restores it. Press Return again from the frame to confirm. |
 | ? | Shows these keys. |
 | Escape | Ends an adjustment, then cancels. |
 
@@ -108,7 +118,10 @@ Once an area is framed:
 | Escape | Ends an adjustment, then cancels. |
 
 A mode or a chip left out of All-In-One's bars (Settings › Capture › All-In-One › Customize Toolbar…) keeps its key.
-Copy & Close, which copies the capture and ends without a Quick Access card, has no key.
+Two optional actions have no default shortcut. **Copy & Close** respects your history and clipboard preferences.
+**Copy Without History** puts only the rendered image on the clipboard, even with File and picture selected.
+It skips the history record, OCR index, Quick Access card, automatic file save and upload for this capture.
+Clipboard managers can still read the image. This action does not erase older captures or clear system caches.
 
 ## Capture Text
 
@@ -202,11 +215,21 @@ file size on the recording bar. During the countdown, click inside the countdown
 seconds and start immediately, or click the `×` badge / press Escape to cancel. While recording, press the Record
 Screen shortcut again to stop.
 
+## Instant Replay
+
+On macOS 15 or later, enable Instant Replay in Settings › Recording. **Buffer length** and **Quick save length**
+each default to 30 seconds. The buffer can hold 15 seconds to 5 minutes. Set the Quick Save Replay shortcut
+in the replay panel to save the most recent part, up to the time available. The menu bar’s Quick Save Replay
+command uses the same length. The [URL command, Shortcuts action, and Raycast command](automation.md#instant-replay)
+save the full available buffer for each active display.
+
 ## Scrolling Capture
 
 Once the area is framed, Return (or a double-click inside) starts and Escape cancels. While it runs, the keys
 belong to the app being scrolled: press the Scrolling Capture shortcut again, or click Done, to finish.
-Escape, a click, or scrolling by hand pauses Auto-scroll.
+Escape, a click, or scrolling by hand pauses Auto-scroll. Once a picture exists, choose Cancel twice within
+three seconds to discard it. Either the preview or the menu bar can handle either press. Done still keeps
+the picture after the first press. Before the first picture, a single Cancel ends the capture.
 
 ## Annotate Area (in place)
 
@@ -340,6 +363,7 @@ A pin takes the keys when clicked; a new pin never does.
 | Command-S, Shift-Command-S, Command-P | Save, Save As, Print (pictures). |
 | Command-E, Shift-Command-T | Annotate, Recognize Text (pictures). |
 | Command-L, Command-R | Rotate left, rotate right (pictures). |
+| Option-Command-G | Open Move to Group for the focused pin. Use the arrows and Return to move it, create a group, or manage its current group. Escape closes the menu. |
 | Shift-Command-L | Locks the pin, so clicks go through it; unlock it from the lock on the pin or from the menu bar. |
 | Option-scroll | Sets the opacity. |
 | Middle click | Closes the pin. |
@@ -347,7 +371,20 @@ A pin takes the keys when clicked; a new pin never does.
 | Command-W | Closes the pin. |
 | Option-Command-W | Closes all pins. |
 
+In the menu bar, Pins lists the groups, including those with hidden or locked pins. Open a group to hide, show,
+rename, or delete it. Deleting a group moves its pins to Ungrouped. Hide or Show Pins and its global shortcut
+preserve each group’s visibility. Hidden groups stay out of captures. When pins are set to return after relaunch,
+groups come back with them. Closing the last pin clears the saved list.
+
 ## Capture History
+
+Select two or more screenshots to **Copy Combined Text** from the bar or context menu. The local reader
+uses grid order and separates pages with a blank line. Missing pages are listed before a partial copy.
+Retry a failed page or cancel to leave the clipboard alone. If you copy something else, the batch yields to it.
+
+**Export as PDF…** can add a searchable text layer. The option starts off each time. Recognition uses the
+final image for each page, including cropping and scaling. Lines touching a known redaction may be omitted
+to keep covered words out of searches. Use the image-only option when you don't need searchable text.
 
 | Key | What it does |
 | --- | --- |
@@ -364,6 +401,25 @@ A pin takes the keys when clicked; a new pin never does.
 | Escape | Brings a selection of several back to one capture. |
 | Command-Delete | Moves to the Trash (several ask first). |
 | Command-F | Goes to the search field; Return there selects the first capture found, Escape clears it. |
+
+### Compare Screenshots
+
+Select exactly two screenshots, then choose **Compare Selected Screenshots…** from the selection bar or the
+shortcut menu. A and B follow the order in the grid. They share the same top-left corner, zoom, and
+pan position. The labels show each image’s pixel dimensions and its capture scale, when known.
+Smaller images leave the extra space blank. If either screenshot changes or disappears, the comparison
+closes so you can select the current versions again.
+
+| Key | What it does |
+| --- | --- |
+| Space *held* | Shows the other image until you release Space or switch windows. |
+| A, B | Shows that screenshot. Clicking A or B does the same. |
+| X | Swaps the images assigned to A and B. |
+| Arrows | Pans both images. Hold Shift for larger steps. You can also drag or scroll. |
+| Command-Plus, Command-Minus | Zooms in or out. Pinching zooms around the pointer. |
+| Command-0 | Fits both images in the window. |
+| Command-1 | Shows one source pixel per display pixel. |
+| Escape | Closes the comparison. |
 
 ## Studio
 

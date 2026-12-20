@@ -188,4 +188,53 @@ struct RecognitionWarmupTests {
         })
         #expect(starts.withLock { $0 } == 0)
     }
+
+    @Test func isolatedCompilerUsesTheConfiguredPassesAndCanRetryAnIncompleteRun() async {
+        let options = VisionPipeline.Options.configured(["zh-Hant", "en-US"])
+        let pipeline = VisionPipeline(options: options, slots: RecognitionSlots(count: 1))
+        let progress = RecognitionWarmup()
+        let passes = Mutex<[[Locale.Language]]>([])
+        let compile: @Sendable ([Locale.Language]) async -> Bool = { languages in
+            passes.withLock { calls in
+                calls.append(languages)
+                return calls.count != 2
+            }
+        }
+        #expect(await !pipeline.prewarm(using: compile, progress: progress))
+        #expect(await pipeline.prewarm(using: compile, progress: progress))
+        #expect(await pipeline.prewarm(using: compile, progress: progress))
+        let english = [Locale.Language(identifier: "en-US")]
+        #expect(passes.withLock { $0 } == [options.primaryLanguages, english, english])
+
+        let one = VisionPipeline.Options.configured(["ko-KR", "en-US"])
+        let korean = VisionPipeline(options: one, slots: RecognitionSlots(count: 1))
+        #expect(await korean.prewarm(using: compile, progress: progress))
+        #expect(passes.withLock { $0 } == [options.primaryLanguages, english, english, one.primaryLanguages])
+    }
+
+    @Test func isolatedCompilerSkipsBusySlotsAndNeverRunsTheNextPassAfterCancellation() async throws {
+        let slots = RecognitionSlots(count: 1)
+        let pipeline = VisionPipeline(options: .preferred(["ja-JP"]), slots: slots)
+        let progress = RecognitionWarmup()
+        let entered = Mutex(0)
+        let gate = Gate()
+        defer { Task { await gate.release() } }
+        let compile: @Sendable ([Locale.Language]) async -> Bool = { _ in
+            entered.withLock { $0 += 1 }
+            await gate.wait()
+            return !Task.isCancelled
+        }
+        let skipped = try await slots.run {
+            await pipeline.prewarm(using: compile, progress: progress)
+        }
+        #expect(!skipped)
+        #expect(entered.withLock { $0 } == 0)
+        let job = Task { await pipeline.prewarm(using: compile, progress: progress) }
+        try await settle { entered.withLock { $0 } == 1 }
+        job.cancel()
+        await gate.release()
+        #expect(await !job.value)
+        #expect(entered.withLock { $0 } == 1)
+        #expect(try await withTimeout(.seconds(1)) { try await slots.run { true } })
+    }
 }

@@ -78,6 +78,53 @@ struct DisplayLayoutTests {
         #expect(layout.display(number: 2)?.id == 2)
         #expect(layout.display(number: 0) == nil)
         #expect(layout.display(number: 3) == nil)
+        #expect(layout.display(number: Int.min) == nil)
+        #expect(layout.display(number: Int.max) == nil)
+    }
+
+    @Test func aPreviousAreaDoesNotMoveToTheScreenThatTakesOverAsPrimary() throws {
+        let original = Self.layout(externalAt: CGPoint(x: 1728, y: 0))
+        let rect = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let previous = CaptureAreaSnapshot(rect, in: original)
+        let primary = try AutomationRegion(display: 1).resolved(in: original, pointer: .zero)
+        let next = DisplayLayout(displays: [Self.external(at: .zero)])
+        #expect(previous.area(in: original) == rect)
+        #expect(previous.area(in: next) == nil)
+        #expect(!primary.isAvailable(in: next))
+        #expect(try AutomationRegion(display: 1).resolved(in: next, pointer: .zero).display.id == 2)
+        #expect(previous.area(in: DisplayLayout(displays: [Self.builtIn])) == rect)
+    }
+
+    @Test func aCrossDisplayAreaRequiresEveryScreenItTouched() {
+        let original = Self.layout(externalAt: CGPoint(x: 1728, y: 0))
+        let rect = CGRect(x: 1600, y: 80, width: 400, height: 120)
+        let previous = CaptureAreaSnapshot(rect, in: original)
+        #expect(previous.area(in: original) == rect)
+        #expect(previous.area(in: DisplayLayout(displays: [Self.builtIn])) == nil)
+        #expect(previous.area(in: Self.layout(externalAt: CGPoint(x: 1728, y: -50))) == nil)
+        let oneScreen = CaptureAreaSnapshot(Self.builtIn.frame, in: original)
+        #expect(oneScreen.area(in: DisplayLayout(displays: [Self.builtIn])) == Self.builtIn.frame)
+    }
+
+    @Test func aNewDeviceReusingTheDirectIDAndFrameCannotInheritTheTarget() throws {
+        func monitor(_ uuid: UUID) -> DisplayInfo {
+            DisplayInfo(
+                id: 3, name: "Monitor", frame: Self.builtIn.frame, pixelSize: Self.builtIn.pixelSize,
+                backingScale: 2, maximumPotentialEDR: 1,
+                identity: DisplayIdentity(uuid: uuid, vendor: 7, model: 1, serial: 0, isBuiltIn: false)
+            )
+        }
+        let first = monitor(UUID())
+        let before = DisplayLayout(displays: [first])
+        let after = DisplayLayout(displays: [monitor(UUID())])
+        let rect = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let target = try AutomationRegion(display: 1).resolved(in: before, pointer: .zero)
+        #expect(!target.isAvailable(in: after))
+        #expect(CaptureAreaSnapshot(rect, in: before).area(in: after) == nil)
+        let data = try JSONEncoder().encode(RememberedArea(area: rect, on: first))
+        let restored = try JSONDecoder().decode(RememberedArea.self, from: data)
+        #expect(restored.area(in: before) == rect)
+        #expect(restored.area(in: after) == nil)
     }
 
     @Test func localRectsAreOffsetByTheirDisplayOrigin() {

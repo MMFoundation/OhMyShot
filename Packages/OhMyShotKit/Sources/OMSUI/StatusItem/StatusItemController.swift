@@ -371,7 +371,7 @@ public final class StatusItemController {
             if let durationLabel = replayDurationLabel {
                 String(localized: "\(appName), Instant Replay on (\(durationLabel))", bundle: .module)
             } else {
-                String(localized: "\(appName), keeping last 15 seconds", bundle: .module)
+                String(localized: "\(appName), Instant Replay on", bundle: .module)
             }
         } else {
             appName

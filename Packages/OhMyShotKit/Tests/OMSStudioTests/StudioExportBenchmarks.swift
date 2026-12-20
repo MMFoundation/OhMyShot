@@ -8,6 +8,7 @@ import OMSCore
 import Testing
 import VideoToolbox
 @testable import OMSStudio
+@testable import OMSRecording
 
 /// Opt in with OMS_STUDIO_BENCHMARK=1, in Debug and in Release (`-c release -Xswiftc -enable-testing`). Fixed
 /// inputs, three runs, median reported; timings are observations, not pass/fail thresholds that depend on the

@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Synchronization
 import Testing
 @testable import OMSCore
@@ -109,7 +110,9 @@ struct UploaderTests {
         #expect(seen.method == "PUT")
         #expect(seen.body == rig.content)
         let absolute = seen.url.absoluteString
-        #expect(absolute == "https://s3-a.test/my-bucket/shots/2026/CleanShot%202026-10-16%20at%2014.02.11%20%E5%BE%AE%E4%BF%A1%2Ba%23b.png")
+        let directory = seen.url.deletingLastPathComponent().lastPathComponent
+        #expect(UUID(uuidString: directory) != nil)
+        #expect(absolute == "https://s3-a.test/my-bucket/shots/2026/\(directory)/CleanShot%202026-10-16%20at%2014.02.11%20%E5%BE%AE%E4%BF%A1%2Ba%23b.png")
         #expect(seen.headers["x-amz-content-sha256"]?.count == 64)
         #expect(seen.headers["x-amz-acl"] == "public-read")
         let authorization = try #require(seen.headers["Authorization"])
@@ -119,7 +122,8 @@ struct UploaderTests {
         #expect(seen.headers["Content-Type"] == "image/png")
 
         // The link encodes the key the way it was stored, under the public base.
-        #expect(result.link.absoluteString == "https://img.example.com/shots/2026/CleanShot%202026-10-16%20at%2014.02.11%20%E5%BE%AE%E4%BF%A1%2Ba%23b.png")
+        #expect(result.link.absoluteString == "https://img.example.com/shots/2026/\(directory)/CleanShot%202026-10-16%20at%2014.02.11%20%E5%BE%AE%E4%BF%A1%2Ba%23b.png")
+        #expect(result.remoteKey == "shots/2026/\(directory)/\(name)")
         #expect(result.fileName == name)
         #expect(rig.resources.isIdle)
     }
@@ -207,23 +211,29 @@ struct UploaderTests {
         let settings = WebDAVSettings(baseURL: URL(string: "https://\(host)/dav/me")!, username: "u", publicBaseURL: URL(string: "https://pub.example.com/s"), keyPrefix: "a/b c")
         let target = destination(.webDAV(settings))
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
-        let puts = Mutex(0)
+        let collections = Mutex(0)
         StubURLProtocol.install(host: host) { seen in
-            if seen.method == "PUT" {
-                let attempt = puts.withLock { $0 += 1; return $0 }
-                return attempt == 1 ? (409, [:], "") : (201, [:], "")
+            if seen.method == "MKCOL" {
+                let attempt = collections.withLock { $0 += 1; return $0 }
+                if attempt == 1 { return (409, [:], "") }
+                if attempt == 2 { return (405, [:], "") }
             }
             return (201, [:], "")
         }
         let result = try await rig.uploader.upload(fileAt: rig.file, to: target, originalName: "x y.png")
         let seen = StubURLProtocol.requests(host: host)
-        #expect(seen.map(\.method) == ["PUT", "MKCOL", "MKCOL", "PUT"])
+        try #require(seen.map(\.method) == ["MKCOL", "MKCOL", "MKCOL", "MKCOL", "PUT"])
+        let directory = seen[0].url.lastPathComponent
+        #expect(UUID(uuidString: directory) != nil)
         #expect(seen[1].url.path(percentEncoded: true) == "/dav/me/a/")
         #expect(seen[2].url.path(percentEncoded: true) == "/dav/me/a/b%20c/")
-        #expect(seen[3].url.path(percentEncoded: true) == "/dav/me/a/b%20c/x%20y.png")
-        #expect(seen[3].body == rig.content)
+        #expect(seen[3].url == seen[0].url)
+        #expect(seen[4].url.path(percentEncoded: true) == "/dav/me/a/b%20c/\(directory)/x%20y.png")
+        #expect(seen[4].body == rig.content)
+        #expect(seen[4].headers["If-None-Match"] == "*")
         #expect(seen[0].headers["Authorization"] == "Basic " + Data("u:pw".utf8).base64EncodedString())
-        #expect(result.link.absoluteString == "https://pub.example.com/s/a/b%20c/x%20y.png")
+        #expect(result.link.absoluteString == "https://pub.example.com/s/a/b%20c/\(directory)/x%20y.png")
+        #expect(result.remoteKey == "a/b c/\(directory)/x y.png")
     }
 
     @Test func webDAVLinkFallsBackToTheFileAddressAndWrongPasswordsAreRejected() async throws {
@@ -233,9 +243,91 @@ struct UploaderTests {
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
         StubURLProtocol.install(host: host) { _ in (204, [:], "") }
         let result = try await rig.uploader.upload(fileAt: rig.file, to: target, originalName: "p.png")
-        #expect(result.link.absoluteString == "http://\(host):8080/dav/p.png")
+        let directory = result.link.deletingLastPathComponent().lastPathComponent
+        #expect(UUID(uuidString: directory) != nil)
+        #expect(result.link.absoluteString == "http://\(host):8080/dav/\(directory)/p.png")
         StubURLProtocol.install(host: host) { _ in (401, [:], "") }
         await #expect(throws: UploadError.authRejected(detail: nil)) { try await rig.uploader.upload(fileAt: rig.file, to: target) }
+    }
+
+    @Test func randomWebDAVNamesStayDirectlyInTheConfiguredFolder() async throws {
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let host = "dav-random-name.test"
+        let target = destination(.webDAV(.init(baseURL: URL(string: "https://\(host)/dav")!, username: "u", keyPrefix: "shots")), naming: .random)
+        try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
+        let puts = Mutex(0)
+        StubURLProtocol.install(host: host) { request in
+            if request.method == "PUT" {
+                let attempt = puts.withLock { $0 += 1; return $0 }
+                if attempt == 1 { return (409, [:], "") }
+            }
+            return (201, [:], "")
+        }
+        let result = try await rig.uploader.upload(fileAt: rig.file, to: target, originalName: "private.png")
+        let seen = StubURLProtocol.requests(host: host)
+        #expect(seen.map(\.method) == ["PUT", "MKCOL", "PUT"])
+        #expect(result.fileName != "private.png" && result.fileName.count == 14)
+        #expect(result.remoteKey == "shots/\(result.fileName)")
+        #expect(result.link.path() == "/dav/shots/\(result.fileName)")
+    }
+
+    @Test(arguments: [403, 405, 409])
+    func originalNameNeverFallsBackToTheSharedWebDAVFolder(status: Int) async throws {
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let host = "dav-create-\(status).test"
+        let target = destination(.webDAV(.init(baseURL: URL(string: "https://\(host)/dav/")!, username: "u", keyPrefix: "shots")))
+        try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
+        StubURLProtocol.install(host: host) { _ in (status, [:], "") }
+        await #expect(throws: UploadError.self) { try await rig.uploader.upload(fileAt: rig.file, to: target, originalName: "a.png") }
+        let seen = StubURLProtocol.requests(host: host)
+        #expect(!seen.isEmpty && seen.allSatisfy { $0.method == "MKCOL" })
+    }
+
+    @Test(arguments: [false, true])
+    func concurrentUploadsKeepTheSameLeafNameButSeparateObjectsAndDeletion(webDAV: Bool) async throws {
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let host = webDAV ? "dav-same-name.test" : "s3-same-name.test"
+        let endpoint = URL(string: "https://\(host)")!
+        let target = destination(webDAV
+            ? .webDAV(.init(baseURL: endpoint, username: "u", keyPrefix: "shots"))
+            : .s3(.init(endpoint: endpoint, bucket: "bk", keyPrefix: "shots")))
+        for field in target.secretFields { try rig.secrets.setSecret("credential", field: field, of: target.id) }
+        let objects = Mutex<[URL: Data]>([:])
+        StubURLProtocol.install(host: host) { seen in
+            switch seen.method {
+            case "MKCOL": return (201, [:], "")
+            case "PUT":
+                objects.withLock { $0[seen.url] = seen.body }
+                return (201, [:], "")
+            case "DELETE":
+                _ = objects.withLock { $0.removeValue(forKey: seen.url) }
+                return (204, [:], "")
+            default: return (500, [:], "")
+            }
+        }
+        let second = rig.file.deletingLastPathComponent().appending(path: "other.png")
+        let firstBytes = try Uploader.testPicture()
+        try firstBytes.write(to: rig.file)
+        let source = try #require(CGImageSourceCreateWithData(firstBytes as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let crop = try #require(image.cropping(to: CGRect(x: 0, y: 0, width: 40, height: 25)))
+        let secondBytes = try ImageExporter.encoded(crop, as: .png)
+        try secondBytes.write(to: second)
+        let name = "同名 +.png"
+        async let a = rig.uploader.upload(fileAt: rig.file, to: target, originalName: name)
+        async let b = rig.uploader.upload(fileAt: second, to: target, originalName: name)
+        let (one, two) = try await (a, b)
+        #expect(one.link != two.link && one.remoteKey != two.remoteKey)
+        #expect(one.fileName == name && two.fileName == name)
+        #expect(objects.withLock { $0[one.link] } == firstBytes)
+        #expect(objects.withLock { $0[two.link] } == secondBytes)
+        let record = UploadRecord(captureID: nil, date: .now, fileName: name, destination: target, result: one)
+        try await rig.uploader.delete(record, from: target)
+        #expect(objects.withLock { $0[one.link] } == nil)
+        #expect(objects.withLock { $0[two.link] } == secondBytes)
     }
 
     // MARK: Custom HTTP

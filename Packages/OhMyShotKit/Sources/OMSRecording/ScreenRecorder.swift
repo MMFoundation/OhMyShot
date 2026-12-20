@@ -111,7 +111,10 @@ public final class ScreenRecorder {
 
     public init(_ request: Request) throws {
         self.target = .request(request)
-        writer = try RecordingWriter(url: request.movieURL, format: request.format, audio: request.audio, queue: queue)
+        writer = try RecordingWriter(
+            url: request.movieURL, format: request.format, audio: request.audio, queue: queue,
+            encodeScreenDirectly: ScreenVideoEncoder.supports(request.format, showsClicks: request.showsClicks)
+        )
         output = StreamOutput(writer: writer, blocksWindowFrames: request.usesDisplayBoundWindowFilter)
     }
 
@@ -158,7 +161,7 @@ public final class ScreenRecorder {
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.captureDynamicRange = .SDR
         // Room for a few frames while the encoder catches up; more only holds more of the screen in memory.
-        configuration.queueDepth = 5
+        configuration.queueDepth = ScreenVideoEncoder.queueDepth
         configuration.showsCursor = request.showsCursor
         configuration.showMouseClicks = request.showsClicks
         // A window that is resized keeps its place in the frame, scaled to fit.
@@ -290,21 +293,29 @@ public final class ScreenRecorder {
         stopWindowTracking()
         guard isCurrent(), state == .idle || state == .recording || state == .paused else { return }
         let owner = pid ?? WindowCaptureScene.read(windowID: windowID, expectedPID: nil)?.pid
-        let read: @Sendable () -> WindowCaptureScene? = {
-            guard let owner else { return nil }
-            return WindowCaptureScene.read(windowID: windowID, expectedPID: owner)
+        let read: @Sendable () -> WindowCaptureScene?
+        if let owner {
+            read = WindowCaptureScene.reader(windowID: windowID, expectedPID: owner)
+        } else {
+            read = { nil }
+        }
+        let timer = WindowTrackingTimer()
+        let readForFrame: @Sendable () -> WindowCaptureScene? = {
+            let scene = read()
+            timer.observed(scene)
+            return scene
         }
         let didApply: @MainActor (WindowTrackingSource) -> Void = { [weak self] source in
-            self?.resumeWindowFrames(source: source, read: read)
+            self?.resumeWindowFrames(source: source, read: readForFrame)
         }
-        let tracker = WindowRecordingTracker(applied: applied, isCurrent: isCurrent, read: read, crop: { [weak self] rect, valid in
+        let tracker = WindowRecordingTracker(applied: applied, isCurrent: isCurrent, read: read, timer: timer, crop: { [weak self] rect, valid in
             guard let self else { throw CancellationError() }
             try await updateWindowSourceRect(rect, isCurrent: valid)
         }, cachedFilter: independentFilter.map(motionFilterUpdate), refresh: refresh, didApply: didApply,
            onTargetClosed: { [weak self] in self?.interruptWindowCapture(SCStreamError(.noCaptureSource)) },
            onFailure: { [weak self] error in self?.interruptWindowCapture(error) })
         windowTracker = tracker
-        output.frames.reset(to: .window(applied, from: Self.hostTime(), read: read))
+        output.frames.reset(to: .window(applied, from: Self.hostTime(), read: readForFrame))
         if state != .idle { tracker.start() }
     }
 
@@ -676,20 +687,23 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     private func receiveScreenFrame(_ sample: CMSampleBuffer) {
-        guard Self.isComplete(sample) else {
+        guard sample.completedScreenImage != nil else {
             lock.withLock { idle += 1 }
             return
         }
         lock.withLock { complete += 1 }
         frames.receive(sample, append: appendFrame)
     }
+}
 
-    private static func isComplete(_ sample: CMSampleBuffer) -> Bool {
-        guard
-            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-            let raw = attachments.first?[.status] as? Int,
-            let status = SCFrameStatus(rawValue: raw)
-        else { return false }
-        return status == .complete && sample.imageBuffer != nil
+/// ScreenCaptureKit supplies many attachments. Read the one status directly on
+/// the delivery queue, without bridging the whole array and every dictionary.
+extension CMSampleBuffer {
+    private static let screenStatusKey = PerSampleAttachmentsDictionary.Key(rawValue: SCStreamFrameInfo.status.rawValue as CFString)
+
+    var completedScreenImage: CVPixelBuffer? {
+        guard let image = imageBuffer,
+              sampleAttachments.first?[Self.screenStatusKey] as? Int == SCFrameStatus.complete.rawValue else { return nil }
+        return image
     }
 }

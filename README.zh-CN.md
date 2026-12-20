@@ -64,7 +64,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🪶 闲置就是真的闲置</h3>
-      待在菜单栏时，不跑定时器、不轮询，也不占用任何截屏流或事件监听：启动后<b>唤醒次数为 0</b>，内存仅 <b>26 MB</b>。
+      本机文字识别模型缓存就绪后，三轮菜单栏闲置测试均记录到 <b>0 次唤醒</b>，内存占用为 <b>26–27 MB</b>。
       每一项数据都经过<a href="#power-budget">实测并公开</a>，没达标的也照实列出。
     </td>
     <td width="50%" valign="top">
@@ -95,11 +95,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>📸 截图</h3>
-      区域、窗口（可带或不带阴影，可加背景）、全屏、上次区域，以及可在屏幕上直接调整倒计时（按 <code>D</code> 或 <code>1</code>–<code>5</code>，<code>Esc</code> 取消）的定时截图。区域可以跨显示器，选择时屏幕会冻结。「多合一」在一条工具栏里完成以上所有设置。
+      区域、窗口（可带或不带阴影，可加背景）、全屏、上次区域，以及可在屏幕上直接调整倒计时（按 <code>D</code> 或 <code>1</code>–<code>5</code>，<code>Esc</code> 取消）的定时截图。区域可以跨显示器，选择时屏幕会冻结。「截取区域」松手即截。想微调时，在松手前按 <code>Tab</code>，调好选区后按 <code>Return</code> 确认。「多合一」默认在松手后保留可调整的选区。还可以在「设置 › 截取 › 多合一 › 自定工具栏」中添加「仅拷贝，不存历史」，本次只拷贝图片，不保存文件或上传。
     </td>
     <td width="50%" valign="top">
       <h3>🗂️ 快速访问与截图历史</h3>
-      每次截图都会出现一张卡片（支持屏幕四角停靠），可以复制、保存、标注、贴图、上传或直接拖出；截图历史支持按图中文字搜索、按日期与应用筛选、多选、5 秒内撤销删除以及多列拼图。
+      快速访问卡片支持拷贝、保存、标注、贴图、上传和拖出。截图历史可以按图中文字搜索、按日期与应用筛选、撤销删除和拼图。多选截图后可按网格顺序「合并拷贝文字」，选中两张可「对比截图」。导出 PDF 时勾选「可搜索文字」，即可在本机识别最终页面。
     </td>
   </tr>
   <tr>
@@ -116,11 +116,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🎬 录屏与 Studio</h3>
-      录制屏幕、窗口或区域，导出 MP4 或自定义帧率/尺寸的 GIF，可录系统声音、录前测音并实时静音的麦克风、支持背景模糊/抠像的摄像头，并显示点击和按键。Studio 剪辑支持时间轴音频波形、主音量淡入淡出、无损裁切、直接拖移的变速段（0.5×–4×）与剪辑点、光标跟随或定点缩放，以及可迁移的 <code>.omsstudio</code> 项目包。在 macOS 27 上开启 Replay 后，随时可保存最近 15 秒。
+      录制屏幕、窗口或区域，导出 MP4 或自定义帧率/尺寸的 GIF，可录系统声音、录前测音并实时静音的麦克风、支持背景模糊/抠像的摄像头，并显示点击和按键。Studio 剪辑支持时间轴音频波形、主音量淡入淡出、无损裁切、直接拖移的变速段（0.5×–4×）与剪辑点、光标跟随或定点缩放，以及可迁移的 <code>.omsstudio</code> 项目包。macOS 15 起可开启「即时回放」，缓冲最近 15 秒至 5 分钟的画面。「设置 › 录制」可分别设置缓冲时长和快速保存时长，默认均为 30 秒。「所选显示器」全部断开时暂停回放，确认原屏重连才自动恢复。Studio 打码会跟随素材中的原始画面，旧项目如有歧义，需要在首次导出前复核。
     </td>
     <td width="50%" valign="top">
       <h3>📌 贴图、取色与测量</h3>
-      把图片、文字和广色域颜色置顶贴在屏幕上（可恢复最近关闭的 5 张贴图）；屏幕取色器，以及能自动吸附边缘的像素标尺。
+      把图片、文字和广色域颜色置顶贴在屏幕上，按项目分组显示或隐藏，还能恢复最近关闭的 5 张贴图。支持屏幕取色和自动吸附边缘的像素标尺。
       <a href="Docs/measurement-snapping.md">边缘吸附 →</a>
     </td>
   </tr>
@@ -131,14 +131,14 @@
     </td>
     <td width="50%" valign="top">
       <h3>☁️ 分享</h3>
-      上传到你自己的 S3 兼容存储（含 Cloudflare R2）、WebDAV 或自定义 HTTP 接口（支持导入 ShareX <code>.sxcu</code> 配置）；也支持打印、邮件和系统分享菜单。
+      上传到你自己的 S3 兼容存储（含 Cloudflare R2）、WebDAV 或自定义 HTTP 接口（支持导入 ShareX <code>.sxcu</code> 配置）；也支持打印、邮件和系统分享菜单。修改截图后可上传当前版本取得新链接，旧记录在「设置 › 共享 › 最近上传」中管理。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>⚙️ 自动化与 CleanShot X 迁移</h3>
-      无缝兼容 CleanShot X 的 URL 命令：把现有脚本或工作流中的 <code>cleanshot://</code> 改为 <code>ohmyshot://</code> 即可使用，并扩展了 <code>capture-formula</code>、<code>annotate-area</code>、<code>translate-area</code>、<code>pick-color</code>、<code>measure</code>、<code>draw-on-screen</code>、<code>save-replay</code>、<code>pin-from-clipboard</code>、<code>toggle-pins</code> 等专属命令；同时支持快捷指令、聚焦搜索和 Raycast 扩展。
-      <a href="Docs/automation.md">URL 命令 →</a>
+      对于支持的命令，把脚本中的 <code>cleanshot://</code> 换成 <code>ohmyshot://</code> 即可。全屏和定时截图可指定显示器编号及是否包含光标。定时截图还可指定区域和 1 至 99 秒的倒计时。使用 <code>save-replay</code> 可保存当前全部可用的回放缓冲。OhMyShot 还提供 <code>capture-formula</code>、<code>annotate-area</code>、<code>translate-area</code>、<code>pick-color</code>、<code>measure</code>、<code>draw-on-screen</code>、<code>pin-from-clipboard</code> 和 <code>toggle-pins</code> 等命令，支持快捷指令、聚焦搜索和 Raycast 扩展。
+      <a href="Docs/automation.md">URL 命令与示例 →</a>
     </td>
     <td width="50%" valign="top">
       <h3>🌐 多语言</h3>
@@ -161,23 +161,19 @@ OhMyShot 还会出现在其他 App 的分享菜单中（用来标注、贴图或
 
 ## 功耗预算
 
-每个里程碑都以实测数据为准。以下是最新结果，测于一台运行 macOS 27 beta 的 Apple 芯片 Mac（外接 6K 带鱼屏，加内建 XDR 屏幕），
-均为 Debug 构建：
+使用 M3 Max 和 macOS 27.3 测量。独立 Release 副本在 Vision 缓存就绪后占用 26–27 MB，首次 OCR 预热完成后为 27 MB。[测量记录](Docs/perf.md)列出了各项的环境、方法和限制。
 
-| 指标 | 目标 | 实测 |
+| 指标 | 目标 | 2026 年 12 月 20 日的验证结果 |
 | --- | --- | --- |
-| 启动后闲置 CPU（60 秒平均） | 0.0% | 0.06–0.09%，来自 macOS 刷新菜单栏；App 自身没有任何定时器 |
-| 闲置唤醒次数 | 每秒 < 1 次 | **0** ✅ |
-| 启动后内存 | < 30 MB | **26 MB** ✅ |
-| 使用后闲置内存 | < 60 MB | 录屏后 57 MB ✅；识别公式和表格后 68 MB ❌ |
-| 快捷键 → 显示选区界面 | p95 < 50 ms | **p95 9.8 ms** ✅ |
-| 快捷键 → 冻结画面 | p95 < 150 ms | **p95 47.7 ms** ✅ |
-| 识别约 1000 × 600 px 区域的文字 | < 300 ms | p50 187 ms ✅，p95 370 ms ❌ |
-| 录制 1080p 60 fps | CPU < 15% | 15.7% ❌ |
-| App 体积（不含模型包） | < 30 MB | 解压后约 37 MB（v0.5.0 安装包：14.5 MB DMG / 18.2 MB ZIP）❌ |
+| 闲置 CPU 和唤醒次数，60 个采样间隔 | 0.0%，每秒 < 1 次 | 模型缓存就绪后为 0.000–0.025%，0 次唤醒 |
+| 启动后内存 | < 30 MB | 模型缓存就绪后为 26–27 MB |
+| 首次 OCR 预热后的内存 | < 60 MB | 两次预热进程退出后为 27 MB |
+| 快捷键到选区显示 / 冻结画面 | p95 < 50 / 150 毫秒 | 待用真实快捷键复测 |
+| 本机文字识别，34 张合成图 | 约 1000 × 600 像素时 < 300 毫秒 | 混合尺寸样本各轮 p50 为 248–259 毫秒，p95 为 420–440 毫秒 |
+| 1080p60 滚动测试窗口录屏 | CPU < 15% | 独立窗口合计 9.76%，跟踪窗口合计 11.00%，写入器未丢帧 |
+| 应用体积，不含模型包 | < 30 MB | 分发签名前 29.40 MB |
 
-模型包在独立的辅助进程中运行，用完即退出，不占用 App 自身的内存。完整记录（含测量方法、日期和注意事项）见
-[Docs/perf.md](Docs/perf.md)；也可以用 `Scripts/power-sample.sh` 和 `Scripts/latency.sh` 在自己的 Mac 上测量。
+可用 `Scripts/power-sample.sh` 和 `Scripts/latency.sh` 在自己的 Mac 上测量。录屏测试使用无声合成动画窗口，文字识别样本包含代码、多语种和长图。
 
 <a id="getting-started"></a>
 
@@ -193,7 +189,7 @@ OhMyShot 还会出现在其他 App 的分享菜单中（用来标注、贴图或
 
 ### 环境要求
 
-- macOS 15 Sequoia 或更高版本，Apple 芯片（Liquid Glass、HDR 双路截屏、Vision 文档表格识别与直接覆盖翻译依赖 macOS 26+；屏幕回放需要 macOS 27+）
+- Apple 芯片 Mac，运行 macOS 15 Sequoia 或更高版本即可使用即时回放。Liquid Glass、HDR 双路截屏、Vision 文档表格识别与直接覆盖翻译依赖 macOS 26+。
 - Xcode 27 或更高版本（应用用 macOS 27 SDK 构建），并安装 Metal Toolchain（VLM 模型包使用的 MLX 需要编译 Metal 内核）：
   `xcodebuild -downloadComponent MetalToolchain`
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)：`brew install xcodegen`
@@ -205,10 +201,13 @@ OhMyShot 还会出现在其他 App 的分享菜单中（用来标注、贴图或
 ```sh
 git clone https://github.com/MMFoundation/OhMyShot.git
 cd OhMyShot
-Scripts/bootstrap.sh   # 根据 project.yml 生成 OhMyShot.xcodeproj
+Scripts/bootstrap.sh   # 准备锁定版本的 MLX 源码并生成 OhMyShot.xcodeproj
 Scripts/run.sh         # 构建 Debug 版（"OhMyShot Dev"）并启动
 Scripts/test.sh        # 运行两个包的单元测试（OhMyShotKit、OhMyShotVLM）
 ```
+
+运行 `Scripts/bootstrap.sh` 后，可以直接在 Xcode 中打开 `OhMyShot.xcodeproj` 构建。
+脚本为 Xcode 和发布构建准备同一份本地 MLX 源码副本，详情见[构建说明](Docs/release.md)。
 
 `project.yml` 有改动时，`build.sh` 和 `run.sh` 会自动重新生成项目。Debug 版使用独立的 Bundle ID（`….ohmyshot.dev`）、
 URL scheme（`ohmyshot-dev://`）和默认快捷键（⌃⌥⌘ 加数字），可以和正式版同时运行，权限和快捷键互不冲突。

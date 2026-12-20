@@ -626,7 +626,7 @@ final class TextCaptureCoordinator {
     /// Warms both of Capture Text's models again, as its first reading would, for `TextModelWarmup`.
     func warmModelsAgain() async -> Bool {
         await VisionPipeline.forgetWarmups()
-        return await pipeline.prewarm()
+        return await pipeline.prewarm(using: VisionWarmupWorker.warm)
     }
 
     // MARK: Translate Area

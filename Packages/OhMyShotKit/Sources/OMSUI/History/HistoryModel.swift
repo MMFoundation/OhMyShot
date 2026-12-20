@@ -324,7 +324,7 @@ final class HistoryModel {
 
     /// File URLs of all visible captures in grid order, enabling Left/Right Quick Look navigation.
     var visiblePreviewURLs: [URL] {
-        visibleItems.map { store.fileURL(for: $0) }
+        visibleItems.compactMap { actions.canPreview($0, false) ? store.fileURL(for: $0) : nil }
     }
 
     func visibleItems(now: Date) -> [HistoryItem] {
@@ -367,6 +367,13 @@ final class HistoryModel {
         visibleItems.filter { selection.contains($0.id) }
     }
 
+    /// The selection accepted by a screenshot-only command, always in the displayed order.
+    func imageSelection(from item: HistoryItem?, minimum: Int = 1, maximum: Int = .max) -> [HistoryItem] {
+        let items = itemsActedOn(from: item)
+        guard items.count >= minimum, items.count <= maximum, items.allSatisfy({ $0.kind == .screenshot }) else { return [] }
+        return items
+    }
+
     /// What a command from `item`'s menu acts on: every capture selected when `item` is one of them, else `item` alone;
     /// from the main menu (no `item`), the selection.
     func itemsActedOn(from item: HistoryItem?) -> [HistoryItem] {
@@ -376,14 +383,12 @@ final class HistoryModel {
 
     /// The captures Combine into Collage would lay out from `item`'s menu: two or more, all screenshots; else none.
     func collageItems(from item: HistoryItem?) -> [HistoryItem] {
-        let items = itemsActedOn(from: item)
-        return items.count >= 2 && items.allSatisfy({ $0.kind == .screenshot }) ? items : []
+        imageSelection(from: item, minimum: 2)
     }
 
     /// The captures Export as PDF would write from `item`'s menu: screenshots only; else none.
     func pdfItems(from item: HistoryItem?) -> [HistoryItem] {
-        let items = itemsActedOn(from: item)
-        return !items.isEmpty && items.allSatisfy({ $0.kind == .screenshot }) ? items : []
+        imageSelection(from: item)
     }
 
     /// The files a drag from the card of the capture `id`, or its Share…, hands to another app: every selected capture's
@@ -1056,6 +1061,7 @@ final class HistoryModel {
     }
 
     func quickLook(_ item: HistoryItem) {
+        guard actions.canPreview(item, true) else { return }
         previewURL = store.fileURL(for: item)
     }
 

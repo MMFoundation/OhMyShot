@@ -14,6 +14,20 @@ struct WindowFrameBufferTests {
         return .window(source, from: TestMedia.time(seconds), read: read ?? { [scene] in scene })
     }
 
+    @Test func unrestrictedFramesRespectTheLastIsolatedTimestampAndStop() {
+        let frames = WindowFrameBuffer(admission: .unrestricted)
+        var appended: [CMTime] = []
+        func append(_ sample: CMSampleBuffer) { appended.append(sample.presentationTimeStamp) }
+        frames.receive(TestMedia.frame(at: 0), append: append)
+        let generation = frames.reset(to: .blocked, buffering: true, bridgeFrom: TestMedia.time(1))
+        frames.receiveIsolated(TestMedia.frame(at: 1.25), generation: generation, now: TestMedia.time(1.3), append: append)
+        frames.resume(with: .unrestricted, generation: generation, append: append)
+        for time in [1.0, 1.25, 1.5] { frames.receive(TestMedia.frame(at: time), append: append) }
+        frames.reset(to: .blocked)
+        frames.receive(TestMedia.frame(at: 2), append: append)
+        #expect(appended == [TestMedia.time(0), TestMedia.time(1.25), TestMedia.time(1.5)])
+    }
+
     @Test func drainsOnlyTheNewestAcknowledgedFrameOnceBeforeTheNextLiveFrame() {
         let frames = WindowFrameBuffer(admission: .blocked)
         let generation = frames.reset(to: .blocked, buffering: true)

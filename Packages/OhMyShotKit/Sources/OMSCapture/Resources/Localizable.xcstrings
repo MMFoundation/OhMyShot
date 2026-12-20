@@ -453,6 +453,40 @@
         }
       }
     },
+    "Adjust selection, then ↩" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar selección, luego ↩"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster la sélection, puis ↩"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲を調整し、↩で確定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整选区，按 ↩ 确认"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整選取範圍，按 ↩ 確認"
+          }
+        }
+      }
+    },
     "All Windows (W) · Space selects on screen" : {
       "localizations" : {
         "es" : {
@@ -3900,6 +3934,41 @@
         }
       }
     },
+    "Copy Without History" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar sin historial"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier sans historique"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "履歴に残さずコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅拷贝，不存历史"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只拷貝，不存入記錄"
+          }
+        }
+      }
+    },
     "Copy and close" : {
       "localizations" : {
         "es" : {
@@ -3964,6 +4033,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝顏色"
+          }
+        }
+      }
+    },
+    "Copy just the image this time. Skip history, saving and uploading." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar solo la imagen esta vez, sin añadirla al historial, guardarla ni subirla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier uniquement l’image cette fois, sans l’ajouter à l’historique, l’enregistrer ou l’envoyer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回は画像だけをコピーします。履歴への追加、ファイルの保存、アップロードは行いません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次仅拷贝图片，不存入历史、不保存文件也不上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次只拷貝圖片，不存入記錄、不儲存檔案，也不上傳。"
           }
         }
       }
@@ -4382,36 +4486,36 @@
         }
       }
     },
-    "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to choose a window instead. Press Escape to cancel." : {
+    "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to choose a window instead. Press Escape to cancel." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrastra sobre un área para marcarla. Las flechas mueven la esquina un píxel, o diez con Mayúsculas. Mantén pulsada Mayúsculas para conservar su forma. Pulsa Tabulador para escribir un tamaño, o Espacio para elegir una ventana. Pulsa Escape para cancelar."
+            "value" : "Arrastra sobre un área para marcarla. Las flechas mueven la esquina un píxel, o diez con Mayúsculas. Mantén pulsada Mayúsculas para conservar su forma. Pulsa Espacio para elegir una ventana. Pulsa Escape para cancelar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Faites glisser le pointeur sur une zone pour l’annoter. Les touches fléchées déplacent le coin d’un pixel, de dix avec Maj. Maintenez Maj enfoncée pour conserver sa forme. Appuyez sur Tab pour saisir une taille, ou sur Espace pour choisir plutôt une fenêtre. Appuyez sur Échap pour annuler."
+            "value" : "Faites glisser le pointeur sur une zone pour l’annoter. Les touches fléchées déplacent le coin d’un pixel, de dix avec Maj. Maintenez Maj enfoncée pour conserver sa forme. Appuyez sur Espace pour choisir plutôt une fenêtre. Appuyez sur Échap pour annuler."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "範囲をドラッグして注釈を付けます。矢印キーで角が1ピクセルずつ、shiftキーを押しながらだと10ピクセルずつ移動します。shiftキーを押したままにすると形を保ちます。tabキーを押すとサイズを入力でき、スペースバーを押すと代わりにウインドウを選択できます。キャンセルするにはescキーを押します。"
+            "value" : "範囲をドラッグして注釈を付けます。矢印キーで角が1ピクセルずつ、shiftキーを押しながらだと10ピクセルずつ移動します。shiftキーを押したままにすると形を保ちます。スペースバーを押すとウインドウを選択できます。キャンセルするにはescキーを押します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖移选择一个区域进行标注。方向键可将角移动一个像素，按住 Shift 键则移动十个像素。按住 Shift 键可保持形状。按下 Tab 键可输入尺寸，或按下空格键改为选择窗口。按下 Esc 键取消。"
+            "value" : "拖移选择一个区域进行标注。方向键可将角移动一个像素，按住 Shift 键则移动十个像素。按住 Shift 键可保持形状。按下空格键改为选择窗口。按下 Esc 键取消。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖移選取要標註的區域。方向鍵可將角落移動一個像素，按住 Shift 則移動十個。按住 Shift 可保持形狀。按 Tab 鍵可輸入大小，或按空白鍵改為選擇視窗。按 Esc 鍵取消。"
+            "value" : "拖移選取要標註的區域。方向鍵可將角落移動一個像素，按住 Shift 則移動十個。按住 Shift 可保持形狀。按空白鍵改為選擇視窗。按 Esc 鍵取消。"
           }
         }
       }
@@ -4514,40 +4618,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移選取要錄製的區域，或按一下以錄製整個螢幕。按空白鍵可改為選擇視窗。按 Esc 鍵取消。"
-          }
-        }
-      }
-    },
-    "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arrastra sobre el texto que quieras seguir. Pulsa Espacio para elegir una ventana o F para traducir esta pantalla. Escape cancela."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Faites glisser le pointeur sur le texte à suivre. Appuyez sur Espace pour choisir une fenêtre ou sur F pour traduire cet écran. Échap annule la sélection."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻訳したい範囲をドラッグします。スペースキーでウインドウを選択、F キーでこの画面全体を翻訳します。Esc キーでキャンセルします。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖选要持续翻译的文字。按空格键选择窗口，按 F 翻译当前屏幕，按 Esc 取消。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖曳選取要持續翻譯的文字。按空白鍵選擇視窗，按 F 翻譯目前螢幕，按 Esc 取消。"
           }
         }
       }
@@ -4790,6 +4860,40 @@
         }
       }
     },
+    "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre el texto que quieras seguir. Pulsa Espacio para elegir una ventana o F para traducir esta pantalla. Escape cancela."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur le texte à suivre. Appuyez sur Espace pour choisir une fenêtre ou sur F pour traduire cet écran. Échap annule la sélection."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳したい範囲をドラッグします。スペースキーでウインドウを選択、F キーでこの画面全体を翻訳します。Esc キーでキャンセルします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖选要持续翻译的文字。按空格键选择窗口，按 F 翻译当前屏幕，按 Esc 取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖曳選取要持續翻譯的文字。按空白鍵選擇視窗，按 F 翻譯目前螢幕，按 Esc 取消。"
+          }
+        }
+      }
+    },
     "Drag to annotate an area" : {
       "localizations" : {
         "es" : {
@@ -4926,36 +5030,36 @@
         }
       }
     },
-    "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Tab to type a size, or Space to capture a window instead. Press Escape to cancel." : {
+    "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to capture a window instead. Press Escape to cancel." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrastra para capturar un área. Las flechas mueven la esquina un píxel, o diez con Mayúsculas. Mantén pulsada Mayúsculas para conservar su forma. Pulsa Tabulador para escribir un tamaño, o Espacio para capturar una ventana. Pulsa Escape para cancelar."
+            "value" : "Arrastra para capturar un área. Las flechas mueven la esquina un píxel, o diez con Mayúsculas. Mantén pulsada Mayúsculas para conservar su forma. Pulsa Espacio para capturar una ventana. Pulsa Escape para cancelar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Faites glisser pour capturer une zone. Les touches fléchées déplacent le coin d’un pixel, de dix avec Maj. Maintenez Maj enfoncée pour conserver sa forme. Appuyez sur Tab pour saisir une taille, ou sur Espace pour capturer plutôt une fenêtre. Appuyez sur Échap pour annuler."
+            "value" : "Faites glisser pour capturer une zone. Les touches fléchées déplacent le coin d’un pixel, de dix avec Maj. Maintenez Maj enfoncée pour conserver sa forme. Appuyez sur Espace pour capturer plutôt une fenêtre. Appuyez sur Échap pour annuler."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ドラッグして範囲をキャプチャします。矢印キーで角が1ピクセルずつ、shiftキーを押しながらだと10ピクセルずつ移動します。shiftキーを押したままにすると形を保ちます。tabキーを押すとサイズを入力でき、スペースバーを押すと代わりにウインドウをキャプチャします。キャンセルするにはescキーを押します。"
+            "value" : "ドラッグして範囲をキャプチャします。矢印キーで角が1ピクセルずつ、shiftキーを押しながらだと10ピクセルずつ移動します。shiftキーを押したままにすると形を保ちます。スペースバーを押すとウインドウをキャプチャします。キャンセルするにはescキーを押します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖移以截取区域。方向键可将角移动一个像素，按住 Shift 键则移动十个像素。按住 Shift 键可保持形状。按下 Tab 键可输入尺寸，或按下空格键改为截取窗口。按下 Esc 键取消。"
+            "value" : "拖移以截取区域。方向键可将角移动一个像素，按住 Shift 键则移动十个像素。按住 Shift 键可保持形状。按下空格键改为截取窗口。按下 Esc 键取消。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖移以擷取區域。方向鍵可將角落移動一個像素，按住 Shift 則移動十個。按住 Shift 可保持形狀。按 Tab 鍵可輸入大小，或按空白鍵改為擷取視窗。按 Esc 鍵取消。"
+            "value" : "拖移以擷取區域。方向鍵可將角落移動一個像素，按住 Shift 則移動十個。按住 Shift 可保持形狀。按空白鍵改為擷取視窗。按 Esc 鍵取消。"
           }
         }
       }
@@ -5642,18 +5746,52 @@
         }
       }
     },
-    "Hold to grow from center" : {
+    "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantén para crecer desde el centro"
+            "value" : "Mantén pulsada la barra espaciadora para mover la selección. Usa las flechas para mover la esquina. Pulsa Suprimir para volver a empezar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Maintenir pour agrandir depuis le centre"
+            "value" : "Maintenez la barre d’espace enfoncée pour déplacer la sélection. Utilisez les touches fléchées pour déplacer le coin. Appuyez sur Suppr pour recommencer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スペースバーを押したままにすると選択範囲を移動できます。矢印キーで角を移動します。deleteキーで選択をやり直せます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住空格键可移动整个选区。按方向键可移动选区的角。按 Delete 键重新选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住空白鍵可移動整個選取範圍。按方向鍵可移動選取範圍的角落。按 Delete 鍵重新選取。"
+          }
+        }
+      }
+    },
+    "Hold to grow from center" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén para partir del centro"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir pour partir du centre"
           }
         },
         "ja" : {
@@ -8501,6 +8639,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按空白鍵或 A 僅選區域。按 Tab 切換視窗，按 Return 選取。"
+          }
+        }
+      }
+    },
+    "Press Tab before or during a drag to adjust the selection. Then press Return to confirm." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsa Tabulador antes de arrastrar o mientras arrastras para ajustar la selección. Luego pulsa Retorno para confirmar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyez sur Tab avant ou pendant le glissement pour ajuster la sélection. Appuyez ensuite sur Retour pour confirmer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドラッグする前かドラッグ中にtabキーを押すと、選択範囲を調整できます。調整が終わったらreturnキーを押して確定します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动前或松开鼠标前，按 Tab 键可以调整选区。调好后按 Return 键确认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移前或放開滑鼠前，按 Tab 鍵即可調整選取範圍。調整後按 Return 鍵確認。"
           }
         }
       }

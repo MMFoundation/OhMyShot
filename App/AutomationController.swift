@@ -42,20 +42,20 @@ final class AutomationController {
 
     private let scheme: String
     private let settings: SettingsStore
-    private let perform: (AutomationCommand) -> Void
+    private let perform: (AutomationCommand, AutomationRegion.Target?) -> Void
     private let receiveShared: (ShareHandoff) -> Void
     private let debugHandler: (URL) -> Bool
     /// Callers refused during this session, so a script in a loop cannot spam the approval prompt.
     private var deniedCallers: Set<String> = []
     /// Guards against nested `NSAlert.runModal()` when another URL arrives while an approval prompt is open.
     private var isAskingApproval = false
-    private let notice = CopiedHUD()
+    private let notice = CopiedHUD(minimumHold: .milliseconds(2500))
 
     init(
         scheme: String,
         settings: SettingsStore,
         extendedActions: ExtendedActions = .init(),
-        perform: @escaping (AutomationCommand) -> Void,
+        perform: @escaping (AutomationCommand, AutomationRegion.Target?) -> Void,
         receiveShared: @escaping (ShareHandoff) -> Void,
         debugHandler: @escaping (URL) -> Bool
     ) {
@@ -93,12 +93,20 @@ final class AutomationController {
             return
         }
         #endif
-        switch AutomationURLParser.parseAction(url, scheme: scheme) {
-        case .success(let action):
-            authorize(caller, url: url) { dispatch(action) }
-        case .failure(let error):
+        do {
+            let action = try AutomationURLParser.parseAction(url, scheme: scheme).get()
+            // Resolve before approval: an invalid target must not ask for permission, and approving a URL
+            // after moving the pointer or unplugging a display must not redirect it to another screen.
+            let target: AutomationRegion.Target?
+            if case .command(let command) = action, let region = command.screenRegion {
+                target = try region.resolved(in: DisplayTopology.currentLayout(), pointer: NSEvent.mouseLocation)
+            } else {
+                target = nil
+            }
+            authorize(caller, url: url) { dispatch(action, target: target) }
+        } catch {
             Log.automation.error("Rejected URL from \(caller?.identifier ?? "unknown", privacy: .public): \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
-            NSSound.beep()
+            notice.show(error.noticeText, near: NSEvent.mouseLocation)
         }
     }
 
@@ -152,22 +160,22 @@ final class AutomationController {
         }
     }
 
-    private func dispatch(_ action: AutomationURLParser.Action) {
+    private func dispatch(_ action: AutomationURLParser.Action, target: AutomationRegion.Target?) {
         switch action {
-        case .command(let command): dispatch(command)
+        case .command(let command): dispatch(command, target: target)
         case .runPreset(let preset):
             guard let runPreset else { return NSSound.beep() }
             runPreset(preset)
         }
     }
 
-    private func dispatch(_ command: AutomationCommand) {
+    private func dispatch(_ command: AutomationCommand, target: AutomationRegion.Target?) {
         switch command {
         case .annotateArea(let region): if let handler = extendedActions.annotateArea { return handler(region) }
         case .translateArea(let region): if let handler = extendedActions.translateArea { return handler(region) }
         default: if let handler = toolAction(for: command) { return handler() }
         }
-        perform(command)
+        perform(command, target)
     }
 
     private func toolAction(for command: AutomationCommand) -> (() -> Void)? {
@@ -234,5 +242,30 @@ final class AutomationController {
         guard !executable.pathComponents.contains(where: { $0.lowercased().hasSuffix(".app") || $0.lowercased().hasSuffix(".appex") })
         else { return nil }
         return .commandLine
+    }
+}
+
+extension AutomationURLError {
+    /// Keep the contents of a caller's URL out of the notice, including file paths and capture coordinates.
+    var noticeText: String {
+        switch self {
+        case .noSuchDisplay(let number):
+            String(localized: "Display \(number) is unavailable. Request cancelled.")
+        case .invalidParameter(name: "display", value: _):
+            String(localized: "Choose a connected display, starting at 1.")
+        case .displayChanged:
+            String(localized: "The display changed. Choose the area again.")
+        case .areaOffDisplay:
+            String(localized: "The requested area is outside the display.")
+        case .invalidParameter(name: "seconds", value: _):
+            String(localized: "Set the timer to a whole number from 1 to 99 seconds.")
+        case .invalidParameter(name: "cursor", value: _):
+            String(localized: "Set cursor to true or false.")
+        case .missingParameter(let key) where ["x", "y", "width", "height"].contains(key),
+             .invalidParameter(let key, _) where ["x", "y", "width", "height"].contains(key):
+            String(localized: "An area needs x, y, width, and height.")
+        default:
+            String(localized: "Check the URL command and its parameters.")
+        }
     }
 }

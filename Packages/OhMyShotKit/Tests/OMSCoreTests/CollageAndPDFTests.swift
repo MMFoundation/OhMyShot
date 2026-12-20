@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PDFKit
 import Testing
 @testable import OMSCore
 
@@ -202,6 +203,70 @@ struct PDFExportTests {
     private func pages(of data: Data) throws -> [CGRect] {
         let document = try #require(CGPDFDocument(CGDataProvider(data: data as CFData)!))
         return (1...document.numberOfPages).compactMap { document.page(at: $0)?.getBoxRect(.mediaBox) }
+    }
+
+    private func raster(_ data: Data) throws -> Data {
+        let pdf = try #require(CGPDFDocument(CGDataProvider(data: data as CFData)!))
+        let page = try #require(pdf.page(at: 1))
+        let box = page.getBoxRect(.mediaBox)
+        let context = try #require(CGContext(
+            data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.scaleBy(x: 512 / box.width, y: 512 / box.height)
+        context.drawPDFPage(page)
+        return Data(bytes: try #require(context.data), count: 512 * 512 * 4)
+    }
+
+    @Test func invisibleTextIsSearchableInPlaceAndExcludesTheWholeRedactedLine() throws {
+        let english = CGRect(x: 100, y: 40, width: 205, height: 28)
+        let chinese = CGRect(x: 100, y: 108, width: 146, height: 26)
+        let text = PDFExport.SearchableText(lines: [
+            .init("ALPHA-481", bounds: english), .init("示例文字", bounds: chinese),
+            .init("NEVER-EXPORT-299", bounds: CGRect(x: 60, y: 186, width: 266, height: 26)),
+            .init("OFF-PAGE", bounds: CGRect(x: -100, y: 0, width: 76, height: 20))
+        ], excluding: [CGRect(x: 320, y: 180, width: 20, height: 40)])
+        for dimensions in [(1200, 480), (480, 900), (480, 4800)] {
+            let image = try picture(width: dimensions.0, height: dimensions.1)
+            for size in PDFExport.PageSize.allCases {
+                let plain = PDFExport.Page(image: image, pixelsPerPoint: 2)
+                let searchable = PDFExport.Page(image: image, pixelsPerPoint: 2, searchableText: text)
+                let data = try PDFExport.data([searchable], pageSize: size)
+                #expect(try raster(data) == raster(PDFExport.data([plain], pageSize: size)))
+                let pdf = try #require(PDFDocument(data: data))
+                let page = try #require(pdf.page(at: 0))
+                let copied = try #require(pdf.selectionForEntireDocument?.string)
+                let layer = try #require(page.attributedString?.string)
+                let layout = PDFExport.layout(pictureSize: plain.size, pageSize: size)
+                let sx = layout.picture.width / CGFloat(image.width)
+                let sy = layout.picture.height / CGFloat(image.height)
+                for (term, box) in [("ALPHA-481", english), ("示例文字", chinese)] {
+                    let match = try #require(pdf.findString(term, withOptions: []).first)
+                    let actual = match.bounds(for: page)
+                    #expect(abs(actual.minX - (layout.picture.minX + box.minX * sx)) < 0.1)
+                    #expect(abs(actual.minY - (layout.picture.maxY - box.maxY * sy)) < 0.1)
+                    #expect(abs(actual.width - box.width * sx) < 0.1 && abs(actual.height - box.height * sy) < 0.1)
+                    #expect(copied.contains(term) && layer.contains(term))
+                }
+                for blocked in ["NEVER-EXPORT-299", "OFF-PAGE"] {
+                    #expect(pdf.findString(blocked, withOptions: []).isEmpty)
+                    #expect(!copied.contains(blocked) && !layer.contains(blocked))
+                }
+            }
+        }
+    }
+
+    @Test func textOnARotatedCaptureRetainsItsVisibleLocation() throws {
+        let image = try picture(width: 600, height: 800)
+        let line = PDFExport.TextLine(
+            "TURN-381", bounds: CGRect(x: 200, y: 100, width: 30, height: 160),
+            topLeft: CGPoint(x: 230, y: 100), topRight: CGPoint(x: 230, y: 260), bottomLeft: CGPoint(x: 200, y: 100)
+        )
+        let page = PDFExport.Page(image: image, pixelsPerPoint: 1, searchableText: .init(lines: [line]))
+        let document = try #require(PDFDocument(data: PDFExport.data([page], pageSize: .picture)))
+        let pdfPage = try #require(document.page(at: 0))
+        let found = try #require(document.findString("TURN-381", withOptions: []).first).bounds(for: pdfPage)
+        #expect(abs(found.midX - 215) < 0.1 && abs(found.midY - 620) < 0.1)
     }
 
     @Test func eachPictureIsAPageOfItsOwnSizeInPoints() throws {

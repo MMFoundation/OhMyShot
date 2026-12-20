@@ -61,6 +61,25 @@ struct FormulaMergeTests {
         #expect(made[0].math == .inline)
     }
 
+    @Test func aConfidentCropCanRepairLettersNextToMathWithoutChangingOtherCharacters() {
+        func compose(_ before: String, _ again: String, whole: Float = 0.3, crop: Float = 1) -> String? {
+            var original = line("\(before) x = 1", 0, 0, 450)
+            original.confidence = whole
+            let formulas = [formula("x=1", 330, 0, 120, 40)]
+            let plan = FormulaMerge.plan([original], formulas: formulas)
+            return FormulaMerge.lines([original], formulas: formulas, plan: plan,
+                                      pieces: [again], pieceConfidence: [crop]).first?.text
+        }
+        let original = "When the disorininant", corrected = "When the discriminant"
+        #expect(compose(original, corrected) == "\(corrected) $x=1$")
+        #expect(compose(original, corrected, whole: 1) == "\(original) $x=1$")
+        #expect(compose(original, corrected, crop: 0.4) == "\(original) $x=1$")
+        #expect(compose("Version 1", "Version I") == "Version 1 $x=1$")
+        #expect(compose("Consider", "Consider.") == "Consider. $x=1$")
+        #expect(compose("Now, consider", "Now,consider") == "Now, consider $x=1$")
+        #expect(compose("由此可得", "田此可得") == "由此可得 $x=1$")
+    }
+
     @Test func aRowWithAPieceThatCouldNotBeReadStaysAsItWas() {
         let lines = [
             line("The energy E = mc2 holds at rest", 100, 100, 640),

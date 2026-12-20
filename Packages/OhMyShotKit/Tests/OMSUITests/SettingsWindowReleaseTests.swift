@@ -41,8 +41,11 @@ struct SettingsWindowReleaseTests {
             Self.recorders(in: second.view).forEach(recorders.add)
             window.close()
         }
+        // SwiftUI can release the panes' environment one pass after their view
+        // controllers. Wait for every weak reference asserted below.
         _ = try await Self.eventually(nil) {
-            controller == nil && navigator == nil && general == nil && shortcuts == nil && recorders.allObjects.isEmpty
+            controller == nil && navigator == nil && searchTarget == nil
+                && general == nil && shortcuts == nil && recorders.allObjects.isEmpty
         }
         #expect(controller == nil)
         #expect(navigator == nil)

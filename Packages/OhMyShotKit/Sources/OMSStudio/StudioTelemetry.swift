@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import OMSCore
+import OMSMedia
 
 /// What the pointer and the keyboard did while a Studio recording ran: where the pointer was and how it
 /// looked, every click, and every key, in the recording's own space (points from its top-left corner).
@@ -18,7 +18,7 @@ nonisolated public struct StudioTelemetry: Codable, Equatable, Sendable {
         public var y: Double
         /// The cursor it showed: an index into `cursors`.
         public var cursor: Int
-        var beginsActiveInterval: Bool?
+        public var beginsActiveInterval: Bool?
 
         public init(time: Double, x: Double, y: Double, cursor: Int) {
             self.time = time
@@ -39,7 +39,7 @@ nonisolated public struct StudioTelemetry: Codable, Equatable, Sendable {
             self.pixelsPerPoint = pixelsPerPoint
         }
 
-        func sourcePoint(_ point: CGPoint, size: CGSize) -> CGPoint {
+        public func sourcePoint(_ point: CGPoint, size: CGSize) -> CGPoint {
             let fit = min(size.width / bounds.width, size.height / bounds.height)
             return CGPoint(x: (point.x - bounds.midX) * fit + size.width / 2, y: (bounds.midY - point.y) * fit + size.height / 2)
         }

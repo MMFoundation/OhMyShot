@@ -8,7 +8,6 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MLX
-import MLXNN
 @testable import OMSVLM
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -67,7 +66,7 @@ print("grid \(grid) vs ours [1, \(picture.height), \(picture.width)]")
 clock = .now
 let reader = try PaddleOCRVL.load(from: folder)
 print("loaded in \(ContinuousClock.now - clock)")
-let modelType = reader.model.visual.embeddings.patchEmbedding.weight.dtype
+let modelType = reader.model.visual.embeddings.patchWeight.dtype
 report("pixels in the model's type", pixels.asType(modelType), stages["pixels_model_dtype"].map { $0.reshaped(-1, 3, 14, 14) })
 
 let theirIDs = stages["input_ids"]!.asArray(Int32.self).map(Int.init)

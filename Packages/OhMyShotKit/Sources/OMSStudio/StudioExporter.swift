@@ -36,6 +36,7 @@ nonisolated public enum StudioExporter {
         finishing: @escaping @Sendable () async throws -> Void
     ) async throws -> Movie {
         try Task.checkCancellation()
+        guard !composition.renderer.project.requiresRedactionReview else { throw StudioRedactionReviewRequired() }
         let asset = composition.asset
         let canvas = composition.renderer.layout.canvas
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
@@ -171,7 +172,7 @@ nonisolated public enum StudioExporter {
     /// project as it is now), else one exported from `composition()` into a temporary file the history never sees, removed
     /// once `use` is done, has failed, or was cancelled. `progress` hears how far along it all is, from 0 to 1: an export
     /// takes the first half, and `use` tells its own part through the closure it is given.
-    static func withMovie(
+    @_spi(StudioUI) public static func withMovie(
         current: URL?, composition: () async throws -> StudioComposition, progress: @escaping @Sendable (Double) -> Void,
         _ use: (URL, @escaping @Sendable (Double) -> Void) async throws -> Void
     ) async throws {

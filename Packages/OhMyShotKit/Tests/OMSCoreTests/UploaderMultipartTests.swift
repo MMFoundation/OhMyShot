@@ -86,8 +86,11 @@ struct UploaderMultipartTests {
         #expect(seen[4].headers["x-amz-content-sha256"] == Self.hex(seen[4].body))
         #expect(seen[4].headers["Authorization"]?.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date,") == true)
 
-        #expect(result.link.absoluteString == "https://mp-a.test/bk/videos/big.mov")
-        #expect(result.remoteKey == "videos/big.mov")
+        let directory = result.link.deletingLastPathComponent().lastPathComponent
+        #expect(UUID(uuidString: directory) != nil)
+        #expect(result.link.absoluteString == "https://mp-a.test/bk/videos/\(directory)/big.mov")
+        #expect(result.remoteKey == "videos/\(directory)/big.mov")
+        #expect(seen.allSatisfy { $0.url.path() == result.link.path() })
         #expect(progress.withLock { $0.last } == 1)
         #expect(progress.withLock { $0.count } <= 101)
         // Parts were copied to files and removed; the session and the lease are gone.

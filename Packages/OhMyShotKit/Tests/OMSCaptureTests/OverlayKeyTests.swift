@@ -551,9 +551,10 @@ struct OverlayKeyTests {
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot)
         let area = view.keyHelp
-        #expect(area.contains("Tab to type a size"))
+        #expect(area.contains(OverlayView.adjustAreaHelp))
         view.switchMode(to: .window, windows: [])
         #expect(view.keyHelp.hasPrefix("Click a window to choose it"))
+        #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
         view.keyDown(with: try key(44, "?", modifiers: .shift))
         #expect(view.debugKeys == Sentences.split(view.keyHelp).joined(separator: "\n"))
         view.switchMode(to: .area, windows: [])

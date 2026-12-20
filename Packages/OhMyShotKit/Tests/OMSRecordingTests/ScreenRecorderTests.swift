@@ -7,6 +7,36 @@ import Testing
 
 @MainActor
 struct ScreenRecorderTests {
+    private static let frameStatus = CMSampleBuffer.PerSampleAttachmentsDictionary.Key(
+        rawValue: SCStreamFrameInfo.status.rawValue as CFString
+    )
+
+    @Test func recordingAndReplayUseOnlyTheStatusAttachment() throws {
+        let sample = TestMedia.frame(at: 0)
+        let image = try #require(sample.imageBuffer)
+        let other = CMSampleBuffer.PerSampleAttachmentsDictionary.Key(rawValue: SCStreamFrameInfo.dirtyRects.rawValue as CFString)
+        sample.sampleAttachments[0][other] = [NSValue(rect: CGRect(x: 4, y: 10, width: 30, height: 60))]
+        sample.sampleAttachments[0][Self.frameStatus] = NSNumber(value: SCFrameStatus.complete.rawValue)
+        #expect(sample.completedScreenImage === image)
+        #expect((sample.sampleAttachments[0][other] as? [NSValue])?.count == 1)
+    }
+
+    @Test func recordingAndReplayRejectFramesWithoutACompletePicture() {
+        let sample = TestMedia.frame(at: 1)
+        #expect(sample.completedScreenImage == nil)
+        for status in [SCFrameStatus.started, .idle, .blank, .suspended, .stopped] {
+            sample.sampleAttachments[0][Self.frameStatus] = status.rawValue
+            #expect(sample.completedScreenImage == nil)
+        }
+        sample.sampleAttachments[0][Self.frameStatus] = Int.max
+        #expect(sample.completedScreenImage == nil)
+        sample.sampleAttachments[0][Self.frameStatus] = "not a status"
+        #expect(sample.completedScreenImage == nil)
+        let audio = TestMedia.audio(at: 1)
+        audio.sampleAttachments[0][Self.frameStatus] = SCFrameStatus.complete.rawValue
+        #expect(audio.completedScreenImage == nil)
+    }
+
     @Test func nativeClickCirclesRequestBGRAOnlyWhenEnabled() {
         var request = ScreenRecorder.Request(
             filter: SCContentFilter(), sourceRect: nil, format: .choose(width: 320, height: 240, framesPerSecond: 30),

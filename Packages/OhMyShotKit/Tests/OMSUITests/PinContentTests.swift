@@ -5,6 +5,57 @@ import OMSCore
 import Testing
 @testable import OMSUI
 
+@MainActor
+struct PinFileTests {
+    @Test func aFilePinKeepsItsOriginalFormatOnlyWhileItsBytesMatchIncludingAfterReopening() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Sample.jpg")
+        func jpeg(_ gray: CGFloat) throws -> Data {
+            let context = try #require(CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.setFillColor(CGColor(gray: gray, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 16))
+            return try ImageExporter.encoded(#require(context.makeImage()), as: .jpeg)
+        }
+        let first = try jpeg(0), second = try jpeg(1)
+        try first.write(to: file)
+        let loaded = try #require(await PinController.Pin.loadFile(at: file, fallbackScale: 1))
+        let pin = PinController.Pin(id: UUID(), content: .image(loaded.picture.image, scale: 1), origin: .file(file), sourceDigest: loaded.digest)
+        let archive = PinArchive(folder: folder.appending(path: "Archive"))
+        let record = try #require(PinArchive.Record(pin, frame: .zero, zoom: 1, opacity: 1, locked: false))
+        archive.save(.init(hidden: false, pins: [record]), pictures: [pin.id: loaded.picture.image], waits: true)
+        let (manifest, pictures, _) = try #require(archive.loadNow())
+        let reopened = try #require(manifest.pins.first?.pin(picture: pictures[pin.id]))
+        let original = try #require(reopened.ownFile(in: folder))
+        #expect(original != file && original.lastPathComponent == file.lastPathComponent)
+        let date = try #require(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try second.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        #expect(try Data(contentsOf: original) == first)
+        func expectPinnedPixels(_ candidate: PinController.Pin) throws {
+            let copy = try #require(candidate.ownFile(in: folder))
+            #expect(copy.pathExtension == "png")
+            let restored = try #require(ImageLoader.load(contentsOf: copy))
+            let bitmap = NSBitmapImageRep(cgImage: restored.image)
+            let color = try #require(bitmap.colorAt(x: 2, y: 2)?.usingColorSpace(.sRGB))
+            #expect(color.redComponent < 0.05 && color.greenComponent < 0.05 && color.blueComponent < 0.05)
+        }
+        try expectPinnedPixels(reopened)
+        try expectPinnedPixels(pin)
+        let moved = folder.appending(path: "Moved.jpg")
+        try FileManager.default.moveItem(at: file, to: moved)
+        try expectPinnedPixels(pin)
+        try FileManager.default.removeItem(at: moved)
+        try expectPinnedPixels(reopened)
+        try second.write(to: file)
+        var legacy = record
+        legacy.sourceDigest = nil
+        try expectPinnedPixels(#require(legacy.pin(picture: loaded.picture.image)))
+    }
+}
+
 struct PinColorTests {
     @Test func hexColorsParseAndPrintBack() throws {
         let color = try #require(PinColor.parse("#3366FF"))
