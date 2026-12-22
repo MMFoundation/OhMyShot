@@ -19,13 +19,17 @@ struct InPlaceOutcomesTests {
         return context.makeImage()!
     }
 
-    private func view(pin: ((InPlaceAnnotationView.Result) -> Void)? = nil, upload: ((InPlaceAnnotationView.Result) -> Void)? = nil) -> InPlaceAnnotationView {
+    private func view(
+        pin: ((InPlaceAnnotationView.Result) -> Void)? = nil, upload: ((InPlaceAnnotationView.Result) -> Void)? = nil,
+        background: BackdropPreset? = nil, startsOnWindows: Bool = false
+    ) -> InPlaceAnnotationView {
         var actions = InPlaceAnnotationView.Actions(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
         actions.pin = pin
         actions.upload = upload
         return InPlaceAnnotationView(
             frame: white(width: 800, height: 600), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
+            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions,
+            areaBackground: background, startsOnWindows: startsOnWindows
         )
     }
 
@@ -50,6 +54,50 @@ struct InPlaceOutcomesTests {
         #expect(view().toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .cancel, .copy])
         #expect(view(pin: { _ in }).toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .pin, .cancel, .copy])
         #expect(view(pin: { _ in }, upload: { _ in }).toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .pin, .upload, .cancel, .copy])
+    }
+
+    @Test func screenshotBackgroundCanBeTurnedOffForJustThisSelection() async throws {
+        let preset = BackdropPresets.roundedShadow
+        let annotator = view(background: preset)
+        #expect(annotator.toolbar.offersBackground)
+        var document = annotator.session.document
+        let box = Box(rect: CGRect(x: 170, y: 90, width: 40, height: 40), cornerRadius: 0)
+        document.items = [Annotation(shape: .rectangle(box), style: Style(shadow: false))]
+        annotator.session.commit(document, actionName: "Add")
+        let original = try #require(annotator.result())
+        #expect(original.areaBackground == preset.backdrop)
+        let decorated = try #require(await CaptureRendition.render(
+            marks: original.document, adding: original.areaBackground, to: original.capture
+        ))
+        #expect(decorated.image.width > original.capture.width)
+
+        #expect(annotator.performKeyEquivalent(with: try key("b", keyCode: 11)))
+        let plain = try #require(annotator.result())
+        #expect(plain.areaBackground == nil)
+        #expect(plain.document == original.document)
+        let rendered = try #require(await CaptureRendition.render(
+            marks: plain.document, adding: plain.areaBackground, to: plain.capture
+        ))
+        #expect(rendered.image.width == 200 && rendered.image.height == 120)
+        #expect(pixel(rendered.image, 0, 0).alpha == 255)
+        #expect(try JSONDecoder().decode(AnnotationDocument.self, from: rendered.document).backdrop == nil)
+        annotator.toolbar.press(.background)
+        #expect(annotator.result()?.areaBackground == preset.backdrop)
+        #expect(view(background: preset).result()?.areaBackground == preset.backdrop)
+        #expect(!view().performKeyEquivalent(with: try key("b", keyCode: 11)))
+    }
+
+    @Test func windowUsesItsOwnBackgroundUntilAdjustedToAnArea() throws {
+        let annotator = view(background: BackdropPresets.roundedShadow, startsOnWindows: true)
+        #expect(!annotator.toolbar.offersBackground)
+        var changed = annotator.session.document
+        changed.canvas.size.width -= 10
+        annotator.session.commit(changed, actionName: "Resize")
+        #expect(annotator.toolbar.offersBackground)
+        annotator.toolbar.press(.background)
+        #expect(annotator.result()?.areaBackground == nil)
+        annotator.toolbar.press(.undo)
+        #expect(!annotator.toolbar.offersBackground)
     }
 
     @Test func pinFinishesWithTheMarkedSelectionOnce() throws {

@@ -11,6 +11,7 @@ final class InPlaceToolbar: NSView {
     enum Action: CaseIterable {
         case undo
         case redo
+        case background
         case openInEditor
         case save
         case pin
@@ -51,6 +52,15 @@ final class InPlaceToolbar: NSView {
     private var shortcutsChange: NSObjectProtocol?
     private var toolPreferencesChange: NSObjectProtocol?
 
+    private let backgroundName: String?
+    var appliesBackground = true {
+        didSet { applyAppearance() }
+    }
+    var offersBackground: Bool {
+        get { actionChips[.background]?.isHidden == false }
+        set { actionChips[.background]?.isHidden = !newValue }
+    }
+
     var hasSelectChip: Bool { toolChips[.select] != nil }
     /// The actions on the bar, in their order, for tests.
     var shownActions: [Action] {
@@ -68,7 +78,8 @@ final class InPlaceToolbar: NSView {
     /// - Parameters:
     ///   - offersPin: whether Pin stands after Save.
     ///   - offersUpload: whether Upload stands after it, which it does only while a destination is set up.
-    init(offersPin: Bool = false, offersUpload: Bool = false) {
+    init(offersPin: Bool = false, offersUpload: Bool = false, backgroundName: String? = nil) {
+        self.backgroundName = backgroundName
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
@@ -89,6 +100,7 @@ final class InPlaceToolbar: NSView {
         addDivider()
         for action in [Action.undo, .redo] { stack.addArrangedSubview(makeActionChip(action)) }
         addDivider()
+        if backgroundName != nil { stack.addArrangedSubview(makeActionChip(.background)) }
         var finishing: [Action] = [.openInEditor, .save]
         if offersPin { finishing.append(.pin) }
         if offersUpload { finishing.append(.upload) }
@@ -214,6 +226,12 @@ final class InPlaceToolbar: NSView {
                 default: true
                 }
                 chip.isEnabled = enabled
+                if action == .background {
+                    chip.state = appliesBackground ? .on : .off
+                    chip.contentTintColor = appliesBackground ? .controlAccentColor : .labelColor
+                    chip.layer?.backgroundColor = appliesBackground ? highlight : chip.isHovered ? hover : .clear
+                    continue
+                }
                 // Copy is what finishing means here: its check carries the accent.
                 chip.contentTintColor = !enabled ? .tertiaryLabelColor : action == .copy ? .controlAccentColor : .labelColor
                 chip.layer?.backgroundColor = enabled && chip.isHovered ? hover : .clear
@@ -248,6 +266,10 @@ final class InPlaceToolbar: NSView {
         let (symbol, name, help): (String, String, String) = switch action {
         case .undo: ("arrow.uturn.backward", String(localized: "Undo", bundle: .module), String(localized: "Undo (⌘Z)", bundle: .module))
         case .redo: ("arrow.uturn.forward", String(localized: "Redo", bundle: .module), String(localized: "Redo (⇧⌘Z)", bundle: .module))
+        case .background: (
+            "square.on.square", String(localized: "Screenshot background", bundle: .module),
+            String(localized: "Apply “\(backgroundName ?? "")” to this screenshot (⇧⌘B)", bundle: .module)
+        )
         case .openInEditor: ("arrow.up.forward.square", String(localized: "Open in Editor", bundle: .module), String(localized: "Open in the editor, to zoom, crop, or set a background (⌘E)", bundle: .module))
         case .save: ("square.and.arrow.down", String(localized: "Save", bundle: .module), Self.saveHelp(key: shortcuts.key(for: .save)))
         case .pin: ("pin", String(localized: "Pin to Screen", bundle: .module), String(localized: "Pin over the selection (⇧⌘P)", bundle: .module))
@@ -256,7 +278,7 @@ final class InPlaceToolbar: NSView {
         case .copy: ("checkmark", String(localized: "Copy", bundle: .module), String(localized: "Copy and finish (Return)", bundle: .module))
         }
         let chip = makeChip(symbol: symbol, name: name, help: help)
-        chip.setButtonType(.momentaryChange)
+        chip.setButtonType(action == .background ? .onOff : .momentaryChange)
         actionChips[action] = chip
         return chip
     }

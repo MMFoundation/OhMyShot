@@ -2215,6 +2215,40 @@
         }
       }
     },
+    "Apply “%@” to this screenshot (⇧⌘B)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplicar «%@» a esta captura (⇧⌘B)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appliquer « %@ » à cette capture (⇧⌘B)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスクリーンショットに「%@」を適用（⇧⌘B）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为本次截图应用“%@”（⇧⌘B）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為這次截圖套用「%@」（⇧⌘B）"
+          }
+        }
+      }
+    },
     "Arrange" : {
       "localizations" : {
         "es" : {
@@ -12604,6 +12638,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "掃描未完成，暫未發現建議。"
+          }
+        }
+      }
+    },
+    "Screenshot background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondo de la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrière-plan de la capture"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショットの背景"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截图背景"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截圖背景"
           }
         }
       }

@@ -244,6 +244,7 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 | Command-E | Opens the marked area in the editor, to zoom, crop, or set a background. |
 | Command-C | Copies the area and finishes, as Return does. |
 | Command-S | Saves the marked area to the export folder. |
+| Shift-Command-B | Toggle the screenshot background for this area only. Available when a background preset is selected. |
 | Shift-Command-P | Pins the marked area over the selection. |
 | Shift-Command-U | Uploads the marked area to the default destination, when one is set up. |
 | Return, Enter | Copy the area and finish when no mark or text edit is taking Return. |
@@ -253,6 +254,9 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 
 The tool keys, Command-C, and Command-S are the defaults: Settings › Shortcuts › Annotation Editor changes them
 here as in the editor, and can give Space an action (see below).
+
+Use **Screenshot background** on the toolbar to leave the preset off for this screenshot. The corner radius and
+shadow under a drawing tool apply to the mark itself. Your preset stays selected for the next capture.
 
 A window chosen to mark up (Space or W, then a click, or Tab and Return; Shift-click for several) is kept as a capture
 of it is, its shadow and clear corners and all, unless the selection is moved or resized first: Return, Command-C,

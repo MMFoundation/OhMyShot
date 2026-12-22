@@ -323,12 +323,8 @@ extension CaptureCoordinator {
     }
 
     private func resolvedBackground(_ requested: CaptureBackground, options: ResolvedCaptureOptions?) -> CaptureBackground {
-        guard case .automatic = requested, let override = options?.background else { return requested }
-        switch override {
-        case .none: return .none
-        case .preset(let id):
-            return BackdropPresets.shared.choices.first(where: { $0.id == id }).map { .backdrop($0.backdrop) } ?? .none
-        }
+        guard case .automatic = requested, options?.background != nil else { return requested }
+        return screenshotPreset(for: options).map { .backdrop($0.backdrop) } ?? .none
     }
 
     /// The capture as it is kept: with marks drawn in place and the background chosen for every new
@@ -358,16 +354,17 @@ extension CaptureCoordinator {
         }
     }
 
-    private func windowPresetBackdrop(for options: ResolvedCaptureOptions?) -> Backdrop? {
-        guard let override = options?.background else {
-            return BackdropPresets.shared.automaticForWindows?.backdrop
-        }
+    func screenshotPreset(for options: ResolvedCaptureOptions?) -> BackdropPreset? {
+        guard let override = options?.background else { return BackdropPresets.shared.automatic }
         switch override {
         case .none: return nil
-        case .preset(let id):
-            guard id != BackdropPresets.roundedShadow.id else { return nil }
-            return BackdropPresets.shared.choices.first(where: { $0.id == id })?.backdrop
+        case .preset(let id): return BackdropPresets.shared.choices.first { $0.id == id }
         }
+    }
+
+    private func windowPresetBackdrop(for options: ResolvedCaptureOptions?) -> Backdrop? {
+        guard let preset = screenshotPreset(for: options), preset.id != BackdropPresets.roundedShadow.id else { return nil }
+        return preset.backdrop
     }
 
     #if DEBUG

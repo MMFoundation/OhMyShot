@@ -21,6 +21,8 @@ public final class InPlaceAnnotationView: NSView {
         public let area: CGRect
         /// Whether the selection is still the area it was chosen as: never moved or resized, or put back where it was.
         public let isAsChosen: Bool
+        /// The chosen area preset, or nil for a plain capture. Native window pictures use their own settings.
+        public let areaBackground: Backdrop?
     }
 
     public struct Actions {
@@ -79,6 +81,8 @@ public final class InPlaceAnnotationView: NSView {
     private var capsuleAnchor: String?
     /// The selection as it was chosen, in pixels, to tell whether it is still there.
     private let chosenCanvas: CGRect
+    private let areaBackground: Backdrop?
+    private let startsOnWindows: Bool
 
     private enum Adjustment {
         case moving(start: CGPoint, original: CGRect)
@@ -100,7 +104,8 @@ public final class InPlaceAnnotationView: NSView {
     ///   - selection: the chosen area, in points from the display's top-left corner.
     ///   - toolPreferences: the tool to start with, and whether tools stay in hand, as Settings choose.
     public init(
-        frame image: CGImage, scale: CGFloat, size: CGSize, selection: CGRect, actions: Actions, toolPreferences: EditorToolPreferences = .shared
+        frame image: CGImage, scale: CGFloat, size: CGSize, selection: CGRect, actions: Actions,
+        toolPreferences: EditorToolPreferences = .shared, areaBackground: BackdropPreset? = nil, startsOnWindows: Bool = false
     ) {
         var document = AnnotationDocument(pixelSize: CGSize(width: image.width, height: image.height), scale: scale)
         document.canvas = Self.pixels(selection, scale: scale, within: document.imageBounds)
@@ -109,7 +114,9 @@ public final class InPlaceAnnotationView: NSView {
             image: image, scale: scale, document: document, tool: Self.startingTool(toolPreferences), toolPreferences: toolPreferences
         )
         canvas = AnnotationCanvasView(session: session)
-        toolbar = InPlaceToolbar(offersPin: actions.pin != nil, offersUpload: actions.upload != nil)
+        self.areaBackground = areaBackground?.backdrop
+        self.startsOnWindows = startsOnWindows
+        toolbar = InPlaceToolbar(offersPin: actions.pin != nil, offersUpload: actions.upload != nil, backgroundName: areaBackground?.name)
         toolbar.toolPreferences = toolPreferences
         self.actions = actions
         super.init(frame: CGRect(origin: .zero, size: size))
@@ -289,6 +296,8 @@ public final class InPlaceAnnotationView: NSView {
     /// selection is adjusted, the capsule also while a mark is drawn.
     private func placeAccessories() {
         let selection = selectionRect
+        // Resizing a window selection turns it into an area. Undo can turn it back.
+        toolbar.offersBackground = !startsOnWindows || session.document.canvas.standardized != chosenCanvas.standardized
         let bar = toolbar.fittingSize
         let showsCapsule = !(session.currentKind == .select && session.selection.isEmpty)
         let pill = capsule.fittingSize
@@ -451,6 +460,10 @@ public final class InPlaceAnnotationView: NSView {
             canvas.undo(nil)
         case .redo:
             canvas.redo(nil)
+        case .background:
+            guard toolbar.offersBackground else { return }
+            toolbar.appliesBackground.toggle()
+            window?.makeFirstResponder(canvas)
         case .cancel:
             canvas.endEditing()
             if discard.mayDiscard(hasMarks: hasMarks) {
@@ -560,7 +573,10 @@ public final class InPlaceAnnotationView: NSView {
         marks.items = document.items.map { $0.translated(by: CGSize(width: -pixels.minX, height: -pixels.minY)) }
         let scale = document.scale
         let area = CGRect(x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale)
-        return Result(capture: capture, document: marks, area: area, isAsChosen: document.canvas.standardized == chosenCanvas.standardized)
+        return Result(
+            capture: capture, document: marks, area: area, isAsChosen: document.canvas.standardized == chosenCanvas.standardized,
+            areaBackground: toolbar.appliesBackground || !toolbar.offersBackground ? areaBackground : nil
+        )
     }
 
     // MARK: Input
@@ -778,6 +794,8 @@ public final class InPlaceAnnotationView: NSView {
         }
         guard flags == [.command, .shift] else { return super.performKeyEquivalent(with: event) }
         switch event.charactersIgnoringModifiers?.lowercased() {
+        case "b" where toolbar.offersBackground && !canvas.isEditingText && !codeChips.isShowingCard:
+            if !event.isARepeat { perform(.background) }
         case "p" where actions.pin != nil:
             perform(.pin)
         case "u" where actions.upload != nil:

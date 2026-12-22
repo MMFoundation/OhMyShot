@@ -459,7 +459,10 @@ final class CaptureCoordinator {
             windows: request.windows
         )
         let actions = makeInPlaceActions(context: context)
-        let view = InPlaceAnnotationView(frame: request.frame.image, scale: scale, size: host.bounds.size, selection: area, actions: actions)
+        let view = InPlaceAnnotationView(
+            frame: request.frame.image, scale: scale, size: host.bounds.size, selection: area, actions: actions,
+            areaBackground: screenshotPreset(for: options), startsOnWindows: request.windows != nil
+        )
         view.frame = host.bounds
         view.codeFinder = request.codes
         // Only the lens closure, not the request: that holds the whole frozen frame.
@@ -535,7 +538,8 @@ final class CaptureCoordinator {
     /// their picture could be put together; else the area as it was marked up.
     private func keptInPlace(_ result: InPlaceAnnotationView.Result, captured: CapturedFrame, context: InPlaceContext) async -> InPlaceKept {
         let asArea = InPlaceKept(
-            frame: captured, marks: result.document, appName: context.appName, windowTitle: context.windowTitle, area: captured.frame
+            frame: captured, marks: result.document, appName: context.appName, windowTitle: context.windowTitle,
+            background: result.areaBackground.map(CaptureBackground.backdrop) ?? .none, area: captured.frame
         )
         guard result.isAsChosen, let windows = context.windows else { return asArea }
         guard let picture = await windows.picture() else {
