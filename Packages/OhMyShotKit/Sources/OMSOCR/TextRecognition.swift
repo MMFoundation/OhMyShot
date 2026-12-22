@@ -74,7 +74,7 @@ public final class TextRecognition: Sendable {
         request.recognitionLanguages = languages
         let configured = request
         let observations = try await withTimeout(timeout) {
-            try await RecognitionSlots.shared.run { try await configured.perform(on: image) }
+            try await RecognitionSlots.shared.run { try await configured.recognizeText(in: image) }
         }
         await RecognitionWarmup.shared.markCompleted(for: languages.map(\.minimalIdentifier))
         return observations

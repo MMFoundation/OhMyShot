@@ -226,6 +226,24 @@ struct ModelPackTests {
         #expect(listing([file], license: "LICENSE").problem != nil)
     }
 
+    @Test func modelPacksMatchTheReaderArchitecture() throws {
+        let packs = ModelPackCatalog.packs
+        #expect(packs.contains(ModelPackCatalog.ppocrV6Small))
+        #expect(packs.contains(ModelPackCatalog.ppFormulaNetPlusL))
+        let vlm = ModelPackCatalog.paddleOCRVL
+        #if arch(arm64)
+        #expect(packs.contains(vlm))
+        #else
+        #expect(!packs.contains(vlm))
+        let store = try rig().store
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let folder = store.folder(of: vlm)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(store.removeUnused(keeping: packs).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        #endif
+    }
+
     @Test func everyPackTheBuildOffersIsUsable() {
         for pack in ModelPackCatalog.packs + [ModelPackCatalog.ppocrV6Small, ModelPackCatalog.ppFormulaNetPlusL] {
             #expect(pack.problem == nil, "\(pack.id): \(pack.problem ?? "")")

@@ -1,3 +1,4 @@
+import Accelerate
 import CoreFoundation
 import CoreGraphics
 import OMSCore
@@ -59,8 +60,13 @@ struct CapturedFrameTests {
         let data = try #require(image.dataProvider?.data)
         let bytes = try #require(CFDataGetBytePtr(data))
         let componentOffset = y * image.bytesPerRow + x * image.bitsPerPixel / 8 + component * image.bitsPerComponent / 8
-        let bits = UInt16(bytes[componentOffset]) | UInt16(bytes[componentOffset + 1]) << 8
-        return Float(Float16(bitPattern: bits))
+        var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes + componentOffset), height: 1, width: 1, rowBytes: 2)
+        var value: Float = 0
+        try withUnsafeMutablePointer(to: &value) { pointer in
+            var output = vImage_Buffer(data: pointer, height: 1, width: 1, rowBytes: 4)
+            try #require(vImageConvert_Planar16FtoPlanarF(&source, &output, 0) == kvImageNoError)
+        }
+        return value
     }
 
     @Test func aPickedPixelIsReadAsTheDisplayShowedIt() throws {

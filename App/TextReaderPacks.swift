@@ -100,7 +100,7 @@ final class TextReaderPacks {
     /// the tables and charts in the picture a row a line, as PaddleOCR-VL reads them (Docs/ocr.md › The VLM pack).
     var vlm: URL? {
         let pack = ModelPackCatalog.paddleOCRVL
-        guard isPackEnabled(pack.id) else { return nil }
+        guard ModelPackCatalog.packs.contains(pack), isPackEnabled(pack.id) else { return nil }
         return center.installedFolder(of: pack)
     }
 

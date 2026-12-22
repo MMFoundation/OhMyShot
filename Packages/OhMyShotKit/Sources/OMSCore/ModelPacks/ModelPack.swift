@@ -255,7 +255,11 @@ public struct ModelPack: Codable, Hashable, Identifiable, Sendable {
 /// The packs this build of the app offers.
 public enum ModelPackCatalog {
     /// A listed pack shows in Settings › Text. With nothing here, nothing in the app mentions packs.
+    #if arch(arm64)
     public static let packs: [ModelPack] = [ppocrV6Small, ppFormulaNetPlusL, paddleOCRVL]
+    #else
+    public static let packs: [ModelPack] = [ppocrV6Small, ppFormulaNetPlusL]
+    #endif
 
     /// PP-OCRv6 small, converted to Core ML by `Tools/model-packs/ppocr_pack.py` and published on Hugging Face
     /// (Docs/ocr.md › The L2 pack): the OCR panel and the history's search read Chinese and Japanese with it beside

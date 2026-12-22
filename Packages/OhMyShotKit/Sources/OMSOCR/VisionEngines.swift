@@ -3,6 +3,26 @@ import Foundation
 import Synchronization
 import Vision
 
+extension RecognizeTextRequest {
+    /// Some x86_64 runtimes (including Rosetta) cannot compile Vision's accurate model.
+    /// Try it first, retaining the caller's languages and crop if we need the fast model.
+    func recognizeText(in image: CGImage) async throws -> [RecognizedTextObservation] {
+        #if arch(x86_64)
+        do {
+            return try await perform(on: image)
+        } catch {
+            try Task.checkCancellation()
+            guard recognitionLevel == .accurate, !(error is CancellationError) else { throw error }
+            var fast = self
+            fast.recognitionLevel = .fast
+            return try await fast.perform(on: image)
+        }
+        #else
+        return try await perform(on: image)
+        #endif
+    }
+}
+
 /// Apple Vision's line recognizer (`RecognizeTextRequest`): lines with boxes, no document structure.
 public struct VisionTextEngine: OCREngine {
     public struct Configuration: Sendable {
@@ -51,7 +71,7 @@ public struct VisionTextEngine: OCREngine {
         }
         let configured = request
         let started = ContinuousClock.now
-        let observations = try await withTimeout(timeout) { try await configured.perform(on: image) }
+        let observations = try await withTimeout(timeout) { try await configured.recognizeText(in: image) }
         let duration = ContinuousClock.now - started
         let size = CGSize(width: image.width, height: image.height)
         let lines = observations.compactMap { observation -> OCRLine? in

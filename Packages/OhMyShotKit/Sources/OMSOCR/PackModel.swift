@@ -19,7 +19,11 @@ enum PackModel {
             }
         }
         let options = MLModelConfiguration()
+        #if arch(x86_64)
+        options.computeUnits = units == .cpuAndNeuralEngine ? .cpuOnly : units
+        #else
         options.computeUnits = units
+        #endif
         return try await MLModel.load(contentsOf: compiled, configuration: options)
     }
 

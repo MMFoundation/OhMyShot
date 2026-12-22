@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -313,10 +314,10 @@ struct PictureExportTests {
 
     /// An extended-sRGB, half-float picture with light brighter than SDR white, as a capture of an HDR display has.
     private func hdrPicture(_ width: Int, _ height: Int) throws -> CGImage {
-        var pixels = [Float16](repeating: 0, count: width * height * 4)
+        var pixels = [Float](repeating: 0, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width {
-                let value = Float16(Float(x) / Float(width) * 3)
+                let value = Float(x) / Float(width) * 3
                 let offset = (y * width + x) * 4
                 pixels[offset] = value
                 pixels[offset + 1] = value * 0.5
@@ -324,7 +325,16 @@ struct PictureExportTests {
                 pixels[offset + 3] = 1
             }
         }
-        let provider = try #require(CGDataProvider(data: Data(bytes: pixels, count: pixels.count * 2) as CFData))
+        var half = Data(count: pixels.count * 2)
+        try pixels.withUnsafeMutableBytes { floats in
+            try half.withUnsafeMutableBytes { bytes in
+                var input = vImage_Buffer(data: floats.baseAddress, height: vImagePixelCount(height),
+                                          width: vImagePixelCount(width * 4), rowBytes: width * 16)
+                var output = vImage_Buffer(data: bytes.baseAddress, height: input.height, width: input.width, rowBytes: width * 8)
+                try #require(vImageConvert_PlanarFtoPlanar16F(&input, &output, 0) == kvImageNoError)
+            }
+        }
+        let provider = try #require(CGDataProvider(data: half as CFData))
         return try #require(CGImage(
             width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: width * 8,
             space: CGColorSpace(name: CGColorSpace.extendedSRGB)!,

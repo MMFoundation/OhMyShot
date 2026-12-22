@@ -153,7 +153,8 @@ struct PPOCRTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         // 2 classes of 2 inputs: weights [[1, 0], [0, 1]], biases [0.5, -0.5].
-        let values: [Float16] = [1, 0, 0, 1, 0.5, -0.5]
+        // IEEE 754 binary16, including on Intel where Swift has no Float16.
+        let values: [UInt16] = [0x3c00, 0, 0, 0x3c00, 0x3800, 0xb800]
         let file = folder.appending(path: "head.bin")
         try values.withUnsafeBytes { Data($0) }.write(to: file)
         let configuration = PPOCRConfiguration.Head(file: "head.bin", type: "float16", inputs: 2, classes: 2)
@@ -256,15 +257,12 @@ struct PPOCRTests {
         for type in [MLMultiArrayDataType.float16, .float32] {
             let size = type == .float16 ? 2 : 4
             let memory = UnsafeMutableRawPointer.allocate(byteCount: 4 * 8 * size, alignment: 16)
+            let map = try MLMultiArray(dataPointer: memory, shape: [1, 1, 4, 6], dataType: type, strides: [32, 32, 8, 1]) { $0.deallocate() }
             for row in 0..<4 {
-                for column in 0..<8 {
-                    let value = Float(row * 10 + column)
-                    if type == .float16 { memory.storeBytes(of: Float16(value), toByteOffset: (row * 8 + column) * 2, as: Float16.self) } else {
-                        memory.storeBytes(of: value, toByteOffset: (row * 8 + column) * 4, as: Float.self)
-                    }
+                for column in 0..<6 {
+                    map[[0, 0, NSNumber(value: row), NSNumber(value: column)]] = NSNumber(value: row * 10 + column)
                 }
             }
-            let map = try MLMultiArray(dataPointer: memory, shape: [1, 1, 4, 6], dataType: type, strides: [32, 32, 8, 1]) { $0.deallocate() }
             #expect(try map.floats(rows: 3, columns: 4) == expected)
             #expect(throws: PPOCRError.self) { try map.floats(rows: 5, columns: 4) }
         }

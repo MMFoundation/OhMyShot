@@ -45,7 +45,9 @@ import Foundation
 import ImageIO
 import OMSProcessSupport
 import OMSOCR
+#if arch(arm64)
 import OMSVLM
+#endif
 
 typealias Job = TextReaderWire.Job
 typealias Answer = TextReaderWire.Answer
@@ -61,6 +63,7 @@ extension TextReaderWire.Ending {
         }
     }
 
+    #if arch(arm64)
     /// How the VLM pack's reading ended, by the same name.
     nonisolated init(_ ending: PaddleOCRVL.Ending) {
         switch ending {
@@ -70,6 +73,7 @@ extension TextReaderWire.Ending {
         case .stopped: self = .stopped
         }
     }
+    #endif
 }
 
 extension TextReaderWire.FoundFormula.Kind {
@@ -129,6 +133,7 @@ func formulaReader(for pack: String) async throws -> FormulaReader {
     return reader
 }
 
+#if arch(arm64)
 /// The VLM packs' readers, loaded the first time a job names them.
 var vlmReaders: [String: PaddleOCRVLReader] = [:]
 
@@ -148,6 +153,7 @@ func vlmReader(for pack: String) throws -> PaddleOCRVLReader {
     vlmReaders[pack] = reader
     return reader
 }
+#endif
 
 /// The VLM pack's layout model: the formula pack's own (the same file) with its kinds, as `layout.json` says them.
 struct VLMLayout: Decodable {
@@ -214,7 +220,12 @@ func elements(
     inPictureAt file: URL, formulas formulaPack: String?, vlm vlmPack: String?, seconds: Double?, pressure: MemoryPressure,
     found: @escaping @Sendable (Int, Int) -> Void
 ) async throws -> (image: CGImage, formulas: [FormulaMerge.Formula], tables: [TableMerge.Table], left: Int, vlmUsed: Bool)? {
+    #if arch(arm64)
     let started = ContinuousClock.now
+    #else
+    // A request from an older client can still name an MLX pack. Keep its formula pass.
+    let vlmPack: String? = nil
+    #endif
     guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
@@ -237,6 +248,7 @@ func elements(
     if let formulaPack, !formulaRegions.isEmpty {
         formulas = try await formulaReader(for: formulaPack).formulas(in: image, regions: formulaRegions)
     }
+    #if arch(arm64)
     var tables: [TableMerge.Table] = []
     var vlmUsed = false
     if let vlmPack, !tableRegions.isEmpty {
@@ -248,8 +260,12 @@ func elements(
         }
     }
     return (image, formulas, tables, left, vlmUsed)
+    #else
+    return (image, formulas, [], 0, false)
+    #endif
 }
 
+#if arch(arm64)
 private func readTables(
     in image: CGImage, regions: [LayoutFinder.Region], pack: String, deadline: ContinuousClock.Instant?
 ) throws -> [TableMerge.Table] {
@@ -276,6 +292,7 @@ private func readTable(
         return nil
     }
 }
+#endif
 
 /// The picture in `file` put straight as `how` says, in a PNG of its own for the layout model to find its tables and
 /// formulas in, and the picture itself; nil when it can't be.
@@ -334,7 +351,9 @@ func sendFinal(_ answer: Answer, for job: Job, vlmUsed: Bool = false, allowKeepA
     var answer = answer
     if allowKeepAlive, job.keepAlive == true, job.mode != .tidy {
         answer.keepAlive = true
+        #if arch(arm64)
         if !vlmReaders.isEmpty { answer.vlmLoaded = true }
+        #endif
         if vlmUsed { answer.vlmUsed = true }
     }
     send(answer)
@@ -348,6 +367,7 @@ for try await line in FileHandle.standardInput.bytes.lines {
             // Core ML keeps its cache under the process's bundle identifier, which the Info.plist in this binary names.
             let removed = Bundle.main.bundleIdentifier.map { CompiledModelCache.removeStale(in: CompiledModelCache.folder(forBundleIdentifier: $0)) }
             sendFinal(Answer(id: job.id, removed: removed?.count ?? 0), for: job, allowKeepAlive: false)
+        #if arch(arm64)
         case .warmVLM(let pack):
             guard pressure(for: job) == .normal else {
                 sendFinal(Answer(id: job.id, memoryPressure: true), for: job, allowKeepAlive: false)
@@ -365,6 +385,10 @@ for try await line in FileHandle.standardInput.bytes.lines {
             let deadline = task == .ocr ? ContinuousClock.now + PaddleOCRVLReader.handwritingTimeLimit : nil
             let reading = try vlmReader(for: pack).read(fileAt: file, task: task, deadline: deadline)
             sendFinal(Answer(id: job.id, text: reading.text, ending: .init(reading.ending)), for: job, vlmUsed: true)
+        #else
+        case .warmVLM, .vlm:
+            sendFinal(Answer(id: job.id, error: "unsupportedArchitecture"), for: job, allowKeepAlive: false)
+        #endif
         case .warmFormula(let pack):
             _ = try await formulaReader(for: pack)
             _ = try await layoutFinder(formulas: pack, vlm: nil)

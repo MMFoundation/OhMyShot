@@ -379,7 +379,7 @@ public struct VisionPipeline: OCREngine {
         let timeout = options.timeout
         let requested = ContinuousClock.now
         let observations = try await withTimeout(timeout) {
-            try await slots.run { try await configured.perform(on: image) }
+            try await slots.run { try await configured.recognizeText(in: image) }
         }
         await RecognitionWarmup.shared.markCompleted(for: languages.map(\.minimalIdentifier))
         let read = ContinuousClock.now
@@ -1154,7 +1154,7 @@ extension VisionPipeline {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = languages
-        _ = try await request.perform(on: image)
+        _ = try await request.recognizeText(in: image)
         return true
     }
 

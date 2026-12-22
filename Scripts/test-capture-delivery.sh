@@ -1,12 +1,23 @@
 #!/bin/bash
 # The application target is not part of the package's unit-test graph. Exercise its real
-# delivery path with a synthetic frame and a private pasteboard on an Apple silicon Mac.
+# delivery path with a synthetic frame and a private pasteboard on either architecture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "${1:-}" != --no-build ]]; then Scripts/build.sh Debug; fi
+architecture=arm64
+project=OhMyShot
+build="$PWD/build/Build"
+builder=Scripts/build.sh
+if [[ "${1:-}" == --intel ]]; then
+    shift
+    architecture=x86_64
+    project=OhMyShotIntel
+    build="$PWD/build/Intel/Build"
+    builder=Scripts/build-intel.sh
+fi
+if [[ "${1:-}" != --no-build ]]; then "$builder" Debug; fi
 
-products="$PWD/build/Build/Products/Debug"
-objects="$PWD/build/Build/Intermediates.noindex/OhMyShot.build/Debug/OhMyShot.build/Objects-normal/arm64"
+products="$build/Products/Debug"
+objects="$build/Intermediates.noindex/$project.build/Debug/OhMyShot.build/Objects-normal/$architecture"
 work=$(mktemp -d "${TMPDIR:-/tmp}/ohmyshot-delivery.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 # Reuse the exact objects and private frameworks linked into Debug, replacing only the application entry point.
@@ -17,7 +28,7 @@ for framework in "$embedded"/OMS*.framework; do
     name=$(basename "$framework" .framework)
     libraries+=(-framework "$name")
 done
-xcrun swiftc -parse-as-library -target arm64-apple-macos15.0 -I "$products" -F "$products" \
+xcrun swiftc -parse-as-library -target "$architecture-apple-macos15.0" -I "$products" -F "$products" \
     -F "$products/PackageFrameworks" "${libraries[@]}" -Xlinker -rpath -Xlinker "$embedded" \
     -Xlinker -rpath -Xlinker "$products" -Xlinker -filelist -Xlinker "$work/objects" \
     Scripts/tests/CaptureDeliveryChecks.swift -o "$work/check"

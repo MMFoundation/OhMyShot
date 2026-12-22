@@ -226,6 +226,10 @@ public struct ModelPackStore: Sendable {
         var removed: [String] = []
         for id in (try? manager.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? [] where !id.hasPrefix(".") {
             let folder = root.appending(path: id, directoryHint: .isDirectory)
+            #if arch(x86_64)
+            // A Rosetta build can share this folder with the native app. Leave its MLX files alone.
+            if id == ModelPackCatalog.paddleOCRVL.id { continue }
+            #endif
             guard let pack = listed[id] else {
                 if (try? manager.removeItem(at: folder)) != nil { removed.append(id) }
                 continue

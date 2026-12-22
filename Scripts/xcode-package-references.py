@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1] / 'OhMyShot.xcodeproj/project.pbxproj'
@@ -41,10 +42,11 @@ def remove_duplicate_folders(data):
 
 
 if __name__ == '__main__':
-    original = PROJECT.read_bytes()
+    project = Path(sys.argv[1]) / 'project.pbxproj' if len(sys.argv) == 2 else PROJECT
+    original = project.read_bytes()
     updated = remove_duplicate_folders(original)
     if updated != original:
-        with tempfile.TemporaryDirectory(dir=PROJECT.parent) as folder:
-            temporary = Path(folder) / PROJECT.name
+        with tempfile.TemporaryDirectory(dir=project.parent) as folder:
+            temporary = Path(folder) / project.name
             temporary.write_bytes(updated)
-            temporary.replace(PROJECT)
+            temporary.replace(project)
