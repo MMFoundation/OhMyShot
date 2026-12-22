@@ -256,6 +256,7 @@ Debug 版不会启用报告服务。
 | [Docs/automation.md](Docs/automation.md) | URL 命令、快捷指令、聚焦搜索和 Raycast 扩展 |
 | [Docs/ocr.md](Docs/ocr.md) | 文字识别的分层设计与基准测试 |
 | [Docs/capture-picker.md](Docs/capture-picker.md) | 选择区域时光标处的放大镜 |
+| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | 录制、场景、直播与虚拟摄像头的后续规划 |
 | [Docs/measurement-snapping.md](Docs/measurement-snapping.md) | 像素标尺的边缘吸附 |
 | [Docs/localization.md](Docs/localization.md) | 新增或改进翻译 |
 | [Docs/perf.md](Docs/perf.md) | 全部性能与功耗测量记录 |

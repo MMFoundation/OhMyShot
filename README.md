@@ -297,6 +297,7 @@ and clears the local report file, with the days it was used. Debug builds leave 
 | [Docs/automation.md](Docs/automation.md) | URL commands, Shortcuts, Spotlight, and the Raycast extension |
 | [Docs/ocr.md](Docs/ocr.md) | How text recognition is layered, and its benchmark |
 | [Docs/capture-picker.md](Docs/capture-picker.md) | The magnifier at the pointer while you choose an area |
+| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | Proposed recording, scenes, streaming and virtual camera work |
 | [Docs/measurement-snapping.md](Docs/measurement-snapping.md) | The pixel ruler's edge snapping |
 | [Docs/localization.md](Docs/localization.md) | Adding or improving a translation |
 | [Docs/perf.md](Docs/perf.md) | Every performance and power measurement |
