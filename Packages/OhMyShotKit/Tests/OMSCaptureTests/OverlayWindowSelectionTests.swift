@@ -217,6 +217,29 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         #expect(view.mode == .area && view.debugToolbarChoices == [.area])
     }
 
+    @Test(arguments: [false, true])
+    func releaseThenAdjustAndConfirmOnce(inAllInOne: Bool) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        var outcomes: [OverlayController.Outcome] = []
+        controller.begin(options: .init(allInOne: inAllInOne ? .init() : nil)) { outcomes.append($0) }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        controller.injectHoverWindows([])
+        controller.overlayView(view, didPressAt: CGPoint(x: 100_200, y: 200))
+        controller.overlayView(view, didDragTo: CGPoint(x: 100_300, y: 280), modifiers: [])
+        if !inAllInOne { view.keyDown(with: try key("\t", code: 48)) }
+        controller.overlayView(view, didReleaseWith: [])
+        let setup = try #require(controller.allInOneSetup)
+        #expect(outcomes.isEmpty)
+        _ = setup.debugAct("right")
+        _ = setup.debugAct("opt-right")
+        #expect(outcomes.isEmpty)
+        _ = setup.debugAct("return")
+        #expect(outcomes.count == 1)
+        #expect(outcomes.first?.takenArea == CGRect(x: 100_201, y: 200, width: 101, height: 80))
+    }
+
     @Test func holdingSpaceMovesAnAllInOneDragAndReleasingSpaceResumesResizing() throws {
         let controller = try makeController()
         defer { controller.cancel() }
