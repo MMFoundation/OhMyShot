@@ -844,11 +844,11 @@ final class CompositionRoot {
         captures.desktopIcons = desktopIcons
         recordings.desktopIcons = desktopIcons
         capturer.includedWindowIDs = { [weak self] in
-            guard let self else { return Self.standardWindowIDs() }
+            guard let self else { return WindowCatalog.standardWindowIDs() }
             // The cover over the desktop icons too: a capture shows the desktop as it looks.
             let covers = desktopIcons.isShown ? desktopIcons.windowIDs : []
             let guideWindows: Set<CGWindowID> = settings.guidesAppearInCaptures ? (guidesStorage?.canvasWindowIDs ?? []) : []
-            return pins.capturedWindowIDs.union(Self.standardWindowIDs()).union(covers).union(sketch.canvasWindowIDs).union(guideWindows)
+            return pins.capturedWindowIDs.union(WindowCatalog.standardWindowIDs()).union(covers).union(sketch.canvasWindowIDs).union(guideWindows)
         }
         pins.onChange = { [weak self] in self?.shareableContent.refresh() }
         // The pins open when the app last quit, once captures can take them in.

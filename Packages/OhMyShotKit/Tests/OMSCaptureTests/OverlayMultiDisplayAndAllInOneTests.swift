@@ -409,6 +409,90 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(OverlayController.startupWindowTargets(
             [front, covered, underPointer, otherDisplay, tooLarge, third, fourth], on: display, near: pointer, shadow: true
         ) == [underPointer, front, third])
+        let exposedPoint = CGPoint(x: covered.frame.maxX - 1, y: covered.frame.midY)
+        #expect(OverlayController.startupWindowTargets(
+            [front, covered, underPointer, third], on: display, near: exposedPoint, shadow: false
+        ) == [covered, front, underPointer])
+    }
+
+    /// A real level-zero window like Settings. Nothing goes to the clipboard or disk.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_TEST_OWN_WINDOW"] == "1"))
+    func liveTitledWindowStaysFrozenInAuto() async throws {
+        _ = NSApplication.shared
+        try #require(CGPreflightScreenCaptureAccess())
+        let layout = DisplayTopology.currentLayout()
+        let display = try #require(layout.display(at: NSEvent.mouseLocation) ?? layout.primary)
+        let rect = CGRect(x: display.frame.midX - 160, y: display.frame.midY - 120, width: 320, height: 240)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "Settings fixture"
+        window.backgroundColor = .red
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(180))
+        let id = CGWindowID(window.windowNumber)
+        let capturer = ScreenCapturer(content: ShareableContentCache())
+        capturer.includedWindowIDs = { WindowCatalog.standardWindowIDs() }
+        let controller = OverlayController(layoutProvider: { layout }, capturer: capturer, spaceNotifications: NotificationCenter())
+        defer { controller.cancel() }
+        controller.freezesScreen = true
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init(
+            windowSnapshots: .init(shadow: true, showsCursor: false), capturesClickedWindow: true
+        ))) { outcome = $0 }
+        try await waitUntil(150, interval: .milliseconds(10)) { !controller.isActive || !controller.hoverWindows.isEmpty }
+        try #require(controller.isActive)
+        let target = try #require(controller.hoverWindows.first { $0.id == id }, "Settings is missing in Auto")
+        window.backgroundColor = .green
+        window.display()
+        try await Task.sleep(for: .milliseconds(100))
+        let view = try #require(controller.overlayView(for: display.id))
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        controller.overlayView(view, didMovePointerTo: point)
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: [])
+        try await waitUntil(100, interval: .milliseconds(10)) { outcome != nil }
+        guard case .allInOneWindowSnapshots(let shots, _, _, _, _, _) = outcome else {
+            Issue.record("The click did not capture the frozen window")
+            return
+        }
+        let snapshot = try #require(shots.first)
+        #expect(snapshot.target == target)
+        let frame = snapshot.frame
+        let pixel = try #require(frame.color(atPixel: frame.image.width / 2, frame.image.height / 2))
+        #expect(pixel.red > 0.8 && pixel.green < 0.2)
+    }
+
+    @Test func frozenSettingsKeepsItsPreFocusPicture() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = true
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        let display = Self.displayA
+        let settings = WindowTarget(id: 71, frame: display.frame, ownerName: "OhMyShot", title: "Settings", pid: getpid())
+        let panel = WindowTarget(id: 72, frame: display.frame, ownerName: "OhMyShot", title: nil, pid: getpid())
+        let other = WindowTarget(id: 73, frame: display.frame, ownerName: "App", title: nil, pid: 12345)
+        let scene = WindowCatalog.CaptureScene(targets: [panel, settings, other], unobscured: [])
+        let frozen = scene.forScreenshot(ownPID: getpid(), standardWindows: [settings.id], frozen: true)
+        #expect(frozen.targets.map(\.id) == [settings.id, other.id])
+        let point = CGPoint(x: display.frame.midX, y: display.frame.midY)
+        let queue = OverlayController.transientPregrabTargets(frozen.targets, near: point, on: display)
+        #expect(queue.map(\.id) == [settings.id])
+        let target = try #require(queue.first)
+        let live = scene.forScreenshot(ownPID: getpid(), standardWindows: [settings.id], frozen: false)
+        #expect(OverlayController.transientPregrabTargets(live.targets, near: point, on: display).isEmpty)
+        let before = try Self.solidFrame(on: display, red: 1, green: 0, blue: 0)
+        let after = try Self.solidFrame(on: display, red: 0, green: 1, blue: 0)
+        func snapshot(_ frame: CapturedFrame) -> WindowSnapshot {
+            WindowSnapshot(sessionID: UUID(), target: target, frame: frame, pictureFrame: target.frame,
+                           pixelsPerPoint: 2, capturedAt: Date())
+        }
+        controller.injectPregrabbedWindow(snapshot(before))
+        let selected = try await OverlayController.captureSelectionSnapshot(
+            target, sessionID: UUID(), native: { _ in snapshot(after) },
+            pregrab: { controller.pregrabbedWindow(for: target) }, fallback: { nil }
+        )
+        #expect(selected.frame.image === before.image, "Settings must not be read again after losing focus")
     }
 
     @Test func pregrabPrioritizesFocusSensitiveCandidatesNearThePointer() {

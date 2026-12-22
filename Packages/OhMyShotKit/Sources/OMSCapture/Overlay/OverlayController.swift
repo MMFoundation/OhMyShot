@@ -573,7 +573,9 @@ public final class OverlayController {
         let pointerDisplay = layout.display(at: pointer) ?? layout.primary
         if presentsPanels, purpose == .screenshot, !self.options.recapturesLive {
             let current = WindowCatalog.captureScene(layout: layout, excludingPID: windowsExcluded)
-            windowCaptureScene = current.retainingTransientTargets(handoff.map(\.target))
+            windowCaptureScene = current.forScreenshot(
+                ownPID: getpid(), standardWindows: WindowCatalog.standardWindowIDs(), frozen: holdsStill
+            ).retainingTransientTargets(handoff.map(\.target))
         }
         configureWindowSnapshots(in: layout)
         let session = self.session
@@ -1065,7 +1067,9 @@ public final class OverlayController {
         let session = self.session, layout = currentLayout
         let snapshot = windowSnapshot
         let probe = LatencyProbe("overlay.windows")
-        let sceneTargets = windowCaptureScene?.targets.filter { $0.pid != getpid() }
+        // The session scene has already excluded our controls. Dropping our entire
+        // process here would highlight the changing window behind Settings.
+        let sceneTargets = windowCaptureScene?.targets
         Task { [weak self] in
             let windows: [WindowTarget]
             if let sceneTargets {
@@ -2485,7 +2489,9 @@ extension OverlayController {
             return !part.isEmpty && !part.isNull
                 && !visible[..<index].contains { !$0.intersection(part).isEmpty }
         }
-        let underPointer = clear.first { visible[$0].contains(pointer) }
+        // A panel covering one corner shouldn't leave the window directly under
+        // the pointer live until a later hover request. Keep the same pixel budget.
+        let underPointer = visible.firstIndex { $0.contains(pointer) }
         let order = underPointer.map { [$0] + clear.filter { $0 != underPointer } } ?? clear
         let allowance: CGFloat = shadow ? 128 : 0
         var remainingPixels: CGFloat = 12_000_000

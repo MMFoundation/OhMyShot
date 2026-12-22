@@ -77,13 +77,6 @@ extension CompositionRoot {
         return nil
     }
 
-    /// The app's own standard windows on screen (Settings, Capture History, the editor, the OCR panel), which
-    /// captures and recordings take in as they would any app's. What floats over the screen to capture it
-    /// (the overlay, Quick Access, readings, the countdown, the recording's bar) is borderless and stays out.
-    static func standardWindowIDs() -> Set<CGWindowID> {
-        Set(NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
-    }
-
     /// Whether the clipboard may hold something to pin, judged by its types alone: reading the types
     /// never asks for clipboard access, reading the contents may.
     static func clipboardMayHoldPin() -> Bool {

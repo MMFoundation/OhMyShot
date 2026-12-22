@@ -84,6 +84,15 @@ nonisolated struct OnScreenWindowOwner: Equatable, Sendable {
 ///
 /// Standard windows and eligible elevated surfaces from other apps appear here; this app's own elevated panels do not.
 public enum WindowCatalog {
+    /// Use the same allowlist for display pixels and for the windows Auto can select.
+    /// Settings, History and the editor have titles. Capture panels and cards are borderless.
+    public static func standardWindowIDs() -> Set<CGWindowID> {
+        Set((NSApp?.windows ?? []).compactMap { window in
+            guard window.isVisible, window.styleMask.contains(.titled), window.windowNumber > 0 else { return nil }
+            return CGWindowID(window.windowNumber)
+        })
+    }
+
     /// A shareable window from any display or Space. Kept separate from the visible hit-test catalog:
     /// windows on different Spaces may occupy exactly the same coordinates.
     struct Choice: Equatable {
@@ -183,6 +192,20 @@ public enum WindowCatalog {
     nonisolated struct CaptureScene: Sendable {
         let targets: [WindowTarget]
         let unobscured: [WindowTarget]
+
+        /// Our own windows change appearance when the overlay takes the keyboard too.
+        /// Keep their native pictures before focus changes, in the existing bounded queue.
+        func forScreenshot(ownPID: pid_t, standardWindows: Set<CGWindowID>, frozen: Bool) -> Self {
+            let eligible = targets.compactMap { target -> WindowTarget? in
+                guard target.pid == ownPID else { return target }
+                guard standardWindows.contains(target.id) else { return nil }
+                var window = target
+                window.isFocusSensitive = frozen
+                return window
+            }
+            // The fallback list already excludes our own windows. A crop could contain other apps.
+            return Self(targets: eligible, unobscured: unobscured)
+        }
 
         func retainingTransientTargets(_ captured: [WindowTarget]) -> Self {
             let currentIDs = Set(targets.map(\.id))
