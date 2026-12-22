@@ -246,30 +246,56 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Record Audio: records the sound the recording bar last chose, what the Mac plays, the microphone, or both, with
-    /// nothing on screen, kept as an M4A; while recording, stops; while counting down, cancels. With neither chosen,
-    /// there is nothing to record, and it says so by the pointer.
+    /// Record Audio reuses the recording bar when it has sound enabled. With both
+    /// sources off, ask for this recording only. Permission alone never selects a source.
     func recordAudio() {
         switch phase {
         case .starting, .recording: return stop()
         case .countingDown: return cancelCountdown()
         case .idle: break
         }
-        guard !overlay.isActive else { return }
-        let choices = RecordingChoices(
+        guard !overlay.isActive, !choosingAudio else { return }
+        let pointer = NSEvent.mouseLocation
+        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
+        guard let choices = audioChoices(), !overlay.isActive, case .idle = phase,
+              let display = displays.layout.displays.first(where: { $0.frame.contains(pointer) }) ?? displays.layout.primary
+        else { return }
+        record(.display, on: display, choices: choices, appName: appName)
+    }
+
+    private var choosingAudio = false
+
+    func audioChoices() -> RecordingChoices? {
+        var choices = RecordingChoices(
             output: .audio, systemAudio: settings.recordingSystemAudio, microphone: settings.recordingMicrophone,
             microphoneID: settings.recordingMicrophoneID
         )
-        guard choices.recordsSystemAudio || choices.recordsMicrophone else {
-            NSSound.beep()
-            let message = String(localized: "Turn on Computer Audio or a microphone on the recording bar to record audio.")
-            VoiceOver.announce(message)
-            notice.show(message, near: NSEvent.mouseLocation)
-            return
+        guard !choices.recordsAnything else { return choices }
+        choosingAudio = true
+        defer { choosingAudio = false }
+        let previous = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Record Audio")
+        alert.informativeText = String(localized: "Choose what to record this time. Your recording bar settings will stay the same.")
+        alert.addButton(withTitle: String(localized: "Microphone")).keyEquivalent = ""
+        alert.addButton(withTitle: String(localized: "Computer Audio"))
+        alert.addButton(withTitle: String(localized: "Both"))
+        alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if let previous, NSApp.isActive {
+            NSApp.yieldActivation(to: previous)
+            previous.activate(from: .current, options: [])
         }
-        let pointer = NSEvent.mouseLocation
-        guard let display = displays.layout.displays.first(where: { $0.frame.contains(pointer) }) ?? displays.layout.primary else { return }
-        record(.display, on: display, choices: choices, appName: NSWorkspace.shared.frontmostApplication?.localizedName)
+        switch response {
+        case .alertFirstButtonReturn: choices.microphone = true
+        case .alertSecondButtonReturn: choices.systemAudio = true
+        case .alertThirdButtonReturn:
+            choices.microphone = true
+            choices.systemAudio = true
+        default: return nil
+        }
+        return choices
     }
 
     /// The recording bar's choices as Settings have them, and what remembers a change to them and shows the camera:

@@ -39022,36 +39022,36 @@
         }
       }
     },
-    "Record Audio, in the menu bar menu or with its shortcut, records the computer audio and the microphone chosen on the bar, with nothing on screen, and keeps them as an M4A sound file. Its shortcut, or the time in the menu bar, stops it." : {
+    "Record Audio saves an M4A using the sources selected on the recording bar. If both are off, choose a source for this recording. Press its shortcut again or click the time in the menu bar to stop." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grabar audio, en el menú de la barra de menús o con su atajo, graba el audio del ordenador y el micrófono elegidos en la barra, sin nada en pantalla, y los guarda en un archivo de sonido M4A. Su atajo, o el tiempo en la barra de menús, lo detiene."
+            "value" : "Grabar audio guarda un M4A con las fuentes seleccionadas en la barra de grabación. Si ambas están desactivadas, puedes elegir una fuente para esta grabación. Para detenerla, vuelve a pulsar el atajo o haz clic en el tiempo de la barra de menús."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enregistrer l’audio, dans le menu de la barre des menus ou avec son raccourci, enregistre l’audio de l’ordinateur et le micro choisis dans la barre, sans rien à l’écran, et les garde dans un fichier son M4A. Son raccourci, ou la durée dans la barre des menus, l’arrête."
+            "value" : "Enregistrer l’audio crée un fichier M4A avec les sources choisies dans la barre d’enregistrement. Si les deux sont désactivées, choisissez une source pour cet enregistrement. Pour arrêter, utilisez à nouveau son raccourci ou cliquez sur la durée dans la barre des menus."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「オーディオを収録」は、メニューバーのメニューまたはショートカットから、バーで選択したコンピュータのオーディオとマイクを画面に何も表示せずに収録し、M4Aサウンドファイルとして保存します。ショートカットをもう一度押すか、メニューバーの時間をクリックすると停止します。"
+            "value" : "「オーディオを収録」は、収録バーで選択した音声をM4Aで保存します。両方がオフの場合は、今回の収録に使う音声を選べます。停止するには、もう一度ショートカットを押すか、メニューバーの収録時間をクリックします。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“录制音频”可从菜单栏菜单或其快捷键启动，录制在录制栏中选择的电脑音频和麦克风，屏幕上不显示任何内容，并存为 M4A 声音文件。再次按下其快捷键或点按菜单栏中的时间即可停止。"
+            "value" : "“录制音频”将录制栏选中的音源存为 M4A 文件。两个音源都关闭时，可以单独为本次录制选择音源。再次按下快捷键或点按菜单栏上的录制时长即可停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「錄製音訊」可從選單列選單或其快速鍵啟動，錄製在工具列上選擇的電腦音訊和麥克風，螢幕上不顯示任何內容，並儲存為 M4A 聲音檔案。再按一次其快速鍵或按一下選單列中的時間即可停止。"
+            "value" : "「錄製音訊」會將錄製列選取的音源存為 M4A 檔案。兩個音源都關閉時，可以單獨為這次錄製選擇音源。再次按下快速鍵或按一下選單列上的錄製時間即可停止。"
           }
         }
       }

@@ -1133,6 +1133,40 @@
         }
       }
     },
+    "Both" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ambos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les deux"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両方"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两者都录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩者都錄"
+          }
+        }
+      }
+    },
     "Bring All to Front" : {
       "localizations" : {
         "es" : {
@@ -2709,6 +2743,40 @@
         }
       }
     },
+    "Choose what to record this time. Your recording bar settings will stay the same." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige qué grabar esta vez. Los ajustes de la barra de grabación se conservarán."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les sources pour cet enregistrement. Les réglages de la barre d’enregistrement resteront inchangés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回収録する音声を選択してください。収録バーの設定は変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择本次要录制的音源。录制栏的设置将保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇這次要錄製的音源。錄製列的設定將維持不變。"
+          }
+        }
+      }
+    },
     "Clear Pinned Measurements" : {
       "localizations" : {
         "es" : {
@@ -3081,6 +3149,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "指令：%@\n\n這會授權所有命令列工具和腳本，而不僅僅是這次請求。它們可截圖、在 OhMyShot 中開啟檔案，並將擷取內容上傳到你已設定的儲存空間。你之後可在「設定」›「自動化」中移除此權限。"
+          }
+        }
+      }
+    },
+    "Computer Audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio del ordenador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio de l’ordinateur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータのオーディオ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑音频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電腦音訊"
           }
         }
       }
@@ -6583,6 +6685,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "測量螢幕上的距離與元素大小。"
+          }
+        }
+      }
+    },
+    "Microphone" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイク"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風"
           }
         }
       }
@@ -14108,40 +14244,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開啟或關閉即時回放的背景緩衝。"
-          }
-        }
-      }
-    },
-    "Turn on Computer Audio or a microphone on the recording bar to record audio." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Activa Audio del ordenador o un micrófono en la barra de grabación para grabar audio."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Activez Audio de l’ordinateur ou un micro dans la barre d’enregistrement pour enregistrer l’audio."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オーディオを収録するには、収録バーで「コンピュータのオーディオ」かマイクをオンにしてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要录制音频，请在录制栏中打开“电脑音频”或麦克风。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "若要錄製音訊，請在工具列上開啟「電腦音訊」或麥克風。"
           }
         }
       }

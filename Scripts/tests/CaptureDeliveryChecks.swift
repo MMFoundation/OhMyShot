@@ -8,6 +8,8 @@ import OMSCapture
 /// The fixture uses generated pixels, isolated preferences and a private pasteboard.
 @main @MainActor
 struct DeliveryChecks {
+    enum CheckFailure: Error { case noAudioChooser }
+
     static func main() async throws {
         _ = NSApplication.shared
         let id = "DeliveryChecks-\(UUID())"
@@ -40,6 +42,44 @@ struct DeliveryChecks {
         let coordinator = CaptureCoordinator(settings: settings, displays: screens, capturer: capturer,
                                              overlay: OverlayController(topology: screens, capturer: capturer),
                                              history: history, files: files)
+        // #157. A clean profile has no audio source selected. Cancel the actual modal
+        // chooser from its event loop, before it can request permission or start a stream.
+        let recorder = RecordingCoordinator(
+            settings: settings, displays: screens, capturer: capturer,
+            overlay: OverlayController(topology: screens, capturer: capturer),
+            history: history, permissions: PermissionCenter(defaults: defaults), files: files
+        )
+        func respond(_ response: NSApplication.ModalResponse, during body: () -> Void) throws {
+            var offeredAudio = false
+            let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    offeredAudio = NSApp.modalWindow != nil
+                    NSApp.stopModal(withCode: response)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            body()
+            timer.invalidate()
+            guard offeredAudio else { throw CheckFailure.noAudioChooser }
+        }
+        try respond(.cancel) { recorder.recordAudio() }
+        precondition(!recorder.isRecording && !recorder.isCountingDown)
+        settings.recordingMicrophoneID = "fixture"
+        for (response, computer, microphone) in [
+            (NSApplication.ModalResponse.alertFirstButtonReturn, false, true),
+            (.alertSecondButtonReturn, true, false), (.alertThirdButtonReturn, true, true)
+        ] {
+            try respond(response) {
+                let choices = recorder.audioChoices()
+                precondition(choices == RecordingChoices(output: .audio, systemAudio: computer,
+                                                         microphone: microphone, microphoneID: "fixture"))
+            }
+        }
+        precondition(!settings.recordingSystemAudio && !settings.recordingMicrophone)
+        settings.recordingSystemAudio = true
+        precondition(recorder.audioChoices()?.recordsSystemAudio == true)
+        print("Record Audio offered all three source choices, respected Cancel and reused an existing source.")
+
         var kept = 0, cards = 0, uploads = 0, successful = 0, finished = 0
         coordinator.onKept = { _ in kept += 1 }
         coordinator.onCaptured = { _,_ in cards += 1 }
