@@ -231,7 +231,8 @@ Releases are signed with a Developer ID and notarized by Apple, and the app keep
 
 **Intel Macs** have an [experimental x86_64 source build](Docs/intel.md) for macOS 15 or later.
 Run `Scripts/build-intel.sh Release` on a build Mac with Xcode 27. The Intel build omits MLX and automatic
-updates. Testing so far covers Rosetta on Apple silicon. Physical Intel hardware remains unverified.
+updates. Under Rosetta, the OCR fallback read an English sample correctly but misread Chinese text.
+Physical Intel hardware remains unverified.
 
 - The published DMG requires macOS 15 Sequoia or later on Apple silicon, including Instant Replay. Liquid Glass, HDR dual-capture, and Vision document table recognition use macOS 26+ APIs.
 - Xcode 27 or later (the app is built with the macOS 27 SDK), with its Metal Toolchain (the VLM pack's MLX kernels

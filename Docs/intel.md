@@ -35,13 +35,18 @@ the installed app. The Release build shares its identifier and data with the reg
 
 ## Validation
 
-Both Debug and Release were cross-compiled with Xcode 27.2 on Apple silicon. Under Rosetta, the text reader
-read an English test image, the local Studio helper answered an initialization request, and the Debug delivery
-check exercised audio source selection and screenshot delivery with a private pasteboard. Run it with
+Both Debug and Release were cross-compiled with Xcode 27.2 on Apple silicon. Under Rosetta on macOS 27.4,
+the local Studio helper answered an initialization request. The Debug delivery check exercised audio source
+selection and screenshot delivery with a private pasteboard. Run it with
 
 ```sh
 Scripts/test-capture-delivery.sh --intel
 ```
+
+The x86_64 reader running under Rosetta could not load Vision’s accurate model. The fast model read
+`Hello from OhMyShot 7421` exactly but returned garbled text for a Simplified Chinese Settings screenshot.
+The native arm64 reader recognized the Chinese labels. Check the result before relying on extracted text.
+The optional Core ML packs were not tested on Intel hardware.
 
 **Physical Intel hardware has not been tested.** On an Intel Mac, check first launch and permissions, capture
 an area and a window, annotate and copy, read a mixed-language screenshot, record audio and a short video,

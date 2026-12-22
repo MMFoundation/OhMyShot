@@ -191,7 +191,7 @@ OhMyShot 还会出现在其他 App 的分享菜单中（用来标注、贴图或
 
 **Intel Mac** 可使用[实验性 x86_64 源码构建](Docs/intel.md)，目标系统为 macOS 15 及以上。
 在装有 Xcode 27 的构建机上运行 `Scripts/build-intel.sh Release`。Intel 版不含 MLX 模型包和自动更新。
-目前已在 Apple 芯片 Mac 上通过 Rosetta 验证部分功能，尚未在 Intel 实机上验证。
+在 Apple 芯片 Mac 上通过 Rosetta 测试时，OCR 回退到快速识别，英文样例通过，中文截图出现乱码。尚未在 Intel 实机上验证。
 
 - 正式发布的 DMG 适用于运行 macOS 15 Sequoia 或更高版本的 Apple 芯片 Mac，支持即时回放。Liquid Glass、HDR 双路截屏、Vision 文档表格识别与直接覆盖翻译依赖 macOS 26+。
 - Xcode 27 或更高版本（应用用 macOS 27 SDK 构建），并安装 Metal Toolchain（VLM 模型包使用的 MLX 需要编译 Metal 内核）：
