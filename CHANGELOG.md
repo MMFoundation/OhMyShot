@@ -9,6 +9,20 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-23
+
+### Capture and audio fixes
+
+- **Choose a source when recording audio.** If both inputs are off, *Record Audio* now offers Microphone, Computer Audio or Both for this recording. Your recording bar settings stay the same. If a source is already selected, recording starts as usual. ([#157], [45f10ff])
+- **Skip the background for one screenshot.** When marking up an area in place, click *Screenshot background* or press ⇧⌘B to turn the preset off or back on. The corner radius and shadow controls still apply to the marks you draw. ([#160], [bee79b6])
+- **Capture the window you see.** All-In-One can now select OhMyShot’s Settings, Capture History and editor windows. With Freeze on, it captures them before the overlay takes focus and gives priority to the window under the pointer, even if another window covers one corner. ([#161], [e453d73])
+
+**Tip.** To move or resize an area after releasing the mouse, drag in All-In-One or press Tab while dragging in Capture Area. Press Return to capture. ([#155])
+
+This release’s downloads are for Apple silicon. An [experimental Intel source build] is available for testing. ([#159])
+
+[Changes in this release][0.12.1 changes]
+
 ## [0.12.0] - 2026-12-20
 
 ### Compare screenshots and work with several captures at once
@@ -757,7 +771,18 @@ Each entry links its implementation commits or merged pull request and credits v
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.1
+[0.12.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.0...v0.12.1
+[experimental Intel source build]: https://github.com/MMFoundation/OhMyShot/blob/v0.12.1/Docs/intel.md
+[#155]: https://github.com/MMFoundation/OhMyShot/issues/155
+[#157]: https://github.com/MMFoundation/OhMyShot/issues/157
+[#159]: https://github.com/MMFoundation/OhMyShot/issues/159
+[#160]: https://github.com/MMFoundation/OhMyShot/issues/160
+[#161]: https://github.com/MMFoundation/OhMyShot/issues/161
+[45f10ff]: https://github.com/MMFoundation/OhMyShot/commit/45f10ff33b5d4958d4d1c1c9413a4a79750495e5
+[bee79b6]: https://github.com/MMFoundation/OhMyShot/commit/bee79b6b5c85fc7ae53768d9c3d87fc58c2b8fcd
+[e453d73]: https://github.com/MMFoundation/OhMyShot/commit/e453d732cb5ffed555d4eaf449a9720302d18aa1
 [0.12.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.0
 [0.12.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.11.1...v0.12.0
 [#156]: https://github.com/MMFoundation/OhMyShot/issues/156

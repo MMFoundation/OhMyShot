@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-23
+
+### Améliorations des captures et de l’enregistrement audio
+
+- **Choisissez la source au moment d’enregistrer.** Si les deux sources sont désactivées, *Enregistrer l’audio* vous propose Microphone, Audio de l’ordinateur ou Les deux pour cet enregistrement uniquement. Si une source est déjà sélectionnée, l’enregistrement démarre comme d’habitude.
+- **Retirez l’arrière-plan d’une seule capture.** Lorsque vous annotez une zone directement à l’écran, cliquez sur *Arrière-plan de la capture* ou appuyez sur ⇧⌘B pour désactiver ou rétablir le préréglage. L’arrondi et l’ombre de l’outil de dessin s’appliquent uniquement aux annotations.
+- **Sélectionnez les fenêtres d’OhMyShot dans Tout-en-un.** Quand l’écran est figé, les réglages, l’historique des captures et l’éditeur conservent l’aspect qu’ils avaient avant l’activation de l’interface de capture. La fenêtre sous le pointeur est prioritaire, même si une autre en masque un coin.
+
+**Astuce.** Pour déplacer ou redimensionner la zone après avoir relâché la souris, sélectionnez-la dans Tout-en-un ou appuyez sur Tab pendant la sélection. Appuyez sur Retour pour effectuer la capture.
+
 ## [0.12.0] - 2026-12-20
 
 ### Comparer des captures, copier plusieurs textes et rechercher dans un PDF

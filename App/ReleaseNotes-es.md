@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-23
+
+### Mejoras en las capturas y la grabación de audio
+
+- **Elige la fuente al grabar audio.** Si las dos fuentes están desactivadas, *Grabar audio* te permite elegir Micrófono, Audio del ordenador o Ambos solo para esta grabación. Si ya hay una fuente seleccionada, la grabación empieza como siempre.
+- **Quita el fondo de una sola captura.** Al marcar un área en la pantalla, haz clic en *Fondo de la captura* o pulsa ⇧⌘B para desactivar o volver a activar el preajuste. Las esquinas y la sombra de la herramienta de dibujo solo se aplican a las marcas.
+- **Selecciona las ventanas de OhMyShot en Todo en uno.** Al congelar la pantalla, Ajustes, Historial de capturas y el editor conservan el aspecto que tenían antes de que la interfaz de captura recibiera el foco. La ventana bajo el puntero tiene prioridad aunque otra le tape una esquina.
+
+**Consejo.** Para mover el área o cambiar su tamaño después de soltar el ratón, arrastra en Todo en uno o pulsa Tab mientras seleccionas el área. Pulsa Retorno para capturarla.
+
 ## [0.12.0] - 2026-12-20
 
 ### Compara capturas, copia texto de varias imágenes y busca en tus PDF
