@@ -286,3 +286,4 @@ jobs:
       version: ${{ needs.preflight.outputs.version }}
       build: ${{ needs.preflight.outputs.build }}
       sha256: ${{ needs.publish.outputs.sha256 }}
+      runner: ${{ inputs.runner }}
