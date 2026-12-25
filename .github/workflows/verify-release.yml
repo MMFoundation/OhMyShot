@@ -33,7 +33,9 @@ permissions:
 
 jobs:
   verify:
-    runs-on: macos-latest # CryptoKit verifies with the public key; no signing setup or app build.
+    # CryptoKit verifies with the public key; no signing setup or app build. The release's own runner,
+    # because GitHub's shared Mac pool twice had no Mac within 15 minutes and failed a published release.
+    runs-on: ${{ vars.RELEASE_RUNNER || 'namespace-profile-ohmyshot-build' }}
     timeout-minutes: 40
     env:
       VERSION: ${{ inputs.version }}
