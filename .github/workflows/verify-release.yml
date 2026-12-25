@@ -16,6 +16,10 @@ on:
         description: SHA-256 of the original signed release ZIP from the build artifact
         type: string
         required: true
+      runner:
+        description: Runner label (empty for the RELEASE_RUNNER variable, or else namespace-profile-ohmyshot-build)
+        type: string
+        default: ""
   workflow_call:
     inputs:
       version:
@@ -27,6 +31,9 @@ on:
       sha256:
         type: string
         required: true
+      runner:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -35,7 +42,7 @@ jobs:
   verify:
     # CryptoKit verifies with the public key; no signing setup or app build. The release's own runner,
     # because GitHub's shared Mac pool twice had no Mac within 15 minutes and failed a published release.
-    runs-on: ${{ vars.RELEASE_RUNNER || 'namespace-profile-ohmyshot-build' }}
+    runs-on: ${{ inputs.runner || vars.RELEASE_RUNNER || 'namespace-profile-ohmyshot-build' }}
     timeout-minutes: 40
     env:
       VERSION: ${{ inputs.version }}
