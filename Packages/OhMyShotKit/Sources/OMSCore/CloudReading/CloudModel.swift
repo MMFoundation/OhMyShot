@@ -141,9 +141,9 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
 
 public extension CloudModel {
     /// The services the Add menu starts from, each filled in as its documentation gives it (checked 2026-10-18; Gemini,
-    /// Jan, LM Studio, Osaurus, and Lara Translate 2026-12-11), in the order Settings lists them: the services in the
-    /// cloud, then the servers on this Mac, each under the heading its address puts it (`CloudModel.isLocal`). Anything
-    /// else that speaks Chat Completions starts from `other`.
+    /// Jan, LM Studio, Osaurus, and Lara Translate 2026-12-11; Rapid-MLX 2026-12-17), in the order Settings lists them:
+    /// the services in the cloud, then the servers on this Mac, each under the heading its address puts it
+    /// (`CloudModel.isLocal`). Anything else that speaks Chat Completions starts from `other`.
     /// DeepL and Lara Translate, which read no pictures, aren't in that menu (`onlyTranslates`): they are set up under
     /// Cloud translation (`CloudModelStore.deepLModel`, `CloudModelStore.setKey(_:for:)`), and asked in their own
     /// protocols (DeepLTranslation.swift, LaraTranslation.swift), whatever their `kind` says.
@@ -156,6 +156,7 @@ public extension CloudModel {
         case lmStudio
         case ollama
         case osaurus
+        case rapidMLX
         case other
         case deepL
         case lara
@@ -183,6 +184,7 @@ public extension CloudModel {
             case .lmStudio: "LM Studio"
             case .ollama: "Ollama"
             case .osaurus: "Osaurus"
+            case .rapidMLX: "Rapid-MLX"
             case .other: String(localized: "Other OpenAI-Compatible Service", bundle: .module)
             case .deepL: "DeepL"
             case .lara: "Lara Translate"
@@ -201,6 +203,7 @@ public extension CloudModel {
             case .jan, .osaurus: "http://127.0.0.1:1337/v1"
             case .lmStudio: "http://localhost:1234/v1"
             case .ollama: "http://localhost:11434/v1"
+            case .rapidMLX: "http://localhost:8000/v1"
             case .other: ""
             // Its Pro API's, until a key says which (`deepLAddress(forKey:)`).
             case .deepL: "https://api.deepl.com"
@@ -218,7 +221,7 @@ public extension CloudModel {
             case .qwen: "qwen3-vl-plus"
             case .deepL: "DeepL"
             case .lara: "Lara"
-            case .openAI, .jan, .lmStudio, .ollama, .osaurus, .other: ""
+            case .openAI, .jan, .lmStudio, .ollama, .osaurus, .rapidMLX, .other: ""
             }
         }
 

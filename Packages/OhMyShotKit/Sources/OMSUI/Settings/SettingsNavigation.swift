@@ -319,6 +319,7 @@ extension SettingsTab {
                     "LM Studio",
                     "Jan",
                     "Osaurus",
+                    "Rapid-MLX",
                 ], keywords: String(localized: "SEARCH_KEYWORDS_CLOUD_READING", defaultValue: "AI, LLM, OpenAI, cloud OCR, GPT, Gemini, Claude, Ollama, Qwen, local model", bundle: .module)),
             ]
         case .tools:

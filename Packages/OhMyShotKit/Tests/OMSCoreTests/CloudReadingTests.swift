@@ -140,9 +140,10 @@ struct CloudModelTests {
         #expect(CloudModel.Preset.lmStudio.makeModel().endpoint?.absoluteString == "http://localhost:1234/v1/chat/completions")
         #expect(CloudModel.Preset.jan.makeModel().endpoint?.absoluteString == "http://127.0.0.1:1337/v1/chat/completions")
         #expect(CloudModel.Preset.osaurus.makeModel().endpoint?.absoluteString == "http://127.0.0.1:1337/v1/chat/completions")
+        #expect(CloudModel.Preset.rapidMLX.makeModel().endpoint?.absoluteString == "http://localhost:8000/v1/chat/completions")
         // The servers on this Mac take no key, only their model's name.
         let local = CloudModel.Preset.allCases.filter { $0.makeModel().isLocal }
-        #expect(local == [.jan, .lmStudio, .ollama, .osaurus])
+        #expect(local == [.jan, .lmStudio, .ollama, .osaurus, .rapidMLX])
         for preset in local {
             var model = preset.makeModel()
             #expect(!model.needsKey && model.issue(hasKey: false) != nil)

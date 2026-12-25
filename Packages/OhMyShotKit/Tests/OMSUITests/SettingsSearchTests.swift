@@ -280,6 +280,7 @@ struct SettingsSearchNewRowsTests {
         #expect(SettingsTab.text.row(matching: "LM Studio") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Jan") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Osaurus") == "Cloud reading")
+        #expect(SettingsTab.text.row(matching: "Rapid-MLX") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Local AI") == "Cloud reading")
     }
 }

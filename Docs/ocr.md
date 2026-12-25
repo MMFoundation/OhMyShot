@@ -1727,7 +1727,8 @@ was reported by others, so neither is a preset. Added 2026-12-11 (#120): Gemini 
 `gemini-4-hydrogen`), and three more servers on this Mac, Jan and Osaurus (both `http://127.0.0.1:1337/v1`) and LM Studio
 (`http://localhost:1234/v1`), with no model filled in and a key optional. Settings lists the services in the cloud under
 Cloud AI and the servers on this Mac under Local AI, each by the address it is set up at (`CloudModel.isLocal`), Other
-after both.
+after both. Added 2026-12-17: Rapid-MLX (`http://localhost:8000/v1`), a server on this Mac, likewise with no model
+filled in and a key optional.
 
 **Checked:** unit tests for the addresses, the pieces, both requests, both streams (cut at any byte, thinking in
 between, a fallback, a refusal, a length stop, an error mid-stream), errors, the store (one model, keys never in the
