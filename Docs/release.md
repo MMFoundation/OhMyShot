@@ -415,6 +415,10 @@ and [the OCR notes](ocr.md). Run
 `Scripts/test-capture-delivery.sh` for the application target's synthetic delivery check. It uses a
 private pasteboard and a temporary history directory.
 
+On Apple silicon, run `Scripts/test-pin-annotation.sh` to check the Annotate menu on clipboard,
+file and capture pins, plus opening a shared picture. It uses Release optimizations and a temporary
+home for each case. Pass `--no-build` to reuse a current local Release build.
+
 The package tests were tried on GitHub's
 macOS runners, which are virtual machines, on 2026-11-05: the VLM package's passed (in 4½ minutes), but much of
 OhMyShotKit's needs a Mac. Vision's text recognition failed in 9 OCR tests (`e5rtError("e5rt_e5_compiler_compile call

@@ -179,18 +179,25 @@ extension CompositionRoot {
             if let profile { keepOutputProfile(profile, for: entry) }
             historyWindow?.reload()
             readTextSoon(entry)
-            if waitForOpen {
-                let release = retention.acquireDeliveryLease(entry.id)
-                defer { release() }
-                return await annotations.annotateAndWait(entry, scale: scale)
-            }
-            annotations.annotate(entry, scale: scale)
-            return true
+            return await openInEditor(entry, scale: scale, waitForOpen: waitForOpen)
         } catch {
             Log.capture.error("Adding \(fileName, privacy: .private) to the history failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             if !waitForOpen { NSSound.beep() }
             return false
         }
+    }
+
+    // Keep the conditional await separate from encoding and adding the picture. With Swift 6.4
+    // and -Osize, the combined function skipped task cleanup and crashed on return to the pin (#162).
+    @inline(never)
+    private func openInEditor(_ entry: HistoryItem, scale: CGFloat, waitForOpen: Bool) async -> Bool {
+        guard waitForOpen else {
+            annotations.annotate(entry, scale: scale)
+            return true
+        }
+        let release = retention.acquireDeliveryLease(entry.id)
+        defer { release() }
+        return await annotations.annotateAndWait(entry, scale: scale)
     }
 
     /// Decodes off the main actor: a large photo takes a while.
