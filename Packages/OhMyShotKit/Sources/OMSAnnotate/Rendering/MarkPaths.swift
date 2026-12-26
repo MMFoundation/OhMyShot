@@ -114,8 +114,8 @@ nonisolated enum ArrowPath {
         switch arrow.head {
         case .classic, .double:
             let doubled = arrow.head == .double
-            let tEnd = parameter(atDistance: head * 0.72, fromEndOf: start, control, end, reversed: false)
-            let tStart = doubled ? parameter(atDistance: head * 0.72, fromEndOf: start, control, end, reversed: true) : 0
+            let tEnd = parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: false)
+            let tStart = doubled ? parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: true) : 0
             let body = subcurve(start, control, end, from: tStart, to: tEnd)
                 .copy(strokingWithWidth: width, lineCap: doubled ? .butt : .round, lineJoin: .round, miterLimit: 10)
             var shape = body.union(classicHead(tip: end, direction: tangent(at: 1, start, control, end), length: head))
@@ -125,7 +125,7 @@ nonisolated enum ArrowPath {
             }
             return shape
         case .tapered:
-            let tEnd = parameter(atDistance: head * 0.7, fromEndOf: start, control, end, reversed: false)
+            let tEnd = parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: false)
             let tailHalf = max(width * 0.16, 0.5 * scale)
             let headHalf = width * 0.62
             let body = taperedBody(start, control, end, to: tEnd, from: tailHalf, to: headHalf)
@@ -219,11 +219,24 @@ nonisolated enum ArrowPath {
     /// start when `reversed`.
     private static func parameter(atDistance distance: CGFloat, fromEndOf p0: CGPoint, _ c: CGPoint, _ p2: CGPoint, reversed: Bool) -> CGFloat {
         let anchor = reversed ? p0 : p2
-        let steps = 64
-        for index in 0...steps {
-            let t = reversed ? CGFloat(index) / CGFloat(steps) : 1 - CGFloat(index) / CGFloat(steps)
+        func isFarEnough(_ t: CGFloat) -> Bool {
             let point = point(at: t, start: p0, control: c, end: p2)
-            if hypot(point.x - anchor.x, point.y - anchor.y) >= distance { return t }
+            return hypot(point.x - anchor.x, point.y - anchor.y) >= distance
+        }
+        let steps = 64
+        var near: CGFloat = reversed ? 0 : 1
+        for index in 0...steps {
+            var far = reversed ? CGFloat(index) / CGFloat(steps) : 1 - CGFloat(index) / CGFloat(steps)
+            guard isFarEnough(far) else {
+                near = far
+                continue
+            }
+            // A step of a long arrow is longer than the body reaches into its head, which left a gap between them.
+            for _ in 0..<10 {
+                let middle = (near + far) / 2
+                if isFarEnough(middle) { far = middle } else { near = middle }
+            }
+            return far
         }
         return reversed ? 1 : 0
     }
