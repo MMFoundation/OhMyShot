@@ -13,9 +13,10 @@ public enum HistoryRetention: String, CaseIterable, Sendable {
     case threeDays
     case oneWeek
     case oneMonth
+    case forever
 
     /// How long an item is kept, or nil for "never": items are removed once their Quick Access card
-    /// closes.
+    /// closes. Infinite for `forever`: no capture grows old enough to go.
     public var interval: TimeInterval? {
         switch self {
         case .never: nil
@@ -23,6 +24,7 @@ public enum HistoryRetention: String, CaseIterable, Sendable {
         case .threeDays: 3 * 86_400
         case .oneWeek: 7 * 86_400
         case .oneMonth: 30 * 86_400
+        case .forever: .infinity
         }
     }
 }

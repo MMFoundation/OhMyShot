@@ -62,6 +62,19 @@ struct HistoryFavoritesTests {
         #expect(store.stillExpired(listed, retention: .never, now: now).map(\.id) == [starred.id])
     }
 
+    @Test @MainActor func foreverExpiresNothingAndNeverStillKeepsNothing() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let old = try add(store, age: 3650 * 86_400, now: .now)
+        #expect(HistoryRetention(rawValue: "forever") == .forever && HistoryRetention.never.interval == nil)
+        #expect(store.expired(retention: .forever).isEmpty)
+        #expect(store.removeExpired(retention: .forever) == 0)
+        // What the confirmation goes by: nothing to delete on the way to Forever, the old capture on the way back.
+        #expect(await store.loadRetentionPreview(retention: .forever)?.count == 0)
+        #expect(await store.loadRetentionPreview(retention: .oneMonth)?.count == 1)
+        #expect(store.expired(retention: .never).map(\.id) == [old.id])
+    }
+
     /// With History off nothing is kept past its card, a favorite included.
     @Test func historyOffKeepsNoFavorite() throws {
         let store = makeStore()

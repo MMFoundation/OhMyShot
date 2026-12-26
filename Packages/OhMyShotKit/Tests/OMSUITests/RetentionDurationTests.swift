@@ -4,8 +4,9 @@ import Testing
 
 /// A retention inside a sentence is the system's duration in the app's language, not a title lowercased.
 struct RetentionDurationTests {
-    @Test func everyRetentionButNeverReadsAsADuration() {
+    @Test func everyTimedRetentionReadsAsADuration() {
         #expect(HistoryRetention.never.duration.isEmpty)
+        #expect(HistoryRetention.forever.duration.isEmpty)
         let durations = [HistoryRetention.oneDay, .threeDays, .oneWeek, .oneMonth].map(\.duration)
         #expect(durations.allSatisfy { !$0.isEmpty })
         #expect(Set(durations).count == durations.count)
