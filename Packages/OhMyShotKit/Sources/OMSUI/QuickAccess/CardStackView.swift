@@ -189,7 +189,17 @@ final class CardStackView: NSView, NSPopoverDelegate {
             }
         }
 
-        // Cards that close leave toward the edge they came from.
+        // A tossed card flies on past its edge at the speed it had; the others that close leave toward theirs, fading.
+        var settled = duration
+        var tossed: Set<CaptureCardView> = []
+        if duration > 0 {
+            for card in leaving where !tucking.contains(card) {
+                let distance = (corner.slidesFromLeft ? card.frame.maxX : bounds.width - card.frame.minX) + Self.margin
+                guard let flight = card.flyOff(over: distance) else { continue }
+                tossed.insert(card)
+                settled = max(settled, flight)
+            }
+        }
         let departure: CGFloat = corner.slidesFromLeft ? -40 : 40
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
@@ -200,7 +210,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
             for card in unfolding {
                 card.animator().alphaValue = 1
             }
-            for card in leaving {
+            for card in leaving where !tossed.contains(card) {
                 card.animator().alphaValue = 0
                 if !tucking.contains(card) {
                     card.animator().setFrameOrigin(CGPoint(x: card.frame.minX + departure, y: card.frame.minY))
@@ -217,7 +227,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         }
         if overflowPickerIsPresented { overflowPopover?.positioningRect = overflowPickerAnchor }
         Task { [weak self] in
-            if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
+            if settled > 0 { try? await Task.sleep(for: .seconds(settled)) }
             leaving.forEach { $0.removeFromSuperview() }
             guard let self, generation == self.generation else { return }
             completion?()

@@ -43,10 +43,10 @@ struct CardSwipeTests {
         return card
     }
 
-    private func closes(_ card: CaptureCardView, _ act: () -> Void) -> Bool {
+    private func closes(_ card: CaptureCardView, _ act: () throws -> Void) rethrows -> Bool {
         var closed = false
         card.onCommand = { if $0 == .close { closed = true } }
-        act()
+        try act()
         return closed
     }
 
@@ -93,6 +93,48 @@ struct CardSwipeTests {
         #expect(!closes(right) { right.swipe(by: -150, moves: 5, every: 0.008) })
         #expect(closes(right) { right.swipe(by: 40, moves: 4, every: 0.008) })
         #expect(closes(right) { right.swipe(by: 70, moves: 50, every: 0.008) })
+    }
+
+    @Test(arguments: [true, false])
+    func aCardTossedTowardItsEdgeCloses(edgeOnLeft: Bool) throws {
+        let card = card(edgeOnLeft: edgeOnLeft)
+        let edge: CGFloat = edgeOnLeft ? -1 : 1
+        let closed = try closes(card) { try card.toss(by: CGVector(dx: 45 * edge, dy: 6), every: 0.008) }
+        #expect(closed)
+        // It flies on from where it was let go, and faster than an ordinary close.
+        #expect(card.swipeTranslation == 45 * edge)
+        let flight = try #require(card.flyOff(over: 260))
+        #expect(flight >= 0.12 && flight <= 0.3)
+        #expect(card.swipeTranslation == 260 * edge)
+    }
+
+    @Test func aCardNudgedTowardItsEdgeSpringsBack() throws {
+        let card = card()
+        var holds: [Bool] = []
+        card.onHold = { hold, on in if hold == .drag { holds.append(on) } }
+        let closed = try closes(card) { try card.toss(by: CGVector(dx: -40, dy: 0), every: 0.1) }
+        #expect(!closed && card.swipeTranslation == 0 && holds == [true, false])
+        #expect(card.flyOff(over: 260) == nil)
+    }
+
+    @Test(arguments: [CGVector(dx: 40, dy: 0), CGVector(dx: -5, dy: 40)])
+    func aDragAnyOtherWayTakesTheFile(by travel: CGVector) throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        let closed = try closes(card) { try card.toss(by: travel, every: 0.008) }
+        #expect(!closed && asked == 1 && card.swipeTranslation == 0)
+    }
+
+    @Test func aGrabbedCardTurnedBackBecomesItsFile() throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 80, y: 70), time: 1.05)
+        #expect(card.swipeTranslation == -20 && asked == 0)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 115, y: 75), time: 1.2)
+        #expect(card.swipeTranslation == 0 && asked == 1)
     }
 
     @Test func aGestureTheCardDidNotSeeBeginMovesAndClosesNothing() {
@@ -224,5 +266,28 @@ private extension CaptureCardView {
             applySwipePhase(.changed, deltaX: distance / CGFloat(count), at: start + interval * Double(index))
         }
         applySwipePhase(.ended, deltaX: 0, at: start + interval * Double(count) + pause)
+    }
+
+    func mouse(_ type: NSEvent.EventType, at point: CGPoint, time: TimeInterval) throws {
+        let event = try #require(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: time, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        switch type {
+        case .leftMouseDown: mouseDown(with: event)
+        case .leftMouseDragged: mouseDragged(with: event)
+        default: mouseUp(with: event)
+        }
+    }
+
+    /// Presses the card, drags it by `travel` in five even moves `interval` apart, and lets go.
+    func toss(by travel: CGVector, every interval: TimeInterval) throws {
+        let start = CGPoint(x: 110, y: 70)
+        try mouse(.leftMouseDown, at: start, time: 1000)
+        for index in 1...5 {
+            let share = CGFloat(index) / 5
+            try mouse(.leftMouseDragged, at: CGPoint(x: start.x + travel.dx * share, y: start.y + travel.dy * share), time: 1000 + interval * Double(index))
+        }
+        try mouse(.leftMouseUp, at: CGPoint(x: start.x + travel.dx, y: start.y + travel.dy), time: 1000 + interval * 5 + 0.004)
     }
 }
