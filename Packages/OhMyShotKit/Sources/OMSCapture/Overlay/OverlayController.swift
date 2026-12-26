@@ -311,6 +311,8 @@ public final class OverlayController {
     /// Whether the overlay has the keyboard and the pointer: at once on a live screen, once the
     /// pointer's display is captured on a frozen one.
     private var hasInput = false
+    /// Listens for a press made before then, on a frozen screen.
+    private var startupPress: StartupPress?
 
     /// Whether this session shows the screen as it was when it began; in-place annotation, picking a
     /// color, and measuring always do: they read the frozen frame's pixels.
@@ -459,6 +461,7 @@ public final class OverlayController {
     var injectedPreFocusDisplays: Set<CGDirectDisplayID>?
     var injectedFramePresented: ((CGDirectDisplayID) -> Void)?
     var disablesStartupWatchdogForTesting = false
+    var injectedStartupPressSource: StartupPress.Source?
     func debugPanel(for displayID: CGDirectDisplayID) -> OverlayPanel? { entries[displayID]?.panel }
     var debugHasScheduledPanelRefresh: Bool { panelLifecycle.hasScheduledRefresh }
     var debugCompletedPanelRefreshTasks: Int { panelLifecycle.completedRefreshTaskCount }
@@ -634,6 +637,8 @@ public final class OverlayController {
             entry.view.displayLayout = layout
             if !handoff.isEmpty { showPreservedTransientWindows(on: entry.view) }
         }
+        // With an area chosen ahead, a press would adjust it rather than begin a selection.
+        if holdsStill, viewMode == .area, !purpose.picksPixels, chosenAhead == nil { watchForStartupPress() }
         startSessionFrameLoading(
             holdsStill: holdsStill, capturesTransients: capturesTransients, ordered: ordered,
             transientWindows: transientWindows, pointerDisplay: pointerDisplay, firstDisplay: firstDisplay,
@@ -958,6 +963,82 @@ public final class OverlayController {
         if !suppressingInput { options.startup?.mark(.ready) }
         logKeyFocusAfterInput()
         completeInputHandoff(pointer: pointer)
+        adoptStartupPress()
+    }
+
+    private func watchForStartupPress() {
+        #if DEBUG
+        let source = injectedStartupPressSource ?? (presentsPanels ? StartupPress.monitors : nil)
+        #else
+        let source = presentsPanels ? StartupPress.monitors : nil
+        #endif
+        guard let source else { return }
+        let press = StartupPress()
+        startupPress = press
+        press.stop = source { [weak self] type, point, modifiers in
+            self?.startupMouse(type, at: point, modifiers: modifiers) ?? false
+        }
+    }
+
+    /// Records the press until the overlay takes input, then follows the drag it became. True keeps the event
+    /// from the window of OhMyShot's under it.
+    private func startupMouse(_ type: NSEvent.EventType, at point: CGPoint, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard let press = startupPress else { return false }
+        if hasInput {
+            // Anything but the held press's own drag and release is the overlay's to hear.
+            guard type == .leftMouseDragged || type == .leftMouseUp, let id = dragDisplay?.id, let view = entries[id]?.view else {
+                if type != .rightMouseDown { stopStartupPress() }
+                return false
+            }
+            if type == .leftMouseDragged {
+                overlayView(view, didDragTo: point, modifiers: modifiers)
+            } else {
+                stopStartupPress()
+                overlayView(view, didReleaseWith: modifiers)
+            }
+            return true
+        }
+        switch type {
+        case .leftMouseDown:
+            press.start = point
+            press.isReleased = false
+        case .leftMouseDragged, .leftMouseUp:
+            guard press.start != nil, !press.isReleased else { return false }
+            press.isReleased = type == .leftMouseUp
+        default:
+            press.start = nil
+            return false
+        }
+        press.end = point
+        press.modifiers = modifiers
+        return true
+    }
+
+    /// Starts the selection where a press made before the overlay had input went down, and ends it there too
+    /// if the button is already up. Its click was the window's below, so only a drag counts then.
+    private func adoptStartupPress() {
+        guard let press = startupPress, let start = press.start, !purpose.picksPixels,
+              let display = currentLayout.display(at: start), let view = entries[display.id]?.view, view.mode == .area
+        else { return stopStartupPress() }
+        beginSelection(on: view, at: start, usingKeyboard: false)
+        if press.end != start { overlayView(view, didDragTo: press.end, modifiers: press.modifiers) }
+        guard press.isReleased else {
+            Log.capture.notice("Press made before input adopted, still held")
+            return
+        }
+        stopStartupPress()
+        if selection.isTooSmall {
+            Log.capture.notice("Release dropped as too small: made before input")
+            overlayViewDidResetDrag(view)
+        } else {
+            Log.capture.notice("Press made before input adopted, already released")
+            overlayView(view, didReleaseWith: press.modifiers)
+        }
+    }
+
+    private func stopStartupPress() {
+        startupPress?.stop()
+        startupPress = nil
     }
 
     private func preparePanelsForInput(
@@ -2389,6 +2470,7 @@ public final class OverlayController {
     }
 
     private func closeSessionResources() {
+        stopStartupPress()
         windowPicker?.close()
         windowPicker = nil
         transientWindowTask?.cancel()
@@ -3286,6 +3368,7 @@ extension OverlayController: OverlayViewDelegate {
         let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: selection)
         pressedWindow = nil
         guard let rect = selection.rect, !selection.isTooSmall else {
+            if clicked == nil { Log.capture.notice("Release dropped as too small") }
             selection.reset()
             if let clicked {
                 if isAllInOne, allInOneMode == nil, purpose == .screenshot, modifiers.contains(.shift) {
@@ -3552,6 +3635,7 @@ extension OverlayController: OverlayViewDelegate {
 
     func overlayViewDidResetDrag(_ view: OverlayView) {
         guard drag != nil else { return }
+        stopStartupPress()
         let wasKeyboardFraming = selection.usesKeyboard
         drag = nil
         pressedWindow = nil
