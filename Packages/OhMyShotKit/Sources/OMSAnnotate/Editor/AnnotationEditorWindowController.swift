@@ -74,7 +74,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     var canRevertToOriginal: Bool { model.canRevertToOriginal }
 
     private let model: EditorModel
-    private let content: EditorContentView
+    let content: EditorContentView
     private let actions: Actions
     private var fileURL: URL?
     private var previewDocument: AnnotationDocument?
@@ -107,7 +107,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         self.actions = actions
         self.fileURL = fileURL
         let size = Self.preferredSize(for: session.document.pictureSize, scale: session.document.scale)
-        let window = NSWindow(
+        let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -133,6 +133,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         window.center()
         window.delegate = self
 
+        content.canvas.openingTool = session.tool
         content.canvas.onCopy = { [weak self] in self?.copy() }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }
         content.canvas.onSave = { [weak self] in self?.save() }
@@ -1339,5 +1340,15 @@ final class DragOutView: NSView, NSDraggingSource, CaptureDragSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy] : []
+    }
+}
+
+/// The editor's window: Escape closes it, as ⌘W does, once nothing in it has a use for the key.
+private final class EditorWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        guard event.keyCode == 53, flags.isEmpty else { return super.keyDown(with: event) }
+        // Held down, the key that put something down goes no further than that.
+        if !event.isARepeat { performClose(nil) }
     }
 }

@@ -29,6 +29,30 @@ struct EditorOutcomesTests {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
 
+    /// Escape backs out of what is going on first, then closes the window; the tool it opened with is nothing to back out of.
+    @Test func escapeClosesTheWindowOnceNothingIsLeftToCancel() throws {
+        let controller = makeEditor(actions: .init(keep: { [kept] _, _, _ in kept }, save: { _ in nil }))
+        let window = try #require(controller.window), canvas = controller.content.canvas
+        defer { window.delegate = nil; controller.close() }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(canvas)
+        func escape(held: Bool = false) throws {
+            canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: held, keyCode: 53
+            )))
+        }
+        let other: AnnotationTool = canvas.openingTool == .pen ? .rectangle : .pen
+        controller.session.tool = other
+        try escape()
+        #expect(controller.session.tool == .select && window.isVisible)
+        try escape(held: true)
+        #expect(window.isVisible)
+        controller.session.tool = canvas.openingTool ?? .select
+        try escape()
+        #expect(!window.isVisible && controller.didClose)
+    }
+
     /// Copy hands on the scale of the picture it copies, which it renders before keeping: after a kept resize is undone,
     /// the restored picture's, not the resized one's.
     @Test func copyHandsOnThePicturesOwnScale() async {

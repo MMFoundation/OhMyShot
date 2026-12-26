@@ -30,6 +30,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     /// Drawing in place over the capture overlay: the picture at the screen's own size under the frozen
     /// screen's pixels, no zoom, no window chrome, the drawing tools only. Set by `configureInPlace`.
     public private(set) var isInPlace = false
+    /// The tool the editor's window opened with, which nobody picked up: Escape doesn't stop to put it down.
+    var openingTool: AnnotationTool?
     /// In place: a right-click on the canvas away from every mark, for the host to back out a step.
     public var onRightClickAway: (() -> Void)?
 
