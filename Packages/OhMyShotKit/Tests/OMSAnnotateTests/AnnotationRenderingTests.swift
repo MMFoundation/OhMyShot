@@ -302,4 +302,15 @@ struct AnnotationRenderingTests {
             }
         }
     }
+
+    @Test(arguments: [Arrow.Head.classic, .tapered, .double])
+    func aShortThickArrowKeepsItsPoint(head: Arrow.Head) throws {
+        for length in stride(from: CGFloat(24), through: 120, by: 2) {
+            let arrow = Arrow(start: .zero, end: CGPoint(x: length, y: 0), head: head)
+            let outline = try #require(ArrowPath.outline(arrow, width: 20, scale: 2))
+            #expect(outline.boundingBoxOfPath.maxX <= length + 0.01, "\(length) px")
+            let gaps = (100..<199).filter { !outline.contains(CGPoint(x: length * CGFloat($0) / 200, y: 0)) }
+            #expect(gaps.isEmpty, "\(length) px")
+        }
+    }
 }

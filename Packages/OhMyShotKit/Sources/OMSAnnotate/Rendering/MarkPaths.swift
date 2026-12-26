@@ -114,8 +114,10 @@ nonisolated enum ArrowPath {
         switch arrow.head {
         case .classic, .double:
             let doubled = arrow.head == .double
-            let tEnd = parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: false)
-            let tStart = doubled ? parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: true) : 0
+            // The body reaches past the notch, but on a short arrow stops where the head is still as wide as it is.
+            let join = max(head * 0.6, min(head * 0.72, width))
+            let tEnd = parameter(atDistance: join, fromEndOf: start, control, end, reversed: false)
+            let tStart = doubled ? parameter(atDistance: join, fromEndOf: start, control, end, reversed: true) : 0
             let body = subcurve(start, control, end, from: tStart, to: tEnd)
                 .copy(strokingWithWidth: width, lineCap: doubled ? .butt : .round, lineJoin: .round, miterLimit: 10)
             var shape = body.union(classicHead(tip: end, direction: tangent(at: 1, start, control, end), length: head))
@@ -223,21 +225,15 @@ nonisolated enum ArrowPath {
             let point = point(at: t, start: p0, control: c, end: p2)
             return hypot(point.x - anchor.x, point.y - anchor.y) >= distance
         }
-        let steps = 64
-        var near: CGFloat = reversed ? 0 : 1
-        for index in 0...steps {
-            var far = reversed ? CGFloat(index) / CGFloat(steps) : 1 - CGFloat(index) / CGFloat(steps)
-            guard isFarEnough(far) else {
-                near = far
-                continue
-            }
-            // A step of a long arrow is longer than the body reaches into its head, which left a gap between them.
-            for _ in 0..<10 {
-                let middle = (near + far) / 2
-                if isFarEnough(middle) { far = middle } else { near = middle }
-            }
-            return far
+        let steps = (0...64).map { reversed ? CGFloat($0) / 64 : 1 - CGFloat($0) / 64 }
+        guard let index = steps.firstIndex(where: isFarEnough) else { return reversed ? 1 : 0 }
+        // A step of a long arrow is longer than the body reaches into its head, which left a gap between them.
+        var far = steps[index]
+        var near = steps[max(index - 1, 0)]
+        for _ in 0..<10 {
+            let middle = (near + far) / 2
+            if isFarEnough(middle) { far = middle } else { near = middle }
         }
-        return reversed ? 1 : 0
+        return far
     }
 }
