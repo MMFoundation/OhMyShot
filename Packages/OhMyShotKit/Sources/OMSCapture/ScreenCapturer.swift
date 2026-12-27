@@ -13,10 +13,12 @@ public final class ScreenCapturer {
         let sourceRect: CGRect?
         let displayID: CGDirectDisplayID?
         let displayFrame: CGRect?
+        var excludesChildren = false
 
         static func independent(_ window: SCWindow) -> Self {
             Self(filter: SCContentFilter(desktopIndependentWindow: window), wallpaperFilter: nil,
-                 sourceRect: nil, displayID: nil, displayFrame: nil)
+                 sourceRect: nil, displayID: nil, displayFrame: nil,
+                 excludesChildren: WindowCatalog.isPrivateMonitor(window.windowID))
         }
 
         func previewSize(limitedTo dimension: Int) -> CGSize {
@@ -39,6 +41,7 @@ public final class ScreenCapturer {
                 let configuration = SCScreenshotConfiguration()
                 configuration.dynamicRange = .sdr
                 configuration.showsCursor = showsCursor
+                if excludesChildren { configuration.includeChildWindows = false }
                 ScreenCapturer.configureWindowScreenshotShadows(configuration, shadow: shadow, isDisplayBound: sourceRect != nil)
                 if let sourceRect {
                     configuration.sourceRect = sourceRect
@@ -59,6 +62,7 @@ public final class ScreenCapturer {
                 configuration, shadow: shadow, sourceRect: sourceRect, size: size,
                 content: filter.contentRect, pixelsPerPoint: CGFloat(filter.pointPixelScale)
             )
+            if excludesChildren { configuration.includeChildWindows = false }
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
             guard sourceRect == nil, size == nil else { return image }
             guard !shadow else { return await WindowPicture.trimmed(image) }
@@ -932,6 +936,9 @@ public final class ScreenCapturer {
             []
         }
         let exceptedIDs = includedWindowIDs.union(explicit.map(\.windowID))
+        // ScreenCaptureKit normally includes a parent's children even if they were not requested.
+        // The live desk shares only explicitly named windows, never its stream-key sheet.
+        let excludesChildren = exceptedIDs.contains(where: WindowCatalog.isPrivateMonitor)
         let excepted = exceptedIDs.isEmpty ? [] : try await content.windows(withIDs: exceptedIDs)
         let filter = try await displayFilter(scDisplay, excluding: excluded, excepting: excepted, hiding: hiding)
 
@@ -946,6 +953,7 @@ public final class ScreenCapturer {
                 sourceRect: region == nil ? nil : AreaFrame.local(captured, on: display),
                 width: width, height: height, showsCursor: showsCursor, dynamicRange: dynamicRange
             )
+            if excludesChildren { configuration.includeChildWindows = false }
             let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             guard let image = output.sdrImage else { throw CaptureError.emptyResult }
             return CapturedFrame(image: image, hdrImage: output.hdrImage, displayID: display.id, frame: captured)
@@ -953,6 +961,7 @@ public final class ScreenCapturer {
             let configuration = SCStreamConfiguration()
             configuration.showsCursor = showsCursor
             configuration.captureDynamicRange = .SDR
+            if excludesChildren { configuration.includeChildWindows = false }
             if region != nil {
                 configuration.sourceRect = AreaFrame.local(captured, on: display)
             }
