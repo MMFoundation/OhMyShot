@@ -39,6 +39,15 @@ in System Settings › Keyboard or assign different keys in OhMyShot › Setting
 button, or window under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole
 window and into smaller parts. A drag still chooses any area.
 
+With something highlighted, outside All-In-One:
+
+| Key | What it does |
+| --- | --- |
+| Shift, Option, Command *held* | Change its size as the pointer moves: every side, two opposite sides, or one side. |
+| Space *held* | Moves it with the pointer. A tap without moving switches to choosing a window. |
+| Click, Return | Takes it. Return only once its size or place has changed. |
+| Escape | Goes back to what is under the pointer; once more cancels. |
+
 **Frame an area without dragging:** in Capture Text (also Capture Formula and Translate Area), Scrolling
 Capture, All-In-One’s **Area Only** mode, or Measure, move the crosshair to the first corner with the arrows.
 Press **Shift-Return** to anchor that corner. Extend the opposite corner with the arrows, one captured pixel

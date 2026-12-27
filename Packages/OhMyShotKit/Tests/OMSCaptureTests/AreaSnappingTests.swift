@@ -87,6 +87,249 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(region(session.outcome) == CGRect(x: onButton.x, y: end.y, width: 120, height: 90))
     }
 
+    /// Highlights the button (80 × 30) and holds `keys` with the pointer at `onButton`.
+    private func beginAdjusting(_ keys: NSEvent.ModifierFlags, purpose: OverlayController.Purpose = .screenshot) async throws -> Session {
+        let session = try begin(purpose: purpose)
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        // Whatever is held on the keyboard the tests run at is let go first.
+        press(session, [])
+        press(session, keys)
+        return session
+    }
+
+    private func press(_ session: Session, _ keys: NSEvent.ModifierFlags) {
+        session.controller.overlayView(session.view, didChangeModifiers: keys)
+    }
+
+    private func move(_ session: Session, by dx: CGFloat, _ dy: CGFloat) {
+        hover(session, at: CGPoint(x: onButton.x + dx, y: onButton.y + dy))
+    }
+
+    /// `rect` with its left, bottom, right, and top sides moved out.
+    private func grown(_ rect: CGRect, left: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0, top: CGFloat = 0) -> CGRect {
+        CGRect(x: rect.minX - left, y: rect.minY - bottom, width: rect.width + left + right, height: rect.height + bottom + top)
+    }
+
+    @Test func shiftMovesEverySideOutAndBackIn() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        // Every size on the way, a point for a point, and in past where it began: it never turns around by itself.
+        for out in [12, 5, 1, 0, -4, -11] as [CGFloat] {
+            move(session, by: out, 2)
+            #expect(session.view.adjusted == button.frame.insetBy(dx: -out, dy: -out))
+        }
+        // 8 points is the least a side is brought in to.
+        move(session, by: -60, 2)
+        #expect(session.view.adjusted?.height == 8)
+        move(session, by: 7, 0)
+        click(session, at: CGPoint(x: onButton.x + 7, y: onButton.y), modifiers: .shift)
+        #expect(region(session.outcome) == button.frame.insetBy(dx: -7, dy: -7))
+    }
+
+    @Test func optionMovesTwoOppositeSidesAndCommandOne() async throws {
+        let ways: [(CGFloat, CGFloat, CGRect, CGRect)] = [
+            (10, 3, grown(button.frame, left: 10, right: 10), grown(button.frame, right: 10)),
+            (-10, 3, grown(button.frame, left: 10, right: 10), grown(button.frame, left: 10)),
+            (3, 10, grown(button.frame, bottom: 10, top: 10), grown(button.frame, top: 10)),
+            (3, -10, grown(button.frame, bottom: 10, top: 10), grown(button.frame, bottom: 10)),
+        ]
+        for (dx, dy, pair, one) in ways {
+            for (keys, expected) in [(NSEvent.ModifierFlags.option, pair), (.command, one)] {
+                let session = try await beginAdjusting(keys)
+                move(session, by: dx, dy)
+                #expect(session.view.adjusted == expected)
+                // Once set off, moving across changes nothing, and coming back past the start brings the same sides in.
+                move(session, by: dx == 3 ? 40 : dx, dy == 3 ? 40 : dy)
+                #expect(session.view.adjusted == expected)
+                move(session, by: dx == 3 ? 3 : -dx / 5, dy == 3 ? 3 : -dy / 5)
+                let size = try #require(session.view.adjusted?.size), change: CGFloat = keys == .option ? 4 : 2
+                #expect(dx == 3 ? size == CGSize(width: 80, height: 30 - change) : size == CGSize(width: 80 - change, height: 30))
+                session.controller.cancel()
+            }
+        }
+    }
+
+    @Test func sidesAreSetOneAfterAnotherAndOneBeyondThePointerComesIn() async throws {
+        let session = try await beginAdjusting(.command)
+        defer { session.controller.cancel() }
+        move(session, by: 70, 0)
+        press(session, [])
+        #expect(session.view.adjusted == grown(button.frame, right: 70))
+        // Another press, another side, from the size there is.
+        press(session, .command)
+        move(session, by: 70, 9)
+        #expect(session.view.adjusted == grown(button.frame, right: 70, top: 9))
+        press(session, [])
+        // Beyond the right side, going left takes hold of the right one.
+        move(session, by: 200, 0)
+        #expect(session.view.adjusted == grown(button.frame, right: 70, top: 9))
+        press(session, .command)
+        move(session, by: 194, 0)
+        #expect(session.view.adjusted == grown(button.frame, right: 64, top: 9))
+    }
+
+    @Test func spaceCarriesAChangedHighlight() async throws {
+        let session = try await beginAdjusting(.command)
+        defer { session.controller.cancel() }
+        let controller = session.controller, view = session.view
+        move(session, by: 20, 0)
+        press(session, [])
+        let sized = grown(button.frame, right: 20)
+        controller.overlayView(view, didPressSpace: false)
+        #expect(view.showsHand && view.mode == .area)
+        move(session, by: 50, 15)
+        #expect(view.adjusted == sized.offsetBy(dx: 30, dy: 15))
+        // With the button down too it goes on, after Space is let go as well, and letting go takes nothing.
+        controller.overlayView(view, didPressAt: CGPoint(x: onButton.x + 50, y: onButton.y + 15))
+        controller.overlayViewDidReleaseSpace(view)
+        controller.overlayView(view, didDragTo: CGPoint(x: onButton.x + 10, y: onButton.y + 5), modifiers: [])
+        #expect(view.adjusted == sized.offsetBy(dx: -10, dy: 5))
+        controller.overlayView(view, didReleaseWith: [])
+        #expect(session.outcome == nil && controller.isActive && !view.showsHand)
+        // Put down, it stays there, and a click takes it.
+        move(session, by: 0, 40)
+        #expect(view.adjusted == sized.offsetBy(dx: -10, dy: 5))
+        click(session)
+        #expect(region(session.outcome) == sized.offsetBy(dx: -10, dy: 5))
+    }
+
+    @Test func carryingStopsAtTheDisplaysEdgesAndEscapePutsTheHandAway() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        move(session, by: 5, 0)
+        press(session, [])
+        session.controller.overlayView(session.view, didPressSpace: false)
+        move(session, by: -5000, 0)
+        #expect(session.view.adjusted?.minX == Self.displayA.frame.minX)
+        #expect(session.view.adjusted?.size == CGSize(width: 90, height: 40))
+        session.controller.overlayViewDidCancel(session.view)
+        #expect(session.controller.isActive && session.view.adjusted == nil && !session.view.showsHand)
+        // Let go after Escape, Space does nothing more.
+        session.controller.overlayViewDidReleaseSpace(session.view)
+        #expect(session.view.mode == .area)
+    }
+
+    private func space(_ session: Session, down: Bool, isRepeat: Bool = false) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: isRepeat, keyCode: 49
+        ))
+        if down { session.view.keyDown(with: event) } else { session.view.keyUp(with: event) }
+    }
+
+    @Test func spaceHeldCarriesAHighlightLeftAsItWas() async throws {
+        let session = try await beginAdjusting([])
+        defer { session.controller.cancel() }
+        try space(session, down: true)
+        #expect(session.view.mode == .area && session.view.showsHand)
+        try space(session, down: true, isRepeat: true)
+        move(session, by: 60, -25)
+        #expect(session.view.adjusted == button.frame.offsetBy(dx: 60, dy: -25))
+        try space(session, down: false)
+        #expect(session.view.mode == .area && !session.view.showsHand)
+        // It stays where it was put, Space takes hold of it again, and a click takes it.
+        move(session, by: 0, 0)
+        try space(session, down: true)
+        move(session, by: 1, 0)
+        try space(session, down: false)
+        #expect(session.view.mode == .area)
+        click(session)
+        #expect(region(session.outcome) == button.frame.offsetBy(dx: 61, dy: -25))
+    }
+
+    @Test func aTapOfSpaceStillChoosesAWindow() async throws {
+        let session = try await beginAdjusting([])
+        defer { session.controller.cancel() }
+        try space(session, down: true)
+        move(session, by: 2, 1)
+        #expect(session.view.mode == .area && session.view.adjusted == button.frame)
+        try space(session, down: false)
+        #expect(session.view.mode == .window && session.view.adjusted == nil && !session.view.showsHand)
+        try space(session, down: true)
+        try space(session, down: false)
+        #expect(session.view.mode == .area)
+    }
+
+    @Test func spaceWithAKeyOrThePressHeldIsNoTap() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        // Shift let go first, the hand still holds the highlight; Space let go, it follows the pointer again.
+        try space(session, down: true)
+        press(session, [])
+        #expect(session.view.showsHand && session.view.adjusted == button.frame)
+        try space(session, down: false)
+        #expect(session.view.mode == .area && session.view.adjusted == nil)
+        // A click with Space held takes nothing and chooses no window.
+        try space(session, down: true)
+        click(session)
+        try space(session, down: false)
+        #expect(session.outcome == nil && session.view.mode == .area && session.view.adjusted == nil)
+    }
+
+    @Test func theSizeStaysWithTheKeysLetGoAndEscapeGoesBackAStep() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        move(session, by: 20, 0)
+        press(session, [])
+        move(session, by: 90, 40)
+        #expect(session.view.adjusted == button.frame.insetBy(dx: -20, dy: -20))
+        hover(session)
+        session.controller.overlayViewDidCancel(session.view)
+        #expect(session.controller.isActive && session.view.adjusted == nil)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        #expect(session.view.snappedElement == button)
+        session.controller.overlayViewDidCancel(session.view)
+        #expect(!session.controller.isActive)
+    }
+
+    @Test(arguments: [true, false])
+    func aChangedSizeIsTakenByAClickAnywhereOrReturn(clicks: Bool) async throws {
+        let session = try await beginAdjusting(.option, purpose: .text)
+        defer { session.controller.cancel() }
+        move(session, by: 10, 0)
+        let elsewhere = CGPoint(x: 100_120, y: 120)
+        if clicks {
+            // Option was for the size, not for Capture Text's panel.
+            click(session, at: CGPoint(x: onButton.x + 10, y: onButton.y), modifiers: .option)
+        } else {
+            press(session, [])
+            hover(session, at: elsewhere)
+            session.view.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+            )))
+        }
+        guard case .region(let rect, _, let modifiers, _) = session.outcome else { Issue.record("Nothing taken"); return }
+        #expect(rect == grown(button.frame, left: 10, right: 10) && modifiers.isEmpty)
+    }
+
+    @Test func optionWithNothingChangedStillReachesCaptureText() async throws {
+        let session = try begin(purpose: .text)
+        defer { session.controller.cancel() }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        session.controller.overlayView(session.view, didChangeModifiers: .option)
+        click(session, modifiers: .option)
+        guard case .region(let rect, _, let modifiers, _) = session.outcome else { Issue.record("Nothing taken"); return }
+        #expect(rect == button.frame && modifiers == .option)
+    }
+
+    @Test func shiftLetGoFollowsThePointerAgainAndTheShortcutsShiftDoesNothing() async throws {
+        let session = try begin()
+        defer { session.controller.cancel() }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        session.controller.overlayView(session.view, didChangeModifiers: [.control, .shift])
+        session.controller.overlayView(session.view, didChangeModifiers: .shift)
+        #expect(session.view.adjusted == nil)
+        session.controller.overlayView(session.view, didChangeModifiers: [])
+        session.controller.overlayView(session.view, didChangeModifiers: .shift)
+        #expect(session.view.adjusted == button.frame)
+        session.controller.overlayView(session.view, didChangeModifiers: [])
+        #expect(session.view.adjusted == nil && session.view.snappedElement == button)
+    }
+
     @Test func aStillPointerPicksAPartThatArrivesOnceItsAppWasAsked() async throws {
         let session = try begin()
         defer { session.controller.cancel() }

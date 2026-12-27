@@ -87,7 +87,7 @@ extension OverlayView {
     }
 
     private func confirmAutomaticSelection(with modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard mode == .area, isAllInOne, !isDraggingSelection else { return false }
+        guard mode == .area, isAllInOne || adjusted != nil, !isDraggingSelection else { return false }
         if purpose == .screenshot, !selectedWindows.isEmpty {
             delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: modifiers.subtracting(.shift))
             return true
