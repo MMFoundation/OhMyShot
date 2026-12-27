@@ -90,7 +90,16 @@ public final class EditorToolPreferences {
         }
     }
 
+    /// Whether the editor's window closes once ⌘C or Save has the picture out of it, as its Copy & Close does.
+    public var closesAfterCopyOrSave: Bool {
+        didSet {
+            guard closesAfterCopyOrSave != oldValue else { return }
+            defaults.set(closesAfterCopyOrSave, forKey: Self.closesKey)
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
+    private static let closesKey = "annotation.closesAfterCopyOrSave"
     private static let openingToolKey = "annotation.inPlaceOpeningTool"
     private static let keepsToolsKey = "annotation.keepsToolsInHand"
     private static let lastToolKey = "annotation.lastInPlaceTool"
@@ -99,17 +108,20 @@ public final class EditorToolPreferences {
         self.defaults = defaults
         inPlaceOpeningTool = defaults.string(forKey: Self.openingToolKey).flatMap(OpeningTool.init(rawValue:)) ?? .default
         keepsToolsInHand = defaults.bool(forKey: Self.keepsToolsKey)
+        closesAfterCopyOrSave = defaults.bool(forKey: Self.closesKey)
         lastInPlaceTool = defaults.string(forKey: Self.lastToolKey)
             .flatMap(EditorShortcut.init(rawValue:))
             .flatMap { OpeningTool.isOffered($0) ? $0 : nil }
     }
 
-    /// Both choices back as a new install has them, as Settings › General › Reset to Default Settings… puts every setting
+    /// Every choice back as a new install has them, as Settings › General › Reset to Default Settings… puts every setting
     /// back.
     public func restoreDefaults() {
         inPlaceOpeningTool = .default
         keepsToolsInHand = false
+        closesAfterCopyOrSave = false
         defaults.removeObject(forKey: Self.openingToolKey)
         defaults.removeObject(forKey: Self.keepsToolsKey)
+        defaults.removeObject(forKey: Self.closesKey)
     }
 }

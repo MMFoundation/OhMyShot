@@ -11592,6 +11592,40 @@
         }
       }
     },
+    "Close after Copy or Save" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar tras copiar o guardar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer après Copier ou Enregistrer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーまたは保存後に閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝或存储后关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝或儲存後關閉"
+          }
+        }
+      }
+    },
     "Close card after action" : {
       "localizations" : {
         "es" : {
@@ -54055,6 +54089,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法保留編輯後的錄影"
+          }
+        }
+      }
+    },
+    "The editor’s window closes once the picture is copied with its key (⌘C) or a copy is saved, as Copy & Close always does. If copying or saving fails, or you cancel it, the window stays open. Copy Without Closing in the More Actions menu and Save a Copy as Project… leave it open." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ventana del editor se cierra cuando la imagen se copia con su tecla (⌘C) o se guarda una copia, como siempre hace Copiar y cerrar. Si no se puede copiar o guardar, o si lo cancelas, la ventana sigue abierta. Copiar sin cerrar, en el menú Más acciones, y Guardar una copia como proyecto… la dejan abierta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La fenêtre de l’éditeur se ferme une fois l’image copiée avec sa touche (⌘C) ou une copie enregistrée, comme le fait toujours Copier et fermer. Si la copie ou l’enregistrement échoue, ou si vous l’annulez, la fenêtre reste ouverte. Copier sans fermer, dans le menu Plus d’actions, et Enregistrer une copie en tant que projet… la laissent ouverte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キー（⌘C）で画像をコピーするか、コピーを保存すると、「コピーして閉じる」と同じようにエディタのウインドウが閉じます。コピーや保存に失敗したとき、またはキャンセルしたときは開いたままです。「その他のアクション」メニューの「閉じずにコピー」と「コピーをプロジェクトとして保存…」では閉じません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用按键（⌘C）拷贝图片或存储副本后，编辑器窗口会关闭，与“拷贝并关闭”一样。拷贝或存储失败或被取消时，窗口保持打开。“更多操作”菜单中的“拷贝但不关闭”以及“将副本存储为项目…”不会关闭窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用按鍵（⌘C）拷貝圖片或儲存拷貝後，編輯器視窗會關閉，與「拷貝並關閉」一樣。拷貝或儲存失敗或被取消時，視窗保持開啟。「更多動作」選單中的「拷貝但不關閉」以及「將拷貝儲存為專案…」不會關閉視窗。"
           }
         }
       }

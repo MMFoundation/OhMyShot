@@ -71,6 +71,47 @@ struct EditorKeepingTests {
         #expect(closed == thenClose)
     }
 
+    /// Settings › Capture › Mark Up › Close after Copy or Save: the canvas's Copy key and Save close the window once done.
+    @Test(arguments: [false, true], ["copy", "save", "saveAs"])
+    func copyAndSaveCloseTheWindowWhereSettingsSaySo(closes: Bool, action: String) async throws {
+        let suite = "ohmyshot.tests.closes.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = EditorToolPreferences(defaults: defaults)
+        preferences.closesAfterCopyOrSave = closes
+        for succeeds in [false, true] {
+            let file = URL.temporaryDirectory.appending(path: "kept.png")
+            var closed = false, done = false
+            var actions = AnnotationEditorWindowController.Actions(keep: { _, _, _ in file }, save: { _ in
+                done = true
+                return succeeds ? file : nil
+            })
+            actions.saveAs = { _ in
+                done = true
+                return succeeds ? file : nil
+            }
+            actions.copy = { _, _, _ in
+                done = true
+                return succeeds
+            }
+            let controller = makeEditor(actions: actions)
+            defer { controller.window?.delegate = nil; controller.close() }
+            controller.toolPreferences = preferences
+            controller.onClose = { closed = true }
+            step(controller.session) { controller.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
+            switch action {
+            case "copy": controller.content.canvas.copy(nil)
+            case "save": controller.content.canvas.save(nil)
+            default: controller.content.canvas.saveScreenshotAs(nil)
+            }
+            for _ in 0..<400 where !(done && closed == (closes && succeeds)) { try await Task.sleep(for: .milliseconds(5)) }
+            // A close that should not come is given the time to.
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(done && closed == (closes && succeeds))
+        }
+        #expect(EditorView.keyCopyingWithoutClosing(preferences) == (closes ? nil : EditorShortcuts.shared.key(for: .copy)))
+    }
+
     @Test func failedCopyLeavesTheEditorAndEditsOpen() async {
         var closed = false
         var kept = false

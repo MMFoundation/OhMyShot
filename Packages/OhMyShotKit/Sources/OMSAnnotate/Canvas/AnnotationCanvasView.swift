@@ -2365,8 +2365,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         }
     }
 
-    /// ⌘C always copies the rendered capture without closing, matching the toolbar tooltip and macOS screenshot
-    /// muscle memory even when a newly drawn mark is still selected. Use ⌥⌘C (`copyAnnotations:`) to copy marks.
+    /// ⌘C always copies the rendered capture, without closing unless Settings say so, matching the toolbar tooltip and
+    /// macOS screenshot muscle memory even when a newly drawn mark is still selected. Use ⌥⌘C (`copyAnnotations:`) to copy marks.
     @objc public func copy(_ sender: Any?) {
         onCopy?()
     }

@@ -67,6 +67,8 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     /// Overridable close-confirmation presenter for tests.
     var confirmSaveOnClose: ((_ title: String, _ completion: @escaping @MainActor (CloseChoice) -> Void) -> Void)?
     public let session: AnnotationSession
+    /// Whether ⌘C and Save close the window (Settings › Capture › Mark Up).
+    var toolPreferences: EditorToolPreferences = .shared
 
     /// Current thumbnail shown by `DragOutHandle`, exposed for tests.
     var currentThumbnail: CGImage? { model.thumbnail }
@@ -74,7 +76,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     var canRevertToOriginal: Bool { model.canRevertToOriginal }
 
     private let model: EditorModel
-    private let content: EditorContentView
+    let content: EditorContentView
     private let actions: Actions
     private var fileURL: URL?
     private var previewDocument: AnnotationDocument?
@@ -133,7 +135,10 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         window.center()
         window.delegate = self
 
-        content.canvas.onCopy = { [weak self] in self?.copy() }
+        content.canvas.onCopy = { [weak self] in
+            guard let self else { return }
+            copy(thenClose: toolPreferences.closesAfterCopyOrSave)
+        }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }
         content.canvas.onSave = { [weak self] in self?.save() }
         content.canvas.onSaveProject = { [weak self] in self?.saveProject() }
@@ -512,7 +517,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     }
 
     /// Copies the picture as it is now; the toolbar and Return close only after a successful clipboard write.
-    /// Command-C keeps the window open. A picture that couldn't be copied leaves the window open and says so.
+    /// Command-C keeps the window open unless Settings close it. A picture that couldn't be copied leaves the window open and says so.
     @discardableResult
     func copy(thenClose: Bool = false) -> Task<Void, Never> {
         content.canvas.commitPendingEdits()
@@ -545,9 +550,11 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         }
     }
 
-    func save() {
+    /// Saves a copy of the picture as it is now; Settings can have the window close once it is saved.
+    @discardableResult
+    func save() -> Task<Void, Never> {
         content.canvas.commitPendingEdits()
-        Task {
+        return Task {
             guard let file = await prepareFileForHandOver(applyFormat: false) else {
                 sayCouldNot(String(localized: "The picture couldn’t be saved.", bundle: .module))
                 return
@@ -555,8 +562,13 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
             // A save that failed has said why already, and one that was cancelled (Escape in the name alert) did not mean
             // to save: neither is said again here.
             guard await actions.save(file) != nil else { return }
-            model.flashSaved()
+            savedCopy()
         }
+    }
+
+    /// A copy is saved: the window closes where Settings say so, or Save says it is done.
+    private func savedCopy() {
+        if toolPreferences.closesAfterCopyOrSave { window?.performClose(nil) } else { model.flashSaved() }
     }
 
     var offersSaveAs: Bool { actions.saveAs != nil }
@@ -640,16 +652,17 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
 
     /// Asks where to save a copy of the picture as it looks now, and in what format and how, then saves it there. The
     /// marks are kept first, as Save keeps them.
-    func saveAs() {
-        guard let saveAs = actions.saveAs else { return }
+    @discardableResult
+    func saveAs() -> Task<Void, Never> {
         content.canvas.commitPendingEdits()
-        Task {
+        return Task {
+            guard let saveAs = actions.saveAs else { return }
             guard let file = await prepareFileForHandOver(applyFormat: false) else {
                 sayCouldNot(String(localized: "The picture couldn’t be saved.", bundle: .module))
                 return
             }
             guard await saveAs(file) != nil else { return }
-            model.flashSaved()
+            savedCopy()
         }
     }
 
@@ -1010,9 +1023,14 @@ struct EditorView: View {
 
     static var copyActionTitle: String { String(localized: "Copy & Close", bundle: .module) }
     /// Copy & Close's tag, naming the key that copies without closing as Settings › Shortcuts has it.
-    static var copyActionHelp: String { copyActionHelp(copyKey: EditorShortcuts.shared.key(for: .copy)) }
-    static var copyWithoutClosingTitle: String { copyWithoutClosingTitle(copyKey: EditorShortcuts.shared.key(for: .copy)) }
+    static var copyActionHelp: String { copyActionHelp(copyKey: keyCopyingWithoutClosing()) }
+    static var copyWithoutClosingTitle: String { copyWithoutClosingTitle(copyKey: keyCopyingWithoutClosing()) }
     static var saveActionHelp: String { saveActionHelp(saveKey: EditorShortcuts.shared.key(for: .save)) }
+
+    /// Copy's key while it leaves the window open; none once Settings have it close the window.
+    static func keyCopyingWithoutClosing(_ preferences: EditorToolPreferences = .shared) -> EditorKey? {
+        preferences.closesAfterCopyOrSave ? nil : EditorShortcuts.shared.key(for: .copy)
+    }
 
     static func copyActionHelp(copyKey: EditorKey?) -> String {
         copyKey.map { String(localized: "Copy the edited capture and close this window (Return). Press \($0.displayString) to copy without closing.", bundle: .module) }
