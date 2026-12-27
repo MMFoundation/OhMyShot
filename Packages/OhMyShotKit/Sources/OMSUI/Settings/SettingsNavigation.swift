@@ -75,6 +75,7 @@ extension SettingsTab {
                     String(localized: "Show the pointer in screenshots", bundle: .module),
                     String(localized: "Shift keeps", bundle: .module),
                     String(localized: "A square", bundle: .module),
+                    String(localized: "Snap to windows and panels", bundle: .module),
                     String(localized: "Snap the selection to text", bundle: .module),
                     String(localized: "Find QR codes and barcodes", bundle: .module),
                     String(localized: "All-In-One remembers the last area", bundle: .module),

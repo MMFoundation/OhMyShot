@@ -406,6 +406,11 @@ public final class SettingsStore {
         didSet { defaults.set(snapSelectionToText, forKey: Key.snapSelectionToText) }
     }
 
+    /// While an area is chosen, the window or part of one under the pointer is highlighted and a click takes it.
+    public var snapSelectionToElements: Bool {
+        didSet { defaults.set(snapSelectionToElements, forKey: Key.snapSelectionToElements) }
+    }
+
     /// QR codes and barcodes are looked for: a chip over each one in a selection that stays on a frozen screen
     /// (in-place annotation, All-In-One's frame), and an item for each in a screenshot's Quick Access card menu, to
     /// copy what it says or open its web page. On by default: nothing shows unless there is a code.
@@ -962,9 +967,8 @@ public final class SettingsStore {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let registered: [Key: Any] = [
+    private static var registeredDefaults: [Key: Any] {
+        [
             .showMenuBarIcon: true,
             .launcherTileOrder: [String](),
             .launcherHiddenTiles: [String](),
@@ -1022,6 +1026,7 @@ public final class SettingsStore {
             .shortcutHints: Default.shortcutHints.rawValue,
             .areaShape: Default.areaShape,
             .snapSelectionToText: false,
+            .snapSelectionToElements: false,
             .showsCodesInSelection: true,
             .allInOneRemembersArea: false,
             .allInOneToolbarOrder: [String](),
@@ -1105,7 +1110,11 @@ public final class SettingsStore {
             .quickAccessButtonsHidden: [String](),
             .quickAccessButtonsShown: [String](),
         ]
-        defaults.register(defaults: Dictionary(uniqueKeysWithValues: registered.map { ($0.key.rawValue, $0.value) }))
+    }
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: Dictionary(uniqueKeysWithValues: Self.registeredDefaults.map { ($0.key.rawValue, $0.value) }))
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon)
         launcherTiles = LauncherTileLayout(
             order: defaults.stringArray(forKey: Key.launcherTileOrder) ?? [],
@@ -1134,6 +1143,7 @@ public final class SettingsStore {
         let shape = defaults.string(forKey: Key.areaShape) ?? Default.areaShape
         areaShape = AspectRatio.presets.dropFirst().contains { $0.label == shape } ? shape : Default.areaShape
         snapSelectionToText = defaults.bool(forKey: Key.snapSelectionToText)
+        snapSelectionToElements = defaults.bool(forKey: Key.snapSelectionToElements)
         showsCodesInSelection = defaults.bool(forKey: Key.showsCodesInSelection)
         let delay = defaults.integer(forKey: Key.selfTimerDelay)
         selfTimerDelay = Self.selfTimerDelays.contains(delay) ? delay : Default.selfTimerDelay
@@ -1363,15 +1373,7 @@ public final class SettingsStore {
         formulaDelimiter = fresh.formulaDelimiter
         modelPackMirrorURL = fresh.modelPackMirrorURL
         hidesDesktopIconsWhileCapturing = fresh.hidesDesktopIconsWhileCapturing
-        freezeScreen = fresh.freezeScreen
-        screenshotShowsCursor = fresh.screenshotShowsCursor
-        captureLoupeStyle = fresh.captureLoupeStyle
-        captureLoupeSize = fresh.captureLoupeSize
-        shortcutHints = fresh.shortcutHints
-        areaShape = fresh.areaShape
-        snapSelectionToText = fresh.snapSelectionToText
-        showsCodesInSelection = fresh.showsCodesInSelection
-        selfTimerDelay = fresh.selfTimerDelay
+        resetSelectionSettings(from: fresh)
         pinCornerRadius = fresh.pinCornerRadius
         pinShadow = fresh.pinShadow
         pinBorder = fresh.pinBorder
@@ -1448,6 +1450,19 @@ public final class SettingsStore {
         deletesCapturesImmediately = fresh.deletesCapturesImmediately
         quickAccessUndoTime = fresh.quickAccessUndoTime
         quickAccessButtons = fresh.quickAccessButtons
+    }
+
+    private func resetSelectionSettings(from fresh: SettingsStore) {
+        freezeScreen = fresh.freezeScreen
+        screenshotShowsCursor = fresh.screenshotShowsCursor
+        captureLoupeStyle = fresh.captureLoupeStyle
+        captureLoupeSize = fresh.captureLoupeSize
+        shortcutHints = fresh.shortcutHints
+        areaShape = fresh.areaShape
+        snapSelectionToText = fresh.snapSelectionToText
+        snapSelectionToElements = fresh.snapSelectionToElements
+        showsCodesInSelection = fresh.showsCodesInSelection
+        selfTimerDelay = fresh.selfTimerDelay
     }
 
     /// A recording's choice: its own once it has one, else the choice for screenshots as it stands now, kept from then
@@ -1538,6 +1553,7 @@ public final class SettingsStore {
         case shortcutHints
         case areaShape
         case snapSelectionToText
+        case snapSelectionToElements
         case showsCodesInSelection
         case selfTimerDelay
         case pinCornerRadius

@@ -6984,6 +6984,40 @@
         }
       }
     },
+    "Before you drag out an area, the window, panel, list, or button under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole window and into smaller parts. Dragging still chooses any area. Without Accessibility, only whole windows are found." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes de arrastrar para elegir un área, se resalta la ventana, el panel, la lista o el botón que hay bajo el puntero, y un clic lo captura. La rueda de desplazamiento sale hasta la ventana completa y entra en partes más pequeñas. Al arrastrar se sigue eligiendo cualquier área. Sin Accesibilidad, solo se encuentran ventanas completas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avant de tracer une zone, la fenêtre, le panneau, la liste ou le bouton sous le pointeur est mis en évidence, et un clic le capture. La molette remonte jusqu’à la fenêtre entière et descend dans des parties plus petites. Faire glisser permet toujours de choisir n’importe quelle zone. Sans Accessibilité, seules les fenêtres entières sont trouvées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲をドラッグする前に、ポインタの下にあるウインドウ、パネル、リスト、ボタンが強調表示され、クリックするとその部分を取り込みます。スクロールホイールでウインドウ全体に広げたり、より小さな部分に絞ったりできます。ドラッグすれば、これまでどおり好きな範囲を選べます。アクセシビリティの許可がないときは、ウインドウ全体だけが見つかります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖出区域之前，指针下的窗口、面板、列表或按钮会高亮显示，点按即可截取。滚动滚轮可扩大到整个窗口，或进入更小的部分。拖移仍可选择任意区域。没有辅助功能权限时，只能找到整个窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖出區域之前，指標下的視窗、面板、列表或按鈕會反白顯示，按一下即可擷取。捲動滾輪可擴大到整個視窗，或進入更小的部分。拖移仍可選擇任意區域。沒有輔助使用權限時，只能找到整個視窗。"
+          }
+        }
+      }
+    },
     "Below selection" : {
       "localizations" : {
         "es" : {
@@ -31468,6 +31502,40 @@
         }
       }
     },
+    "Needs Accessibility to find panels." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesita Accesibilidad para encontrar paneles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nécessite l’Accessibilité pour trouver les panneaux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パネルを見つけるにはアクセシビリティの許可が必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要“辅助功能”权限才能识别面板。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要「輔助使用」權限才能辨識面板。"
+          }
+        }
+      }
+    },
     "Needs Input Monitoring to keep pressed keys." : {
       "localizations" : {
         "es" : {
@@ -50866,6 +50934,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "貼齊文字"
+          }
+        }
+      }
+    },
+    "Snap to windows and panels" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar a ventanas y paneles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aligner sur les fenêtres et les panneaux"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウやパネルに吸着"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "吸附到窗口和面板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "吸附到視窗和面板"
           }
         }
       }

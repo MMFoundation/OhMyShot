@@ -71,6 +71,13 @@ extension OverlayView {
         return !part.isNull && !part.isEmpty ? part : nil
     }
 
+    private var displayedElement: WindowElement? {
+        if mode == .window { return pickedElement }
+        guard selection.isTooSmall, let element = snappedElement else { return nil }
+        let part = element.frame.intersection(display.frame)
+        return part.isEmpty ? nil : WindowElement(frame: part, name: element.name)
+    }
+
     func updateSelectionLayers() {
         if mode == .window, !selectedWindows.isEmpty {
             updateMultiWindowSelectionLayers()
@@ -79,12 +86,12 @@ extension OverlayView {
         hideLockedVisuals()
         let roomPath = CGMutablePath()
         roomPath.addRect(bounds)
-        let element = mode == .window ? pickedElement : nil
-        let preview = windowPreview
+        let element = displayedElement
+        let preview = element == nil ? windowPreview : WindowPreview()
         let selectedBounds = preview.rects.dropFirst().reduce(preview.rects.first) { $0?.union($1) }
         let target = mode == .window
             ? (element?.frame ?? hoveredWindow?.frame)?.intersection(display.frame)
-            : (selection.isTooSmall ? selectedBounds : selection.rect)
+            : (element?.frame ?? (selection.isTooSmall ? selectedBounds : selection.rect))
         guard let globalRect = target, !globalRect.isNull, !globalRect.isEmpty else {
             room.path = roomPath
             outline.path = nil
@@ -99,14 +106,21 @@ extension OverlayView {
         drawSelectionEdges(in: rect, windowPreview: preview, roomPath: roomPath)
         let text = selectionReading(globalRect, element: element, preview: preview)
         sizePill.text = text
-        sizePill.layer.isHidden = purpose == .text || (mode == .area && !showsReading && preview.rects.isEmpty)
-        // Text mode has no readings; a hovered window is named, without its size.
+        let showsPreview = mode == .window || !preview.rects.isEmpty || element != nil || showsElementHint
+        sizePill.layer.isHidden = purpose == .text || !(showsReading || showsPreview)
+        updateSelectionValue(text, preview: showsPreview)
+        positionSizePill(under: rect)
+    }
+
+    private func updateSelectionValue(_ text: String, preview: Bool) {
         if isDraggingSelection, selection.usesKeyboard {
             setAccessibilityValue(keyboardAreaReading)
+        } else if purpose == .text, mode == .window {
+            setAccessibilityValue(hoveredWindow?.ownerName)
         } else {
-            setAccessibilityValue(purpose == .text ? (mode == .window ? hoveredWindow?.ownerName : nil) : text)
+            // Capture Text hides the size pill, but a snapped highlight still has a spoken size.
+            setAccessibilityValue(purpose == .text && !preview ? nil : text)
         }
-        positionSizePill(under: rect)
     }
 
     private func drawSelectionEdges(in rect: CGRect, windowPreview: WindowPreview, roomPath: CGMutablePath) {
@@ -151,7 +165,7 @@ extension OverlayView {
     }
 
     private func selectionReading(_ globalRect: CGRect, element: WindowElement?, preview: WindowPreview) -> String {
-        if mode == .window, let text = windowReading(for: element) { return text }
+        if let text = windowReading(for: element) { return text }
         if mode == .area, selection.isTooSmall, !preview.rects.isEmpty {
             return areaWindowReading(globalRect, areaWindows: preview.windows)
         }
@@ -167,7 +181,7 @@ extension OverlayView {
         if showsElementHint {
             return String(localized: "Allow OhMyShot in Privacy & Security › Accessibility to pick parts of windows", bundle: .module)
         }
-        guard let win = hoveredWindow else { return nil }
+        guard mode == .window, let win = hoveredWindow else { return nil }
         return areaWindowReading(win.frame, areaWindows: [win])
     }
 

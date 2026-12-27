@@ -3883,6 +3883,40 @@
         }
       }
     },
+    "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Hold Space to move it or tap Space to choose a window. After adjusting, press Return to confirm or Escape to start over." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic para usar la zona resaltada. Mantén pulsada Mayús, Opción o Comando y mueve el puntero para ajustar todos los bordes, los opuestos o uno solo. Mantén pulsada la barra espaciadora para mover la zona o púlsala brevemente para elegir una ventana. Tras el ajuste, pulsa Retorno para confirmar o Escape para empezar de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez pour utiliser la zone en surbrillance. Maintenez Maj, Option ou Commande et déplacez le pointeur pour ajuster tous les bords, deux bords opposés ou un seul bord. Maintenez Espace pour déplacer la zone ou appuyez brièvement pour choisir une fenêtre. Après le réglage, appuyez sur Retour pour confirmer ou sur Échap pour recommencer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックすると強調表示された範囲を使用します。Shift、Option、Commandのいずれかを押したままポインタを動かすと、それぞれすべての辺、向かい合う2辺、1辺を調整できます。スペースキーを押したまま移動するか、短く押してウインドウを選択します。調整後、Returnで確定するか、Escapeでやり直します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按即可使用高亮区域。按住 Shift、Option 或 Command 并移动指针，分别调整所有边、两条对边或一条边。按住空格键移动区域，轻按则选择窗口。调整后按回车键确认，或按 Esc 键重新选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下即可使用反白區域。按住 Shift、Option 或 Command 並移動指標，分別調整所有邊、兩條對邊或一條邊。按住空白鍵移動區域，輕按則選取視窗。調整後按 Return 確認，或按 Esc 重新選取。"
+          }
+        }
+      }
+    },
     "Click to zoom (up to 10×) or follow the mouse during recording" : {
       "localizations" : {
         "es" : {
@@ -4775,6 +4809,40 @@
         }
       }
     },
+    "Drag over an area to record it, click to record what is highlighted or, on the desktop, the whole screen, or press Space to choose a window." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre un área para grabarla, haz clic para grabar lo que está resaltado o, en el escritorio, toda la pantalla, o pulsa Espacio para elegir una ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur une zone pour l’enregistrer, cliquez pour enregistrer ce qui est mis en surbrillance ou, sur le bureau, tout l’écran, ou appuyez sur Espace pour choisir une fenêtre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲をドラッグして収録するか、クリックしてハイライトされた部分（デスクトップでは画面全体）を収録するか、スペースバーを押してウインドウを選択します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移选择一个区域进行录制，点按以录制高亮显示的部分（在桌面上则录制整个屏幕），或按下空格键选择窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移選取要錄製的區域、按一下以錄製反白顯示的部分（在桌面上則錄製整個螢幕），或按空白鍵選擇視窗。"
+          }
+        }
+      }
+    },
     "Drag over an area to record it, or click to record the whole screen. Press Space to choose a window instead. Press Escape to cancel." : {
       "localizations" : {
         "es" : {
@@ -4805,6 +4873,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移選取要錄製的區域，或按一下以錄製整個螢幕。按空白鍵可改為選擇視窗。按 Esc 鍵取消。"
+          }
+        }
+      }
+    },
+    "Drag over an area to record it, or click to record what is highlighted. Clicking the desktop records the whole screen. Press Space to choose a window instead. Press Escape to cancel." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre un área para grabarla o haz clic para grabar lo que está resaltado. Al hacer clic en el escritorio se graba toda la pantalla. Pulsa Espacio para elegir una ventana. Pulsa Escape para cancelar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur une zone pour l’enregistrer, ou cliquez pour enregistrer ce qui est mis en surbrillance. Un clic sur le bureau enregistre tout l’écran. Appuyez sur Espace pour choisir plutôt une fenêtre. Appuyez sur Échap pour annuler."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲をドラッグして収録するか、クリックしてハイライトされた部分を収録します。デスクトップをクリックすると画面全体を収録します。スペースバーを押すと代わりにウインドウを選択できます。キャンセルするにはescキーを押します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移选择一个区域进行录制，或点按以录制高亮显示的部分。点按桌面会录制整个屏幕。按下空格键改为选择窗口。按下 Esc 键取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移選取要錄製的區域，或按一下以錄製反白顯示的部分。按一下桌面會錄製整個螢幕。按空白鍵可改為選擇視窗。按 Esc 鍵取消。"
           }
         }
       }
@@ -6099,6 +6201,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住移動"
+          }
+        }
+      }
+    },
+    "Hold to move, tap for window" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén para mover, pulsa para ventana"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir pour déplacer, toucher pour la fenêtre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長押しで移動、押してウインドウを選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住移动，轻按选择窗口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住移動，輕按選取視窗"
           }
         }
       }
@@ -9442,6 +9578,108 @@
         }
       }
     },
+    "Resize all edges" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar todos los bordes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster tous les bords"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべての辺を調整"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整所有边"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整所有邊"
+          }
+        }
+      }
+    },
+    "Resize one edge" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar un borde"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster un bord"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1辺を調整"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整一条边"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整一條邊"
+          }
+        }
+      }
+    },
+    "Resize opposite edges" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar bordes opuestos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster les bords opposés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向かい合う2辺を調整"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整两条对边"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整兩條對邊"
+          }
+        }
+      }
+    },
     "Resolution" : {
       "localizations" : {
         "es" : {
@@ -9954,6 +10192,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "捲動以擷取"
+          }
+        }
+      }
+    },
+    "Scroll to choose a part of the window." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desplázate para elegir una parte de la ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites défiler pour choisir une partie de la fenêtre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクロールしてウインドウの一部を選択します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚动滚轮可选择窗口的一部分。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捲動滾輪即可選取視窗的一部分。"
           }
         }
       }

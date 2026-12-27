@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import OMSCore
 import SwiftUI
@@ -401,5 +402,52 @@ private struct SettingsWell: ViewModifier {
                 lineWidth: contrast == .increased ? 1 : 0.5
             )
         )
+    }
+}
+
+/// Keep the permission prompt and its retry button together. Request access only on an explicit action.
+struct AccessibilityToggle: View {
+    @Binding var isOn: Bool
+    let permissions: PermissionCenter?
+    let title: Text
+    let warning: Text
+    /// Whether macOS was asked lives in UserDefaults, outside PermissionCenter’s observed statuses.
+    @State private var askRevision = 0
+
+    var body: some View {
+        let _ = askRevision
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { isOn }, set: { on in
+                isOn = on
+                if on { allow() }
+            })) { title }
+            if isOn, let permissions, permissions.status(of: .accessibility) != .granted {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    SettingsWarning(warning)
+                    Button(action: allow) {
+                        permissions.hasAsked(.accessibility) ? Text("Open System Settings", bundle: .module) : Text("Allow…", bundle: .module)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .onAppear { if isOn { permissions?.refresh([.accessibility]) } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if isOn { permissions?.refresh([.accessibility]) }
+        }
+    }
+
+    private func allow() {
+        guard let permissions else { return }
+        permissions.refresh([.accessibility])
+        guard permissions.status(of: .accessibility) != .granted else { return }
+        if permissions.hasAsked(.accessibility) {
+            permissions.openSystemSettings(for: .accessibility)
+        } else {
+            Task {
+                await permissions.request(.accessibility)
+                askRevision += 1
+            }
+        }
     }
 }
