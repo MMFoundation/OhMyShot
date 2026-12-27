@@ -46,9 +46,14 @@ class ProjectTests(unittest.TestCase):
         refs = objects[graph['rootObject']]['packageReferences']
         paths = [objects[key]['relativePath'] for key in refs if objects[key]['isa'] == 'XCLocalSwiftPackageReference']
         self.assertCountEqual(paths, [
-            'Packages/OhMyShotKit', 'Packages/OhMyShotKit/Sources', 'Packages/OhMyShotSupport',
-            'Packages/OhMyShotVLM/Sources/OMSVLM',
+            'Packages/OhMyShotKit', 'Packages/OhMyShotKit/Sources', 'Packages/OhMyShotLive',
+            'Packages/OhMyShotSupport', 'Packages/OhMyShotVLM/Sources/OMSVLM',
         ])
+        targets = [item for item in objects.values() if item['isa'] == 'PBXNativeTarget']
+        live_clients = [target['name'] for target in targets
+                        for package in target.get('packageProductDependencies', [])
+                        if objects[package].get('productName') == 'OMSLive']
+        self.assertEqual(live_clients, ['OhMyShot'])
         for path in paths:
             self.assertTrue((project.PROJECT.parents[1] / path / 'Package.swift').is_file())
         for item in objects.values():
