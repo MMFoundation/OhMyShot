@@ -9,22 +9,31 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
 ### Live Production preview
 
-- Prepare scenes with images, displays, windows and cameras. Use **Cut** or **Dissolve** to change the public program while keeping the next scene private.
-- Mix microphone and computer audio separately. Adjust gain and balance, mute each input or apply a gate, compression and EQ.
-- Save output profiles, record a local movie and stream to an RTMP or RTMPS server independently. The optional virtual camera requires a separately signed build. [Setup and verification status](Docs/recording-roadmap.md) · [#158]
+- Open **Live Production…** from the menu bar to combine windows, displays, cameras and images. Prepare the next scene in **Preview**. Choose **Cut** or **Dissolve** to switch **Program** to that scene.
+- Mix microphone and computer audio separately with gain, balance, mute, a noise gate, compression and EQ.
+- Save output profiles and start or stop local recording and RTMP or RTMPS streaming independently. Going live requires confirmation. You can save the stream key in Keychain.
+
+Try a local recording before going live. The optional virtual camera requires a separately signed build. [Setup and testing notes](https://github.com/MMFoundation/OhMyShot/blob/v0.13.0/Docs/recording-roadmap.md) · [#158]
 
 ### Capture, history and annotation
 
-- Start dragging as soon as you invoke Capture Area. The frozen overlay now picks up a drag that began while the screen was being captured. ([#168])
-- Turn on *Settings › Capture › Selecting › Snap to windows and panels* to capture a highlighted window or control. Scroll to change the target. Hold Shift, Option or Command to adjust the edges, or hold Space to move it. ([#169], [#170])
-- Toss a Quick Access card toward its screen edge to dismiss it. Drag inward or onto another display to take the file. Unsaved recovery cards stay available. ([#171])
-- Choose *Forever* in *Keep captures* to retain screenshots and recordings until you delete them. The default stays at one week. Back up your history before downgrading to 0.12.2 or earlier, which treats Forever as one week. ([#167])
-- Escape cancels one editing step at a time, then closes the editor. *Close after Copy or Save* is optional and keeps the editor open if the operation fails, is cancelled or finishes after another edit. ([#172], [#173])
-- Arrows now join cleanly at the tip, including short, thick arrows and long curved ones. ([#166])
+- **Drag right away.** Capture Area now picks up a drag that began while the screen was freezing. ([#168])
+- **Snap to windows and panels.** Turn this on in *Settings › Capture › Selecting*. Scroll to change the target. Hold Shift, Option or Command to adjust the edges, or hold Space to move the selection. ([#169], [#170])
+- **Toss a Quick Access card** toward its screen edge to dismiss it. Drag inward or onto another display to take the file. Cards waiting for recording recovery stay available. ([#171])
+- **Keep captures indefinitely.** Choose *Forever* in *Settings › General › Keep captures*. The default remains one week. **Back up your history before downgrading.** Versions through 0.12.2 interpret Forever as one week and may delete older captures. ([#167])
+- **Close the editor with Escape** once you have cancelled any active edit. Turn on *Close after Copy or Save* to close the editor automatically after a successful operation. Cancelling, a failed operation or further edits keep the window open. ([#172], [#173])
+- **Arrows keep their tips.** The shaft now meets the head cleanly, even on short, thick arrows and long curved ones. ([#166])
+- **Studio exports keep a steadier frame rate** when you export a 30 fps recording at 60 fps. ([29145dc])
 
-Thanks to [@akaready] for these contributions and [@bobbyhuang-dev] for improving release verification in [#164].
+Thanks to [@akaready] for the capture, history and annotation contributions and to [@bobbyhuang-dev] for improving release verification in [#164].
+
+The installer and automatic updates are for Macs with Apple silicon.
+
+[Changes in this release][0.13.0 changes]
 
 ## [0.12.2] - 2026-12-27
 
@@ -803,7 +812,10 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.0
+[0.13.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...v0.13.0
+[29145dc]: https://github.com/MMFoundation/OhMyShot/commit/29145dc5ad19bbdd944417e817612d386713ae38
 [0.12.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.2
 [0.12.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...v0.12.2
 [#158]: https://github.com/MMFoundation/OhMyShot/issues/158

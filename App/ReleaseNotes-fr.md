@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+### Production en direct en avant-première
+
+- Ouvrez **Production en direct…** dans la barre des menus pour combiner fenêtres, écrans, caméras et images. Préparez la scène suivante dans **Aperçu**, puis passez-la dans **Programme** avec **Coupe** ou **Fondu enchaîné**.
+- Réglez séparément le gain, la balance et la sourdine du microphone et du son de l’ordinateur. Chaque entrée dispose d’une porte de bruit, d’un compresseur et d’un égaliseur.
+- Enregistrez des profils de sortie. Lancez et arrêtez séparément l’enregistrement local et la diffusion RTMP ou RTMPS. Une confirmation est demandée avant la diffusion. Vous pouvez enregistrer la clé de diffusion dans le trousseau.
+
+Faites d’abord un essai en enregistrement local. La caméra virtuelle nécessite une version facultative signée séparément. [Configuration et tests](https://github.com/MMFoundation/OhMyShot/blob/v0.13.0/Docs/recording-roadmap.md)
+
+### Captures, historique et annotations
+
+- **Commencez à tracer la zone immédiatement.** L’outil *Capturer une zone* prend en compte le glissement même s’il débute pendant le gel de l’écran.
+- **Aligner sur les fenêtres et les panneaux.** Activez cette option dans *Sélection*. Faites défiler pour choisir la cible. Maintenez Maj, Option ou Commande pour ajuster les bords, ou la barre d’espace pour déplacer la sélection.
+- **Fermez une carte d’Accès rapide** en la faisant glisser rapidement vers le bord de l’écran où elle se trouve. Glissez vers l’intérieur ou vers un autre écran pour déplacer le fichier. Les enregistrements en attente de récupération restent disponibles.
+- **Conservez vos captures sans limite de durée.** Choisissez *Indéfiniment* dans *Conserver les captures*. Le réglage par défaut reste une semaine. **Sauvegardez votre historique avant de revenir à une version antérieure.** Les versions 0.12.2 et antérieures interprètent ce choix comme une semaine et risquent de supprimer les captures plus anciennes.
+- **Fermez l’éditeur avec Échap** après avoir annulé l’opération en cours. Même avec *Fermer après la copie ou l’enregistrement*, la fenêtre reste ouverte en cas d’annulation, d’échec ou de modification ultérieure.
+- **Flèches sans espace à la jonction.** Le trait rejoint la pointe même sur les flèches courtes et épaisses ou longues et courbes.
+- **Exportation Studio.** Les intervalles entre les images sont plus réguliers lors de l’exportation à 60 i/s d’un enregistrement à 30 i/s.
+
+Le programme d’installation et les mises à jour automatiques sont destinés aux Mac avec puce Apple.
+
 ## [0.12.2] - 2026-12-27
 
 ### Corrections des annotations, de la récupération et du partage

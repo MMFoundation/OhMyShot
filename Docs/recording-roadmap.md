@@ -1,8 +1,8 @@
 # Live Production
 
 [Issue #158](https://github.com/MMFoundation/OhMyShot/issues/158) tracks eleven requests for recording and broadcasting.
-The source build adds **Live Production…** to the menu bar. The existing **Record Screen**, **Record Audio** and
-post-production Studio editor keep their usual workflows. This feature is newer than 0.12.2.
+OhMyShot 0.13.0 adds **Live Production…** to the menu bar as a preview. The existing **Record Screen**,
+**Record Audio** and post-production Studio editor keep their usual workflows.
 
 ## Try it without going live
 

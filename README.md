@@ -198,7 +198,7 @@ System Settings › General › Login Items & Extensions › Sharing) and in Fin
   <sub>Measure snaps to UI edges in real pixels — <a href="https://www.ohmyshot.org/#try">try Capture Area, OCR, Measure, and Pick Color live in your browser →</a></sub>
 </p>
 
-### Live Production in the source build
+### Live Production preview
 
 Open **Live Production…** from the menu bar to prepare a scene with images, windows, displays and cameras.
 Use **Cut** or **Dissolve** to put the preview on program, mix computer audio and microphone input,

@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+### Producción en directo en versión preliminar
+
+- Abre **Producción en directo…** desde la barra de menús y combina ventanas, pantallas, cámaras e imágenes. Prepara la escena siguiente en **Previsualización** y pásala a **Programa** con **Corte** o **Fundido**.
+- Ajusta la ganancia y el balance del micrófono y del audio del ordenador, o silencia cada entrada por separado. Cada entrada tiene puerta de ruido, compresor y ecualizador.
+- Guarda perfiles de salida e inicia o detén por separado la grabación local y la emisión por RTMP o RTMPS. La app te pedirá confirmación antes de emitir. Puedes guardar la clave de emisión en el llavero.
+
+Prueba primero una grabación local. La cámara virtual requiere una compilación opcional firmada por separado. [Configuración y pruebas](https://github.com/MMFoundation/OhMyShot/blob/v0.13.0/Docs/recording-roadmap.md)
+
+### Capturas, historial y anotaciones
+
+- **Arrastra de inmediato.** Al usar *Capturar área*, la selección reconoce el arrastre aunque lo inicies mientras se congela la pantalla.
+- **Ajustar a ventanas y paneles.** Activa esta opción en *Selección* y desplázate para cambiar de objetivo. Mantén pulsada Mayúsculas, Opción o Comando para ajustar los bordes, o la barra espaciadora para mover el área.
+- **Descarta tarjetas de Acceso rápido** con un gesto rápido hacia su borde de la pantalla. Arrastra hacia dentro o a otra pantalla para llevarte el archivo. Las grabaciones pendientes de recuperación se conservan.
+- **Conserva las capturas sin límite.** Elige *Siempre* en *Conservar capturas*. El valor predeterminado sigue siendo una semana. **Haz una copia del historial antes de volver a una versión anterior.** La versión 0.12.2 y las anteriores interpretan *Siempre* como una semana y pueden borrar las capturas más antiguas.
+- **Cierra el editor con Escape** tras cancelar la operación en curso. Con *Cerrar tras copiar o guardar*, la ventana sigue abierta si cancelas la operación, si falla o si haces más cambios.
+- **Flechas sin huecos.** La línea se une bien a la punta incluso en flechas cortas y gruesas o largas y curvas.
+- **Exportación en Studio.** Al exportar grabaciones de 30 fps a 60 fps, los intervalos entre fotogramas son más regulares.
+
+El instalador y las actualizaciones automáticas son para Mac con chip de Apple.
+
 ## [0.12.2] - 2026-12-27
 
 ### Correcciones al anotar, recuperar grabaciones y compartir
