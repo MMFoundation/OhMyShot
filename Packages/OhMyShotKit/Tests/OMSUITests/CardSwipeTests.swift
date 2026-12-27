@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import OMSCore
+import QuartzCore
 import Testing
 @testable import OMSUI
 
@@ -43,10 +44,10 @@ struct CardSwipeTests {
         return card
     }
 
-    private func closes(_ card: CaptureCardView, _ act: () -> Void) -> Bool {
+    private func closes(_ card: CaptureCardView, _ act: () throws -> Void) rethrows -> Bool {
         var closed = false
         card.onCommand = { if $0 == .close { closed = true } }
-        act()
+        try act()
         return closed
     }
 
@@ -93,6 +94,221 @@ struct CardSwipeTests {
         #expect(!closes(right) { right.swipe(by: -150, moves: 5, every: 0.008) })
         #expect(closes(right) { right.swipe(by: 40, moves: 4, every: 0.008) })
         #expect(closes(right) { right.swipe(by: 70, moves: 50, every: 0.008) })
+    }
+
+    @Test(arguments: [true, false])
+    func aCardTossedTowardItsEdgeCloses(edgeOnLeft: Bool) throws {
+        let card = card(edgeOnLeft: edgeOnLeft)
+        let edge: CGFloat = edgeOnLeft ? -1 : 1
+        let closed = try closes(card) { try card.toss(by: CGVector(dx: 45 * edge, dy: 6), every: 0.008) }
+        #expect(closed)
+        // It flies on from where it was let go, and faster than an ordinary close.
+        #expect(card.swipeTranslation == 45 * edge)
+        #expect(card.layer?.shadowOffset.width == 45 * edge)
+        let flight = try #require(card.flyOff(over: 260))
+        #expect(flight >= 0.12 && flight <= 0.3)
+        #expect(card.swipeTranslation == 260 * edge)
+        #expect(card.layer?.shadowOffset.width == 260 * edge)
+        #expect(card.layer?.animation(forKey: "swipe.shadow")?.duration == flight)
+    }
+
+    @Test func aCardNudgedTowardItsEdgeSpringsBack() throws {
+        let card = card()
+        var holds: [Bool] = []
+        card.onHold = { hold, on in if hold == .drag { holds.append(on) } }
+        let closed = try closes(card) { try card.toss(by: CGVector(dx: -40, dy: 0), every: 0.1) }
+        #expect(!closed && card.swipeTranslation == 0 && holds == [true, false])
+        #expect(card.layer?.shadowOffset.width == 0)
+        #expect(card.flyOff(over: 260) == nil)
+    }
+
+    @Test(arguments: [CGVector(dx: 40, dy: 0), CGVector(dx: -5, dy: 40)])
+    func aDragAnyOtherWayTakesTheFile(by travel: CGVector) throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        let closed = try closes(card) { try card.toss(by: travel, every: 0.008) }
+        #expect(!closed && asked == 1 && card.swipeTranslation == 0)
+    }
+
+    @Test func aGrabbedCardTurnedBackBecomesItsFile() throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 80, y: 70), time: 1.05)
+        #expect(card.swipeTranslation == -20 && asked == 0)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 115, y: 75), time: 1.2)
+        #expect(card.swipeTranslation == 0 && asked == 1)
+    }
+
+    /// The first move can already be where only a file would go, above the card here.
+    @Test func aCardGrabbedAndGoneInOneMoveBecomesItsFile() throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        try card.mouse(.leftMouseDown, at: CGPoint(x: 200, y: 70), time: 1)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 100, y: 230), time: 1.05)
+        #expect(card.swipeTranslation == 0 && asked == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func aFastDiagonalEscapeAlwaysHandsOutTheFile(edgeOnLeft: Bool) throws {
+        let card = card(edgeOnLeft: edgeOnLeft)
+        let edge: CGFloat = edgeOnLeft ? -1 : 1
+        var holds: [Bool] = []
+        var requests = 0
+        card.onHold = { hold, on in if hold == .drag { holds.append(on) } }
+        card.fileForDrag = { requests += 1; return nil }
+        let closed = try closes(card) {
+            try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 100 + edge * 20, y: 70), time: 1.01)
+            #expect(card.swipeTranslation == edge * 20)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 100 + edge * 80, y: 220), time: 1.02)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 100 + edge * 85, y: 220), time: 1.03)
+            try card.mouse(.leftMouseUp, at: CGPoint(x: 100 + edge * 85, y: 220), time: 1.04)
+        }
+        #expect(!closed && requests == 1 && holds == [true, false])
+        #expect(card.swipeTranslation == 0 && card.layer?.shadowOffset.width == 0)
+    }
+
+    @Test(arguments: [true, false], [0.01, 1.0])
+    func crossingOntoANeighborIsAFileDragAtAnySpeed(edgeOnLeft: Bool, interval: TimeInterval) {
+        let display = CGRect(x: -1440, y: -150, width: 1440, height: 900)
+        let edge: CGFloat = edgeOnLeft ? -1 : 1
+        let start = CGPoint(x: edgeOnLeft ? display.minX + 54 : display.maxX - 54, y: -50)
+        let across = CGPoint(x: start.x + edge * 60, y: start.y)
+        var firstMove = CardGrab(anchor: .zero, start: start, display: display, edgeOnLeft: edgeOnLeft, at: 1)
+        var laterMove = firstMove
+        #expect(firstMove.move(to: across, at: 1 + interval, height: 140) == .file)
+        let nearby = CGPoint(x: start.x + edge * 25, y: start.y)
+        #expect(laterMove.move(to: nearby, at: 1 + interval, height: 140) == .toss(edge * 25))
+        #expect(laterMove.move(to: across, at: 1 + 2 * interval, height: 140) == .file)
+    }
+
+    @Test func releaseRechecksPositionAndWhetherClosingIsSafe() throws {
+        let card = card()
+        var allowed = true
+        card.allowsToss = { allowed }
+        var requests = 0
+        card.fileForDrag = { requests += 1; return nil }
+        let closed = try closes(card) {
+            try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 20, y: 70), time: 1.01)
+            try card.mouse(.leftMouseUp, at: CGPoint(x: 105, y: 70), time: 1.02)
+            #expect(card.swipeTranslation == 0)
+            try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 2)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 20, y: 70), time: 2.01)
+            allowed = false
+            try card.mouse(.leftMouseUp, at: CGPoint(x: 20, y: 70), time: 2.02)
+        }
+        #expect(!closed && requests == 0 && card.swipeTranslation == 0)
+    }
+
+    @Test func aNewPressTakesOverFromASwipeAndIgnoresCompetingScrollEvents() throws {
+        let card = card()
+        let watchers = Watchers()
+        let latch = CardSwipeLatch(watch: watchers.watch)
+        card.swipeLatch = latch
+        let closed = try closes(card) {
+            latch.card(card, received: SwipeStep(phase: .began, time: 1))
+            latch.card(card, received: SwipeStep(phase: .changed, travel: -90, time: 1.1))
+            try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1.2)
+            #expect(!latch.isWatching && card.swipeTranslation == 0)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 90, y: 70), time: 1.3)
+            latch.card(card, received: SwipeStep(phase: .began, time: 1.4))
+            latch.card(card, received: SwipeStep(phase: .changed, travel: -90, time: 1.5))
+            latch.card(card, received: SwipeStep(phase: .ended, time: 1.6))
+            #expect(!latch.isWatching && card.swipeTranslation == -10)
+            try card.mouse(.leftMouseUp, at: CGPoint(x: 90, y: 70), time: 1.7)
+        }
+        #expect(!closed && card.swipeTranslation == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func interruptionReleasesTheHoldAndDisarmsTheOldGesture(trash: Bool) throws {
+        let card = card()
+        var holds: [Bool] = []
+        card.onHold = { hold, on in if hold == .drag { holds.append(on) } }
+        var requests = 0
+        card.fileForDrag = { requests += 1; return nil }
+        let closed = try closes(card) {
+            try card.mouse(.leftMouseDown, at: CGPoint(x: 100, y: 70), time: 1)
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 20, y: 70), time: 1.01)
+            if trash {
+                card.isTrashing = true
+                card.isTrashing = false
+                #expect(card.swipeTranslation == 0)
+            } else {
+                card.beginDeparture()
+            }
+            try card.mouse(.leftMouseDragged, at: CGPoint(x: 115, y: 70), time: 1.02)
+            try card.mouse(.leftMouseUp, at: CGPoint(x: 20, y: 70), time: 1.03)
+        }
+        #expect(!closed && requests == 0 && holds == [true, false])
+    }
+
+    @Test func aFollowUpLayoutKeepsThePreviousFlightVisibleUntilItEnds() async throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let stack = CardStackView(frame: CGRect(x: 0, y: 0, width: 300, height: 450))
+        let items = [card().item, card().item]
+        var departing: CaptureCardView?
+        stack.onCardCreated = { card, item in if item.id == items[0].id { departing = card } }
+        stack.show(items, entering: nil)
+        let tossed = try #require(departing)
+        tossed.swipe(by: -80, moves: 10, every: 0.1)
+        let start = ContinuousClock.now
+        stack.show([items[1]], entering: nil)
+        let duration = try #require(tossed.layer?.animation(forKey: "swipe")?.duration)
+        stack.animatesLayout = false
+        await withCheckedContinuation { continuation in
+            stack.show([], entering: nil) { continuation.resume() }
+        }
+        #expect(start.duration(to: .now) >= .seconds(duration))
+    }
+
+    @Test func aRecoveryDragCanOnlyHandOutTheFileAndCannotReleaseTheDraft() async throws {
+        let fixture = QuickAccessHistoryFixture()
+        try await fixture { cards, make in
+            let item = try make()
+            cards.insertIntoStack(item)
+            let card = CaptureCardView(item: item, size: .medium)
+            card.frame = CGRect(x: 0, y: 0, width: 220, height: 140)
+            cards.restoreCardPresentation(card, for: item)
+            card.onCommand = { cards.perform($0, on: item, keyed: false) }
+            var requests = 0
+            card.fileForDrag = { requests += 1; return nil }
+            var resolved = false
+            cards.holdForRecovery(item.id) { resolved = true }
+            try card.toss(by: CGVector(dx: -80, dy: 0), every: 0.008)
+            #expect(requests == 1 && !resolved && card.closesAfterAction?() == false)
+            #expect(cards.item(item.id) != nil && FileManager.default.fileExists(atPath: item.fileURL.path))
+            cards.dismiss(item.id)
+            #expect(resolved)
+        }
+    }
+
+    @Test func withHistoryOffOnlyAValidatedSavedCopyMakesATossSafe() async throws {
+        var preferences = QuickAccessPreferences()
+        try await QuickAccessHistoryFixture()(configure: { actions in
+            actions.keepsHistory = { false }
+            actions.preferences = { preferences }
+        }) { cards, make in
+            let item = try make()
+            cards.insertIntoStack(item)
+            let card = CaptureCardView(item: item, size: .medium)
+            cards.restoreCardPresentation(card, for: item)
+            #expect(!card.allowsToss())
+            let saved = item.fileURL.deletingLastPathComponent().appending(path: "saved.png")
+            try FileManager.default.copyItem(at: item.fileURL, to: saved)
+            cards.markSaved(item.id, at: saved)
+            #expect(card.allowsToss())
+            preferences.offset.width = 200
+            #expect(!card.allowsToss())
+            preferences.offset.width = 0
+            try FileManager.default.removeItem(at: saved)
+            #expect(!card.allowsToss())
+        }
     }
 
     @Test func aGestureTheCardDidNotSeeBeginMovesAndClosesNothing() {
@@ -225,5 +441,28 @@ private extension CaptureCardView {
             applySwipePhase(.changed, deltaX: distance / CGFloat(count), at: start + interval * Double(index))
         }
         applySwipePhase(.ended, deltaX: 0, at: start + interval * Double(count) + pause)
+    }
+
+    func mouse(_ type: NSEvent.EventType, at point: CGPoint, time: TimeInterval) throws {
+        let event = try #require(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: time, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        switch type {
+        case .leftMouseDown: mouseDown(with: event)
+        case .leftMouseDragged: mouseDragged(with: event)
+        default: mouseUp(with: event)
+        }
+    }
+
+    /// Presses the card, drags it by `travel` in five even moves `interval` apart, and lets go.
+    func toss(by travel: CGVector, every interval: TimeInterval) throws {
+        let start = CGPoint(x: 110, y: 70)
+        try mouse(.leftMouseDown, at: start, time: 1000)
+        for index in 1...5 {
+            let share = CGFloat(index) / 5
+            try mouse(.leftMouseDragged, at: CGPoint(x: start.x + travel.dx * share, y: start.y + travel.dy * share), time: 1000 + interval * Double(index))
+        }
+        try mouse(.leftMouseUp, at: CGPoint(x: start.x + travel.dx, y: start.y + travel.dy), time: 1000 + interval * 5 + 0.004)
     }
 }

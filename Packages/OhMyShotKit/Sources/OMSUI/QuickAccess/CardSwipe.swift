@@ -73,6 +73,48 @@ struct CardSwipe {
     }
 }
 
+/// A press on the picture may turn into a click, a toss or a file drag. Measure in screen coordinates:
+/// the stack can move under a stationary pointer when another capture arrives.
+struct CardGrab {
+    enum Movement: Equatable {
+        case waiting
+        case toss(CGFloat)
+        case file
+    }
+
+    let anchor: CGPoint
+    private let start: CGPoint
+    private let display: CGRect?
+    private let edge: CGFloat
+    private(set) var swipe: CardSwipe
+    private(set) var isDragging = false
+
+    init(anchor: CGPoint, start: CGPoint, display: CGRect?, edgeOnLeft: Bool, at time: TimeInterval) {
+        self.anchor = anchor
+        self.start = start
+        self.display = display
+        edge = edgeOnLeft ? -1 : 1
+        swipe = CardSwipe(began: time)
+    }
+
+    mutating func move(to point: CGPoint, at time: TimeInterval, height: CGFloat) -> Movement {
+        let dx = point.x - start.x
+        let dy = abs(point.y - start.y)
+        let outward = dx * edge
+        if !isDragging {
+            guard hypot(dx, dy) > 3 else { return .waiting }
+            guard outward >= dy else { return .file }
+        }
+        // A neighboring display can hold a drop target, even when reached in one fast move.
+        if let display, !display.contains(point) { return .file }
+        if outward < -8 { return .file }
+        if dy > height || dy > max(12, outward) { return .file }
+        isDragging = true
+        swipe.move(by: dx - swipe.distance, at: time)
+        return .toss(max(outward, 0) * edge)
+    }
+}
+
 /// Keeps each trackpad swipe on the card it began on.
 ///
 /// AppKit gives each scroll event to whatever is under the pointer just then, so the rest of a swipe can land on the
@@ -107,6 +149,7 @@ final class CardSwipeLatch {
             return
         }
         cancel()
+        guard card.acceptsSwipe else { return }
         owner = card
         card.applySwipePhase(.began, deltaX: step.travel, at: step.time)
         stopWatching = watch { [weak self] step in self?.watched(step) ?? false }

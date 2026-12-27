@@ -50,6 +50,8 @@ public final class QuickAccessController {
         /// Where the cards stand, how large they are, and when they close by themselves (Settings); read each
         /// time a card appears.
         public var preferences: () -> QuickAccessPreferences = { QuickAccessPreferences() }
+        /// With History off, closing the card can discard the last copy of an unsaved capture.
+        public var keepsHistory: () -> Bool = { true }
 
         /// The cards were resized by dragging a card's inner edge: the size to keep (Settings › Quick Access › Size).
         public var resizeCards: (QuickAccessSize) -> Void = { _ in }
@@ -950,6 +952,13 @@ public final class QuickAccessController {
     }
 
     func restoreCardPresentation(_ card: CaptureCardView, for item: QuickAccessItem) {
+        card.allowsToss = { [weak self, id = item.id] in
+            guard let self, let current = self.item(id) else { return false }
+            guard recoveryCompletions[id] == nil, failures[id]?.step != .saving else { return false }
+            // A stack moved away from the edge leaves room for drop targets on either side.
+            guard actions.preferences().offset.width == 0 else { return false }
+            return actions.keepsHistory() || current.validatedSavedURL != nil
+        }
         card.closesAfterAction = { [weak self, id = item.id] in
             guard let self else { return false }
             return recoveryCompletions[id] == nil && actions.preferences().closesAfterAction

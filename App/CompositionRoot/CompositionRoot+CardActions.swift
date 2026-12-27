@@ -289,6 +289,7 @@ extension CompositionRoot {
         actions.canPreview = { [weak self] item in self?.mayDeliver(item) ?? false }
         configureQuickAccessExports(&actions)
         actions.preferences = { [weak self] in self?.settings.quickAccessPreferences ?? QuickAccessPreferences() }
+        actions.keepsHistory = { [weak self] in (self?.settings.historyRetention ?? .never) != .never }
         actions.resizeCards = { [weak self] size in self?.settings.quickAccessSize = size }
         actions.placeCards = { [weak self] corner, offset in
             self?.settings.quickAccessCorner = corner

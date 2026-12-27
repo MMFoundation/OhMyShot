@@ -34,6 +34,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var cardCount: () -> Int = { 1 }
     /// A recovery card must remain available after a drag or share until its draft is resolved.
     var closesAfterAction: (() -> Bool)?
+    /// Checked both when deciding between file and card and when the pointer is released.
+    var allowsToss: () -> Bool = { true }
     /// The card is kept from closing, or let go (see `CardCountdown.Hold`).
     var onHold: ((CardCountdown.Hold, Bool) -> Void)?
     /// The card was clicked: the keyboard goes to it.
@@ -139,6 +141,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         didSet {
             guard isTrashing != oldValue else { return }
             if isTrashing {
+                cancelCardMotion()
                 setCountdownDisplay(nil)
                 setHovering(false)
                 noticeReset?.cancel()
@@ -230,13 +233,20 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private let uploadBadge = CardUploadBadge()
     private let displayOptions = DisplayOptionsObserver()
     private var finishedReset: Task<Void, Never>?
-    private var mouseDownPoint: CGPoint?
     /// The swipe going on, from when this card saw the fingers land.
     private var swipe: CardSwipe?
     /// Shared with the other cards in the stack, so a swipe stays on the card it began on.
     weak var swipeLatch: CardSwipeLatch?
-    var slidesFromLeft = true
+    var slidesFromLeft = true {
+        didSet { if slidesFromLeft != oldValue { cancelCardMotion() } }
+    }
     private(set) var swipeTranslation: CGFloat = 0
+    private var grab: CardGrab?
+    private var draggingFile = false
+    /// How fast the card was going toward its edge when let go to close.
+    private var tossSpeed: CGFloat?
+    private static let swipeMotion = "swipe"
+    private static let shadowMotion = "swipe.shadow"
     private(set) var countdownDisplay: CountdownDisplay?
     var isCountdownRingVisible: Bool { !countdownRing.isHidden }
     var isCountdownRingPaused: Bool {
@@ -781,6 +791,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             showsResizeCursor = true
         }
         isDeparting = true
+        cancelCardMotion()
         updateResizeCursor(at: nil)
         setHovering(false)
     }
@@ -887,26 +898,48 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     override func mouseDown(with event: NSEvent) {
         // Clicking a card must not pull this app in front of the one being worked in.
         NSApp.preventWindowOrdering()
-        guard !isTrashing else { return }
-        let point = convert(event.locationInWindow, from: nil)
+        guard acceptsHover, !draggingFile else { return }
+        cancelCardMotion()
         // A Control-click is the menu's, wherever it lands.
-        let plainPress = event.clickCount == 1 && !event.modifierFlags.contains(.control)
-        if plainPress, isOnResizeGrip(point) {
+        guard !event.modifierFlags.contains(.control) else { return }
+        if event.clickCount == 2 {
+            onCommand?(.annotate)
+            return
+        }
+        guard event.clickCount == 1 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if isOnResizeGrip(point) {
             begin(.resize)
             return
         }
-        if plainPress, onMoveStack != nil, event.modifierFlags.contains(.option) {
+        if onMoveStack != nil, event.modifierFlags.contains(.option) {
             begin(.move)
             return
         }
-        mouseDownPoint = point
-        // A picture opens in the editor; a recording in the recording window.
-        if event.clickCount == 2 { onCommand?(.annotate) }
+        grab = CardGrab(
+            anchor: point, start: screenPoint(event), display: window?.screen?.frame,
+            edgeOnLeft: slidesFromLeft, at: event.timestamp
+        )
+    }
+
+    private func screenPoint(_ event: NSEvent) -> CGPoint {
+        window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+    }
+
+    /// Never let an interrupted gesture affect the next press or a restored card.
+    private func cancelCardMotion() {
+        swipeLatch?.release(self)
+        swipe = nil
+        let held = grab?.isDragging == true
+        grab = nil
+        if held { onHold?(.drag, false) }
+        if isDeparting { return } // Keep the final offset and speed for the exit animation.
+        tossSpeed = nil
+        setSwipeOffset(0, animated: false)
     }
 
     private func begin(_ gesture: Gesture) {
         self.gesture = gesture
-        mouseDownPoint = nil
         onHold?(.drag, true)
         BackgroundCursor.allow(true, for: .quickAccess)
         (gesture == .resize ? NSCursor.resizeLeftRight : NSCursor.closedHand).set()
@@ -926,15 +959,32 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             report(.changed(NSEvent.mouseLocation), for: gesture)
             return
         }
-        guard let start = mouseDownPoint else { return }
+        guard var grab, acceptsHover else { return }
+        let held = grab.isDragging
+        let movement = grab.move(to: screenPoint(event), at: event.timestamp, height: bounds.height)
+        guard movement != .waiting else { return }
+        if !held { onHold?(.drag, true) }
+        if case .toss(let offset) = movement, held || allowsToss() {
+            self.grab = grab
+            setSwipeOffset(offset, animated: false)
+            return
+        }
+        self.grab = nil
+        setSwipeOffset(0, animated: false)
+        dragFile(with: event, anchor: grab.anchor)
+    }
+
+    /// Transfer the existing drag hold directly to AppKit, including when the first move already left the card.
+    private func dragFile(with event: NSEvent, anchor: CGPoint) {
+        guard let file = fileForDrag?(), acceptsHover else {
+            onHold?(.drag, false)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
-        guard hypot(point.x - start.x, point.y - start.y) > 3 else { return }
-        mouseDownPoint = nil
-        // The file in the format Settings choose, made now when it is not the capture itself.
-        guard let file = fileForDrag?() else { return }
+        let frame = bounds.offsetBy(dx: point.x - anchor.x, dy: point.y - anchor.y)
         let draggingItem = NSDraggingItem(pasteboardWriter: file as NSURL)
-        draggingItem.setDraggingFrame(bounds, contents: NSImage(cgImage: item.thumbnail, size: bounds.size))
-        onHold?(.drag, true)
+        draggingItem.setDraggingFrame(frame, contents: NSImage(cgImage: item.thumbnail, size: bounds.size))
+        draggingFile = true
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
@@ -948,9 +998,20 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             updateResizeCursor(at: convert(event.locationInWindow, from: nil))
             return
         }
-        let clicked = mouseDownPoint != nil && event.clickCount == 1
-        mouseDownPoint = nil
-        if clicked { onFocus?() }
+        guard var grab else { return }
+        self.grab = nil
+        guard grab.isDragging else {
+            if event.clickCount == 1 { onFocus?() }
+            return
+        }
+        defer { onHold?(.drag, false) }
+        // The last movement may have been coalesced into mouse-up. A drop there cannot start a file drag.
+        guard case .toss = grab.move(to: screenPoint(event), at: event.timestamp, height: bounds.height),
+              allowsToss() else {
+            setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            return
+        }
+        settle(grab.swipe, at: event.timestamp)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -958,7 +1019,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        draggingFile = false
         onHold?(.drag, false)
+        guard acceptsHover else { return }
         reconcilePointerHover()
         if !operation.isEmpty, resolvedClosesAfterAction { onCommand?(.close) }
     }
@@ -970,6 +1033,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             false
         }
         setHovering(inside)
+    }
+
+    var acceptsSwipe: Bool {
+        acceptsHover && grab == nil && gesture == nil && !draggingFile
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -992,7 +1059,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     func applySwipePhase(_ phase: NSEvent.Phase, deltaX: CGFloat, at time: TimeInterval = 0) {
         switch phase {
         case .began:
-            swipe = isTrashing ? nil : CardSwipe(began: time)
+            guard acceptsSwipe else { return }
+            tossSpeed = nil
+            swipe = CardSwipe(began: time)
             if swipeTranslation != 0 { setSwipeOffset(0, animated: false) }
         case .changed:
             guard !isTrashing, swipe != nil else { return }
@@ -1004,11 +1073,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .ended:
             guard let swipe else { return }
             self.swipe = nil
-            if !isTrashing, swipe.closes(width: bounds.width, edgeOnLeft: slidesFromLeft, liftedAt: time) {
-                onCommand?(.close)
-            } else {
-                setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            }
+            settle(swipe, at: time)
         case .cancelled:
             guard swipe != nil else { return }
             swipe = nil
@@ -1018,25 +1083,61 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         }
     }
 
-    private func setSwipeOffset(_ offset: CGFloat, animated: Bool) {
-        swipeTranslation = offset
-        let targetAlpha = max(0.4, 1 - abs(offset) / 140)
-        let duration = animated ? Theme.Motion.slide : 0
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        CATransaction.setDisableActions(duration == 0)
-        layer?.sublayerTransform = offset == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(offset, 0, 0)
-        CATransaction.commit()
-        if duration > 0 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = duration
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                animator().alphaValue = targetAlpha
-            }
+    /// Closes the card if `swipe`, let go at `time`, took it far or fast enough toward its edge; else it springs back.
+    private func settle(_ swipe: CardSwipe, at time: TimeInterval) {
+        if !isTrashing, swipe.closes(width: bounds.width, edgeOnLeft: slidesFromLeft, liftedAt: time) {
+            tossSpeed = max(0, swipe.speed(at: time) * (slidesFromLeft ? -1 : 1))
+            onCommand?(.close)
         } else {
-            alphaValue = targetAlpha
+            setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
+    }
+
+    private func setSwipeOffset(_ offset: CGFloat, animated: Bool) {
+        let spring = animated ? CASpringAnimation(perceptualDuration: 0.32, bounce: 0.28) : nil
+        moveSwipe(to: offset, with: spring)
+    }
+
+    /// Moves what the card shows sideways to `offset`, from where it is on screen when `animation` is given.
+    private func moveSwipe(to offset: CGFloat, with animation: CABasicAnimation?) {
+        swipeTranslation = offset
+        guard let layer else { return }
+        let shown = layer.presentation() ?? layer
+        let previousTransform = shown.sublayerTransform
+        let previousShadow = shown.shadowOffset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: Self.swipeMotion)
+        layer.removeAnimation(forKey: Self.shadowMotion)
+        // The shadow has its own path on the backing layer, outside the sublayer transform.
+        layer.shadowOffset = CGSize(width: offset, height: Theme.Shadow.drop)
+        layer.sublayerTransform = offset == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(offset, 0, 0)
+        if let animation {
+            animation.keyPath = "sublayerTransform"
+            animation.fromValue = NSValue(caTransform3D: previousTransform)
+            animation.toValue = NSValue(caTransform3D: layer.sublayerTransform)
+            layer.add(animation, forKey: Self.swipeMotion)
+            // CALayer copies the animation when adding it, so both paths use the same curve.
+            animation.keyPath = "shadowOffset"
+            animation.fromValue = NSValue(size: previousShadow)
+            animation.toValue = NSValue(size: layer.shadowOffset)
+            layer.add(animation, forKey: Self.shadowMotion)
+        }
+        CATransaction.commit()
+    }
+
+    /// Carries a tossed card on past its edge, `distance` from where it rests, no slower than it was let go; returns
+    /// how long that takes, or nil for a card that wasn't tossed.
+    func flyOff(over distance: CGFloat) -> TimeInterval? {
+        guard let tossSpeed else { return nil }
+        let left = max(distance - abs(swipeTranslation), 1)
+        // The curve sets off at 1.5 times its average speed, so the card leaves the hand at the speed it had.
+        let duration = min(max(1.5 * left / max(tossSpeed, 1), 0.12), 0.3)
+        let flight = CABasicAnimation()
+        flight.duration = duration
+        flight.timingFunction = CAMediaTimingFunction(controlPoints: 0.33, 0.5, 0.67, 0.83)
+        moveSwipe(to: slidesFromLeft ? -distance : distance, with: flight)
+        return duration
     }
 
     /// Shows or hides the zero-wakeup Core Animation countdown ring around the top-left corner.
