@@ -20,7 +20,7 @@ on:
         type: boolean
         default: true
       runner:
-        description: Runner label (empty for the RELEASE_RUNNER variable, or else namespace-profile-ohmyshot-build)
+        description: Namespace macOS profile label (defaults to RELEASE_RUNNER or namespace-profile-ohmyshot-build)
         type: string
         default: ""
 
@@ -107,8 +107,11 @@ jobs:
     name: Build, sign, and notarize
     needs: preflight
     if: needs.preflight.outputs.skip != 'true'
-    # Namespace's macOS build runner (default), or a runner override: the app needs the macOS 27 SDK.
-    runs-on: ${{ inputs.runner || vars.RELEASE_RUNNER || 'namespace-profile-ohmyshot-build' }}
+    # Keep signing on a Namespace profile, separate from the restricted public test profile.
+    runs-on: >-
+      ${{ startsWith(inputs.runner || vars.RELEASE_RUNNER, 'namespace-profile-') &&
+          (inputs.runner || vars.RELEASE_RUNNER) != 'namespace-profile-ohmyshot-tests' &&
+          (inputs.runner || vars.RELEASE_RUNNER) || 'namespace-profile-ohmyshot-build' }}
     # Notarization is minutes as a rule, but Apple's queue has taken hours (the team's first, 18): the most a hosted
     # runner allows. The submission goes on at Apple when the job stops; a re-run builds and submits again.
     timeout-minutes: 360
@@ -123,7 +126,7 @@ jobs:
       - uses: ./.github/actions/xcode
         id: xcode
         with:
-          # An Xcode version, as /Applications/Xcode_<version>.app on GitHub's images, or the path of an Xcode.
+          # An Xcode version, as /Applications/Xcode_<version>.app on Namespace, or the path of an Xcode.
           xcode: ${{ vars.RELEASE_XCODE || '27.2' }}
 
       # Both from CI's builds of main (.github/workflows/ci.yml), which a tag's run can read: this commit's, when CI

@@ -408,11 +408,11 @@ upload of 15 MB. A release with no cache at all would take about 8 minutes.
 
 ### The tests
 
-Pull requests to main and pushes that run CI use a hosted Mac for the offline script checks and a
+Pull requests to main and pushes that run CI use a dedicated Namespace Mac for the offline script checks and a
 permission-free set of Swift suites. `python3 -I Scripts/ci-swift-tests.py` checks the test report for
 missing suites, skips and failures. The main branch build still runs the distribution checks separately.
 
-Run `Scripts/test.sh --no-parallel` on a physical Mac for both packages. Keep the desktop unlocked
+Run `Scripts/test.sh --no-parallel` on a physical Mac for all three packages. Keep the desktop unlocked
 through the window tests. Quick Look runs an AppKit event loop, so Swift Build hosts the native
 keyboard and mouse tests in a separate target. Check the summary for each target and count skipped
 tests separately. The opt-in capture and OCR checks are described in [the performance log](perf.md)
@@ -431,39 +431,38 @@ The package tests were tried on GitHub's
 macOS runners, which are virtual machines, on 2026-11-05: the VLM package's passed (in 4½ minutes), but much of
 OhMyShotKit's needs a Mac. Vision's text recognition failed in 9 OCR tests (`e5rtError("e5rt_e5_compiler_compile call
 failed")`), as did Live Text in a pin (PinViewTests) and a studio export's colors (StudioExportTests), and the recording
-tests (GIFMakerTests first) and those of the next target hung until stopped. A runner on a Mac of our own (below)
-would run them all, and the release could wait for them there.
+tests (GIFMakerTests first) and those of the next target hung until stopped. Run hardware-dependent
+checks separately on a Mac with the required devices and permissions.
 
-### The runner
+### The runners
 
-Build and Verify public distribution use the same runner label in separate jobs. A manual `runner` input
-takes precedence over `RELEASE_RUNNER`, which defaults to `namespace-profile-ohmyshot-build`. Verification uses
-additional runner time and receives no signing secrets. When rerunning **Verify release distribution** on its
-own, enter the same override again if the default runner is unavailable.
+Every macOS job in the current workflows uses a [Namespace runner profile](https://namespace.so/docs/solutions/github-actions).
+The Linux preflight, publication and ClickUp jobs continue to use GitHub-hosted Ubuntu.
 
-The app needs the macOS 27 SDK, so the build job stops on an Xcode without it. GitHub's `macos-26` and `macos-latest` images
-only have Xcode 26.
+| Job | Namespace profile | Capabilities |
+| --- | --- | --- |
+| Swift and sampling checks on pull requests, pushes and manual runs | `namespace-profile-ohmyshot-tests` | Restricted access, no persistent cache volumes, no GitHub Actions cache access or signing secrets |
+| CI Build on main and manual runs | `namespace-profile-ohmyshot-build` | Restores and updates the package and compilation caches |
+| Build, sign, and notarize | `namespace-profile-ohmyshot-build` by default | Restores CI caches and uses a temporary signing keychain |
+| Verify release distribution | Same profile as the release, in a fresh job | Uses the public key, without signing secrets or repository writes |
 
-- **Namespace's `namespace-profile-ohmyshot-build` runner** (the default for both CI and Release). Uses
-  `/Applications/Xcode_27.2.app` (or falls back to `xcode-select -p` on self-hosted runners when `RELEASE_XCODE` is a
-  version number); the repository variable `RELEASE_XCODE` picks another version or path.
-- **GitHub's `xcode-27` image** (fallback override via `RELEASE_RUNNER` or `runner` input). A preview on 2026-11-02: macOS 27.0.1 with Xcode 27.0, 27.1 (its
-  default), and the 27.2 release candidate (27B48), as the runner-images repository lists them. The job uses
-  `/Applications/Xcode_27.2.app`, and stops when the image has none; the repository variable `RELEASE_XCODE` picks
-  another version, or the path of an Xcode. CI builds with the same one, which its caches have to come from for a
-  release to use them. (The maintainer's Mac builds with Xcode 27.2 beta 27B5019j.) Standard runners cost nothing for
-  a public repository.
-- **A Mac of our own.** Register a self-hosted runner for macOS ARM64 (the MMFoundation organization's or the
-  repository's Settings › Actions › Runners › New self-hosted runner) with a label nothing else uses, such as
-  `ohmyshot-release`, and set the repository variable `RELEASE_RUNNER` to it, or type it in Run workflow's runner field.
-  Without `/Applications/Xcode_<RELEASE_XCODE>.app` the job uses the Xcode that `xcode-select -p` names (set
-  `RELEASE_XCODE` to `/Applications/Xcode-beta.app` to say so). It never uses the login keychain's identity: its own
-  keychain goes at the end of the keychain search list while it runs, and is deleted afterwards. The runner's `PATH`
-  needs Homebrew's `bin` for XcodeGen. GitHub advises self-hosted runners only for private repositories: this one is
-  public, and a pull request from a fork runs the workflows in that pull request, which can name the runner's label.
-  So give the runner to this repository alone (an organization runner group lets only private repositories use it
-  unless told otherwise), choose Settings › Actions › General › "Require approval for all external contributors" for
-  fork pull requests, and keep the hosted image the default.
+Both profiles use Apple silicon Macs with 6 vCPUs and 14 GB of RAM. The shared Xcode action selects
+`/Applications/Xcode_27.2.app` by default, falls back to the runner's selected Xcode if that version
+is absent, and checks for the macOS 27 SDK or later. An explicit Xcode path must exist.
+Only full app builds install the Metal toolchain and XcodeGen.
+
+Keep the test profile at [Restricted access](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels)
+with Cache Volumes off. The test job checks out without persisted credentials. Its
+[`cache-mode: none`](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)
+also disables access through the GitHub cache token. Review changes to workflows from forks before
+approving them. A pull request can change the workflow file itself.
+
+For a release, the manual `runner` input takes precedence over the repository variable `RELEASE_RUNNER`.
+Use the full label of a trusted Namespace macOS profile. Empty labels, labels outside
+`namespace-profile-*` and the test profile fall back to `namespace-profile-ohmyshot-build`.
+The release forwards the override to distribution verification. Re-enter the same override if you run
+**Verify release distribution** separately. To try a changed workflow, run it from the updated branch.
+Re-running an earlier job uses the workflow from its original commit.
 
 ### The secrets
 
@@ -511,8 +510,8 @@ To add them with `gh` from the repository's folder (`gh secret set NAME` with no
    rm sparkle-private-key
    ```
 
-Repository variables, both optional: `RELEASE_RUNNER` (the runner's label; `namespace-profile-ohmyshot-build` without it) and
-`RELEASE_XCODE` (`27.2` without it).
+The optional `RELEASE_RUNNER` selects a trusted Namespace macOS profile for release and verification.
+The optional `RELEASE_XCODE` sets the Xcode version or path for all macOS jobs. Its default is `27.2`.
 
 ## Trying the updater without a release
 

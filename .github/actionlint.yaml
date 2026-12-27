@@ -2,10 +2,13 @@
 self-hosted-runner:
   labels:
     - namespace-profile-ohmyshot-build
-    # GitHub-hosted Xcode 27 image. Remove when bundled with actionlint.
-    - xcode-27
+    - namespace-profile-ohmyshot-tests
 
 paths:
+  .github/workflows/ci.yml:
+    # GitHub supports job-level cache-mode. Remove when actionlint recognizes it.
+    ignore:
+      - '^unexpected key "cache-mode" for "job" section\.'
   .github/workflows/clickup-sync.yml:
     # GitHub supports queue: max. Remove when actionlint supports it (rhysd/actionlint#657).
     ignore:

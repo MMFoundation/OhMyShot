@@ -1,12 +1,16 @@
 # Selects the Xcode the app needs (the macOS 27 SDK or later) for the rest of the job, and installs what building the
 # app takes besides: the Metal Toolchain (MLX's kernels) and XcodeGen. The CI and Release workflows share it.
 name: Set up Xcode
-description: Select Xcode, and install the Metal Toolchain and XcodeGen
+description: Select Xcode and optionally install the Metal Toolchain and XcodeGen
 
 inputs:
   xcode:
-    description: An Xcode version, as /Applications/Xcode_<version>.app on GitHub's images, or the path of an Xcode
+    description: An Xcode version, as /Applications/Xcode_<version>.app on Namespace, or the path of an Xcode
     required: true
+  install-build-tools:
+    description: Install Metal and XcodeGen for a full application build
+    required: false
+    default: 'true'
 
 outputs:
   build:
@@ -47,6 +51,7 @@ runs:
         echo "build=$(xcodebuild -version | sed -n 's/^Build version //p')" >> "$GITHUB_OUTPUT"
 
     - name: Install the Metal Toolchain and XcodeGen
+      if: inputs.install-build-tools == 'true'
       shell: bash
       run: |
         if ! xcodebuild -showComponent MetalToolchain 2>/dev/null | grep -q "Status: installed"; then
