@@ -173,18 +173,24 @@ struct GeneralSettingsView: View {
                 }
             }
             SettingsRow(String(localized: "Keep captures", bundle: .module)) {
-                HStack(spacing: 8) {
-                    Picker(selection: retention.binding) {
-                        ForEach(HistoryRetention.allCases, id: \.self) { retention in
-                            Text(retention.title).tag(retention)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Picker(selection: retention.binding) {
+                            ForEach(HistoryRetention.allCases, id: \.self) { retention in
+                                Text(retention.title).tag(retention)
+                            }
+                        } label: {
+                            Text("Keep captures", bundle: .module)
                         }
-                    } label: {
-                        Text("Keep captures", bundle: .module)
+                        .labelsHidden()
+                        .fixedSize()
+                        Button(action: openHistory) {
+                            Text("Open Capture History", bundle: .module)
+                        }
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    Button(action: openHistory) {
-                        Text("Open Capture History", bundle: .module)
+                    if settings.historyRetention == .forever {
+                        SettingsWarning(HistoryRetention.foreverNotice)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

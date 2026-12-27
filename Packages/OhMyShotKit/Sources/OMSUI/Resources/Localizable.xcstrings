@@ -8963,6 +8963,40 @@
         }
       }
     },
+    "Captures stay here until you delete them." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las capturas se quedan aquí hasta que las elimines."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les captures restent ici jusqu’à ce que vous les supprimiez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャは削除するまでここに保持されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截图和录屏会一直保留在这里，直到你将其删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取內容會在此保留，直到你將其刪除。"
+          }
+        }
+      }
+    },
     "Captures won’t be kept anywhere." : {
       "localizations" : {
         "es" : {
@@ -21617,6 +21651,40 @@
         }
       }
     },
+    "Forever" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siempre"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indéfiniment"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無期限"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久"
+          }
+        }
+      }
+    },
     "Forget" : {
       "localizations" : {
         "es" : {
@@ -24330,6 +24398,40 @@
         }
       }
     },
+    "History can fill your disk. Back it up before opening an older version of OhMyShot, which may delete captures older than a week." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El historial puede llenar el disco. Haz una copia de seguridad antes de abrir una versión anterior de OhMyShot, ya que podría eliminar las capturas de hace más de una semana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’historique peut remplir le disque. Sauvegardez-le avant d’ouvrir une ancienne version d’OhMyShot, qui risque de supprimer les captures de plus d’une semaine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "履歴でディスクの空き容量がなくなることがあります。旧バージョンのOhMyShotでは1週間を過ぎたキャプチャが削除される場合があるため、起動前に履歴をバックアップしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截图和录屏可能占满磁盘。旧版 OhMyShot 可能会删除一周前的截图和录屏，请在打开旧版前备份历史记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取內容可能會用盡磁碟空間。舊版 OhMyShot 可能會刪除超過一週的擷取內容，請在開啟舊版前備份擷取記錄。"
+          }
+        }
+      }
+    },
     "History is off, so captures are removed when their card closes." : {
       "localizations" : {
         "es" : {
@@ -26516,6 +26618,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繼續編輯"
+          }
+        }
+      }
+    },
+    "Keep Forever" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar siempre"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conserver indéfiniment"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無期限に保持"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久保留"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久保留"
           }
         }
       }

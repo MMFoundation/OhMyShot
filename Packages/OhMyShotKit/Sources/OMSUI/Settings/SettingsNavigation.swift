@@ -57,7 +57,8 @@ extension SettingsTab {
                 ], keywords: String(localized: "SEARCH_KEYWORDS_DELETING", defaultValue: "trash, permanently, erase, remove, skip the trash, delete forever", bundle: .module)),
                 SettingsSearchRow(String(localized: "Keep captures", bundle: .module), terms: [
                     String(localized: "Open Capture History", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_KEEP_CAPTURES", defaultValue: "retention, history, delete old captures, expire, disk space", bundle: .module)),
+                    String(localized: "Keep Forever", bundle: .module),
+                ] + HistoryRetention.allCases.map(\.title), keywords: String(localized: "SEARCH_KEYWORDS_KEEP_CAPTURES", defaultValue: "retention, history, delete old captures, expire, disk space", bundle: .module)),
                 SettingsSearchRow(String(localized: "Usage Data", bundle: .module), terms: [
                     String(localized: "Send optional usage data", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_USAGE_DATA", defaultValue: "telemetry, analytics, statistics, privacy", bundle: .module)),
