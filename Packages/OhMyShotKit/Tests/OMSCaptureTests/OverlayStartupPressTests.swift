@@ -24,13 +24,14 @@ struct OverlayStartupPressTests {
         private let presented: AsyncStream<CGDirectDisplayID>
         private let started: AsyncStream<Void>
 
-        init(purpose: OverlayController.Purpose = .screenshot, freezes: Bool = true) throws {
+        init(purpose: OverlayController.Purpose = .screenshot, freezes: Bool = true, textBlocks: [CGRect]? = nil) throws {
             let display = OverlayStartupPressTests.display
             controller = OverlayController(
                 layoutProvider: { DisplayLayout(displays: [display]) },
                 capturer: ScreenCapturer(content: ShareableContentCache()), spaceNotifications: NotificationCenter()
             )
             controller.presentsPanels = false
+            controller.textBlocks = textBlocks.map { blocks in TextBlockFinder(isOn: { true }, find: { _ in blocks }) }
             controller.freezesScreen = freezes
             controller.disablesStartupWatchdogForTesting = true
             let context = try #require(CGContext(
@@ -59,8 +60,8 @@ struct OverlayStartupPressTests {
         }
 
         @discardableResult
-        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> Bool {
-            handler?(type, CGPoint(x: x, y: y), []) ?? false
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+            handler?(type, CGPoint(x: x, y: y), modifiers) ?? false
         }
 
         /// Returns once the panels are up and the frame is still to come.
@@ -98,6 +99,23 @@ struct OverlayStartupPressTests {
         #expect(session.mouse(.leftMouseUp, 50, 40))
         #expect(session.region == CGRect(x: 10, y: 10, width: 40, height: 30))
         #expect(session.removed == 1)
+    }
+
+    /// Command used before the overlay had input counts for the rest of the drag, as it does after.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func commandBeforeInputKeepsTheEdgesOffText(command: Bool) async throws {
+        // In the frame's pixels, origin at the top left: x 10 to 50 and y 10 to 40 on the screen.
+        let session = try Session(textBlocks: [CGRect(x: 10, y: 20, width: 40, height: 30)])
+        defer { session.controller.cancel() }
+        session.mouse(.leftMouseDown, 9, 9)
+        session.mouse(.leftMouseDragged, 30, 20, modifiers: command ? .command : [])
+        session.mouse(.leftMouseDragged, 31, 21)
+        await session.takeInput()
+        while session.controller.textSnap == nil { try await Task.sleep(for: .milliseconds(5)) }
+        session.mouse(.leftMouseDragged, 52, 42)
+        session.mouse(.leftMouseUp, 52, 42)
+        let freely = CGRect(x: 9, y: 9, width: 43, height: 33)
+        #expect((session.region == freely) == command)
     }
 
     @Test(.timeLimit(.minutes(1))) func aDragReleasedBeforeInputIsTaken() async throws {

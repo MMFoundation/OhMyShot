@@ -15,6 +15,8 @@ final class StartupPress {
     /// Where the pointer was last, and the keys held then.
     var end = CGPoint.zero
     var modifiers: NSEvent.ModifierFlags = []
+    /// Command was held at some point of the drag, which places the selection's edges freely for the rest of it.
+    var isPlacedFreely = false
     var isReleased = false
     var stop: @MainActor () -> Void = {}
 

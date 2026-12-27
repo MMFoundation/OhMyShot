@@ -447,7 +447,7 @@ public final class OverlayController {
     /// the snapping they make once any are, and the detections still running.
     private var snapsToText = false
     private var textBlocksByDisplay: [CGDirectDisplayID: [CGRect]] = [:]
-    private var textSnap: TextSnap?
+    private(set) var textSnap: TextSnap?
     private var textDetections: [Task<[CGRect], Never>] = []
     /// The pointer in global space, and whether the arrow keys moved the crosshair since the mouse last
     /// did: then a color is taken at the crosshair, not under the hidden pointer.
@@ -1002,9 +1002,11 @@ public final class OverlayController {
         case .leftMouseDown:
             press.start = point
             press.isReleased = false
+            press.isPlacedFreely = false
         case .leftMouseDragged, .leftMouseUp:
             guard press.start != nil, !press.isReleased else { return false }
             press.isReleased = type == .leftMouseUp
+            if type == .leftMouseDragged, modifiers.contains(.command) { press.isPlacedFreely = true }
         default:
             press.start = nil
             return false
@@ -1021,7 +1023,10 @@ public final class OverlayController {
               let display = currentLayout.display(at: start), let view = entries[display.id]?.view, view.mode == .area
         else { return stopStartupPress() }
         beginSelection(on: view, at: start, usingKeyboard: false)
-        if press.end != start { overlayView(view, didDragTo: press.end, modifiers: press.modifiers) }
+        if press.end != start {
+            let modifiers = press.isPlacedFreely ? press.modifiers.union(.command) : press.modifiers
+            overlayView(view, didDragTo: press.end, modifiers: modifiers)
+        }
         guard press.isReleased else {
             Log.capture.notice("Press made before input adopted, still held")
             return
