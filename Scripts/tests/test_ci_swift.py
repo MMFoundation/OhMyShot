@@ -23,6 +23,16 @@ class SwiftSuiteChecks(unittest.TestCase):
         for required in ('ActiveResourcesTests', 'DisplayLayoutTests', 'CardCloseScheduleTests'):
             self.assertGreater(counts[required], 0)
 
+    def test_live_checks_require_the_live_module_and_every_selected_suite(self):
+        report = self.report(ci.LIVE_SUITES).getvalue().replace('OMSCoreTests.', 'OMSLiveTests.')
+        counts = ci.verify(StringIO(report), ci.LIVE_SUITES, 'OMSLiveTests')
+        self.assertEqual(set(counts), set(ci.LIVE_SUITES))
+        with self.assertRaises(ValueError):
+            ci.verify(StringIO(report), ci.LIVE_SUITES)
+        with patch.object(ci, 'run_package') as run:
+            ci.run(True)
+        self.assertEqual([c.args[0] for c in run.call_args_list], ['OhMyShotKit', 'OhMyShotLive'])
+
     def test_zero_cases_missing_or_unexpected_suite_fails(self):
         for suites in [(), ci.SUITES[1:], (*ci.SUITES, 'OtherTests')]:
             with self.subTest(suites=suites), self.assertRaises(ValueError):

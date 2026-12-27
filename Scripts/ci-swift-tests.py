@@ -15,7 +15,13 @@ SUITES = (
 )
 
 
-def verify(report, suites=SUITES):
+LIVE_SUITES = (
+    'LiveFormatTests', 'LiveDeskTests', 'LiveProfileTests', 'LiveTimelineTests', 'LiveMixerTests', 'LiveEffectsTests',
+    'LiveInputPrivacyTests', 'LiveInputSnapshotTests', 'LiveInputLifecycleTests', 'LiveInputAudioTests', 'RTMPWireTests',
+)
+
+
+def verify(report, suites=SUITES, module='OMSCoreTests'):
     counts = Counter()
     for node in ET.parse(report).iter():
         if node.tag == 'testsuite' and any(int(node.get(key, 0)) for key in ('failures', 'errors', 'skipped')):
@@ -24,7 +30,7 @@ def verify(report, suites=SUITES):
             raise ValueError(f'unexpected {node.tag} in Swift tests')
         if node.tag != 'testcase':
             continue
-        suite = node.get('classname', '').removeprefix('OMSCoreTests.')
+        suite = node.get('classname', '').removeprefix(module + '.')
         if suite not in suites or not node.get('name'):
             raise ValueError(f'unexpected test case: {node.attrib}')
         counts[suite] += 1
@@ -34,20 +40,25 @@ def verify(report, suites=SUITES):
     return counts
 
 
-def run(skip_build=False):
+def run_package(package, suites, module, skip_build):
     with tempfile.TemporaryDirectory(prefix='ohmyshot-ci-') as directory:
         report = Path(directory) / 'results.xml'
-        command = ['swift', 'test', '--package-path', 'Packages/OhMyShotKit', '--disable-automatic-resolution',
-                   '--filter', '|'.join(SUITES), '--xunit-output', str(report)]
+        command = ['swift', 'test', '--package-path', f'Packages/{package}', '--disable-automatic-resolution',
+                   '--filter', '|'.join(suites), '--xunit-output', str(report)]
         if skip_build:
             command.append('--skip-build')
         subprocess.run(command, cwd=ROOT, check=True, timeout=24 * 60)
         # SwiftPM may give XCTest the requested path and Swift Testing a sibling file.
         swift_testing = report.with_name('results-swift-testing.xml')
-        counts = verify(swift_testing if swift_testing.exists() else report)
+        counts = verify(swift_testing if swift_testing.exists() else report, suites, module)
         print(f'Passed {sum(counts.values())} tests across {len(counts)} required suites.')
-        for suite in SUITES:
+        for suite in suites:
             print(f'  {suite}: {counts[suite]}')
+
+
+def run(skip_build=False):
+    run_package('OhMyShotKit', SUITES, 'OMSCoreTests', skip_build)
+    run_package('OhMyShotLive', LIVE_SUITES, 'OMSLiveTests', skip_build)
 
 
 if __name__ == '__main__':

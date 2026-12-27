@@ -17,6 +17,7 @@ for option in "$@"; do
             build="$PWD/build/Intel/Build"
             builder=Scripts/build-intel.sh
             ;;
+        --live-production) check=Scripts/tests/LiveProductionChecks.swift ;;
         --recording) check=Scripts/tests/RecordingCoordinatorChecks.swift ;;
         --files) check=Scripts/tests/ScreenshotFilesChecks.swift ;;
         --pdf-reading) check=Scripts/tests/PDFReadingChecks.swift ;;
@@ -29,7 +30,7 @@ for option in "$@"; do
         --capture-routing) check=Scripts/tests/CaptureRoutingChecks.swift ;;
         --capture-settings) check=Scripts/tests/CaptureSettingsChecks.swift ;;
         --no-build) buildFirst=false ;;
-        *) echo "Usage: $0 [--intel] [--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings] [--no-build]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--intel] [--live-production|--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings] [--no-build]" >&2; exit 2 ;;
     esac
 done
 if "$buildFirst"; then "$builder" Debug; fi
