@@ -322,7 +322,7 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Option-Command-I | Image Size. |
 | Command-L, Command-R | Rotate left, rotate right. |
 | Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go with no click, scroll, or zoom in between does that action. |
-| Escape | Cancels a drag, resets a crop, leaves Background, clears the selection, then puts the tool in hand down. |
+| Escape | Backs out one step per press. It finishes text, cancels a drag, resets or leaves Crop, leaves Background, clears the selection, or puts down a tool chosen since opening. With nothing left to cancel, it closes the window like Command-W. |
 
 ## Quick Access card
 

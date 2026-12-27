@@ -72,7 +72,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     var currentThumbnail: CGImage? { model.thumbnail }
 
     private let model: EditorModel
-    private let content: EditorContentView
+    let content: EditorContentView
     private let actions: Actions
     private var fileURL: URL?
     private var previewDocument: AnnotationDocument?
@@ -110,7 +110,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         self.actions = actions
         self.fileURL = fileURL
         let size = Self.preferredSize(for: session.document.pictureSize, scale: session.document.scale)
-        let window = NSWindow(
+        let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -143,6 +143,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         if actions.saveAs != nil {
             content.canvas.onSaveAs = { [weak self] in self?.saveAs() }
         }
+        content.canvas.openingTool = session.tool
         content.canvas.onPrint = { [weak self] in self?.printCapture() }
         content.canvas.onImageSize = { [weak self] in self?.presentImageSize() }
         session.onImageTooLarge = { [weak self] in
@@ -1331,5 +1332,20 @@ final class DragOutView: NSView, NSDraggingSource, CaptureDragSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy] : []
+    }
+}
+
+/// The editor's window: Escape closes it, as ⌘W does, once nothing in it has a use for the key.
+private final class EditorWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        guard event.keyCode == 53, flags.isEmpty else { return super.keyDown(with: event) }
+        guard !event.isARepeat, attachedSheet == nil, !(firstResponder is NSText),
+              let canvas = (windowController as? AnnotationEditorWindowController)?.content.canvas else { return }
+        // Tool and crop controls can have focus. Give the canvas its usual chance to cancel a draft
+        // before performClose commits pending edits in the window delegate.
+        if firstResponder !== canvas, canvas.handleKey(event) { return }
+        guard !canvas.isDragging, !canvas.isEditingText, !canvas.session.isInLiveChange else { return }
+        performClose(nil)
     }
 }
