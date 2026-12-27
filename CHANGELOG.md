@@ -9,6 +9,12 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+### Live Production preview
+
+- Prepare scenes with images, displays, windows and cameras. Use **Cut** or **Dissolve** to change the public program while keeping the next scene private.
+- Mix microphone and computer audio separately. Adjust gain and balance, mute each input or apply a gate, compression and EQ.
+- Save output profiles, record a local movie and stream to an RTMP or RTMPS server independently. The optional virtual camera requires a separately signed build. [Setup and verification status](Docs/recording-roadmap.md) · [#158]
+
 ### Capture, history and annotation
 
 - Start dragging as soon as you invoke Capture Area. The frozen overlay now picks up a drag that began while the screen was being captured. ([#168])
@@ -800,6 +806,7 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 [Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...HEAD
 [0.12.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.2
 [0.12.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...v0.12.2
+[#158]: https://github.com/MMFoundation/OhMyShot/issues/158
 [#164]: https://github.com/MMFoundation/OhMyShot/pull/164
 [#166]: https://github.com/MMFoundation/OhMyShot/pull/166
 [#167]: https://github.com/MMFoundation/OhMyShot/pull/167

@@ -76,7 +76,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🔒 本地优先，数据透明</h3>
-      截图、录屏、识别出的文字、文件名和剪贴板内容默认留在你的 Mac 上，绝不发送给 MMFoundation——只有当你主动分享（如通过邮件、macOS 系统共享或上传到你自己的存储），或主动开启填写了个人
+      截图、录屏、识别出的文字、文件名和剪贴板内容默认留在你的 Mac 上，绝不发送给 MMFoundation——只有当你主动分享（如通过邮件、macOS 系统共享或上传到你自己的存储）、主动开始直播，或主动开启填写了个人
       API Key 的云端 OCR 模型时才会离开本机。正式版默认发送<a href="#optional-usage-data">匿名每日使用计数</a>（自 v0.3.0 起默认开启，可在「设置 › 通用 › 使用数据」一键关闭，详见<a href="https://www.ohmyshot.org/zh/privacy/">隐私声明</a>）。
     </td>
     <td width="50%" valign="top">
@@ -156,6 +156,11 @@ OhMyShot 还会出现在其他 App 的分享菜单中（用来标注、贴图或
   <br>
   <sub>像素标尺自动吸附界面边缘 —— <a href="https://www.ohmyshot.org/zh/#try">前往官网在浏览器中直接体验截图、OCR、测量与取色 →</a></sub>
 </p>
+
+### 源码构建中的直播制作
+
+从菜单栏打开「直播制作…」，把图片、窗口、显示器和摄像头放进同一场景。用「直切」或「叠化」把预览切换为播出画面，分别调整电脑音频和麦克风音量，然后录制到本地或推流到 RTMP、RTMPS 服务器。开始直播前需要单独确认。
+[使用说明和验证进度](Docs/recording-roadmap.md)列出了还需实测的设备与平台。[虚拟摄像头](Docs/virtual-camera.md)需要包含已签名系统扩展的可选构建。
 
 <a id="power-budget"></a>
 
@@ -268,7 +273,7 @@ Debug 版不会启用报告服务。
 | [Docs/automation.md](Docs/automation.md) | URL 命令、快捷指令、聚焦搜索和 Raycast 扩展 |
 | [Docs/ocr.md](Docs/ocr.md) | 文字识别的分层设计与基准测试 |
 | [Docs/capture-picker.md](Docs/capture-picker.md) | 选择区域时光标处的放大镜 |
-| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | 录制、场景、直播与虚拟摄像头的后续规划 |
+| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | 直播制作的使用说明、验证进度和待办事项 |
 | [Docs/measurement-snapping.md](Docs/measurement-snapping.md) | 像素标尺的边缘吸附 |
 | [Docs/localization.md](Docs/localization.md) | 新增或改进翻译 |
 | [Docs/perf.md](Docs/perf.md) | 全部性能与功耗测量记录 |

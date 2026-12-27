@@ -85,7 +85,7 @@
     <td width="50%" valign="top">
       <h3>🔒 Local-first &amp; transparent</h3>
       Captures, recognized text, file names, and clipboard contents stay on your Mac by default — they leave your Mac
-      only when you explicitly share them (via email, macOS Share, or uploads to storage you own) or enable cloud OCR
+      only when you explicitly share them (via email, macOS Share, or uploads to storage you own), start streaming, or enable cloud OCR
       with your own API key, and are never sent to MMFoundation. Release builds send <a href="#optional-usage-data">anonymous daily usage counts</a> (on by default
       since v0.3.0, one-click opt-out in Settings › General › Usage Data;
       <a href="https://www.ohmyshot.org/privacy/">Privacy Notice</a>).
@@ -197,6 +197,14 @@ System Settings › General › Login Items & Extensions › Sharing) and in Fin
   <br>
   <sub>Measure snaps to UI edges in real pixels — <a href="https://www.ohmyshot.org/#try">try Capture Area, OCR, Measure, and Pick Color live in your browser →</a></sub>
 </p>
+
+### Live Production in the source build
+
+Open **Live Production…** from the menu bar to prepare a scene with images, windows, displays and cameras.
+Use **Cut** or **Dissolve** to put the preview on program, mix computer audio and microphone input,
+and record locally or broadcast to an RTMP or RTMPS server. Going live requires a separate confirmation.
+The [walkthrough and test status](Docs/recording-roadmap.md) cover the remaining hardware and service checks.
+The [optional virtual camera](Docs/virtual-camera.md) needs a separately signed build.
 
 ## Power budget
 
@@ -311,7 +319,7 @@ and clears the local report file, with the days it was used. Debug builds leave 
 | [Docs/automation.md](Docs/automation.md) | URL commands, Shortcuts, Spotlight, and the Raycast extension |
 | [Docs/ocr.md](Docs/ocr.md) | How text recognition is layered, and its benchmark |
 | [Docs/capture-picker.md](Docs/capture-picker.md) | The magnifier at the pointer while you choose an area |
-| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | Proposed recording, scenes, streaming and virtual camera work |
+| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | Live Production setup, verification and remaining work |
 | [Docs/measurement-snapping.md](Docs/measurement-snapping.md) | The pixel ruler's edge snapping |
 | [Docs/localization.md](Docs/localization.md) | Adding or improving a translation |
 | [Docs/perf.md](Docs/perf.md) | Every performance and power measurement |
