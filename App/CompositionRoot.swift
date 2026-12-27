@@ -523,7 +523,7 @@ final class CompositionRoot {
         replayStorage = coordinator
     }
 
-    private func observeOverlaySettings(_ settings: SettingsStore) {
+    private func observeTextReaderSettings(_ settings: SettingsStore) {
         observations.append(Task {
             for await languages in observeValues({ settings.ocrLanguages }) {
                 TextRecognition.setDefaultLanguages(languages)
@@ -546,6 +546,10 @@ final class CompositionRoot {
                 self?.textCapture.releaseIdleModels()
             }
         })
+    }
+
+    private func observeOverlaySettings(_ settings: SettingsStore) {
+        observeTextReaderSettings(settings)
         observations.append(Task { [weak self] in
             for await format in observeValues({ settings.colorFormat }) {
                 // Every overlay's magnifier reads in it, not only Pick Color's: C copies it while capturing.

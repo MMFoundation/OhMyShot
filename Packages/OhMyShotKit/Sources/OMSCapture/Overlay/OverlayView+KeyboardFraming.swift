@@ -17,6 +17,9 @@ extension OverlayView {
     }
 
     func confirmSelection(with event: NSEvent) {
+        // Confirm a retained highlight before Shift-Return can anchor a new keyboard frame.
+        if adjustmentState == .kept, !isDraggingSelection,
+           delegate?.overlayView(self, confirmAutomaticWindowWith: event.modifierFlags) == true { return }
         if handleKeyboardFrameReturn(event) { return }
         if confirmAutomaticSelection(with: event.modifierFlags) { return }
         if confirmWindowSelection(target: hoveredWindow, element: pickedElement?.frame, modifiers: event.modifierFlags) { return }
@@ -87,7 +90,7 @@ extension OverlayView {
     }
 
     private func confirmAutomaticSelection(with modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard mode == .area, isAllInOne || adjusted != nil, !isDraggingSelection else { return false }
+        guard mode == .area, isAllInOne, !isDraggingSelection else { return false }
         if purpose == .screenshot, !selectedWindows.isEmpty {
             delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: modifiers.subtracting(.shift))
             return true

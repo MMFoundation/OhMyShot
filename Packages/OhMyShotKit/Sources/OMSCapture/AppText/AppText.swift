@@ -368,9 +368,8 @@ nonisolated public struct WindowElement: Equatable, Sendable {
 }
 
 /// The parts of a window under a point, read through Accessibility for window mode's scroll wheel, which goes into
-/// them and back out, and for an area that snaps to the part under the pointer. Always off the main thread, one read at
-/// a time: an app takes up to a tenth of a second to answer each question, which the pointer cannot wait for. Apps that share
-/// nothing until asked (Chrome, Electron) give no parts to the wheel, and to an area only once `PartSharing` has asked.
+/// them and back out, and for areas that snap to parts. Read off the main thread. Apps such as Chrome and
+/// Electron can expose just the window. Leave their accessibility settings alone in both modes.
 nonisolated enum ElementChain {
     /// The parts of window `window` (its frame in AppKit's global space) of app `pid` under `point` (AppKit's global
     /// space), smallest first, up to and not including the window itself: each one's frame cut to the window, without

@@ -24,7 +24,10 @@ extension OverlayView {
                 : String(localized: "Press Space or A for area only. Use Tab to cycle windows and Return to choose.", bundle: .module)
             help = Sentences.joined(help, selectionKeys)
         }
-        if supportsKeyboardFraming { help = keyboardFramingHelp(after: help) }
+        if canStepAreaElements {
+            help = Sentences.joined(help, String(localized: "Scroll to choose a part of the window.", bundle: .module))
+        }
+        if supportsKeyboardFraming, adjustmentState != .kept { help = keyboardFramingHelp(after: help) }
         if selfTimerDelay != nil, !isDraggingSelection {
             let count = selfTimerBar.availableDelays.count
             let delayKeys = isAllInOne
@@ -48,7 +51,8 @@ extension OverlayView {
         }
         if isDraggingSelection, mode == .area { return dragRows }
         var rows = mode == .window ? windowRows : areaRows
-        if supportsKeyboardFraming {
+        if canStepAreaElements { rows.append(Self.wheelRow) }
+        if supportsKeyboardFraming, adjustmentState != .kept {
             rows.append(ShortcutPanel.Row(key: KeyCap.shiftReturn, label: String(localized: "Set the first corner", bundle: .module)))
         }
         if selfTimerDelay != nil {
@@ -56,7 +60,36 @@ extension OverlayView {
             let key = isAllInOne ? "1–\(selfTimerBar.availableDelays.count)" : "D"
             rows.append(ShortcutPanel.Row(key: key, label: String(localized: "Change the delay", bundle: .module)))
         }
-        return rows + [.explainKeys, .cancel]
+        let escape = adjustmentState == .none
+            ? ShortcutPanel.Row.cancel
+            : ShortcutPanel.Row(key: KeyCap.escape, label: String(localized: "Start over", bundle: .module))
+        return rows + [.explainKeys, escape]
+    }
+
+    private static var wheelRow: ShortcutPanel.Row {
+        ShortcutPanel.Row(key: KeyCap.wheel, label: String(localized: "Part of the window", bundle: .module))
+    }
+
+    private var adjustsHighlight: Bool {
+        mode == .area && snapsToElements && !isAllInOne && !isDraggingSelection
+            && (highlightedWindow != nil || adjustmentState != .none)
+    }
+
+    private var highlightRows: [ShortcutPanel.Row] {
+        var rows = [
+            ShortcutPanel.Row(key: KeyCap.shift, label: String(localized: "Resize all edges", bundle: .module)),
+            ShortcutPanel.Row(key: KeyCap.option, label: String(localized: "Resize opposite edges", bundle: .module)),
+            ShortcutPanel.Row(key: KeyCap.command, label: String(localized: "Resize one edge", bundle: .module)),
+            ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Hold to move, tap for window", bundle: .module)),
+        ]
+        if adjustmentState == .kept {
+            rows.append(ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Confirm selection", bundle: .module)))
+        }
+        if let adjustAreaRow { rows.append(adjustAreaRow) }
+        if selectsLiveTranslation {
+            rows.append(ShortcutPanel.Row(key: "F", label: String(localized: "Translate the whole screen", bundle: .module)))
+        }
+        return rows + [Self.movePixelRow]
     }
 
     /// All-In-One's Window chip already names its W.
@@ -65,9 +98,7 @@ extension OverlayView {
         if canCycleWindow { rows.append(ShortcutPanel.Row(key: KeyCap.tab, label: Self.nextWindow)) }
         rows.append(confirmWindowRow)
         if canAddWindows { rows.append(Self.addWindowsRow) }
-        if canPickWindowElement {
-            rows.append(ShortcutPanel.Row(key: KeyCap.wheel, label: String(localized: "Part of the window", bundle: .module)))
-        }
+        if canPickWindowElement { rows.append(Self.wheelRow) }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Choose an area", bundle: .module)))
         if opensWindowChooser, !isAllInOne { rows.append(Self.allWindowsRow) }
         return rows
@@ -75,7 +106,8 @@ extension OverlayView {
 
     /// Before a drag, as the purpose's help says.
     private var areaRows: [ShortcutPanel.Row] {
-        switch purpose {
+        if adjustsHighlight { return highlightRows }
+        return switch purpose {
         case .color:
             [
                 ShortcutPanel.Row(key: KeyCap.returnKey, label: Self.copyColor),
@@ -217,6 +249,9 @@ extension OverlayView {
             }
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
+        if adjustsHighlight {
+            return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Hold Space to move it or tap Space to choose a window. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
+        }
         var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
             ? String(localized: "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over.", bundle: .module)
             : areaSelectionHelp
@@ -352,7 +387,7 @@ extension OverlayView {
     /// Tells VoiceOver what the crosshair is on now (the color, or the measurement), for keys that move it
     /// or change the reading; the pointer's own moves only update the value.
     func announceValue() {
-        if supportsKeyboardFraming, purpose != .measure, !isDraggingSelection, let pointer = currentPointer {
+        if supportsKeyboardFraming, purpose != .measure, !isDraggingSelection, highlightedWindow == nil, let pointer = currentPointer {
             let pixel = pixelCoordinate(at: pointer)
             setAccessibilityValue(String(localized: "Crosshair at \(pixel.x), \(pixel.y) pixels from the top left.", bundle: .module))
         }

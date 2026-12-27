@@ -35,12 +35,12 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let controller = try makeController()
         controller.freezesScreen = false
         controller.snapsToElements = snaps
+        controller.shortcutHints = .always
         var made: Session?
         controller.begin(purpose: purpose, options: allInOne ? .init(allInOne: .init()) : .init()) { made?.outcome = $0 }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         let chain = parts ?? [label, button, sidebar]
         view.canReadElements = { allowed }
-        view.askForElements = { _ in false }
         view.readElements = { _, _, _, _ in chain }
         controller.injectHoverWindows([window])
         let session = Session(controller: controller, view: view)
@@ -167,6 +167,129 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         press(session, .command)
         move(session, by: 194, 0)
         #expect(session.view.adjusted == grown(button.frame, right: 64, top: 9))
+    }
+
+    @Test func shortcutsAndSpokenSizeFollowTheHighlightAcrossDisplays() async throws {
+        let session = try await beginAdjusting([], purpose: .text)
+        defer { session.controller.cancel() }
+        let view = session.view
+        #expect(view.keyHelp.contains("Shift, Option or Command"))
+        #expect(view.debugShortcuts.map(\.key).starts(with: ["⇧", "⌥", "⌘", "Space"]))
+        #expect(view.debugShortcuts.contains { $0.key == "Scroll" })
+        #expect(view.debugShortcuts.contains { $0.key == "⇧↩" })
+        #expect(view.accessibilityValue() as? String == "button  ·  160 × 60")
+        press(session, .shift)
+        move(session, by: 10, 0)
+        press(session, [])
+        #expect(view.accessibilityValue() as? String == "200 × 100")
+        #expect(view.debugShortcuts.contains { $0.key == "↩" })
+        #expect(!view.debugShortcuts.contains { $0.key == "⇧↩" || $0.key == "Scroll" })
+        let other = try #require(session.controller.overlayView(for: Self.displayB.id))
+        hover(session, at: CGPoint(x: Self.displayB.frame.midX, y: Self.displayB.frame.midY))
+        #expect(other.debugShortcuts.contains { $0.key == "↩" })
+        #expect(other.debugShortcuts.last?.label == "Start over")
+        other.keyDown(with: try key("\u{1b}", code: 53))
+        #expect(other.debugShortcuts.last?.label == "Cancel")
+        #expect(other.debugShortcuts.contains { $0.key == "⇧↩" })
+        #expect(!other.debugShortcuts.contains { $0.key == "↩" })
+    }
+
+    @Test func allInOneKeepsItsOwnShiftAndSpaceActionsWhileSnapping() async throws {
+        let session = try begin(allInOne: true)
+        defer { session.controller.cancel() }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        let rows = session.view.debugShortcuts
+        #expect(rows.contains { $0.key == "Scroll" })
+        #expect(rows.contains { $0.key == "⇧" && $0.label == "Click to add windows" })
+        #expect(rows.contains { $0.key == "Space" && $0.label == "Area only" })
+        #expect(!session.view.keyHelp.contains("resize all edges"))
+    }
+
+    @Test func ownWindowsAndDeniedPermissionsDoNotStartAXReads() throws {
+        for own in [true, false] {
+            let session = try begin(allowed: own)
+            defer { session.controller.cancel() }
+            if own {
+                session.controller.injectHoverWindows([
+                    WindowTarget(id: 7, frame: window.frame, ownerName: "OhMyShot", title: nil, pid: getpid())
+                ])
+            }
+            hover(session)
+            #expect(session.view.elementLookup == nil)
+            #expect(session.view.snappedElement == nil)
+            #expect(session.view.highlightedWindow?.area == window.frame)
+        }
+    }
+
+    @Test func returnFromAnotherDisplayTakesTheAdjustedArea() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        move(session, by: 15, 0)
+        press(session, [])
+        let other = try #require(session.controller.overlayView(for: Self.displayB.id))
+        hover(session, at: CGPoint(x: Self.displayB.frame.midX, y: Self.displayB.frame.midY))
+        #expect(session.controller.firstResponder(on: Self.displayB.id) === other)
+        #expect(other.adjusted == nil)
+        other.keyDown(with: try key("\r", code: 36))
+        #expect(region(session.outcome) == button.frame.insetBy(dx: -15, dy: -15))
+    }
+
+    @Test func shiftReturnConfirmsAChangedHighlightBeforeAnchoringAKeyboardFrame() async throws {
+        let session = try await beginAdjusting(.shift, purpose: .text)
+        defer { session.controller.cancel() }
+        move(session, by: 12, 0)
+        session.view.keyDown(with: try key("\r", code: 36, modifiers: .shift))
+        #expect(region(session.outcome) == button.frame.insetBy(dx: -12, dy: -12))
+        #expect(!session.view.isKeyboardFraming)
+    }
+
+    @Test func shiftReturnWithoutResizingStillAnchorsAKeyboardFrame() async throws {
+        let session = try await beginAdjusting(.shift, purpose: .text)
+        defer { session.controller.cancel() }
+        session.view.keyDown(with: try key("\r", code: 36, modifiers: .shift))
+        #expect(session.view.isKeyboardFraming && session.outcome == nil && session.view.adjusted == nil)
+    }
+
+    @Test func carryingAnElementAtTheDisplayEdgeRetainsOnlyTheVisiblePart() async throws {
+        let edge = WindowElement(frame: CGRect(x: 100_700, y: 200, width: 150, height: 80), name: "group")
+        let session = try begin(parts: [edge])
+        defer { session.controller.cancel() }
+        session.controller.injectHoverWindows([window.with(frame: CGRect(x: 100_600, y: 180, width: 300, height: 200))])
+        hover(session, at: CGPoint(x: 100_740, y: 220))
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == edge }
+        try #require(session.view.snappedElement == edge)
+        press(session, [])
+        try space(session, down: true)
+        hover(session, at: CGPoint(x: 100_730, y: 220))
+        try space(session, down: false)
+        let expected = edge.frame.intersection(Self.displayA.frame).offsetBy(dx: -10, dy: 0)
+        #expect(session.view.adjusted == expected)
+        session.view.keyDown(with: try key("\r", code: 36))
+        #expect(region(session.outcome) == expected)
+    }
+
+    @Test func aStationarySpaceTapAfterResizingSwitchesToWindowSelection() async throws {
+        let session = try await beginAdjusting(.command)
+        defer { session.controller.cancel() }
+        move(session, by: 10, 0)
+        press(session, [])
+        try space(session, down: true)
+        try space(session, down: false)
+        #expect(session.view.mode == .window && session.view.adjusted == nil && !session.view.showsHand)
+    }
+
+    @Test func cancellingAPressOnAnAdjustmentRestoresTracking() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        move(session, by: 15, 0)
+        press(session, [])
+        session.controller.overlayView(session.view, didPressAt: onButton)
+        session.controller.overlayViewDidResetDrag(session.view)
+        hover(session)
+        #expect(session.view.adjusted == nil)
+        try await waitUntil(200, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        #expect(session.view.snappedElement == button)
     }
 
     @Test func spaceCarriesAChangedHighlight() async throws {
@@ -330,74 +453,6 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(session.view.adjusted == nil && session.view.snappedElement == button)
     }
 
-    @Test func aStillPointerPicksAPartThatArrivesOnceItsAppWasAsked() async throws {
-        let session = try begin()
-        defer { session.controller.cancel() }
-        session.view.elementArrival = .seconds(30)
-        let asked = Mutex(false), reads = Mutex(0), chain = [button, sidebar]
-        session.view.askForElements = { _ in asked.withLock { let first = !$0; $0 = true; return first } }
-        session.view.readElements = { _, _, _, _ in reads.withLock { $0 += 1; return $0 > 2 ? chain : [] } }
-        hover(session)
-        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
-        #expect(session.view.snappedElement == button)
-    }
-
-    /// Apps as `PartSharing` finds them: what each has on, by attribute, nil where one doesn't answer.
-    private final class Apps: Sendable {
-        let on = Mutex<[String: Bool?]>(["parts": false])
-        var sharing: PartSharing {
-            PartSharing(access: .init(
-                isAllowed: { true }, attributes: { _ in ["parts"] },
-                isOn: { attribute, _ in self.on.withLock { $0[attribute] ?? nil } },
-                set: { attribute, isOn, _ in self.on.withLock { $0[attribute] = isOn } }
-            ))
-        }
-        var isSharing: Bool? { on.withLock { $0["parts"] ?? nil } }
-    }
-
-    @Test func anAppAskedForItsPartsIsPutBackAndNotAskedForAnOverlayThatIsGone() {
-        let apps = Apps(), sharing = apps.sharing, session = PartSharing.Session()
-        #expect(sharing.ask(42, for: session) && apps.isSharing == true)
-        #expect(!sharing.ask(42, for: session))
-        sharing.restore(session)
-        #expect(apps.isSharing == false)
-        #expect(!sharing.ask(42, for: session) && apps.isSharing == false)
-    }
-
-    @Test func anAppTheNextOverlayUsesIsPutBackWithThatOne() {
-        let apps = Apps(), sharing = apps.sharing, first = PartSharing.Session(), next = PartSharing.Session()
-        #expect(sharing.ask(42, for: first))
-        #expect(!sharing.ask(42, for: next))
-        sharing.restore(first)
-        #expect(apps.isSharing == true)
-        sharing.restore(next)
-        #expect(apps.isSharing == false)
-    }
-
-    @Test(arguments: [true, nil])
-    func anAppThatSharesAlreadyOrGivesNoAnswerIsLeftAsItIs(state: Bool?) {
-        let apps = Apps(), sharing = apps.sharing, session = PartSharing.Session()
-        apps.on.withLock { $0["parts"] = .some(state) }
-        #expect(!sharing.ask(42, for: session) && apps.isSharing == state)
-        sharing.restore(session)
-        #expect(apps.isSharing == state)
-    }
-
-    @Test func endingAnotherWayThanItBeganPutsAppsBack() async throws {
-        let apps = Apps(), controller = try makeController()
-        controller.freezesScreen = false
-        controller.snapsToElements = true
-        controller.partSharing = apps.sharing
-        controller.begin(purpose: .screenshot, options: .init(allInOne: .init())) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
-        #expect(view.askForElements(42) && apps.isSharing == true)
-        // As All-In-One does for Pick Color and Measure, which snap to nothing.
-        controller.snapsToElements = false
-        controller.cancel()
-        try await waitUntil(2000, interval: .milliseconds(5)) { apps.isSharing == false }
-        #expect(apps.isSharing == false)
-    }
-
     @Test func shiftReachesEveryDisplayInAllInOne() async throws {
         let session = try begin(allInOne: true)
         defer { session.controller.cancel() }
@@ -411,22 +466,9 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(session.view.snappedElement == button)
     }
 
-    @Test func appsBuiltOnChromiumAreToldByTheirHelpers() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "PartSharing-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        func app(_ name: String, holding path: String) throws -> URL {
-            let app = root.appending(path: name)
-            try FileManager.default.createDirectory(at: app.appending(path: "Contents/Frameworks/\(path)"), withIntermediateDirectories: true)
-            return app
-        }
-        #expect(PartSharing.engine(of: try app("Slack.app", holding: "Electron Framework.framework")) == .electron)
-        #expect(PartSharing.engine(of: try app("Arc.app", holding: "ArcCore.framework/Helpers/Browser Helper (Renderer).app")) == .chromium)
-        #expect(PartSharing.engine(of: try app("Spotify.app", holding: "Spotify Helper (Renderer).app")) == .chromium)
-        #expect(PartSharing.engine(of: try app("Notes.app", holding: "Sparkle.framework")) == nil)
-    }
-
-    @Test func aDragBackToWhereItBeganTakesNothing() async throws {
-        let session = try begin()
+    @Test(arguments: [OverlayController.Purpose.screenshot, .record])
+    func aDragBackToWhereItBeganTakesNothing(purpose: OverlayController.Purpose) async throws {
+        let session = try begin(purpose: purpose)
         defer { session.controller.cancel() }
         hover(session)
         try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
@@ -434,7 +476,29 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         session.controller.overlayView(session.view, didDragTo: CGPoint(x: onButton.x + 50, y: onButton.y - 50), modifiers: [])
         session.controller.overlayView(session.view, didDragTo: onButton, modifiers: [])
         session.controller.overlayView(session.view, didReleaseWith: [])
-        #expect(session.outcome == nil && session.controller.isActive)
+        #expect(session.outcome == nil && session.controller.isActive && session.controller.recordingSetup == nil)
+    }
+
+    @Test func scrollingSetupCanAlwaysAcceptTheResizedHighlight() async throws {
+        let session = try await beginAdjusting(.shift, purpose: .scroll)
+        defer { session.controller.cancel() }
+        move(session, by: 10, 0)
+        move(session, by: -30, 0)
+        #expect(session.view.adjusted?.height == AreaFrame.smallest)
+        session.view.keyDown(with: try key("\r", code: 36, modifiers: .shift))
+        #expect(session.controller.scrollingSetup != nil)
+    }
+
+    @Test func losingTheLiveWindowCancelsEvenAfterResizing() async throws {
+        let session = try await beginAdjusting(.shift)
+        defer { session.controller.cancel() }
+        move(session, by: 10, 0)
+        session.controller.injectHoverWindows([])
+        session.view.keyDown(with: try key("\r", code: 36))
+        guard case .cancelled = session.outcome else {
+            Issue.record("The adjusted window was no longer visible")
+            return
+        }
     }
 
     @Test func withTheSettingOffNothingIsHighlightedAndAClickTakesNothing() throws {
@@ -521,6 +585,27 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
     private func notch(_ lines: Int32) throws -> NSEvent {
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
         return try #require(NSEvent(cgEvent: event))
+    }
+
+    @Test func theWheelReadsTheChildAtTheNewPointInsideTheSelectedGroup() async throws {
+        let session = try begin()
+        defer { session.controller.cancel() }
+        let sibling = WindowElement(frame: button.frame.offsetBy(dx: 0, dy: -80), name: "other")
+        let next = CGPoint(x: onButton.x, y: onButton.y - 80)
+        let group = sidebar, original = button
+        session.view.readElements = { point, _, _, _ in [point == next ? sibling : original, group] }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        let probe = try notch(1)
+        let out: Int32 = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
+        session.view.scrollWheel(with: try notch(out))
+        #expect(session.view.snappedElement == sidebar)
+        hover(session, at: next)
+        session.view.scrollWheel(with: try notch(-out))
+        await session.view.elementLookup?.value
+        #expect(session.view.snappedElement == sibling)
+        click(session, at: next)
+        #expect(region(session.outcome) == sibling.frame)
     }
 
     @Test func theWheelGoesOutToTheWindowAndInToTheSmallestPart() async throws {

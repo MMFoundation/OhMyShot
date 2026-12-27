@@ -405,52 +405,49 @@ private struct SettingsWell: ViewModifier {
     }
 }
 
-/// A line under a setting that needs Accessibility while OhMyShot doesn't have it, with the way to it.
-struct AccessibilityWarning: View {
-    let text: Text
-    let permissions: PermissionCenter
-    /// Whether macOS was asked isn't observed, so the button's name is read again after it was.
+/// Keep the permission prompt and its retry button together. Request access only on an explicit action.
+struct AccessibilityToggle: View {
+    @Binding var isOn: Bool
+    let permissions: PermissionCenter?
+    let title: Text
+    let warning: Text
+    /// Whether macOS was asked lives in UserDefaults, outside PermissionCenter’s observed statuses.
     @State private var askRevision = 0
-
-    init(_ text: Text, permissions: PermissionCenter) {
-        self.text = text
-        self.permissions = permissions
-    }
 
     var body: some View {
         let _ = askRevision
-        VStack(spacing: 0) {
-            if permissions.status(of: .accessibility) != .granted {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { isOn }, set: { on in
+                isOn = on
+                if on { allow() }
+            })) { title }
+            if isOn, let permissions, permissions.status(of: .accessibility) != .granted {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    SettingsWarning(text)
-                    Button {
-                        Task {
-                            await permissions.allowAccessibility()
-                            askRevision += 1
-                        }
-                    } label: {
+                    SettingsWarning(warning)
+                    Button(action: allow) {
                         permissions.hasAsked(.accessibility) ? Text("Open System Settings", bundle: .module) : Text("Allow…", bundle: .module)
                     }
                     .controlSize(.small)
                 }
             }
         }
-        .onAppear { permissions.refresh([.accessibility]) }
+        .onAppear { if isOn { permissions?.refresh([.accessibility]) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            permissions.refresh([.accessibility])
+            if isOn { permissions?.refresh([.accessibility]) }
         }
     }
-}
 
-extension PermissionCenter {
-    /// macOS asks once; after that, System Settings.
-    func allowAccessibility() async {
-        refresh([.accessibility])
-        guard status(of: .accessibility) != .granted else { return }
-        if hasAsked(.accessibility) {
-            openSystemSettings(for: .accessibility)
+    private func allow() {
+        guard let permissions else { return }
+        permissions.refresh([.accessibility])
+        guard permissions.status(of: .accessibility) != .granted else { return }
+        if permissions.hasAsked(.accessibility) {
+            permissions.openSystemSettings(for: .accessibility)
         } else {
-            await request(.accessibility)
+            Task {
+                await permissions.request(.accessibility)
+                askRevision += 1
+            }
         }
     }
 }

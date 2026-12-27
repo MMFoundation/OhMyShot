@@ -46,15 +46,11 @@ struct CaptureSettingsView: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Toggle(isOn: Binding(get: { settings.snapSelectionToElements }, set: { on in
-                        settings.snapSelectionToElements = on
-                        if on { Task { await permissions?.allowAccessibility() } }
-                    })) {
-                        Text("Snap to windows and panels", bundle: .module)
-                    }
-                    if settings.snapSelectionToElements, let permissions {
-                        AccessibilityWarning(Text("Needs Accessibility to find panels.", bundle: .module), permissions: permissions)
-                    }
+                    AccessibilityToggle(
+                        isOn: $settings.snapSelectionToElements, permissions: permissions,
+                        title: Text("Snap to windows and panels", bundle: .module),
+                        warning: Text("Needs Accessibility to find panels.", bundle: .module)
+                    )
                     Toggle(isOn: $settings.snapSelectionToText) {
                         Text("Snap the selection to text", bundle: .module)
                     }

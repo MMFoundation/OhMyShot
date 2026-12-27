@@ -11,14 +11,42 @@ final class StartupPress {
     typealias Source = @MainActor (@escaping Handler) -> @MainActor () -> Void
 
     /// Where the button went down; nil while no press is held or waiting.
-    var start: CGPoint?
+    private(set) var start: CGPoint?
     /// Where the pointer was last, and the keys held then.
-    var end = CGPoint.zero
-    var modifiers: NSEvent.ModifierFlags = []
+    private(set) var end = CGPoint.zero
+    private(set) var modifiers: NSEvent.ModifierFlags = []
     /// Command was held at some point of the drag, which places the selection's edges freely for the rest of it.
-    var isPlacedFreely = false
-    var isReleased = false
-    var stop: @MainActor () -> Void = {}
+    private(set) var isPlacedFreely = false
+    private(set) var isReleased = false
+    var removeMonitors: (@MainActor () -> Void)?
+
+    func stop() {
+        let remove = removeMonitors
+        removeMonitors = nil
+        remove?()
+    }
+
+    isolated deinit { stop() }
+
+    /// The last sample is replayed once the frame arrives. Command remains sticky for that entire drag.
+    func record(_ type: NSEvent.EventType, at point: CGPoint, modifiers flags: NSEvent.ModifierFlags) -> Bool {
+        switch type {
+        case .leftMouseDown:
+            start = point
+            isReleased = false
+            isPlacedFreely = false
+        case .leftMouseDragged, .leftMouseUp:
+            guard start != nil, !isReleased else { return false }
+            isReleased = type == .leftMouseUp
+            if type == .leftMouseDragged, flags.contains(.command) { isPlacedFreely = true }
+        default:
+            start = nil
+            return false
+        }
+        end = point
+        modifiers = flags
+        return true
+    }
 
     /// Events for OhMyShot's own windows come to the local monitor, which can keep them from the window;
     /// the global one only watches what goes to other apps.

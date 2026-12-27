@@ -25,6 +25,7 @@ struct SettingsSearchTests {
         #expect(SettingsTab.text.row(matching: "wrap") == "Recognized Text")
         #expect(SettingsTab.text.row(matching: "API key") == "Cloud reading")
         #expect(SettingsTab.capture.row(matching: "shadow") == "Windows")
+        #expect(SettingsTab.capture.row(matching: "Snap to windows and panels") == "Selecting")
         #expect(SettingsTab.screenshots.row(matching: "JPEG") == "Format")
         #expect(SettingsTab.screenshots.row(matching: "ask for a name") == "File name")
         #expect(SettingsTab.quickAccess.row(matching: "bottom left") == "Position")

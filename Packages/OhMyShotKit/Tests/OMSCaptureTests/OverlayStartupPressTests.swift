@@ -24,7 +24,10 @@ struct OverlayStartupPressTests {
         private let presented: AsyncStream<CGDirectDisplayID>
         private let started: AsyncStream<Void>
 
-        init(purpose: OverlayController.Purpose = .screenshot, freezes: Bool = true, textBlocks: [CGRect]? = nil) throws {
+        init(
+            purpose: OverlayController.Purpose = .screenshot, freezes: Bool = true,
+            textBlocks: [CGRect]? = nil, snaps: Bool = false
+        ) throws {
             let display = OverlayStartupPressTests.display
             controller = OverlayController(
                 layoutProvider: { DisplayLayout(displays: [display]) },
@@ -33,6 +36,7 @@ struct OverlayStartupPressTests {
             controller.presentsPanels = false
             controller.textBlocks = textBlocks.map { blocks in TextBlockFinder(isOn: { true }, find: { _ in blocks }) }
             controller.freezesScreen = freezes
+            controller.snapsToElements = snaps
             controller.disablesStartupWatchdogForTesting = true
             let context = try #require(CGContext(
                 data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
@@ -57,6 +61,9 @@ struct OverlayStartupPressTests {
                 return { self?.removed += 1 }
             }
             controller.begin(purpose: purpose) { [weak self] outcome, _ in self?.outcomes.append(outcome) }
+            if snaps {
+                controller.injectHoverWindows([WindowTarget(id: 7, frame: display.frame, ownerName: "App", title: nil)])
+            }
         }
 
         @discardableResult
@@ -142,6 +149,38 @@ struct OverlayStartupPressTests {
         #expect(session.removed == 1)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aClickAcrossHandoffCannotTakeTheUnderlyingWindow() async throws {
+        let session = try Session(snaps: true)
+        defer { session.controller.cancel() }
+        session.mouse(.leftMouseDown, 10, 10)
+        await session.takeInput()
+        #expect(session.mouse(.leftMouseUp, 10, 10))
+        #expect(session.outcomes.isEmpty && session.controller.isActive && !session.isDragging)
+        #expect(session.removed == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theLastMovementCanArriveWithTheReleaseAfterHandoff() async throws {
+        let session = try Session()
+        defer { session.controller.cancel() }
+        session.mouse(.leftMouseDown, 10, 10)
+        session.mouse(.leftMouseDragged, 30, 20)
+        await session.takeInput()
+        #expect(session.mouse(.leftMouseUp, 50, 40))
+        #expect(session.region == CGRect(x: 10, y: 10, width: 40, height: 30))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func adoptingAnEarlyPressThenOpeningSizingStopsListening() async throws {
+        let session = try Session()
+        defer { session.controller.cancel() }
+        session.mouse(.leftMouseDown, 10, 10)
+        await session.takeInput()
+        let view = try #require(session.controller.overlayView(for: Self.display.id))
+        session.controller.overlayViewDidRequestSizing(view)
+        #expect(session.removed == 1)
+        #expect(!session.mouse(.leftMouseUp, 50, 40))
+        #expect(session.outcomes.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aRightClickDropsThePressAndStaysWithItsWindow() async throws {
         let session = try Session()
         defer { session.controller.cancel() }
@@ -150,6 +189,23 @@ struct OverlayStartupPressTests {
         await session.takeInput()
         #expect(!session.isDragging)
         #expect(session.removed == 1)
+    }
+
+    @Test func theStartupMonitorEndsWithItsOwnerAndManualRemovalIsIdempotent() {
+        var removed = 0
+        do {
+            let press = StartupPress()
+            press.removeMonitors = { removed += 1 }
+            press.stop()
+            press.stop()
+        }
+        #expect(removed == 1)
+        do {
+            let press = StartupPress()
+            press.removeMonitors = { removed += 1 }
+            withExtendedLifetime(press) { #expect(removed == 1) }
+        }
+        #expect(removed == 2)
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellingStopsListening() throws {

@@ -477,16 +477,10 @@ private struct AppTextSetting: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle(isOn: Binding(get: { settings.readsAppText }, set: { on in
-                settings.readsAppText = on
-                if on { Task { await permissions?.allowAccessibility() } }
-            })) {
-                Text("Use the app’s own characters", bundle: .module)
-            }
-            if settings.readsAppText, let permissions {
-                AccessibilityWarning(Text("Needs Accessibility to ask apps for their text.", bundle: .module), permissions: permissions)
-            }
-        }
+        AccessibilityToggle(
+            isOn: $settings.readsAppText, permissions: permissions,
+            title: Text("Use the app’s own characters", bundle: .module),
+            warning: Text("Needs Accessibility to ask apps for their text.", bundle: .module)
+        )
     }
 }

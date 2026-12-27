@@ -37,7 +37,8 @@ in System Settings › Keyboard or assign different keys in OhMyShot › Setting
 
 **Snap to windows and panels** (Settings › Capture › Selecting, off by default): before a drag, the panel, list,
 button, or window under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole
-window and into smaller parts. A drag still chooses any area.
+window and into smaller parts. A drag still chooses any area. If Accessibility is unavailable or an app
+shares no parts, the highlight covers the whole window. OhMyShot leaves other apps’ accessibility settings alone.
 
 With something highlighted, outside All-In-One:
 
@@ -46,7 +47,7 @@ With something highlighted, outside All-In-One:
 | Shift, Option, Command *held* | Change its size as the pointer moves: every side, two opposite sides, or one side. |
 | Space *held* | Moves it with the pointer. A tap without moving switches to choosing a window. |
 | Click, Return | Takes it. Return only once its size or place has changed. |
-| Escape | Goes back to what is under the pointer; once more cancels. |
+| Escape | Discards an adjustment and resumes tracking the pointer. With no adjustment, cancels the capture. |
 
 **Frame an area without dragging:** in Capture Text (also Capture Formula and Translate Area), Scrolling
 Capture, All-In-One’s **Area Only** mode, or Measure, move the crosshair to the first corner with the arrows.
