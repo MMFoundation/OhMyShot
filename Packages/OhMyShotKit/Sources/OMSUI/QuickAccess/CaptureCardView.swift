@@ -982,7 +982,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             tossSpeed = nil
             grab = (start, start, CardSwipe(began: event.timestamp))
             onHold?(.drag, true)
-            _ = followGrab(to: point, at: event.timestamp)
+            guard followGrab(to: point, at: event.timestamp) else { return dragFile(with: event) }
             return
         }
         dragFile(with: event)

@@ -137,6 +137,16 @@ struct CardSwipeTests {
         #expect(card.swipeTranslation == 0 && asked == 1)
     }
 
+    /// The first move can already be where only a file would go, above the card here.
+    @Test func aCardGrabbedAndGoneInOneMoveBecomesItsFile() throws {
+        let card = card()
+        var asked = 0
+        card.fileForDrag = { asked += 1; return nil }
+        try card.mouse(.leftMouseDown, at: CGPoint(x: 200, y: 70), time: 1)
+        try card.mouse(.leftMouseDragged, at: CGPoint(x: 100, y: 230), time: 1.05)
+        #expect(card.swipeTranslation == 0 && asked == 1)
+    }
+
     @Test func aGestureTheCardDidNotSeeBeginMovesAndClosesNothing() {
         let card = card()
         var moved: CGFloat = 0
