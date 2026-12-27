@@ -73,10 +73,12 @@ struct OverlayTransientCaptureTests {
     }
     #endif
 
-    @Test func ownWindowExceptionIsLimitedToAreaScreenshots() {
+    @Test func ownWindowExceptionIsLimitedToStillCaptures() {
         let requested: CGWindowID = 42
         #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .screenshot, requested: requested) == requested)
-        #expect(OverlayController.scopedOwnWindowID(mode: .window, purpose: .screenshot, requested: requested) == nil)
+        #expect(OverlayController.scopedOwnWindowID(mode: .window, purpose: .screenshot, requested: requested) == requested)
+        #expect(OverlayController.scopedOwnWindowID(mode: .windowPicker, purpose: .screenshot, requested: requested) == requested)
+        #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .annotate, requested: requested) == requested)
         #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .record, requested: requested) == nil)
         #expect(OverlayController.scopedOwnWindowID(mode: .area, purpose: .text, requested: requested) == nil)
     }

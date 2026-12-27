@@ -10533,6 +10533,40 @@
         }
       }
     },
+    "OhMyShot can’t verify the camera extension or its installation entitlement. Reinstall a build with a valid camera extension." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot no puede verificar la extensión de cámara o su permiso de instalación. Reinstala una versión con una extensión válida."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot ne peut pas vérifier l’extension de caméra ou son autorisation d’installation. Réinstallez une version avec une extension de caméra valide."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラ機能拡張またはそのインストール権限を確認できません。有効なカメラ機能拡張を含む OhMyShot を再インストールしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 无法验证摄像头扩展或其安装权限。请重新安装包含有效摄像头扩展的版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 無法驗證相機延伸功能或其安裝權限。請重新安裝包含有效相機延伸功能的版本。"
+          }
+        }
+      }
+    },
     "OhMyShot couldn’t identify the app or tool that sent this URL." : {
       "localizations" : {
         "es" : {
@@ -18602,6 +18636,40 @@
         }
       }
     },
+    "This version of OhMyShot doesn’t include the virtual camera extension. Granting camera access won’t add it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión de OhMyShot no incluye la extensión de cámara virtual. Dar acceso a la cámara no la instalará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version d’OhMyShot ne contient pas l’extension de caméra virtuelle. Autoriser l’accès à la caméra ne l’installera pas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンの OhMyShot には仮想カメラ機能拡張が含まれていません。カメラへのアクセスを許可しても追加されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 OhMyShot 未包含虚拟摄像头扩展。授予相机访问权限也无法安装该扩展。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 OhMyShot 未包含虛擬相機延伸功能。允許取用相機也無法安裝此延伸功能。"
+          }
+        }
+      }
+    },
     "Toggle" : {
       "localizations" : {
         "es" : {
@@ -19720,40 +19788,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬相機…"
-          }
-        }
-      }
-    },
-    "Virtual camera requires the optional build signed with the camera system extension." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La cámara virtual requiere la versión opcional firmada con la extensión del sistema para la cámara."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La caméra virtuelle nécessite la version facultative signée avec l’extension système de caméra."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想カメラには、カメラ用システム機能拡張を組み込んで署名した専用ビルドが必要です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虚拟摄像头需要包含已签名摄像头系统扩展的可选版本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虛擬相機需要包含已簽署相機系統延伸功能的選用版本。"
           }
         }
       }

@@ -140,6 +140,8 @@ public final class OverlayController {
         /// The area chosen is captured again once the overlay has gone (the Self-Timer's), so what the screen was
         /// frozen as is only what choosing is done on, and carries no pointer.
         public var recapturesLive: Bool
+        /// Explicitly enabled for a still taken by someone at the keyboard.
+        public var includesLiveStudio: Bool
         /// Active Self-Timer countdown delay (in seconds) for this session, shown in the overlay's temporary
         /// switcher bar above the mode toolbar; nil for non-timer sessions.
         public var selfTimerDelay: Int?
@@ -158,12 +160,13 @@ public final class OverlayController {
             allInOne: AllInOneOptions? = nil, startsScrollingAtOnce: Bool = false, recapturesLive: Bool = false,
             selfTimerDelay: Int? = nil, windowSelectionSnapshots: WindowSnapshotOptions? = nil,
             overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false, selectsLiveTranslation: Bool = false,
-            startup: HotkeyLatencyProbe? = nil
+            startup: HotkeyLatencyProbe? = nil, includesLiveStudio: Bool = false
         ) {
             self.allInOne = allInOne
             self.windowSelectionSnapshots = windowSelectionSnapshots
             self.startsScrollingAtOnce = startsScrollingAtOnce
             self.recapturesLive = recapturesLive
+            self.includesLiveStudio = includesLiveStudio
             self.selfTimerDelay = selfTimerDelay
             self.overrides = overrides
             self.remembersMethod = remembersMethod
@@ -436,6 +439,20 @@ public final class OverlayController {
     /// This app's windows are no window to scroll: a scrolling capture's stream never sees them, and Auto-scroll
     /// would scroll what is behind them.
     var windowsExcluded: pid_t? { purpose == .scroll ? getpid() : nil }
+
+    var manualScreenshotWindowIDs: Set<CGWindowID> {
+        guard options.includesLiveStudio, purpose == .screenshot || purpose == .annotate,
+              allInOneMode != .record, allInOneMode != .scroll else { return [] }
+        return WindowCatalog.manualScreenshotWindowIDs()
+    }
+
+    private var selectableOwnWindowIDs: Set<CGWindowID> {
+        guard purpose == .screenshot || purpose == .annotate,
+              allInOneMode != .record, allInOneMode != .scroll else { return [] }
+        var ids = WindowCatalog.standardWindowIDs().union(manualScreenshotWindowIDs)
+        if let captureOwnWindowID { ids.insert(captureOwnWindowID) }
+        return ids
+    }
     /// An area chosen for annotation before its display's frame arrived, and the windows it was chosen as.
     private var pendingAnnotation: (display: CGDirectDisplayID, area: CGRect, windows: [WindowTarget])?
     private var annotationFrameTask: Task<CapturedFrame?, Never>?
@@ -583,7 +600,7 @@ public final class OverlayController {
     ///   - options: what this session alone is begun with; All-In-One's only with a screenshot, let go otherwise.
     ///   - area: an area chosen already, in global points (the URL API's): a recording or a scrolling capture frames it
     ///     with its bar at once; a screenshot or text shows it chosen, and Return takes it, or a drag chooses another.
-    ///   - includingOwnWindowID: an app-owned window the capture owner explicitly identified, for an area screenshot only.
+    ///   - includingOwnWindowID: the launcher explicitly requested for a still capture.
     public func begin(
         mode: Mode = .area, purpose: Purpose = .screenshot, options: SessionOptions = SessionOptions(), choosing area: CGRect? = nil,
         includingOwnWindowID: CGWindowID? = nil, transientCaptureWantsHDR: Bool = false,
@@ -636,7 +653,7 @@ public final class OverlayController {
         } else if presentsPanels, purpose == .screenshot, !self.options.recapturesLive {
             let current = WindowCatalog.captureScene(layout: layout, excludingPID: windowsExcluded)
             windowCaptureScene = current.forScreenshot(
-                ownPID: getpid(), standardWindows: WindowCatalog.standardWindowIDs(), frozen: holdsStill
+                ownPID: getpid(), standardWindows: selectableOwnWindowIDs, frozen: holdsStill
             ).retainingTransientTargets(handoff.map(\.target))
         }
         configureWindowSnapshots(in: layout)
@@ -803,7 +820,7 @@ public final class OverlayController {
     ) async throws -> [WindowCatalog.Choice] {
         let visible = visibleWindowSnapshotChoices(refreshing: refreshing)
         do {
-            let choices = try await source.availableWindows(refreshing: refreshing)
+            let choices = try await source.availableWindows(refreshing: refreshing, includingOwn: selectableOwnWindowIDs)
             return WindowCatalog.mergingVisible(visible, with: choices)
         } catch {
             try Task.checkCancellation()
@@ -1457,16 +1474,17 @@ public final class OverlayController {
 
     private func windowSelectionTargets(in layout: DisplayLayout) -> [WindowTarget] {
         let targets = windowCaptureScene?.targets ?? windowSnapshot(layout, windowsExcluded)
+        let manual = manualScreenshotWindowIDs
         return Self.filterWindowSelectionTargets(targets, purpose: purpose, allInOneMode: allInOneMode)
+            .filter { $0.pid != getpid() || manual.contains($0.id) || !WindowCatalog.isPrivateMonitor($0.id) }
             .map { resolvedWindowTarget($0) }
     }
 
     static func filterWindowSelectionTargets(
         _ targets: [WindowTarget], purpose: Purpose, allInOneMode: AllInOneChoice?
     ) -> [WindowTarget] {
-        targets.filter {
-            !($0.isOnScreenPopup && (purpose == .record || purpose == .scroll || allInOneMode == .record || allInOneMode == .scroll))
-        }
+        guard purpose == .record || purpose == .scroll || allInOneMode == .record || allInOneMode == .scroll else { return targets }
+        return targets.filter { !$0.isOnScreenPopup && !WindowCatalog.isPrivateMonitor($0.id) }
     }
 
     static func previewSnapshot(
@@ -1802,7 +1820,7 @@ public final class OverlayController {
     #endif
 
     static func scopedOwnWindowID(mode: Mode, purpose: Purpose, requested: CGWindowID?) -> CGWindowID? {
-        mode == .area && purpose == .screenshot ? requested : nil
+        purpose == .screenshot || purpose == .annotate ? requested : nil
     }
 
     private func captureTransientFrames(
@@ -1866,7 +1884,7 @@ public final class OverlayController {
             func capture() async throws -> CapturedFrame {
                 try await capturer.captureDisplay(
                     display, dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: captureTransientWantsHDR, on: display),
-                    includingOwnWindowID: ownWindowID, hiding: sessionHiddenChrome
+                    includingOwnWindowID: ownWindowID, includedWindowIDs: manualScreenshotWindowIDs, hiding: sessionHiddenChrome
                 )
             }
             #if DEBUG
@@ -2166,7 +2184,8 @@ public final class OverlayController {
         if let injectedDisplayCapture { return try await injectedDisplayCapture(display) }
         #endif
         return try await capturer.captureDisplay(
-            display, showsCursor: showsCursor, includingOwnWindowID: includingOwnWindowID, hiding: sessionHiddenChrome
+            display, showsCursor: showsCursor, includingOwnWindowID: includingOwnWindowID,
+            includedWindowIDs: manualScreenshotWindowIDs, hiding: sessionHiddenChrome
         )
     }
 
@@ -4107,6 +4126,7 @@ extension OverlayController: OverlayViewDelegate {
         let layout = currentLayout
         let store = records ? nil : snapshotStore
         let snapshotChoices = records ? nil : loadSnapshotChoices
+        let ownWindows = records ? [] : selectableOwnWindowIDs
         let cursorStore = records ? nil : cursorSnapshotStore
         cancelHoverSnapshot()
         cancelStartupSnapshots()
@@ -4116,7 +4136,7 @@ extension OverlayController: OverlayViewDelegate {
             preferredProcessID: previousApp?.processIdentifier, offersBack: mode != nil,
             load: { [capturer] in
                 if let snapshotChoices { return try await snapshotChoices(false) }
-                return try await capturer.availableWindows(in: layout)
+                return try await capturer.availableWindows(in: layout, includingOwn: ownWindows)
             },
             preview: { [capturer] target in try await capturer.windowPreview(target) }
         )

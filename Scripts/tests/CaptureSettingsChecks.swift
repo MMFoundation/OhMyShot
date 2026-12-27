@@ -60,6 +60,9 @@ enum CaptureSettingsChecks {
             }
             guard problem == nil, var followUp = request else { preconditionFailure("Expected one matched preset.") }
             precondition(options.saves && !followUp.asksForName)
+            precondition(!followUp.isManualScreenshot && !followUp.doing(.screenshot(.save)).isManualScreenshot)
+            precondition(CaptureFollowUp(preset: options, from: .hotkey).isManualScreenshot)
+            precondition(CaptureFollowUp(preset: options, from: .menu).isManualScreenshot)
             precondition(followUp.doing(.screenshot(.save)).asksForName)
             precondition(!followUp.doing(.screenshot(.copy)).asksForName)
             precondition(CaptureFollowUp(preset: options, from: .menu).asksForName)

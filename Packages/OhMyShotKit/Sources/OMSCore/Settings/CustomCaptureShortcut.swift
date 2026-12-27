@@ -93,8 +93,8 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
             }
         }
 
-        public func keepsLauncherOpen(annotate: AnnotateMode) -> Bool {
-            self == .area && annotate != .inPlace
+        public var keepsLauncherOpen: Bool {
+            self == .area || self == .allInOne || self == .window || self == .fullscreen
         }
     }
 

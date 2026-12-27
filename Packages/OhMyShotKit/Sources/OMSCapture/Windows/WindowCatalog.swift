@@ -84,15 +84,15 @@ nonisolated struct OnScreenWindowOwner: Equatable, Sendable {
 ///
 /// Standard windows and eligible elevated surfaces from other apps appear here; this app's own elevated panels do not.
 public enum WindowCatalog {
-    /// Live Production contains a private preview and credential controls. Exclude the entire window
-    /// family from our capture, replay and recording exceptions, including sheets opened after launch.
+    /// Never add the live desk or its children to the shared recording and replay exceptions.
     public static let privateMonitorID = NSUserInterfaceItemIdentifier("OhMyShot.PrivateLiveMonitor")
+    public static let cameraSetupID = NSUserInterfaceItemIdentifier("OhMyShot.CameraSetup")
 
     static func belongsToPrivateMonitor(_ window: NSWindow) -> Bool {
         var candidate: NSWindow? = window
         var visited = Set<ObjectIdentifier>()
         while let current = candidate, visited.insert(ObjectIdentifier(current)).inserted {
-            if current.identifier == privateMonitorID { return true }
+            if current.identifier == privateMonitorID || current.identifier == cameraSetupID { return true }
             candidate = current.sheetParent ?? current.parent
         }
         return false
@@ -102,10 +102,26 @@ public enum WindowCatalog {
     /// Settings, History and the editor have titles. Capture panels and cards are borderless.
     public static func standardWindowIDs() -> Set<CGWindowID> {
         Set((NSApp?.windows ?? []).compactMap { window in
-            guard window.isVisible, window.styleMask.contains(.titled), window.windowNumber > 0,
+            guard window.isVisible, window.styleMask.contains(.titled), !window.styleMask.contains(.nonactivatingPanel),
+                  window.windowNumber > 0,
                   !belongsToPrivateMonitor(window) else { return nil }
             return CGWindowID(window.windowNumber)
         })
+    }
+
+    /// Only a manual still may include the desk and its camera instructions. Never inherit permission
+    /// from a parent: the stream-key and server sheets must remain excluded.
+    public static func manualScreenshotWindowIDs() -> Set<CGWindowID> {
+        Set((NSApp?.windows ?? []).compactMap { window in
+            guard window.isVisible, !window.isMiniaturized, window.windowNumber > 0,
+                  window.identifier == privateMonitorID || window.identifier == cameraSetupID else { return nil }
+            return CGWindowID(window.windowNumber)
+        })
+    }
+
+    static func isPrivateMonitor(_ id: CGWindowID) -> Bool {
+        guard let window = NSApp?.window(withWindowNumber: Int(id)) else { return false }
+        return belongsToPrivateMonitor(window)
     }
 
     /// A shareable window from any display or Space. Kept separate from the visible hit-test catalog:
@@ -123,17 +139,24 @@ public enum WindowCatalog {
         }
     }
 
-    static func choices(from windows: [SCWindow], layout: DisplayLayout) -> [Choice] {
-        let order = Dictionary(uniqueKeysWithValues: snapshot(layout: layout, excludingPID: getpid()).enumerated().map { ($0.element.id, $0.offset) })
-        return windows.compactMap { choice(from: $0, layout: layout) }.sorted {
+    static func choices(from windows: [SCWindow], layout: DisplayLayout, includingOwn own: Set<CGWindowID> = []) -> [Choice] {
+        let visible = snapshot(layout: layout, excludingPID: own.isEmpty ? getpid() : nil)
+        let order = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.id, $0.offset) })
+        return windows.compactMap { choice(from: $0, layout: layout, includingOwn: own) }.sorted {
             let lhs = order[$0.target.id] ?? Int.max, rhs = order[$1.target.id] ?? Int.max
             if lhs != rhs { return lhs < rhs }
             return $0.target.frame.width * $0.target.frame.height > $1.target.frame.width * $1.target.frame.height
         }
     }
 
-    private static func choice(from window: SCWindow, layout: DisplayLayout) -> Choice? {
-        guard let app = window.owningApplication, app.processID != getpid(), window.windowLayer >= 0 else { return nil }
+    private static func choice(from window: SCWindow, layout: DisplayLayout, includingOwn own: Set<CGWindowID>) -> Choice? {
+        guard let app = window.owningApplication, window.windowLayer >= 0 else { return nil }
+        if app.processID == getpid() {
+            guard window.isOnScreen, own.contains(window.windowID) else { return nil }
+            let target = WindowTarget(id: window.windowID, frame: layout.flipped(window.frame),
+                                      ownerName: app.applicationName, title: window.title, pid: app.processID)
+            return Choice(target: target, processID: app.processID, isOnScreen: true, layer: window.windowLayer)
+        }
         let policy = NSRunningApplication(processIdentifier: app.processID)?.activationPolicy
         guard !isWindowManagerOwner(
             bundleIdentifier: app.bundleIdentifier, ownerName: app.applicationName, isRegularApplication: policy == .regular

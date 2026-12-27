@@ -223,7 +223,7 @@ extension CompositionRoot {
     func handleCustomShortcut(id: UUID, from source: UsageTelemetry.Source) {
         guard let preset = customShortcuts.shortcut(id: id) else { return }
         let options = preset.resolved(with: settings, hasUploadDestination: uploads.canUpload)
-        let keepsLauncherOpen = preset.mode.keepsLauncherOpen(annotate: options.annotate)
+        let keepsLauncherOpen = source == .hotkey && preset.mode.keepsLauncherOpen
         let launcherWindowID = keepsLauncherOpen ? statusItem?.launcherWindowID : nil
         if !keepsLauncherOpen { statusItem?.dismissLauncher() }
         Log.signposter.emitEvent("hotkey")
@@ -305,7 +305,7 @@ extension CompositionRoot {
         options: ResolvedCaptureOptions, followUp: CaptureFollowUp, launcherWindowID: CGWindowID?
     ) {
         if options.annotate == .inPlace {
-            captures.annotateArea(options: options, asksForName: followUp.asksForName)
+            captures.annotateArea(options: options, asksForName: followUp.asksForName, isManualScreenshot: followUp.isManualScreenshot)
         } else {
             captures.captureArea(followUp: followUp, includingLauncherWindowID: launcherWindowID)
         }
@@ -375,7 +375,7 @@ extension CompositionRoot {
         var followUpTakesDone = false
         defer { if !followUpTakesDone { done?(nil) } }
         func followUp(doing action: CaptureAction?) -> CaptureFollowUp? {
-            guard let followUp = self.followUp(for: action, kept: kept, done: done, requestID: requestID) else { return nil }
+            guard let followUp = self.followUp(for: action, kept: kept, done: done, requestID: requestID, isManualScreenshot: false) else { return nil }
             followUpTakesDone = true
             return followUp
         }
@@ -397,7 +397,7 @@ extension CompositionRoot {
         guard canPerform(command) else { return }
         switch command {
         case .allInOne:
-            captures.allInOne(choosing: area, followUp: .init(asksForName: false), allowsCloud: false)
+            captures.allInOne(choosing: area, followUp: .init(asksForName: false, isManualScreenshot: false), allowsCloud: false)
         case .captureArea(_, let action):
             guard let followUp = followUp(doing: action) else { return }
             if let area { captures.captureArea(at: area, followUp: followUp) } else { captures.captureArea(followUp: followUp) }
@@ -448,7 +448,7 @@ extension CompositionRoot {
                 guard let followUp = followUp(doing: .annotate) else { return }
                 captures.captureArea(at: area, followUp: followUp)
             } else {
-                captures.annotateArea(asksForName: false)
+                captures.annotateArea(asksForName: false, isManualScreenshot: false)
             }
         case .translateArea:
             captures.cancelSelfTimer()
@@ -513,13 +513,14 @@ extension CompositionRoot {
     /// a file name, being nobody's to answer; an upload shortcut, pressed at the keyboard, does.
     private func followUp(
         for action: CaptureAction?, asksForName: Bool = false, kept: ((HistoryItem) -> Void)? = nil, done: ((HistoryItem?) -> Void)? = nil,
-        requestID: UUID? = nil
+        requestID: UUID? = nil, isManualScreenshot: Bool = true
     ) -> CaptureFollowUp? {
         if action == .upload, !uploads.canUpload {
             uploads.tellNoDestination()
             return nil
         }
-        return CaptureFollowUp(action: action, asksForName: asksForName, kept: kept, done: done, requestID: requestID)
+        return CaptureFollowUp(action: action, asksForName: asksForName, kept: kept, done: done,
+                               requestID: requestID, isManualScreenshot: isManualScreenshot)
     }
 
     private func toggleScreenDrawing() {

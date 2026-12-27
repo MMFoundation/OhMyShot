@@ -7,7 +7,7 @@ public enum LiveCameraError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unavailable: "Virtual Camera requires the separately signed OhMyShot camera build."
+        case .unavailable: "OhMyShot couldn’t find a valid camera system extension in this app."
         case .notInstalled: "Install the OhMyShot camera extension and allow it in System Settings."
         case .connection: "The OhMyShot camera couldn’t receive video. Check its installation and try again."
         case .approvalRequired: "Allow the OhMyShot camera extension in System Settings, then return to OhMyShot."
@@ -20,12 +20,31 @@ public enum LiveCameraError: LocalizedError {
 /// Optional, user-activated output. Ordinary builds have no system-extension entitlement or embedded driver.
 @MainActor
 public final class LiveVirtualCamera {
+    public enum Availability: Equatable, Sendable {
+        case missingExtension, invalidConfiguration, ready
+    }
+
+    public let availability: Availability
     private let host: CameraIdentity?
     private let requests = CameraRequests()
     private nonisolated let sender = CameraSender()
 
     public init() {
-        host = Self.verifiedHost()
+        guard let bundleID = Bundle.main.bundleIdentifier else {
+            availability = .missingExtension
+            host = nil
+            return
+        }
+        let url = Bundle.main.bundleURL
+            .appending(path: "Contents/Library/SystemExtensions")
+            .appending(path: bundleID + ".camera.systemextension")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            availability = .missingExtension
+            host = nil
+            return
+        }
+        host = Self.verifiedHost(bundleID: bundleID, extensionURL: url)
+        availability = host == nil ? .invalidConfiguration : .ready
     }
 
     deinit { sender.stop() }
@@ -60,13 +79,8 @@ public final class LiveVirtualCamera {
 
     public func stop() { sender.stop() }
 
-    private static func verifiedHost() -> CameraIdentity? {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
-        let url = Bundle.main.bundleURL
-            .appending(path: "Contents/Library/SystemExtensions")
-            .appending(path: bundleID + ".camera.systemextension")
-        guard FileManager.default.fileExists(atPath: url.path),
-              let task = SecTaskCreateFromSelf(nil),
+    private static func verifiedHost(bundleID: String, extensionURL url: URL) -> CameraIdentity? {
+        guard let task = SecTaskCreateFromSelf(nil),
               SecTaskCopyValueForEntitlement(task, "com.apple.developer.system-extension.install" as CFString, nil) as? Bool == true,
               let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String],
               let host = CameraIdentity.current(), host.identifier == bundleID, groups.contains(host.group),

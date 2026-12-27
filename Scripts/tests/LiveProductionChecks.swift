@@ -7,6 +7,7 @@ import Foundation
 import OMSCapture
 import OMSCore
 import OMSLive
+import SwiftUI
 @testable import OhMyShot
 
 /// Drive the real desk with temporary pictures, defaults and a private secret store. No device or account access.
@@ -29,7 +30,8 @@ enum LiveProductionChecks {
         guard let window = studio.window, let view = window.contentView else { preconditionFailure("Missing desk") }
         precondition(window.identifier == WindowCatalog.privateMonitorID)
         precondition(!model.active && !model.canStart && model.hub.frames().isEmpty)
-        precondition(!model.camera.isAvailable)
+        precondition(!model.camera.isAvailable && model.camera.availability == .missingExtension)
+        try await checkManualScreenshots(window: window, model: model)
         var profile = LiveProfile(name: "Test", format: LiveFormat(width: 640, height: 360))
         model.saveProfile(profile)
         let key = UUID().uuidString
@@ -139,6 +141,39 @@ enum LiveProductionChecks {
         precondition(!afterDeletion.desk.library.profiles.contains { $0.id == profile.id })
         try await closeDuringFailedSave(model: afterDeletion, image: first, directory: folder)
         print("Live Production loaded two private pictures, took and dissolved scenes, saved the movie, and reopened offline.")
+    }
+
+    private static func checkManualScreenshots(window: NSWindow, model: LiveStudioModel) async throws {
+        let oldFrame = window.frame
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.alphaValue = 0
+        window.orderBack(nil)
+        let camera = NSWindow(contentViewController: NSHostingController(rootView: LiveCameraSheet(model: model)))
+        let credentials = NSWindow(contentRect: .init(x: 0, y: 0, width: 250, height: 100),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        for child in [camera, credentials] {
+            child.alphaValue = 0
+            child.setFrameOrigin(window.frame.origin)
+            window.addChildWindow(child, ordered: .above)
+            child.orderBack(nil)
+            child.contentView?.layoutSubtreeIfNeeded()
+        }
+        defer {
+            for child in [camera, credentials] { window.removeChildWindow(child); child.orderOut(nil) }
+            window.orderOut(nil)
+            window.alphaValue = 1
+            window.setFrame(oldFrame, display: false)
+        }
+        try await wait { camera.identifier == WindowCatalog.cameraSetupID }
+        let ids = Set([window, camera, credentials].map { CGWindowID($0.windowNumber) })
+        let manual = CaptureFollowUp.none.manualScreenshotWindowIDs
+        precondition(ids.count == 3 && manual.intersection(ids) == [CGWindowID(window.windowNumber), CGWindowID(camera.windowNumber)])
+        precondition(CaptureFollowUp(isManualScreenshot: false).manualScreenshotWindowIDs.isEmpty)
+        precondition(WindowCatalog.standardWindowIDs().isDisjoint(with: ids))
+        camera.contentViewController = nil
+        camera.contentView = NSView()
+        try await wait { camera.identifier != WindowCatalog.cameraSetupID }
+        precondition(!CaptureFollowUp.none.manualScreenshotWindowIDs.contains(CGWindowID(camera.windowNumber)))
     }
 
     private static func closeDuringFailedSave(model: LiveStudioModel, image: URL, directory: URL) async throws {

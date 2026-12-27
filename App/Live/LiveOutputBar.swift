@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OMSCapture
 import OMSLive
 import SwiftUI
 import UniformTypeIdentifiers
@@ -195,7 +196,7 @@ private struct LiveStreamSheet: View {
     }
 }
 
-private struct LiveCameraSheet: View {
+struct LiveCameraSheet: View {
     let model: LiveStudioModel
     @Environment(\.dismiss) private var dismiss
 
@@ -208,7 +209,11 @@ private struct LiveCameraSheet: View {
                     Text("Install the camera extension and approve it in System Settings.")
                 }
             } else {
-                Text("Virtual camera requires the optional build signed with the camera system extension.")
+                if model.camera.availability == .missingExtension {
+                    Text("This version of OhMyShot doesn’t include the virtual camera extension. Granting camera access won’t add it.")
+                } else {
+                    Text("OhMyShot can’t verify the camera extension or its installation entitlement. Reinstall a build with a valid camera extension.")
+                }
                 Link("Virtual Camera Setup", destination: URL(string: "https://github.com/MMFoundation/OhMyShot/blob/main/Docs/virtual-camera.md")!)
             }
             HStack {
@@ -226,5 +231,24 @@ private struct LiveCameraSheet: View {
                 }
             }
         }.padding(22).frame(width: 460)
+            .background(CameraSetupWindowMarker())
     }
+}
+
+/// Only the information sheet opts in. A subsequent credential sheet must not inherit its marker.
+private struct CameraSetupWindowMarker: NSViewRepresentable {
+    final class Marker: NSView {
+        private var original: NSUserInterfaceItemIdentifier?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if window?.identifier == WindowCatalog.cameraSetupID { window?.identifier = original }
+            super.viewWillMove(toWindow: newWindow)
+            guard let newWindow, newWindow.identifier != WindowCatalog.privateMonitorID else { return }
+            original = newWindow.identifier
+            newWindow.identifier = WindowCatalog.cameraSetupID
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ nsView: Marker, context: Context) {}
 }

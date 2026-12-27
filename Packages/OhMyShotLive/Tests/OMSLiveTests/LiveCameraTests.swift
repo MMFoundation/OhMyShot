@@ -148,6 +148,7 @@ struct LiveCameraTests {
     @Test func ordinaryBuildDoesNotActivateOrOpenAnyDevice() async throws {
         let camera = LiveVirtualCamera()
         try #require(!camera.isAvailable)
+        #expect(camera.availability == .missingExtension)
         #expect(!camera.isInstalled)
         #expect(throws: LiveCameraError.unavailable) { try camera.start() }
         await #expect(throws: LiveCameraError.unavailable) { try await camera.install() }

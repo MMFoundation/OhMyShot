@@ -86,8 +86,8 @@ public final class ScreenCapturer {
 
     /// Enumerates windows across every Space only when the user opens the list. Pointer hit-testing
     /// continues to use the visible catalog, so a hidden window never intercepts a click.
-    func availableWindows(in layout: DisplayLayout) async throws -> [WindowCatalog.Choice] {
-        WindowCatalog.choices(from: try await content.fresh().windows, layout: layout)
+    func availableWindows(in layout: DisplayLayout, includingOwn own: Set<CGWindowID> = []) async throws -> [WindowCatalog.Choice] {
+        WindowCatalog.choices(from: try await content.fresh().windows, layout: layout, includingOwn: own)
     }
 
     /// A source for one session's window captures. `onScreenWindowsOnly` lists just the windows on screen, which is
@@ -192,10 +192,10 @@ public final class ScreenCapturer {
             _ = try await refreshedSnapshot()
         }
 
-        func availableWindows(refreshing: Bool = false) async throws -> [WindowCatalog.Choice] {
+        func availableWindows(refreshing: Bool = false, includingOwn own: Set<CGWindowID> = []) async throws -> [WindowCatalog.Choice] {
             let loaded = try await (refreshing ? refreshedSnapshot() : snapshot())
             try Task.checkCancellation()
-            return WindowCatalog.choices(from: loaded.windows, layout: layout)
+            return WindowCatalog.choices(from: loaded.windows, layout: layout, includingOwn: own)
         }
 
         private func refreshedSnapshot() async throws -> ShareableSnapshot {
@@ -748,6 +748,7 @@ public final class ScreenCapturer {
         let current = try await content.fresh()
         guard !window.isOnScreenPopup,
               let found = WindowSnapshotSource.firstMatch(for: window, in: current.windows),
+              !WindowCatalog.isPrivateMonitor(found.windowID),
               !WindowCatalog.isMenuLevel(found.windowLayer, width: found.frame.width, height: found.frame.height) else {
             throw CaptureError.windowNotFound(window.id)
         }

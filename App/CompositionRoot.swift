@@ -858,6 +858,7 @@ final class CompositionRoot {
         // Pins are in new captures as they are on screen (Settings can leave them out); a pin just opened
         // is fetched into the capturable content at once, so the next capture has it.
         captures.desktopIcons = desktopIcons
+        captures.openLauncherWindowID = { [weak self] in self?.statusItem?.launcherWindowID }
         recordings.desktopIcons = desktopIcons
         capturer.includedWindowIDs = { [weak self] in
             guard let self else { return WindowCatalog.standardWindowIDs() }

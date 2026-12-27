@@ -49,6 +49,8 @@ final class CaptureCoordinator {
     /// How Self-Timer is cancelled, told to VoiceOver when it starts: the keys of its shortcut, or nil
     /// when it has none and the menu bar is the way. Set by the composition root.
     var selfTimerKeys: (() -> String?)?
+    /// A shortcut can photograph an open launcher. Clicking a launcher command closes it before dispatch.
+    var openLauncherWindowID: () -> CGWindowID? = { nil }
     /// Ephemeral desktop icon cover used when "Hide desktop icons while capturing" is turned on.
     var desktopIcons: DesktopCover?
 
@@ -305,7 +307,8 @@ final class CaptureCoordinator {
         let captureOptions = context.followUp.options
         let copiesToClipboard = context.copiesToClipboard
         let effective = effectiveOptions(captureOptions)
-        overlay.freezesScreen = freezes ?? effective.freezesScreen
+        let launcher = context.followUp.isManualScreenshot ? openLauncherWindowID() : nil
+        overlay.freezesScreen = launcher != nil || (freezes ?? effective.freezesScreen)
         let options = OverlayController.SessionOptions(
             allInOne: .init(
                 offersUpload: canUpload?() ?? false, showsCopy: !effective.copies,
@@ -315,7 +318,7 @@ final class CaptureCoordinator {
                 capturesClickedWindow: settings.allInOneCapturesClickedWindow,
                 marksUpChosenArea: settings.allInOneMarksUpChosenArea
             ),
-            overrides: sessionOverrides(for: captureOptions), startup: startup
+            overrides: sessionOverrides(for: captureOptions), startup: startup, includesLiveStudio: context.followUp.isManualScreenshot
         )
         let start = area ?? rememberedAllInOneArea(for: captureOptions)
         runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: context.followUp, startup: startup) { [weak self] desktopHide in
@@ -342,7 +345,7 @@ final class CaptureCoordinator {
                 else { overlay.onCaptureMeasurement = nil }
             }
             overlayRequestID = context.followUp.requestID
-            overlay.begin(mode: .area, options: options, choosing: start) { [weak self] outcome, scrollingWindowID in
+            overlay.begin(mode: .area, options: options, choosing: start, includingOwnWindowID: launcher) { [weak self] outcome, scrollingWindowID in
                 guard let self else { desktopHide?.release(); return }
                 if overlayRequestID == context.followUp.requestID { overlayRequestID = nil }
                 handleAllInOneOverlayOutcome(outcome, scrollingWindowID: scrollingWindowID, context: context, desktopHide: desktopHide)
@@ -401,13 +404,16 @@ final class CaptureCoordinator {
         )
     }
 
-    func annotateArea(copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil, asksForName: Bool = true) {
+    func annotateArea(
+        copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil, asksForName: Bool = true,
+        isManualScreenshot: Bool = true
+    ) {
         guard !overlay.isActive, preparation == nil else { return }
         cancelSelfTimer()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName
         let title = frontWindowTitle()
         let effective = effectiveOptions(options)
-        let followUp = CaptureFollowUp(asksForName: asksForName, options: options)
+        let followUp = CaptureFollowUp(asksForName: asksForName, options: options, isManualScreenshot: isManualScreenshot)
         runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { desktopHide?.release(); return }
             overlay.onAnnotate = { [weak self] request in
@@ -418,9 +424,11 @@ final class CaptureCoordinator {
             overlayRequestID = followUp.requestID
             // A window chosen to mark up is kept on its own picture, with its shadow while Settings keep it.
             let sessionOptions = OverlayController.SessionOptions(
-                windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: false), overrides: sessionOverrides(for: options)
+                windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: false),
+                overrides: sessionOverrides(for: options), includesLiveStudio: isManualScreenshot
             )
-            overlay.begin(mode: .area, purpose: .annotate, options: sessionOptions) { [weak self] outcome in
+            let launcher = isManualScreenshot ? openLauncherWindowID() : nil
+            overlay.begin(mode: .area, purpose: .annotate, options: sessionOptions, includingOwnWindowID: launcher) { [weak self] outcome in
                 desktopHide?.release()
                 guard let self else { return }
                 if overlayRequestID == followUp.requestID { overlayRequestID = nil }
@@ -711,7 +719,8 @@ final class CaptureCoordinator {
         configureCaptureOverlay()
         // What is captured is the screen once the time is up: the frozen one, pointer or not, is only for choosing on.
         let sessionOptions = OverlayController.SessionOptions(
-            recapturesLive: true, selfTimerDelay: initialDelay, overrides: sessionOverrides(for: followUp.options)
+            recapturesLive: true, selfTimerDelay: initialDelay, overrides: sessionOverrides(for: followUp.options),
+            includesLiveStudio: followUp.isManualScreenshot
         )
         overlayRequestID = followUp.requestID
         overlay.begin(mode: .area, options: sessionOptions) { [weak self] outcome in
@@ -861,7 +870,7 @@ final class CaptureCoordinator {
 
     /// Preview an app's window, including full-screen Spaces, then capture it independently.
     func captureWindow(followUp: CaptureFollowUp = .none) {
-        begin(mode: .windowPicker, followUp: followUp)
+        begin(mode: .windowPicker, followUp: followUp, includingLauncherWindowID: followUp.isManualScreenshot ? openLauncherWindowID() : nil)
     }
 
     /// Captures the requested display, or the display under the pointer when none was specified.
@@ -886,7 +895,8 @@ final class CaptureCoordinator {
                 defer { probe.discard() }
                 let frame = try await capturer.captureDisplay(
                     display, dynamicRange: ScreenCapturer.dynamicRange(wantsHDR: effective.wantsHDR, on: display),
-                    showsCursor: effective.showsPointer, includedWindowIDs: includedWindowIDs,
+                    showsCursor: effective.showsPointer, includingOwnWindowID: followUp.isManualScreenshot ? self.openLauncherWindowID() : nil,
+                    includedWindowIDs: includedWindowIDs.union(followUp.manualScreenshotWindowIDs),
                     hiding: settings.screenshotHiddenChrome
                 )
                 desktopHide?.release()
@@ -964,7 +974,7 @@ final class CaptureCoordinator {
             let visibleBefore = Set(WindowCatalog.snapshot(layout: displays.layout, excludingPID: getpid()).map(\.id))
             let captured = try await capturer.captureArea(
                 rect, in: displays.layout, wantsHDR: effective.wantsHDR, showsCursor: capturedShowsCursor,
-                hiding: settings.screenshotHiddenChrome
+                includedWindowIDs: followUp.manualScreenshotWindowIDs, hiding: settings.screenshotHiddenChrome
             )
             try Task.checkCancellation()
             let visibleAfter = Set(WindowCatalog.snapshot(layout: displays.layout, excludingPID: getpid()).map(\.id))
@@ -978,7 +988,7 @@ final class CaptureCoordinator {
             } else if effective.showsPointer && !capturedShowsCursor {
                 frame = try await capturer.captureArea(
                     rect, in: displays.layout, wantsHDR: effective.wantsHDR, showsCursor: true,
-                    hiding: settings.screenshotHiddenChrome
+                    includedWindowIDs: followUp.manualScreenshotWindowIDs, hiding: settings.screenshotHiddenChrome
                 )
             } else {
                 frame = captured
@@ -1032,7 +1042,8 @@ final class CaptureCoordinator {
         overlay.freezesScreen = freezes ?? effective.freezesScreen
         let sessionOptions = OverlayController.SessionOptions(
             windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: effective.showsPointer),
-            overrides: sessionOverrides(for: followUp.options), remembersMethod: remembersMethod, startup: startup
+            overrides: sessionOverrides(for: followUp.options), remembersMethod: remembersMethod, startup: startup,
+            includesLiveStudio: followUp.isManualScreenshot
         )
         let startOverlay: (TemporaryDesktopHide?) -> Void = { [weak self] desktopHide in
             guard let self, !overlay.isActive else { startup?.mark(.cancelled); desktopHide?.release(); followUp.finish(nil); return }

@@ -469,6 +469,12 @@ struct CaptureFollowUp {
     /// Whether saving the capture asks for the file's name first, when Settings say to. Someone at the keyboard is
     /// asked (All-In-One's Save too); a save the URL API or a shortcut asked for is nobody's to answer, so it is not.
     var asksForName: Bool
+    /// Keep this separate from the save dialog. An automated request can later choose Save.
+    let isManualScreenshot: Bool
+
+    var manualScreenshotWindowIDs: Set<CGWindowID> {
+        isManualScreenshot ? WindowCatalog.manualScreenshotWindowIDs() : []
+    }
     /// Already named on the in-place canvas, before committing any other effects of the capture.
     var preparedSave: ScreenshotFiles.PreparedSave?
     /// Finishing Quit must distinguish a kept History entry from a successful Save.
@@ -485,15 +491,16 @@ struct CaptureFollowUp {
     static var none: CaptureFollowUp { CaptureFollowUp() }
 
     init(preset options: ResolvedCaptureOptions, from source: UsageTelemetry.Source) {
-        self.init(asksForName: source != .automation, options: options)
+        self.init(asksForName: source != .automation, options: options, isManualScreenshot: source != .automation)
     }
 
     init(
         action: CaptureAction? = nil, asksForName: Bool = true, deliverCard: ((QuickAccessItem, Bool) -> Void)? = nil,
         kept: ((HistoryItem) -> Void)? = nil, done: ((HistoryItem?) -> Void)? = nil, options: ResolvedCaptureOptions? = nil,
-        requestID: UUID? = nil
+        requestID: UUID? = nil, isManualScreenshot: Bool = true
     ) {
         self.requestID = requestID ?? UUID()
+        self.isManualScreenshot = isManualScreenshot
         self.action = action
         self.deliverCard = deliverCard
         self.asksForName = asksForName

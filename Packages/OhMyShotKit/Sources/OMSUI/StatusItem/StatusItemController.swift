@@ -262,10 +262,11 @@ public final class StatusItemController {
         return CGWindowID(number)
     }
 
-    /// Whether a shortcut starts an area capture that can preserve an already-open launcher.
+    /// A screenshot shortcut can photograph the open launcher. A click on one of its commands still dismisses it.
     public static func shouldKeepLauncherOpen(for shortcut: CaptureShortcut) -> Bool {
         switch shortcut {
-        case .captureArea, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload, .pinArea:
+        case .captureArea, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload, .pinArea,
+             .allInOne, .annotateArea, .captureFullscreen, .captureFullscreenAndUpload, .captureWindow:
             true
         default:
             false

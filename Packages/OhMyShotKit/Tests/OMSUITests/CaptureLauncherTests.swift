@@ -76,11 +76,13 @@ struct CaptureLauncherTests {
         #expect(choices.tools.map(\.title) == ["Pick Color"])
     }
 
-    @Test func onlyAreaCaptureShortcutsKeepAnOpenLauncherAvailable() {
-        for shortcut: CaptureShortcut in [.captureArea, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate, .captureAreaAndUpload, .pinArea] {
+    @Test func stillCaptureShortcutsKeepAnOpenLauncherAvailable() {
+        for shortcut: CaptureShortcut in [.captureArea, .captureAreaAndCopy, .captureAreaAndSave, .captureAreaAndAnnotate,
+                                          .captureAreaAndUpload, .pinArea, .captureFullscreen, .captureFullscreenAndUpload,
+                                          .captureWindow, .allInOne, .annotateArea] {
             #expect(StatusItemController.shouldKeepLauncherOpen(for: shortcut))
         }
-        for shortcut: CaptureShortcut in [.captureFullscreen, .captureWindow, .annotateArea, .captureText] {
+        for shortcut: CaptureShortcut in [.captureText, .recordScreen, .scrollingCapture, .toggleReplay] {
             #expect(!StatusItemController.shouldKeepLauncherOpen(for: shortcut))
         }
     }
