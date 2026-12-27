@@ -9,6 +9,17 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+### Capture, history and annotation
+
+- Start dragging as soon as you invoke Capture Area. The frozen overlay now picks up a drag that began while the screen was being captured. ([#168])
+- Turn on *Settings › Capture › Selecting › Snap to windows and panels* to capture a highlighted window or control. Scroll to change the target. Hold Shift, Option or Command to adjust the edges, or hold Space to move it. ([#169], [#170])
+- Toss a Quick Access card toward its screen edge to dismiss it. Drag inward or onto another display to take the file. Unsaved recovery cards stay available. ([#171])
+- Choose *Forever* in *Keep captures* to retain screenshots and recordings until you delete them. The default stays at one week. Back up your history before downgrading to 0.12.2 or earlier, which treats Forever as one week. ([#167])
+- Escape cancels one editing step at a time, then closes the editor. *Close after Copy or Save* is optional and keeps the editor open if the operation fails, is cancelled or finishes after another edit. ([#172], [#173])
+- Arrows now join cleanly at the tip, including short, thick arrows and long curved ones. ([#166])
+
+Thanks to [@akaready] for these contributions and [@bobbyhuang-dev] for improving release verification in [#164].
+
 ## [0.12.2] - 2026-12-27
 
 ### Safer saves, recording recovery and sharing
@@ -789,6 +800,16 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 [Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...HEAD
 [0.12.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.2
 [0.12.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...v0.12.2
+[#164]: https://github.com/MMFoundation/OhMyShot/pull/164
+[#166]: https://github.com/MMFoundation/OhMyShot/pull/166
+[#167]: https://github.com/MMFoundation/OhMyShot/pull/167
+[#168]: https://github.com/MMFoundation/OhMyShot/pull/168
+[#169]: https://github.com/MMFoundation/OhMyShot/pull/169
+[#170]: https://github.com/MMFoundation/OhMyShot/pull/170
+[#171]: https://github.com/MMFoundation/OhMyShot/pull/171
+[#172]: https://github.com/MMFoundation/OhMyShot/pull/172
+[#173]: https://github.com/MMFoundation/OhMyShot/pull/173
+[@akaready]: https://github.com/akaready
 [#162]: https://github.com/MMFoundation/OhMyShot/issues/162
 [2e7a1cb]: https://github.com/MMFoundation/OhMyShot/commit/2e7a1cb1876bcee9342870a0c68b6099117a4d29
 [0.12.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.1
