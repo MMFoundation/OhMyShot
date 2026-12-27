@@ -114,12 +114,13 @@ nonisolated enum ArrowPath {
         switch arrow.head {
         case .classic, .double:
             let doubled = arrow.head == .double
-            // The body reaches past the notch, but on a short arrow stops where the head is still as wide as it is.
-            let join = max(head * 0.6, min(head * 0.72, width))
-            let tEnd = parameter(atDistance: join, fromEndOf: start, control, end, reversed: false)
-            let tStart = doubled ? parameter(atDistance: join, fromEndOf: start, control, end, reversed: true) : 0
-            let body = subcurve(start, control, end, from: tStart, to: tEnd)
-                .copy(strokingWithWidth: width, lineCap: doubled ? .butt : .round, lineJoin: .round, miterLimit: 10)
+            // Reach past the notch at 72% of the head. A short arrow needs a proportionally
+            // narrower shaft so that even its round cap stays inside the head's flanks.
+            let shaftWidth = min(width, head * 0.7)
+            let join = max(head * 0.6, shaftWidth)
+            let inset = parameter(atDistance: join, length: length, bend: arrow.bend)
+            let body = subcurve(start, control, end, from: doubled ? inset : 0, to: 1 - inset)
+                .copy(strokingWithWidth: shaftWidth, lineCap: doubled ? .butt : .round, lineJoin: .round, miterLimit: 10)
             var shape = body.union(classicHead(tip: end, direction: tangent(at: 1, start, control, end), length: head))
             if doubled {
                 let backward = tangent(at: 0, start, control, end)
@@ -127,7 +128,7 @@ nonisolated enum ArrowPath {
             }
             return shape
         case .tapered:
-            let tEnd = parameter(atDistance: head * 0.6, fromEndOf: start, control, end, reversed: false)
+            let tEnd = 1 - parameter(atDistance: head * 0.6, length: length, bend: arrow.bend)
             let tailHalf = max(width * 0.16, 0.5 * scale)
             let headHalf = width * 0.62
             let body = taperedBody(start, control, end, to: tEnd, from: tailHalf, to: headHalf)
@@ -217,23 +218,18 @@ nonisolated enum ArrowPath {
         return path
     }
 
-    /// The parameter where the curve is `distance` pixels (in a straight line) from its end, or from its
-    /// start when `reversed`.
-    private static func parameter(atDistance distance: CGFloat, fromEndOf p0: CGPoint, _ c: CGPoint, _ p2: CGPoint, reversed: Bool) -> CGFloat {
-        let anchor = reversed ? p0 : p2
-        func isFarEnough(_ t: CGFloat) -> Bool {
-            let point = point(at: t, start: p0, control: c, end: p2)
-            return hypot(point.x - anchor.x, point.y - anchor.y) >= distance
+    /// Fraction of the symmetric curve to trim at either end. At t the point is length × t
+    /// along the chord and 4 × bend × t × (1 − t) away from it. Both increase in magnitude
+    /// up to halfway, and the head always joins the body before then.
+    private static func parameter(atDistance distance: CGFloat, length: CGFloat, bend: CGFloat) -> CGFloat {
+        guard bend != 0 else { return distance / length }
+        var near: CGFloat = 0
+        // On this half, 4 × (1 − t) is at least 2, so this bounds the join from above.
+        var far = distance / hypot(length, 2 * bend)
+        for _ in 0..<16 {
+            let t = (near + far) / 2
+            if t * hypot(length, 4 * bend * (1 - t)) >= distance { far = t } else { near = t }
         }
-        let steps = (0...64).map { reversed ? CGFloat($0) / 64 : 1 - CGFloat($0) / 64 }
-        guard let index = steps.firstIndex(where: isFarEnough) else { return reversed ? 1 : 0 }
-        // A step of a long arrow is longer than the body reaches into its head, which left a gap between them.
-        var far = steps[index]
-        var near = steps[max(index - 1, 0)]
-        for _ in 0..<10 {
-            let middle = (near + far) / 2
-            if isFarEnough(middle) { far = middle } else { near = middle }
-        }
-        return far
+        return near
     }
 }

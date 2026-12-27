@@ -299,8 +299,8 @@ struct AnnotationRenderingTests {
                     )
                     let outline = try #require(ArrowPath.outline(arrow, width: 12, scale: 2))
                     let control = ArrowPath.control(start: arrow.start, end: end, bend: arrow.bend)
-                    // From the arrow's middle up to its tip, along the curve.
-                    let gaps = (100..<199).filter {
+                    // Include the opposite join on double-headed arrows.
+                    let gaps = (1..<200).filter {
                         !outline.contains(ArrowPath.point(at: CGFloat($0) / 200, start: arrow.start, control: control, end: end))
                     }
                     #expect(gaps.isEmpty, "\(length) px at \(degrees)°, bend \(bend)")
@@ -311,11 +311,18 @@ struct AnnotationRenderingTests {
 
     @Test(arguments: [Arrow.Head.classic, .tapered, .double])
     func aShortThickArrowKeepsItsPoint(head: Arrow.Head) throws {
-        for length in stride(from: CGFloat(24), through: 120, by: 2) {
+        for length in stride(from: CGFloat(4), through: 120, by: 1) {
             let arrow = Arrow(start: .zero, end: CGPoint(x: length, y: 0), head: head)
             let outline = try #require(ArrowPath.outline(arrow, width: 20, scale: 2))
             #expect(outline.boundingBoxOfPath.maxX <= length + 0.01, "\(length) px")
-            let gaps = (100..<199).filter { !outline.contains(CGPoint(x: length * CGFloat($0) / 200, y: 0)) }
+            if head == .double {
+                #expect(outline.boundingBoxOfPath.minX >= -0.01, "\(length) px")
+            }
+            if head != .tapered {
+                // Just outside the head's flank. A thick shaft used to swallow the point.
+                #expect(!outline.contains(CGPoint(x: length * 0.9, y: length * 0.08)), "\(length) px")
+            }
+            let gaps = (1..<200).filter { !outline.contains(CGPoint(x: length * CGFloat($0) / 200, y: 0)) }
             #expect(gaps.isEmpty, "\(length) px")
         }
     }
