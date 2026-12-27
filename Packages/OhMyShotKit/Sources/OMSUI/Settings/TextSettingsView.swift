@@ -470,7 +470,6 @@ private struct OCRLanguagesSetting: View {
 private struct AppTextSetting: View {
     @Bindable var settings: SettingsStore
     let permissions: PermissionCenter?
-    @State private var askRevision = 0
 
     /// Its part of its group's help, which the Image line breaks row holds.
     static var help: HelpTopic {
@@ -478,41 +477,15 @@ private struct AppTextSetting: View {
     }
 
     var body: some View {
-        let _ = askRevision
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { settings.readsAppText }, set: { on in
                 settings.readsAppText = on
-                if on { allow() }
+                if on { Task { await permissions?.allowAccessibility() } }
             })) {
                 Text("Use the app’s own characters", bundle: .module)
             }
-            if settings.readsAppText, let permissions, permissions.status(of: .accessibility) != .granted {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    SettingsWarning(Text("Needs Accessibility to ask apps for their text.", bundle: .module))
-                    Button(action: allow) {
-                        permissions.hasAsked(.accessibility) ? Text("Open System Settings", bundle: .module) : Text("Allow…", bundle: .module)
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
-        .onAppear { permissions?.refresh([.accessibility]) }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            permissions?.refresh([.accessibility])
-        }
-    }
-
-    /// macOS asks once; after that, System Settings.
-    private func allow() {
-        guard let permissions else { return }
-        permissions.refresh([.accessibility])
-        guard permissions.status(of: .accessibility) != .granted else { return }
-        if permissions.hasAsked(.accessibility) {
-            permissions.openSystemSettings(for: .accessibility)
-        } else {
-            Task {
-                await permissions.request(.accessibility)
-                askRevision += 1
+            if settings.readsAppText, let permissions {
+                AccessibilityWarning(Text("Needs Accessibility to ask apps for their text.", bundle: .module), permissions: permissions)
             }
         }
     }

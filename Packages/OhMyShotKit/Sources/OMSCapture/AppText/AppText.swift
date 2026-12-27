@@ -191,17 +191,22 @@ nonisolated final class SystemAppText: AppTextSource {
     /// The longest text taken from an element without lines (past it, most likely a whole document).
     static let longest = 8000
 
-    /// On screen, front to back, other than OhMyShot's.
-    private let windows: [Window]
+    /// On screen, front to back, other than OhMyShot's; listed when first asked for, which reading parts never does.
+    private lazy var windows: [Window] = Self.windows(excluding: own)
+    private let own: pid_t
     private let deadline: ContinuousClock.Instant
     private var applications: [pid_t: AXUIElement] = [:]
     /// Apps that didn't answer a question in time, or aren't apps (the window server's windows).
     private var mute: Set<pid_t> = []
 
     init(excluding own: pid_t, until deadline: ContinuousClock.Instant) {
+        self.own = own
         self.deadline = deadline
+    }
+
+    private static func windows(excluding own: pid_t) -> [Window] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        windows = list.compactMap { info in
+        return list.compactMap { info in
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != own,
                   (info[kCGWindowAlpha as String] as? CGFloat ?? 1) > 0.01,
                   let bounds = info[kCGWindowBounds as String] as? [String: CGFloat]
@@ -363,9 +368,9 @@ nonisolated public struct WindowElement: Equatable, Sendable {
 }
 
 /// The parts of a window under a point, read through Accessibility for window mode's scroll wheel, which goes into
-/// them and back out. Asked only when the wheel turns, never as the pointer moves: an app takes up to a tenth of a
-/// second to answer each question, which the pointer cannot wait for. Apps that share nothing unless told to turn
-/// their accessibility on (Chrome, Electron) give no parts, and are left as they are.
+/// them and back out, and for an area that snaps to the part under the pointer. Always off the main thread, one read at
+/// a time: an app takes up to a tenth of a second to answer each question, which the pointer cannot wait for. Apps that share
+/// nothing until asked (Chrome, Electron) give no parts to the wheel, and to an area only once `PartSharing` has asked.
 nonisolated enum ElementChain {
     /// The parts of window `window` (its frame in AppKit's global space) of app `pid` under `point` (AppKit's global
     /// space), smallest first, up to and not including the window itself: each one's frame cut to the window, without

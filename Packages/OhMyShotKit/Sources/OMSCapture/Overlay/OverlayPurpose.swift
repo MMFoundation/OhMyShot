@@ -101,6 +101,14 @@ extension OverlayController.Purpose {
         }
     }
 
+    /// An area being chosen may snap to the windows and parts under the pointer: every purpose that chooses one.
+    var snapsToElements: Bool {
+        switch self {
+        case .screenshot, .text, .annotate, .record, .scroll: true
+        case .color, .measure: false
+        }
+    }
+
     /// Shift-clicks choose several windows at once.
     var choosesSeveralWindows: Bool {
         switch self {

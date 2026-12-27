@@ -5,6 +5,7 @@ import SwiftUI
 /// Settings › Capture: choosing what to capture, how a window is taken, and the tools Mark Up starts with and keeps.
 struct CaptureSettingsView: View {
     @Bindable var settings: SettingsStore
+    var permissions: PermissionCenter? = nil
     /// All-In-One's modes and the buttons under its area, each in their own order, for Customize Toolbar…; nil leaves
     /// the row out.
     var allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil
@@ -18,6 +19,7 @@ struct CaptureSettingsView: View {
                 HelpTopic(String(localized: "Freeze the screen", bundle: .module), Text("Hover states and open menus stay in place until the capture is taken.", bundle: .module)),
                 HelpTopic(String(localized: "Show the pointer in screenshots", bundle: .module), Text("The pointer is in the picture where it was when you took it. With the screen frozen, that is where it was when you pressed the shortcut; All-In-One leaves it out then.", bundle: .module)),
                 HelpTopic(String(localized: "Shift keeps", bundle: .module), Text("Hold Shift while you drag out an area to keep its shape. Press Tab while choosing an area to type its width and height in pixels; a shape you choose there is the one Shift keeps from then on.", bundle: .module)),
+                HelpTopic(String(localized: "Snap to windows and panels", bundle: .module), Text("Before you drag out an area, the window, panel, list, or button under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole window and into smaller parts. Dragging still chooses any area. Without Accessibility, only whole windows are found.", bundle: .module)),
                 HelpTopic(String(localized: "Snap the selection to text", bundle: .module), Text("On a frozen screen, the edges of a selection snap to paragraphs, lists, code, and tables near them, with a little room around. Hold Command while dragging to place the edges freely.", bundle: .module)),
                 HelpTopic(String(localized: "All-In-One remembers the last area", bundle: .module), Text("All-In-One opens with the area it last took, framed to adjust or take again. Without it, All-In-One opens with nothing chosen, and L brings back the last area you took since OhMyShot opened.", bundle: .module)),
                 HelpTopic(String(localized: "Capture Area remembers Area or Window", bundle: .module), Text("Capture Area opens the way you last left it: dragging out an area, or clicking a window (Space or Window). Without it, Capture Area always opens on an area. Screen takes the whole display at once, so it isn’t remembered; Capture Fullscreen has its own shortcut.", bundle: .module)),
@@ -43,6 +45,15 @@ struct CaptureSettingsView: View {
                         }
                         .labelsHidden()
                         .fixedSize()
+                    }
+                    Toggle(isOn: Binding(get: { settings.snapSelectionToElements }, set: { on in
+                        settings.snapSelectionToElements = on
+                        if on { Task { await permissions?.allowAccessibility() } }
+                    })) {
+                        Text("Snap to windows and panels", bundle: .module)
+                    }
+                    if settings.snapSelectionToElements, let permissions {
+                        AccessibilityWarning(Text("Needs Accessibility to find panels.", bundle: .module), permissions: permissions)
                     }
                     Toggle(isOn: $settings.snapSelectionToText) {
                         Text("Snap the selection to text", bundle: .module)

@@ -4775,6 +4775,40 @@
         }
       }
     },
+    "Drag over an area to record it, click to record what is highlighted or, on the desktop, the whole screen, or press Space to choose a window." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre un área para grabarla, haz clic para grabar lo que está resaltado o, en el escritorio, toda la pantalla, o pulsa Espacio para elegir una ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur une zone pour l’enregistrer, cliquez pour enregistrer ce qui est mis en surbrillance ou, sur le bureau, tout l’écran, ou appuyez sur Espace pour choisir une fenêtre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲をドラッグして収録するか、クリックしてハイライトされた部分（デスクトップでは画面全体）を収録するか、スペースバーを押してウインドウを選択します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移选择一个区域进行录制，点按以录制高亮显示的部分（在桌面上则录制整个屏幕），或按下空格键选择窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移選取要錄製的區域、按一下以錄製反白顯示的部分（在桌面上則錄製整個螢幕），或按空白鍵選擇視窗。"
+          }
+        }
+      }
+    },
     "Drag over an area to record it, or click to record the whole screen. Press Space to choose a window instead. Press Escape to cancel." : {
       "localizations" : {
         "es" : {
@@ -4805,6 +4839,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移選取要錄製的區域，或按一下以錄製整個螢幕。按空白鍵可改為選擇視窗。按 Esc 鍵取消。"
+          }
+        }
+      }
+    },
+    "Drag over an area to record it, or click to record what is highlighted. Clicking the desktop records the whole screen. Press Space to choose a window instead. Press Escape to cancel." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastra sobre un área para grabarla o haz clic para grabar lo que está resaltado. Al hacer clic en el escritorio se graba toda la pantalla. Pulsa Espacio para elegir una ventana. Pulsa Escape para cancelar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites glisser le pointeur sur une zone pour l’enregistrer, ou cliquez pour enregistrer ce qui est mis en surbrillance. Un clic sur le bureau enregistre tout l’écran. Appuyez sur Espace pour choisir plutôt une fenêtre. Appuyez sur Échap pour annuler."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "範囲をドラッグして収録するか、クリックしてハイライトされた部分を収録します。デスクトップをクリックすると画面全体を収録します。スペースバーを押すと代わりにウインドウを選択できます。キャンセルするにはescキーを押します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移选择一个区域进行录制，或点按以录制高亮显示的部分。点按桌面会录制整个屏幕。按下空格键改为选择窗口。按下 Esc 键取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移選取要錄製的區域，或按一下以錄製反白顯示的部分。按一下桌面會錄製整個螢幕。按空白鍵可改為選擇視窗。按 Esc 鍵取消。"
           }
         }
       }

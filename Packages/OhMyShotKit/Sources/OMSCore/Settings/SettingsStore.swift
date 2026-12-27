@@ -406,6 +406,11 @@ public final class SettingsStore {
         didSet { defaults.set(snapSelectionToText, forKey: Key.snapSelectionToText) }
     }
 
+    /// While an area is chosen, the window or part of one under the pointer is highlighted and a click takes it.
+    public var snapSelectionToElements: Bool {
+        didSet { defaults.set(snapSelectionToElements, forKey: Key.snapSelectionToElements) }
+    }
+
     /// QR codes and barcodes are looked for: a chip over each one in a selection that stays on a frozen screen
     /// (in-place annotation, All-In-One's frame), and an item for each in a screenshot's Quick Access card menu, to
     /// copy what it says or open its web page. On by default: nothing shows unless there is a code.
@@ -1022,6 +1027,7 @@ public final class SettingsStore {
             .shortcutHints: Default.shortcutHints.rawValue,
             .areaShape: Default.areaShape,
             .snapSelectionToText: false,
+            .snapSelectionToElements: false,
             .showsCodesInSelection: true,
             .allInOneRemembersArea: false,
             .allInOneToolbarOrder: [String](),
@@ -1134,6 +1140,7 @@ public final class SettingsStore {
         let shape = defaults.string(forKey: Key.areaShape) ?? Default.areaShape
         areaShape = AspectRatio.presets.dropFirst().contains { $0.label == shape } ? shape : Default.areaShape
         snapSelectionToText = defaults.bool(forKey: Key.snapSelectionToText)
+        snapSelectionToElements = defaults.bool(forKey: Key.snapSelectionToElements)
         showsCodesInSelection = defaults.bool(forKey: Key.showsCodesInSelection)
         let delay = defaults.integer(forKey: Key.selfTimerDelay)
         selfTimerDelay = Self.selfTimerDelays.contains(delay) ? delay : Default.selfTimerDelay
@@ -1370,6 +1377,7 @@ public final class SettingsStore {
         shortcutHints = fresh.shortcutHints
         areaShape = fresh.areaShape
         snapSelectionToText = fresh.snapSelectionToText
+        snapSelectionToElements = fresh.snapSelectionToElements
         showsCodesInSelection = fresh.showsCodesInSelection
         selfTimerDelay = fresh.selfTimerDelay
         pinCornerRadius = fresh.pinCornerRadius
@@ -1538,6 +1546,7 @@ public final class SettingsStore {
         case shortcutHints
         case areaShape
         case snapSelectionToText
+        case snapSelectionToElements
         case showsCodesInSelection
         case selfTimerDelay
         case pinCornerRadius
