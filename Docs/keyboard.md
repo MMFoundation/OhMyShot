@@ -305,10 +305,10 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Command-Return | With a drawing tool active and nothing selected, inserts a mark at the placement cursor or the center of the visible picture. To position it first, choose the tool by its key, move the cursor with arrows (ten points with Shift), then press Return. |
 | 1–9 | With a mark selected or a tool in hand, choose the style capsule's colors in order. |
 | `[`, `]` | With a mark selected or a tool in hand, one size down or up: a line's width, or a text's type size. |
-| Command-C | Copies the picture and keeps the window open. |
+| Command-C | Copies the picture and keeps the window open, unless Settings › Capture › Mark Up › Close after Copy or Save is on. |
 | Option-Command-C | Copies the selected marks to paste into another editor. |
 | Command-S | Saves a copy to the export folder. |
-| Shift-Command-S | Save As: saves a copy where you choose. |
+| Shift-Command-S | Save As: saves a copy where you choose. Close after Copy or Save closes the window after this and Command-S too. |
 | Option-Shift-Command-S | Saves a copy as a project, with its marks still editable. |
 | Command-P | Prints. |
 | Shift-Command-P, Shift-Command-U | Pin to Screen, Upload to the default destination. |
