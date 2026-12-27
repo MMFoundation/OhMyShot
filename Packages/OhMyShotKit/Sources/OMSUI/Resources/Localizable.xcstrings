@@ -11270,6 +11270,40 @@
         }
       }
     },
+    "Close after Copy or Save" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar tras copiar o guardar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer après la copie ou l’enregistrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーまたは保存後に閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝或存储后关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝或儲存後關閉"
+          }
+        }
+      }
+    },
     "Close card after action" : {
       "localizations" : {
         "es" : {
@@ -11402,6 +11436,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先關閉此擷取內容的編輯器。"
+          }
+        }
+      }
+    },
+    "Close the editor after Copy, Save, or Save As… succeeds. The window stays open if you cancel, the action fails, or you make more edits. Copy Without Closing and Save a Copy as Project… always leave it open." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cierra el editor cuando se completa Copiar, Guardar o Guardar como… La ventana sigue abierta si cancelas la operación, se produce un error o haces más cambios. Copiar sin cerrar y Guardar una copia como proyecto… siempre la dejan abierta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ferme l’éditeur après la réussite de l’action Copier, Enregistrer ou Enregistrer sous… La fenêtre reste ouverte en cas d’annulation, d’échec ou de nouvelles modifications. Copier sans fermer et Enregistrer une copie en tant que projet… la laissent toujours ouverte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「コピー」「保存」「別名で保存…」が完了すると、エディタを閉じます。操作をキャンセルした場合、操作が失敗した場合、またはさらに編集した場合は、ウインドウは開いたままです。「閉じずにコピー」と「コピーをプロジェクトとして保存…」では閉じません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成功拷贝、存储或另存为图片后，编辑器窗口会关闭。如果取消操作、操作失败或期间继续编辑，窗口会保持打开。“拷贝但不关闭”和“将副本存储为项目…”始终保留窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成功拷貝、儲存或另存圖片後，編輯器視窗會關閉。如果取消操作、操作失敗或期間繼續編輯，視窗會保持開啟。「拷貝但不關閉」和「將拷貝儲存為專案…」一律保留視窗。"
           }
         }
       }
@@ -25405,36 +25473,36 @@
         }
       }
     },
-    "In the editor’s window, copies the picture without closing it; Return copies and closes. In place, copies and finishes, as Return does." : {
+    "In the editor, Copy keeps the window open unless Close after Copy or Save is on. Return copies and closes. In place, both copy and finish." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En la ventana del editor, copia la imagen sin cerrarla; Retorno copia y cierra. En el sitio, copia y termina, como Retorno."
+            "value" : "En el editor, Copiar mantiene la ventana abierta a menos que actives «Cerrar tras copiar o guardar». Retorno copia y cierra. Al marcar en el sitio, ambas teclas copian y terminan."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dans la fenêtre de l’éditeur, copie l’image sans la fermer ; Retour copie et ferme. Sur place, copie et termine, comme Retour."
+            "value" : "Dans l’éditeur, Copier laisse la fenêtre ouverte sauf si « Fermer après la copie ou l’enregistrement » est activé. Retour copie et ferme la fenêtre. Sur place, les deux raccourcis copient et terminent l’annotation."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "エディタウインドウでは、閉じずに画像をコピーします（return はコピーして閉じます）。その場での注釈では、return と同じくコピーして終了します。"
+            "value" : "エディタでは「コピーまたは保存後に閉じる」がオフのとき、コピーしてもウインドウは開いたままです。return はコピーして閉じます。その場での注釈では、どちらもコピーして終了します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在编辑器窗口中，拷贝图片但不关闭窗口；按 Return 则拷贝并关闭。就地标注时，与 Return 一样拷贝并完成。"
+            "value" : "在编辑器中，除非开启“拷贝或存储后关闭”，否则拷贝图片后窗口会保持打开。按 Return 可拷贝并关闭。就地标注时，两种操作都会拷贝并完成标注。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在編輯器視窗中，拷貝圖片但不關閉視窗；按 Return 則拷貝並關閉。就地標註時，與 Return 一樣拷貝並完成。"
+            "value" : "在編輯器中，除非開啟「拷貝或儲存後關閉」，否則拷貝圖片後視窗會保持開啟。按 Return 可拷貝並關閉。就地標註時，兩種操作都會拷貝並完成標註。"
           }
         }
       }

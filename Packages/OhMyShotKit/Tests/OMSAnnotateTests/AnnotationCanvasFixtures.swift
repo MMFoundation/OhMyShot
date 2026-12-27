@@ -45,6 +45,24 @@ func makeEditorCanvas(
     return (canvas, session, window)
 }
 
+/// A full window with isolated tool and shortcut preferences. Leave it offscreen.
+@MainActor
+func makeIsolatedEditor(defaults: UserDefaults, actions: AnnotationEditorWindowController.Actions? = nil) throws -> AnnotationEditorWindowController {
+    let session = AnnotationSession(image: makeBase(), scale: 2, defaults: defaults, toolPreferences: EditorToolPreferences(defaults: defaults))
+    session.undoManager.groupsByEvent = false
+    let file = URL.temporaryDirectory.appending(path: "Editor \(UUID().uuidString).png")
+    let controller = AnnotationEditorWindowController(
+        session: session, title: "Editor Test", fileURL: file,
+        actions: actions ?? .init(keep: { _, _, _ in file }, save: { _ in nil })
+    )
+    let window = try #require(controller.window)
+    window.contentView?.layoutSubtreeIfNeeded()
+    let canvas = controller.content.canvas
+    canvas.shortcuts = EditorShortcuts(defaults: defaults)
+    try #require(window.makeFirstResponder(canvas))
+    return controller
+}
+
 /// Keep begin() separate so a test can install its code finder after layout.
 @MainActor
 func mountInPlace(_ annotator: InPlaceAnnotationView) -> NSWindow {

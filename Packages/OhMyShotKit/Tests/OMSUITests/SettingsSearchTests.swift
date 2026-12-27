@@ -188,6 +188,7 @@ struct SettingsSearchTests {
     /// The tool Mark Up starts with and keeping tools in hand are found by their names and by what people call them.
     @Test func markUpsToolsAreFound() {
         #expect(SettingsTab.capture.row(matching: "Keep tools in hand") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "Close after Copy or Save") == "Mark Up")
         #expect(SettingsTab.capture.row(matching: "Last tool used") == "Mark Up")
         #expect(SettingsTab.capture.row(matching: "Start with") == "Mark Up")
         for query in ["default tool", "continuous", "sticky tool", "keep tool selected"] {

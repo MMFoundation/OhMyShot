@@ -8,16 +8,6 @@ import Testing
 struct EditorEscapeTests {
     private let scratch = ScratchDefaults()
 
-    private func editor() throws -> AnnotationEditorWindowController {
-        let controller = makeEditor(suite: "Escape")
-        let window = try #require(controller.window)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let canvas = controller.content.canvas
-        canvas.shortcuts = EditorShortcuts(defaults: scratch.make())
-        try #require(window.makeFirstResponder(canvas))
-        return controller
-    }
-
     private func escape(_ window: NSWindow, held: Bool = false) throws {
         let responder = try #require(window.firstResponder)
         responder.keyDown(with: try #require(NSEvent.keyEvent(
@@ -27,8 +17,8 @@ struct EditorEscapeTests {
     }
 
     @Test func untouchedOpeningToolAllowsOnePressToCloseOnlyItsOwnWindow() throws {
-        let controller = try editor()
-        let other = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
+        let other = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close(); other.close() }
         let window = try #require(controller.window)
         try escape(window, held: true)
@@ -39,12 +29,11 @@ struct EditorEscapeTests {
     }
 
     @Test func choosingTheOpeningToolAgainMakesEscapePutItDown() throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         let canvas = controller.content.canvas
-        controller.session.tool = .arrow
-        canvas.openingTool = .arrow
+        try #require(controller.session.tool == .arrow)
         canvas.keyDown(with: try key("a", windowNumber: window.windowNumber))
         try #require(canvas.keyboardPlacement != nil)
         try escape(window)
@@ -59,12 +48,11 @@ struct EditorEscapeTests {
 
     @Test(arguments: [false, true])
     func choosingTheOpeningToolFromTheRailOrVoiceOver(accessibility: Bool) throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         let canvas = controller.content.canvas
-        controller.session.tool = .arrow
-        canvas.openingTool = .arrow
+        try #require(controller.session.tool == .arrow)
         if accessibility {
             canvas.toggleToolLock(.arrow, trigger: .accessibility, from: controller.content)
         } else {
@@ -77,7 +65,7 @@ struct EditorEscapeTests {
     }
 
     @Test func focusedControlCannotApplyADraftCropWhenEscaping() throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         let canvas = controller.content.canvas
@@ -98,7 +86,7 @@ struct EditorEscapeTests {
     }
 
     @Test func escapeCancelsAPanBeforeClosing() throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         let canvas = controller.content.canvas
@@ -111,7 +99,7 @@ struct EditorEscapeTests {
     }
 
     @Test func escapeDuringAnotherControlsLiveEditCannotCloseTheWindow() throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         controller.session.beginLiveChange()
@@ -121,7 +109,7 @@ struct EditorEscapeTests {
     }
 
     @Test func cancellingTheProjectPromptAfterEscapeKeepsTheEditorOpen() async throws {
-        let controller = try editor()
+        let controller = try makeIsolatedEditor(defaults: scratch.make())
         defer { controller.close() }
         let window = try #require(controller.window)
         controller.confirmsSaveOnClose = true
@@ -130,7 +118,8 @@ struct EditorEscapeTests {
         step(controller.session) { controller.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
         let edited = controller.session.document
         try escape(window)
-        #expect(await !controller.closeBeforeQuitting())
+        let closing = try #require(controller.closing)
+        #expect(await !closing.value)
         #expect(confirmations == 1 && !controller.didClose)
         #expect(controller.session.document == edited && controller.session.hasUnkeptChanges)
     }

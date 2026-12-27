@@ -12,7 +12,7 @@ struct EditorToolPreferencesTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = EditorToolPreferences(defaults: defaults)
         #expect(preferences.inPlaceOpeningTool == .tool(.select))
-        #expect(!preferences.keepsToolsInHand)
+        #expect(!preferences.keepsToolsInHand && !preferences.closesAfterCopyOrSave)
         #expect(preferences.lastInPlaceTool == nil)
         #expect(preferences.inPlaceStartingTool == .select)
     }
@@ -23,10 +23,11 @@ struct EditorToolPreferencesTests {
         let preferences = EditorToolPreferences(defaults: defaults)
         preferences.inPlaceOpeningTool = .tool(.highlightBox)
         preferences.keepsToolsInHand = true
+        preferences.closesAfterCopyOrSave = true
         preferences.lastInPlaceTool = .counter
         let reopened = EditorToolPreferences(defaults: defaults)
         #expect(reopened.inPlaceOpeningTool == .tool(.highlightBox))
-        #expect(reopened.keepsToolsInHand)
+        #expect(reopened.keepsToolsInHand && reopened.closesAfterCopyOrSave)
         #expect(reopened.lastInPlaceTool == .counter)
         #expect(reopened.inPlaceStartingTool == .highlightBox)
         reopened.inPlaceOpeningTool = .lastUsed
@@ -70,18 +71,20 @@ struct EditorToolPreferencesTests {
         #expect(offered.first == .select)
     }
 
-    /// Reset puts both choices back and leaves the tool last in hand, which the app keeps rather than chooses.
+    /// Reset leaves the last tool used in place available for Last Tool Used.
     @Test func restoringTheDefaultsLeavesTheToolLastPickedUp() throws {
         let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = EditorToolPreferences(defaults: defaults)
         preferences.inPlaceOpeningTool = .lastUsed
         preferences.keepsToolsInHand = true
+        preferences.closesAfterCopyOrSave = true
         preferences.lastInPlaceTool = .arrow
         preferences.restoreDefaults()
         #expect(preferences.inPlaceOpeningTool == .default && !preferences.keepsToolsInHand)
         #expect(defaults.object(forKey: "annotation.inPlaceOpeningTool") == nil)
         #expect(defaults.object(forKey: "annotation.keepsToolsInHand") == nil)
+        #expect(!preferences.closesAfterCopyOrSave && defaults.object(forKey: "annotation.closesAfterCopyOrSave") == nil)
         let reopened = EditorToolPreferences(defaults: defaults)
         #expect(reopened.inPlaceOpeningTool == .default && !reopened.keepsToolsInHand)
         #expect(reopened.lastInPlaceTool == .arrow)
@@ -100,9 +103,11 @@ struct EditorToolPreferencesTests {
         preferences.keepsToolsInHand = true
         preferences.keepsToolsInHand = true
         preferences.inPlaceOpeningTool = .lastUsed
+        preferences.closesAfterCopyOrSave = true
+        preferences.closesAfterCopyOrSave = true
         preferences.lastInPlaceTool = .pen
-        #expect(posts.withLock { $0 } == 2)
+        #expect(posts.withLock { $0 } == 3)
         preferences.restoreDefaults()
-        #expect(posts.withLock { $0 } == 4)
+        #expect(posts.withLock { $0 } == 6)
     }
 }

@@ -1,9 +1,8 @@
 import Foundation
 import Observation
 
-/// How the annotation editor's tools are picked up and put down, as Settings › Capture › Mark Up has it: the tool
-/// in-place Mark Up starts with, and whether a tool stays in hand after a mark, in place and in the editor's window. Kept
-/// in the user defaults, with the tool last in hand in place, which Mark Up can start with.
+/// Settings › Capture › Mark Up controls the starting tool, whether tools stay in hand, and
+/// whether copying or saving a picture closes the editor window.
 @MainActor
 @Observable
 public final class EditorToolPreferences {
@@ -90,7 +89,17 @@ public final class EditorToolPreferences {
         }
     }
 
+    /// Whether the editor's window closes once ⌘C or Save has the picture out of it, as its Copy & Close does.
+    public var closesAfterCopyOrSave: Bool {
+        didSet {
+            guard closesAfterCopyOrSave != oldValue else { return }
+            defaults.set(closesAfterCopyOrSave, forKey: Self.closesKey)
+            NotificationCenter.default.post(name: Self.didChange, object: self)
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
+    private static let closesKey = "annotation.closesAfterCopyOrSave"
     private static let openingToolKey = "annotation.inPlaceOpeningTool"
     private static let keepsToolsKey = "annotation.keepsToolsInHand"
     private static let lastToolKey = "annotation.lastInPlaceTool"
@@ -99,17 +108,20 @@ public final class EditorToolPreferences {
         self.defaults = defaults
         inPlaceOpeningTool = defaults.string(forKey: Self.openingToolKey).flatMap(OpeningTool.init(rawValue:)) ?? .default
         keepsToolsInHand = defaults.bool(forKey: Self.keepsToolsKey)
+        closesAfterCopyOrSave = defaults.bool(forKey: Self.closesKey)
         lastInPlaceTool = defaults.string(forKey: Self.lastToolKey)
             .flatMap(EditorShortcut.init(rawValue:))
             .flatMap { OpeningTool.isOffered($0) ? $0 : nil }
     }
 
-    /// Both choices back as a new install has them, as Settings › General › Reset to Default Settings… puts every setting
+    /// Every choice back as a new install has them, as Settings › General › Reset to Default Settings… puts every setting
     /// back.
     public func restoreDefaults() {
         inPlaceOpeningTool = .default
         keepsToolsInHand = false
+        closesAfterCopyOrSave = false
         defaults.removeObject(forKey: Self.openingToolKey)
         defaults.removeObject(forKey: Self.keepsToolsKey)
+        defaults.removeObject(forKey: Self.closesKey)
     }
 }
