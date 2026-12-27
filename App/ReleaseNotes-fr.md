@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-27
+
+### Corrections des annotations, de la récupération et du partage
+
+- **Annotez les images épinglées.** Correction d’un plantage qui pouvait survenir en choisissant *Annoter* dans le menu d’une image épinglée.
+- **Fermez l’éditeur après l’enregistrement.** Si vous fermez l’éditeur pendant la sauvegarde d’un fichier, il attend la fin de l’opération. En cas d’annulation ou d’échec, la fenêtre reste ouverte.
+- **Récupérez vos enregistrements au démarrage.** La récupération d’un brouillon ne le renvoie plus en ligne et ne remplace plus le contenu du presse-papiers. Si les réglages d’un enregistrement Studio ont disparu mais que la vidéo de la caméra est intacte, l’app tente de récupérer les deux pistes.
+- **Gardez les masques en place.** Studio corrige le décalage des masques aux raccords, lors des changements de vitesse et sur les vignettes pivotées ou inversées. Un arrêt sur image conserve la même image à l’export, même à une cadence plus faible.
+- **Envoyez la version choisie.** Le remplacement d’une vidéo pendant son envoi ne change plus le fichier transmis. Si la destination par défaut est illisible, les envois automatiques restent suspendus jusqu’à ce que vous en choisissiez une dans *Réglages › Partage*.
+- **Conservez vos modifications.** Si une nouvelle tentative de reconnaissance dans le cloud échoue, les tableaux modifiés restent intacts. La reconnaissance des tableaux conserve aussi le signe inférieur dans les expressions comme `x < 5`.
+
 ## [0.12.1] - 2026-12-23
 
 ### Améliorations des captures et de l’enregistrement audio

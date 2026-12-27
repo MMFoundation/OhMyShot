@@ -9,6 +9,21 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-27
+
+### Safer saves, recording recovery and sharing
+
+- **Annotate pinned images.** Fixed a crash that could occur when you chose *Annotate* on a pinned image. ([#162], [2e7a1cb])
+- **Finish saving before closing.** The editor waits for a save in progress. If you cancel the save or it fails, the editor stays open.
+- **Recover recordings at launch.** Recovering a draft no longer uploads it again or replaces your clipboard. If a Studio recording still has its camera video but lost its recording settings, OhMyShot can recover both tracks.
+- **Keep redactions in place.** Studio corrects masks at clip boundaries, during speed changes and on rotated or mirrored thumbnails. A freeze frame holds a single image even when you export at a lower frame rate.
+- **Upload the version you chose.** Replacing a recording during an upload no longer changes what gets sent. If your default destination can’t be read, automatic uploads pause until you choose a default in *Settings › Sharing*.
+- **Keep text edits when retrying.** A failed cloud retry preserves your edited tables. Recognized tables also keep less-than signs in expressions such as `x < 5`.
+
+The installer and automatic updates are for Macs with Apple silicon.
+
+[Changes in this release][0.12.2 changes]
+
 ## [0.12.1] - 2026-12-23
 
 ### Capture and audio fixes
@@ -771,7 +786,11 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.2
+[0.12.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.1...v0.12.2
+[#162]: https://github.com/MMFoundation/OhMyShot/issues/162
+[2e7a1cb]: https://github.com/MMFoundation/OhMyShot/commit/2e7a1cb1876bcee9342870a0c68b6099117a4d29
 [0.12.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.12.1
 [0.12.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.0...v0.12.1
 [experimental Intel source build]: https://github.com/MMFoundation/OhMyShot/blob/v0.12.1/Docs/intel.md

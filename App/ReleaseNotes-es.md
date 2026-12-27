@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-27
+
+### Correcciones al anotar, recuperar grabaciones y compartir
+
+- **Anota imágenes fijadas.** Se corrigió un fallo que podía cerrar OhMyShot al elegir *Anotar* en el menú de una imagen fijada.
+- **Cierra el editor después de guardar.** Si cierras el editor mientras se guarda un archivo, espera a que termine. Si cancelas la operación o se produce un error, la ventana queda abierta.
+- **Recupera grabaciones al iniciar la app.** Recuperar un borrador ya no vuelve a subirlo ni sustituye el contenido del portapapeles. Si se pierden los ajustes de una grabación de Studio pero se conserva el vídeo de la cámara, la app intenta recuperar ambas pistas.
+- **Mantén las máscaras en su sitio.** Studio corrige la posición de las máscaras en los cortes, en los clips con cambios de velocidad y en las miniaturas giradas o reflejadas. Al exportar con menos fotogramas por segundo, un fotograma congelado mantiene la misma imagen.
+- **Sube la versión que elegiste.** Si sustituyes la grabación durante una subida, se sigue enviando la versión original. Si la app no puede leer el destino predeterminado, las subidas automáticas se pausan hasta que elijas uno en *Ajustes › Compartir*.
+- **Conserva las tablas editadas.** Si falla un nuevo intento de reconocimiento en la nube, se mantienen tus cambios. El reconocimiento de tablas también conserva el signo de menor que en expresiones como `x < 5`.
+
 ## [0.12.1] - 2026-12-23
 
 ### Mejoras en las capturas y la grabación de audio
