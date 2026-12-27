@@ -1,5 +1,6 @@
 import AppKit
 import OMSCore
+import OMSDesign
 import Synchronization
 import Testing
 @testable import OMSCapture
