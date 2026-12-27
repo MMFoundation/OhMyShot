@@ -73,11 +73,11 @@ final class CardNoticeBadge: NSView {
         }
     }
 
-    func hide() {
+    func hide(animated: Bool = true) {
         guard !isHidden else { return }
         visibilityChange += 1
         let change = visibilityChange
-        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard animated, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             alphaValue = 0
             isHidden = true
             return

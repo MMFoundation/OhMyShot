@@ -33,16 +33,36 @@ extension QuickAccessWindowTests {
                 cards.closeDueCards(at: .greatestFiniteMagnitude)
                 #expect(cards.trashing.isEmpty && cards.item(item.id) != nil)
                 if reading {
-                    release.finish()
                     let card = try card(in: cards)
+                    #expect(card.notice == nil)
+                    release.finish()
                     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
                     while card.notice == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
                     #expect(card.notice == TextCopy.copied(characters: 1).message)
                 } else {
+                    #expect(try card(in: cards).notice == "Full")
                     cards.clearFailure(for: item.id)
                 }
                 cards.closeDueCards(at: .greatestFiniteMagnitude)
                 #expect(cards.isEmpty)
+            }
+        }
+
+        @Test func undoDiscardsTheTrashNoticeAndKeepsNewFeedbackThroughTheFade() async throws {
+            let fixture = QuickAccessHistoryFixture()
+            try await fixture { cards, make in
+                defer { cards.dismissAll() }
+                let item = try make()
+                cards.add(item)
+                let card = try card(in: cards)
+                cards.perform(.moveToTrash, on: item, keyed: false)
+                #expect(card.notice == CaptureDeletionWording(immediately: false).done)
+                try #require(cards.undoTrash(item.id))
+                #expect(card.notice == nil)
+                #expect(cards.showFailure(.init(cause: .diskFull, summary: "Full", detail: "Full"), for: item.id))
+                #expect(card.notice == "Full")
+                try await Task.sleep(for: .milliseconds(250))
+                #expect(card.notice == "Full")
             }
         }
 

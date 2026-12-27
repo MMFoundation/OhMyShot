@@ -147,6 +147,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 noticeReset?.cancel()
                 noticeBadge.show(deletion.done, symbol: deletion.symbol)
             } else {
+                // Undo and History restore make the deletion notice invalid immediately. A pending
+                // Copy Text may still be holding the card and will provide its own result later.
+                noticeBadge.hide(animated: false)
                 showRestingNotice()
             }
             undoButton.isHidden = !isTrashing

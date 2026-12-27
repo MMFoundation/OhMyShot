@@ -105,7 +105,9 @@ struct QuickAccessCopyTextTests {
         try #require(await waitForEvent(from: AsyncEventReader(started)) == capture.id)
         if undoTrash {
             controller.perform(.moveToTrash, on: capture, keyed: false)
+            #expect(try card(in: controller).notice == CaptureDeletionWording(immediately: false).done)
             try #require(controller.undoTrash(capture.id))
+            #expect(try card(in: controller).notice == nil)
         }
         controller.closeDueCards(at: .greatestFiniteMagnitude)
         #expect(controller.item(capture.id) != nil)
