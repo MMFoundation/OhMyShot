@@ -285,4 +285,38 @@ struct AnnotationRenderingTests {
         #expect(pixels[50 - 12, 25].g < 80)
         #expect(item.bounds(scale: 1).width == 28)
     }
+
+    @Test(arguments: [Arrow.Head.classic, .tapered, .double])
+    func anArrowsBodyReachesIntoItsHead(head: Arrow.Head) throws {
+        let end = CGPoint(x: 1000, y: 1000)
+        for length in stride(from: CGFloat(150), through: 900, by: 150) {
+            for degrees in stride(from: CGFloat(0), to: 360, by: 30) {
+                for bend in [CGFloat(0), 0.1, -0.25] {
+                    let angle = degrees * .pi / 180
+                    let arrow = Arrow(
+                        start: CGPoint(x: end.x + length * cos(angle), y: end.y + length * sin(angle)), end: end,
+                        bend: length * bend, head: head
+                    )
+                    let outline = try #require(ArrowPath.outline(arrow, width: 12, scale: 2))
+                    let control = ArrowPath.control(start: arrow.start, end: end, bend: arrow.bend)
+                    // From the arrow's middle up to its tip, along the curve.
+                    let gaps = (100..<199).filter {
+                        !outline.contains(ArrowPath.point(at: CGFloat($0) / 200, start: arrow.start, control: control, end: end))
+                    }
+                    #expect(gaps.isEmpty, "\(length) px at \(degrees)°, bend \(bend)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [Arrow.Head.classic, .tapered, .double])
+    func aShortThickArrowKeepsItsPoint(head: Arrow.Head) throws {
+        for length in stride(from: CGFloat(24), through: 120, by: 2) {
+            let arrow = Arrow(start: .zero, end: CGPoint(x: length, y: 0), head: head)
+            let outline = try #require(ArrowPath.outline(arrow, width: 20, scale: 2))
+            #expect(outline.boundingBoxOfPath.maxX <= length + 0.01, "\(length) px")
+            let gaps = (100..<199).filter { !outline.contains(CGPoint(x: length * CGFloat($0) / 200, y: 0)) }
+            #expect(gaps.isEmpty, "\(length) px")
+        }
+    }
 }
