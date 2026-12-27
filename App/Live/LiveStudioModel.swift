@@ -104,6 +104,18 @@ final class LiveStudioModel {
         }
     }
 
+    /// A local movie or camera can keep running while the operator adds a destination.
+    /// The canvas and codec remain fixed until the last output stops.
+    func acceptsProfile(_ profile: LiveProfile) -> Bool {
+        guard desk.accepts(profile), !closing, !streaming, work[.streaming] == nil, work[.key] == nil else { return false }
+        return !locked || (profile.id == desk.profile.id && profile.format == desk.profile.format)
+    }
+
+    func saveProfile(_ profile: LiveProfile) {
+        guard acceptsProfile(profile) else { return }
+        edit { $0.saveProfile(profile) }
+    }
+
     var canStart: Bool {
         guard !closing, !transitioning, work[.key] == nil, programFrame != nil,
               let scene = desk.program.current else { return false }

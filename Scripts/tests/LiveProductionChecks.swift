@@ -30,8 +30,8 @@ enum LiveProductionChecks {
         precondition(window.identifier == WindowCatalog.privateMonitorID)
         precondition(!model.active && !model.canStart && model.hub.frames().isEmpty)
         precondition(!model.camera.isAvailable)
-        let profile = LiveProfile(name: "Test", format: LiveFormat(width: 640, height: 360), destination: .youtube)
-        model.edit { $0.saveProfile(profile) }
+        var profile = LiveProfile(name: "Test", format: LiveFormat(width: 640, height: 360))
+        model.saveProfile(profile)
         let key = UUID().uuidString
         let stored = try LiveStreamCredential.storedValue(key: key, for: .youtube)
         try secrets.setSecret(stored, field: LiveStudioModel.credentialField, of: profile.id)
@@ -106,6 +106,12 @@ enum LiveProductionChecks {
         model.beginRecording(to: file)
         await model.work[.recording]?.value
         precondition(model.recording)
+        profile.destination = .youtube
+        model.saveProfile(profile)
+        var resized = profile
+        resized.format.width = 960
+        model.saveProfile(resized)
+        precondition(model.desk.profile == profile && model.recording && !model.streaming)
         try await wait { model.monitor.movieDuration > 0.35 }
         model.take(duration: 0.25)
         try await wait { !model.transitioning && model.monitor.movieDuration > 0.85 }

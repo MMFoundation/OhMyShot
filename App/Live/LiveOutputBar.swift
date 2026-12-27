@@ -21,7 +21,7 @@ struct LiveOutputBar: View {
                 }
             }
             .frame(maxWidth: 290)
-            .disabled(model.locked || model.work[.key] != nil)
+            .disabled(model.locked)
             Menu("Manage Profiles", systemImage: "slider.horizontal.3") {
                 Button("Edit Profile…") { editing = model.desk.profile }
                 Button("New Profile…") { editing = LiveProfile(name: model.desk.availableProfileName(String(localized: "New Profile"))) }
@@ -35,7 +35,7 @@ struct LiveOutputBar: View {
                     .disabled(model.desk.library.profiles.count < 2)
             }
             .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
-            .help("Manage Profiles").disabled(model.locked || model.work[.key] != nil)
+            .help("Manage Profiles").disabled(model.locked)
             Spacer(minLength: 0)
             if model.sendingCamera {
                 Button("Stop Virtual Camera", systemImage: "video.slash") { model.stopCamera() }
@@ -44,7 +44,7 @@ struct LiveOutputBar: View {
                     model.installedCamera = model.camera.isInstalled
                     confirmCamera = true
                 }
-                    .disabled(model.work[.camera] != nil)
+                .disabled(model.work[.camera] != nil)
             }
             if model.recording {
                 Button("Stop Recording", systemImage: "stop.fill") { model.endRecording() }
@@ -62,8 +62,7 @@ struct LiveOutputBar: View {
                     if model.desk.profile.destination == nil { editing = model.desk.profile }
                     else { confirmLive = true }
                 }
-                .disabled(!model.canStart || model.audioBusy || model.work[.streaming] != nil ||
-                          model.work[.key] != nil || (model.locked && model.desk.profile.destination == nil))
+                .disabled(!model.canStart || model.audioBusy || model.work[.streaming] != nil)
             }
         }
         .sheet(item: $editing) { profile in LiveProfileEditor(model: model, profile: profile) }
@@ -104,28 +103,31 @@ private struct LiveProfileEditor: View {
                 if draft.isValid && !model.desk.accepts(draft) {
                     Text("Choose a different profile name.").foregroundStyle(.red)
                 }
-                Picker("Resolution", selection: Binding(get: { draft.format.height }, set: { height in
-                    draft.format.width = height * 16 / 9
-                    draft.format.height = height
-                })) {
-                    ForEach([360, 540, 720, 1080, 1440, 2160], id: \.self) { height in
-                        Text(verbatim: "\(height * 16 / 9) × \(height)").tag(height)
+                Group {
+                    Picker("Resolution", selection: Binding(get: { draft.format.height }, set: { height in
+                        draft.format.width = height * 16 / 9
+                        draft.format.height = height
+                    })) {
+                        ForEach([360, 540, 720, 1080, 1440, 2160], id: \.self) { height in
+                            Text(verbatim: "\(height * 16 / 9) × \(height)").tag(height)
+                        }
+                    }
+                    Picker("Frame rate", selection: $draft.format.framesPerSecond) {
+                        ForEach([24, 25, 30, 50, 60], id: \.self) { fps in Text(verbatim: "\(fps) fps").tag(fps) }
+                    }
+                    HStack {
+                        TextField("Video bitrate", value: $draft.format.bitrateKbps, format: .number.grouping(.never))
+                        Text(verbatim: "kb/s")
+                        Stepper("Video bitrate", value: $draft.format.bitrateKbps, in: 200...50_000, step: 100)
+                            .labelsHidden()
+                    }
+                    Picker("H.264 encoder", selection: $draft.format.encoder) {
+                        Text("Automatic").tag(LiveEncoderMode.automatic)
+                        Text("Hardware").tag(LiveEncoderMode.hardware)
+                        Text("Software").tag(LiveEncoderMode.software)
                     }
                 }
-                Picker("Frame rate", selection: $draft.format.framesPerSecond) {
-                    ForEach([24, 25, 30, 50, 60], id: \.self) { fps in Text(verbatim: "\(fps) fps").tag(fps) }
-                }
-                HStack {
-                    TextField("Video bitrate", value: $draft.format.bitrateKbps, format: .number.grouping(.never))
-                    Text(verbatim: "kb/s")
-                    Stepper("Video bitrate", value: $draft.format.bitrateKbps, in: 200...50_000, step: 100)
-                        .labelsHidden()
-                }
-                Picker("H.264 encoder", selection: $draft.format.encoder) {
-                    Text("Automatic").tag(LiveEncoderMode.automatic)
-                    Text("Hardware").tag(LiveEncoderMode.hardware)
-                    Text("Software").tag(LiveEncoderMode.software)
-                }
+                .disabled(model.locked)
                 Divider()
                 HStack {
                     Button("YouTube") { address = LiveDestination.youtube.server.absoluteString }
@@ -146,10 +148,10 @@ private struct LiveProfileEditor: View {
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.destination = LiveDestination(address)
-                    model.edit { $0.saveProfile(draft) }
+                    model.saveProfile(draft)
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(!model.desk.accepts(draft) || (!address.isEmpty && LiveDestination(address) == nil) || model.locked)
+                    .disabled(!model.acceptsProfile(draft) || (!address.isEmpty && LiveDestination(address) == nil))
             }
         }.padding(22).frame(width: 510)
     }

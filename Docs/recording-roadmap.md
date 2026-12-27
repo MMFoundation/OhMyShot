@@ -20,7 +20,7 @@ post-production Studio editor keep their usual workflows. This feature is newer 
 ## Inputs, privacy and audio
 
 - The source picker lists displays, eligible windows and cameras. OhMyShot excludes its own windows from display
-  input. A missing, hidden or closed window clears that input. Use **Replace** to reconnect it.
+  input. Its other capture modes also exclude the Live Production window and its sheets. A missing, hidden or closed window clears that input. Use **Replace** to reconnect it.
 - Layouts save layer geometry and opaque source IDs. They never restore a window by title or reuse a previous
   process ID. The captured media, window titles, file paths and selected devices stay out of the layout.
 - To reuse a source in multiple scenes, choose it under **Add Source** or duplicate the scene. Hiding a layer
@@ -39,8 +39,8 @@ Open **Manage Profiles**. Choose the resolution, frame rate, video bitrate and H
 Use the [YouTube RTMPS](https://developers.google.com/youtube/data/live/guides/rtmps-ingestion) or
 [Twitch](https://dev.twitch.tv/docs/video-broadcast/reference/ingest) preset, or enter a custom
 URL such as `rtmps://example.org/live`. The server field accepts one application path component, with an
-optional port. Leave it blank for local use. For simultaneous outputs, choose a streaming profile before
-you start the first output.
+optional port. Leave it blank for local use. If recording is already running, **Go Live…** lets you set a server
+without changing the current video format. Save the profile and choose **Go Live…** again to confirm.
 
 Check the program, all enabled audio and the destination. **Go Live…** opens a confirmation sheet.
 Enter the stream key there. Saving it is optional. Saved keys live in Keychain and are bound to both
@@ -66,7 +66,7 @@ extension approval have separate acceptance steps.
 | --- | --- | --- |
 | Live audio mixer | Independent levels, gain, balance, mute, clipping, clock drift and output timing with generated samples | Real devices and permission changes |
 | Audio effects | Gate, compression, EQ response, bypass and per-input isolation | Listening test with real inputs |
-| Multiple video sources | Layer order, crop edges, aspect fitting, transparency, missing sources and two real image files | Live camera, window and mixed-scale displays |
+| Multiple video sources | Layer order, crops, transparency, missing sources, two images and an isolated ScreenCaptureKit window at two sizes | Live camera and mixed-scale displays |
 | Scene management | Create, rename, duplicate, switch, remove, persist and reopen without reconnecting | Physical display removal during capture |
 | Studio Mode | Private preview and separate program verified in the monitor and a decoded MOV | Extended live operation |
 | Scene transitions | Cuts, timed dissolves, shared sources and transitions in a saved movie | Drift during a long real-device session |
