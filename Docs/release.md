@@ -433,7 +433,12 @@ would run them all, and the release could wait for them there.
 
 ### The runner
 
-The app needs the macOS 27 SDK, so the job stops on an Xcode without it. GitHub's `macos-26` and `macos-latest` images
+Build and Verify public distribution use the same runner label in separate jobs. A manual `runner` input
+takes precedence over `RELEASE_RUNNER`, which defaults to `namespace-profile-ohmyshot-build`. Verification uses
+additional runner time and receives no signing secrets. When rerunning **Verify release distribution** on its
+own, enter the same override again if the default runner is unavailable.
+
+The app needs the macOS 27 SDK, so the build job stops on an Xcode without it. GitHub's `macos-26` and `macos-latest` images
 only have Xcode 26.
 
 - **Namespace's `namespace-profile-ohmyshot-build` runner** (the default for both CI and Release). Uses
