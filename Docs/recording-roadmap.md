@@ -19,8 +19,11 @@ OhMyShot 0.13.0 adds **Live Production…** to the menu bar as a preview. The ex
 
 ## Inputs, privacy and audio
 
-- The source picker lists displays, eligible windows and cameras. OhMyShot excludes its own windows from display
-  input. Its other capture modes also exclude the Live Production window and its sheets. A missing, hidden or closed window clears that input. Use **Replace** to reconnect it.
+- The source picker lists displays, eligible windows and cameras. Display inputs exclude OhMyShot. A missing,
+  hidden or closed window clears that input. Use **Replace** to reconnect it.
+- In 0.13.1, manual screenshots can show the live desk and its Virtual Camera instructions. Keep private
+  sources out of a screenshot you plan to share. The stream key and server sheets stay excluded, as do the
+  desk and all its sheets in recordings, Instant Replay and automated screenshots.
 - Layouts save layer geometry and opaque source IDs. They never restore a window by title or reuse a previous
   process ID. The captured media, window titles, file paths and selected devices stay out of the layout.
 - To reuse a source in multiple scenes, choose it under **Add Source** or duplicate the scene. Hiding a layer
@@ -74,10 +77,10 @@ extension approval have separate acceptance steps.
 | RTMP and RTMPS | Local receiver, authentication rejection, reconnection, cancellation, valid and invalid TLS chains in isolated tests | Private YouTube and Twitch sessions |
 | Streaming statistics | Throughput measurement, connection state, queue pressure, drops and reconnects | Throttled real uplink |
 | Simultaneous recording and streaming | Independent start and stop, decodable MOV and FLV, isolated file write failures | Long combined capture and network changes on hardware |
-| Virtual camera | Optional extension, source and sink, generated frames and stale-frame handling | Signed installation, approval, Zoom and Meet interoperability, sharing and removal |
+| Virtual camera | Bundled extension, signing and provisioning, source and sink, generated frames and stale-frame handling | Signed installation, approval, Zoom and Meet interoperability, sharing and removal |
 
-The regular app does not bundle or activate a camera driver. See [Virtual camera setup](virtual-camera.md)
-for the optional signed build and acceptance checks. The [performance measurements](perf.md) for
+The official app includes the camera from 0.13.1. It requires explicit installation, macOS approval and a separate start.
+See [Virtual camera setup](virtual-camera.md) for the controls and acceptance checks. The [performance measurements](perf.md) for
 ordinary recording do not establish the cost of Live Production.
 
 ## End-to-end checks on Apple silicon

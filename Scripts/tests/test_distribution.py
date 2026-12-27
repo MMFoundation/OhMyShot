@@ -22,6 +22,30 @@ spec.loader.exec_module(checker)
 
 
 class DistributionInputTests(unittest.TestCase):
+    @patch.object(checker.subprocess, 'run')
+    def test_website_and_sparkle_must_include_the_same_camera(self, run):
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / 'OhMyShot.app'
+            ext = 'io.github.fzlzjerry.ohmyshot.camera'
+            contents = f'Contents/Library/SystemExtensions/{ext}.systemextension/Contents'
+            paths = ['Contents/embedded.provisionprofile', f'{contents}/Info.plist', f'{contents}/MacOS/{ext}',
+                     f'{contents}/_CodeSignature/CodeResources']
+            for path in paths:
+                (app / path).parent.mkdir(parents=True, exist_ok=True)
+                (app / path).write_bytes(b'original')
+            for replacement in (None, b'changed', b''):
+                with zipfile.ZipFile(io.BytesIO(), 'w') as archive:
+                    for path in paths:
+                        content = replacement if path == paths[2] and replacement is not None else b'original'
+                        if content:
+                            archive.writestr(f'OhMyShot.app/{path}', content)
+                    if replacement is None:
+                        checker.verify_camera_downloads(app, archive)
+                        self.assertIn('--distribution', run.call_args[0][0])
+                    else:
+                        with self.assertRaises(ValueError):
+                            checker.verify_camera_downloads(app, archive)
+
     def test_rejects_external_and_insecure_redirects(self):
         for url in ['https://github.com/MMFoundation/OhMyShot', 'http://www.ohmyshot.org/download',
                     'https://www.ohmyshot.org.evil.test/', 'https://user@ohmyshot.org/',

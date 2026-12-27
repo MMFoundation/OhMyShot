@@ -34,6 +34,7 @@
 #   NOTARY_KEY         an App Store Connect API key (the .p8 file) for notarytool, instead of the keychain profile,
 #   NOTARY_KEY_ID      with its key ID,
 #   NOTARY_ISSUER      and its issuer ID (none for an individual key)
+#   CAMERA_HOST_PROFILE  Developer ID .provisionprofile authorizing System Extension installation
 #   SPARKLE_KEY_FILE   the Sparkle private key as generate_keys -x exports it, instead of the keychain account
 set -eu
 # Match the physical source paths used by the Release C++ file overlay.
@@ -73,6 +74,7 @@ NOTARY_KEY=${NOTARY_KEY:-}
 NOTARY_KEY_ID=${NOTARY_KEY_ID:-}
 NOTARY_ISSUER=${NOTARY_ISSUER:-}
 SPARKLE_KEY_FILE=${SPARKLE_KEY_FILE:-}
+CAMERA_HOST_PROFILE=${CAMERA_HOST_PROFILE:-}
 
 # The signing identities, from SIGNING_KEYCHAIN alone when it's set: on a Mac that also has the certificate in the
 # login keychain, codesign would otherwise find it twice.
@@ -183,6 +185,7 @@ fi
 if [ $BUILD_ONLY = 0 ] && [ $DRY_RUN = 0 ]; then
   IDENTITY=$(identity "Developer ID Application")
   [ -n "$IDENTITY" ] || fail "no Developer ID Application certificate in ${SIGNING_KEYCHAIN:-the keychain}"
+  [ -s "$CAMERA_HOST_PROFILE" ] || fail "CAMERA_HOST_PROFILE must point to the Developer ID profile for the virtual camera host"
   TIMESTAMP=--timestamp
   if [ -n "$NOTARY_KEY" ]; then
     [ -f "$NOTARY_KEY" ] && [ -n "$NOTARY_KEY_ID" ] || fail "NOTARY_KEY needs the .p8 file and NOTARY_KEY_ID"
@@ -273,6 +276,7 @@ fi
 # cannot catch an Xcode override that silently ships the old GitHub feed or weakens verification.
 python3 -I Scripts/check-release-updater.py "build/Build/Products/Release/OhMyShot.app" \
   --version "$VERSION" --build "$BUILD" || fail "the built app does not have the required website updater"
+Scripts/build-camera.sh --check Release
 if [ $BUILD_ONLY = 1 ]; then
   python3 -I Scripts/compact-frameworks.py --local-build
   echo "Built build/Build/Products/Release/OhMyShot.app before distribution signing. See $OUT/build.log"
@@ -289,11 +293,16 @@ echo "Signing..."
 mkdir -p "$OUT/entitlements"
 sign() {
   piece=$1
-  plist="$OUT/entitlements/$(printf '%s' "$piece" | shasum | cut -c1-12).plist"
-  codesign -d --entitlements - --xml "$piece" > "$plist" 2>/dev/null || true
-  for key in com.apple.security.get-task-allow com.apple.application-identifier com.apple.developer.team-identifier; do
-    /usr/libexec/PlistBuddy -c "Delete :$key" "$plist" >/dev/null 2>&1 || true
-  done
+  if [ -n "${2:-}" ]; then
+    plist=$2
+    [ -s "$plist" ] && plutil -lint "$plist" >/dev/null || fail "invalid signing entitlements for $piece"
+  else
+    plist="$OUT/entitlements/$(printf '%s' "$piece" | shasum | cut -c1-12).plist"
+    codesign -d --entitlements - --xml "$piece" > "$plist" 2>/dev/null || true
+    for key in com.apple.security.get-task-allow com.apple.application-identifier com.apple.developer.team-identifier; do
+      /usr/libexec/PlistBuddy -c "Delete :$key" "$plist" >/dev/null 2>&1 || true
+    done
+  fi
   if [ -s "$plist" ] && /usr/libexec/PlistBuddy -c "Print" "$plist" 2>/dev/null | grep -q " = "; then
     codesign --force --sign "$IDENTITY" ${SIGNING_KEYCHAIN:+--keychain "$SIGNING_KEYCHAIN"} --options runtime \
       "$TIMESTAMP" --entitlements "$plist" "$piece"
@@ -315,13 +324,23 @@ sign "$APP/Contents/MacOS/ohmyshot-mcp"
 for piece in "$APP"/Contents/PlugIns/*.appex; do
   if [ -e "$piece" ]; then sign "$piece"; fi
 done
-sign "$APP"
+if [ $DRY_RUN = 0 ]; then
+  camera=io.github.fzlzjerry.ohmyshot.camera.systemextension
+  python3 -I Scripts/camera-project.py --stage-release "$APP" \
+    --extension "build/Camera/Check/Build/Products/Release/$camera" --profile "$CAMERA_HOST_PROFILE" \
+    --identity "$IDENTITY" --output "$OUT/entitlements"
+  sign "$APP/Contents/Library/SystemExtensions/$camera" "$OUT/entitlements/CameraExtension.plist"
+  sign "$APP" "$OUT/entitlements/CameraHost.plist"
+  python3 -I Scripts/camera-project.py --verify "$APP" --distribution
+else
+  sign "$APP"
+fi
 
 # Every piece of code in the app: its signer, its hardened runtime, and no debugging entitlement. A release stops at
 # any piece that isn't Developer ID with the runtime; a dry run only lists them.
 echo "Checking signatures..."
 codesign --verify --deep --strict "$APP" || fail "the app's signature doesn't verify"
-find "$APP" \( -name "*.app" -o -name "*.appex" -o -name "*.xpc" -o -name "*.framework" -o -type f -perm +111 \) -print \
+find "$APP" \( -name "*.app" -o -name "*.appex" -o -name "*.systemextension" -o -name "*.xpc" -o -name "*.framework" -o -type f -perm +111 \) -print \
   | while read -r piece; do
     if [ -f "$piece" ] && ! file "$piece" | grep -q "Mach-O"; then continue; fi
     info=$(codesign -dvv "$piece" 2>&1 || true)

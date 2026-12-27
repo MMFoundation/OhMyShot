@@ -3,10 +3,17 @@
 The optional macOS camera sends the live **program** to apps such as Zoom and Google Meet. It carries
 video only. Choose a microphone separately in the call app. The private scene preview stays in OhMyShot.
 
-The regular build includes no camera system extension and has no entitlement to install one. It makes no
-activation request. The camera build is a separate source build for Apple silicon on macOS 15 or later.
-It requires a developer team and matching provisioning for the host and camera. The ordinary appcast
-is disabled in this variant so an update cannot silently replace the camera host with a regular build.
+The **official 0.13.1 release and later** include the signed camera system extension in both the disk
+image and the automatic update. Version 0.13.0 was signed and notarized but shipped without the extension.
+Update the app if you have that version. Changing physical camera permissions cannot install a missing extension.
+
+1. Open OhMyShot from **Applications** and choose **Live Production…** in the menu bar.
+2. Choose **Virtual Camera… → Install Camera…**. Approve the extension when macOS prompts you.
+3. Add a source, send it to Program with **Cut**, then choose **Virtual Camera… → Start Virtual Camera**.
+4. In the meeting app select **OhMyShot Camera**. Use **Stop Virtual Camera** to end output.
+
+Installing OhMyShot alone never activates the extension or sends video. Ordinary local source builds omit the
+extension. A separate camera source build for Apple silicon on macOS 15 or later requires developer signing.
 
 ## Check the code without installing a camera
 
@@ -24,7 +31,7 @@ signature. They use no signing account, install nothing and start no camera serv
 be activated. Synthetic tests cover aspect fitting, frame ownership, queue pressure, stale frames, restarts,
 identity checks and ordinary-build behavior.
 
-## Build the signed variant
+## Build a signed variant from source
 
 1. Prepare the [normal source build](../README.md) and a signing identity in
    `Config/Signing.local.xcconfig`. Use a bundle identifier prefix owned by your team.

@@ -352,6 +352,7 @@ whenever they're set (its header lists them):
 | Variable | Instead of |
 | --- | --- |
 | `SIGNING_KEYCHAIN` | the keychain search list: the identity is taken from that keychain alone (`codesign --keychain`) |
+| `CAMERA_HOST_PROFILE` | path to the Developer ID provisioning profile for the host, required for a signed release |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | the keychain profile: notarytool's `--key`, `--key-id`, `--issuer` |
 | `SPARKLE_KEY_FILE` | the keychain account `ohmyshot`: `generate_appcast --ed-key-file` |
 
@@ -472,13 +473,22 @@ Repository secrets (Settings › Secrets and variables › Actions), by name:
 | --- | --- |
 | `DEVELOPER_ID_P12_BASE64` | the Developer ID Application certificate with its private key, as a .p12, in base64 |
 | `DEVELOPER_ID_P12_PASSWORD` | the .p12's password |
+| `CAMERA_HOST_PROFILE_BASE64` | base64 of the Developer ID host profile for `io.github.fzlzjerry.ohmyshot`, with System Extension installation |
 | `KEYCHAIN_PASSWORD` | a random password for the job's keychain (without it, each run makes one) |
 | `NOTARY_KEY_P8_BASE64` | the App Store Connect API key, the `AuthKey_<key ID>.p8` file, in base64 |
 | `NOTARY_KEY_ID` | that key's ID |
 | `NOTARY_ISSUER_ID` | the issuer ID shown above the team keys (an individual key has none: leave it unset) |
 | `SPARKLE_PRIVATE_KEY` | the Sparkle EdDSA private key, as `generate_keys -x` exports it |
 
-To add them with `gh` from the repository's folder (`gh secret set NAME` with nothing on its input asks for the value):
+Releases starting with 0.13.1 bundle the macOS camera extension. When changing the Developer ID certificate,
+export a matching Developer ID profile for the host with System Extension enabled. Use
+`base64 -i /path/to/host.provisionprofile | gh secret set CAMERA_HOST_PROFILE_BASE64` to update the repository
+secret. Never commit a provisioning profile. A test or build-only job compiles the standalone camera without
+any release credentials. The distribution job checks the team, certificate, entitlement and expiry, signs the
+sandboxed extension first, then signs the host with its profile. The camera uses a team-prefixed app group.
+Verify the result with `python3 -I Scripts/camera-project.py --verify /path/to/OhMyShot.app --distribution`.
+
+To add the other secrets with `gh` from the repository's folder (`gh secret set NAME` with nothing on its input asks for the value):
 
 1. The Developer ID identity. In Keychain Access › login › My Certificates, select only "Developer ID Application: …
    (DT6YQU64FF)", File › Export Items…, as Personal Information Exchange (.p12), with a new password. (`security export

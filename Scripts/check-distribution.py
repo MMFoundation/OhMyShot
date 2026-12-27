@@ -51,6 +51,19 @@ def check_url(url):
         raise ValueError(f'Refusing non-website URL: {parsed.scheme}://{parsed.hostname}{parsed.path}')
 
 
+def verify_camera_downloads(app, archive):
+    """Require identical signed camera payloads in the installer and the Sparkle update."""
+    subprocess.run([sys.executable, '-I', str(ROOT / 'Scripts/camera-project.py'), '--verify', str(app), '--distribution'],
+                   check=True)
+    extension = 'io.github.fzlzjerry.ohmyshot.camera'
+    contents = f'Contents/Library/SystemExtensions/{extension}.systemextension/Contents'
+    for path in ['Contents/embedded.provisionprofile', f'{contents}/Info.plist', f'{contents}/MacOS/{extension}',
+                 f'{contents}/_CodeSignature/CodeResources']:
+        entry = f'OhMyShot.app/{path}'
+        if archive.namelist().count(entry) != 1 or archive.read(entry) != (app / path).read_bytes():
+            raise ValueError('Different or missing virtual camera payload in the update archive: ' + path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT / 'build/distribution-check')
@@ -194,6 +207,9 @@ def main(argv=None):
                 executable = f"Contents/MacOS/{info['CFBundleExecutable']}"
                 with zipfile.ZipFile(archive) as update_archive:
                     same = update_archive.read(f'OhMyShot.app/{executable}') == (app / executable).read_bytes()
+                    if int(release['build']) >= 22:
+                        verify_camera_downloads(app, update_archive)
+                        browser_result['camera_extension_verified'] = True
             finally:
                 subprocess.run(['hdiutil', 'detach', str(mount)], check=True, capture_output=True)
             if not same:

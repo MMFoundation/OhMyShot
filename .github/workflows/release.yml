@@ -83,18 +83,22 @@ jobs:
       - name: Test the release updater checks
         if: steps.version.outputs.skip != 'true'
         run: python3 -B -m unittest discover -s Scripts/tests -p 'test_release_updater.py' -v
+      - name: Test camera signing checks
+        if: steps.version.outputs.skip != 'true'
+        run: python3 -B -m unittest discover -s Scripts/tests -p 'test_camera_project.py' -v
 
       - name: Check the secrets
         if: steps.version.outputs.skip != 'true'
         env:
           DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD != '' }}
+          CAMERA_HOST_PROFILE_BASE64: ${{ secrets.CAMERA_HOST_PROFILE_BASE64 != '' }}
           NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 != '' }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID != '' }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY != '' }}
         run: |
           missing=
-          for name in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY_P8_BASE64 NOTARY_KEY_ID \
+          for name in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD CAMERA_HOST_PROFILE_BASE64 NOTARY_KEY_P8_BASE64 NOTARY_KEY_ID \
             SPARKLE_PRIVATE_KEY; do
             [ "${!name}" = true ] || missing="$missing $name"
           done
@@ -148,6 +152,7 @@ jobs:
         env:
           DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          CAMERA_HOST_PROFILE_BASE64: ${{ secrets.CAMERA_HOST_PROFILE_BASE64 }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
           NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -178,10 +183,12 @@ jobs:
           security find-identity -v -p codesigning "$keychain"
 
           printf '%s' "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$SECRETS/notary-key.p8"
+          printf '%s' "$CAMERA_HOST_PROFILE_BASE64" | base64 --decode > "$SECRETS/host.provisionprofile"
           printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$SECRETS/sparkle-private-key"
           {
             echo "SIGNING_KEYCHAIN=$keychain"
             echo "NOTARY_KEY=$SECRETS/notary-key.p8"
+            echo "CAMERA_HOST_PROFILE=$SECRETS/host.provisionprofile"
             echo "SPARKLE_KEY_FILE=$SECRETS/sparkle-private-key"
           } >> "$GITHUB_ENV"
 
