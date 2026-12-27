@@ -34,7 +34,7 @@ struct VideoInspectorInfoView: View {
     let info: VideoInspectorInfo?
     let playback: RecordingPlaybackSnapshot?
     let isLoading: Bool
-    @State private var copied = false
+    @State private var copied: Bool?
     @State private var copiedReset: Task<Void, Never>?
 
     var body: some View {
@@ -217,9 +217,13 @@ struct VideoInspectorInfoView: View {
                         HStack {
                             Spacer()
                             Label {
-                                copied ? Text("Copied", bundle: .module) : Text("Copy Details", bundle: .module)
+                                if let copied {
+                                    copied ? Text("Copied", bundle: .module) : Text("Couldn’t copy", bundle: .module)
+                                } else {
+                                    Text("Copy Details", bundle: .module)
+                                }
                             } icon: {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                Image(systemName: copied == true ? "checkmark" : "doc.on.doc")
                             }
                             Spacer()
                         }
@@ -245,6 +249,7 @@ struct VideoInspectorInfoView: View {
         .onDisappear {
             copiedReset?.cancel()
             copiedReset = nil
+            copied = nil
         }
     }
 
@@ -272,13 +277,14 @@ struct VideoInspectorInfoView: View {
     private func copySummary(_ text: String) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        copied = true
+        let success = pasteboard.setString(text, forType: .string)
+        copied = success
+        VoiceOver.announce(success ? String(localized: "Copied", bundle: .module) : String(localized: "Couldn’t copy", bundle: .module))
         copiedReset?.cancel()
         copiedReset = Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            copied = false
+            copied = nil
         }
     }
 }
@@ -324,14 +330,6 @@ struct RecordingInspectorPanel: View {
 /// Wallpaper Machine-style Color Adjustments & Image Filters inspector tab for movies.
 struct VideoColorAdjustmentsView: View {
     @Bindable var model: RecordingWindowModel
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private static let swatchEdge = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor(white: 1, alpha: 0.35) : NSColor(white: 0, alpha: 0.16)
-    })
-    private static let swatchEdgeStrong = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor(white: 1, alpha: 0.6) : NSColor(white: 0, alpha: 0.4)
-    })
 
     var body: some View {
         Form {
@@ -361,7 +359,14 @@ struct VideoColorAdjustmentsView: View {
                     spacing: 10
                 ) {
                     ForEach(MediaImageFilter.allCases) { filter in
-                        filterTile(filter)
+                        MediaFilterTile(
+                            title: filter.displayName, thumbnail: model.filterThumbnails[filter],
+                            selected: model.adjustments.filter == filter, height: 40
+                        ) {
+                            var next = model.adjustments
+                            next.filter = filter
+                            model.controller?.setAdjustments(next)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -408,7 +413,7 @@ struct VideoColorAdjustmentsView: View {
                         Spacer()
                     }
                 }
-                .disabled(model.adjustments.isIdentity && !model.adjustments.isColorEnabled)
+                .disabled(!model.canRestoreAdjustments)
             }
         }
         .formStyle(.grouped)
@@ -446,44 +451,5 @@ struct VideoColorAdjustmentsView: View {
         } label: {
             Text(verbatim: title)
         }
-    }
-
-    private func filterTile(_ filter: MediaImageFilter) -> some View {
-        let selected = model.adjustments.filter == filter
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button {
-            var next = model.adjustments
-            next.filter = filter
-            model.controller?.setAdjustments(next)
-        } label: {
-            VStack(spacing: 4) {
-                Group {
-                    if let thumbnail = model.filterThumbnails[filter] {
-                        Image(decorative: thumbnail, scale: 2)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Color(nsColor: .quaternaryLabelColor)
-                    }
-                }
-                .frame(height: 40)
-                .frame(maxWidth: .infinity)
-                .clipShape(shape)
-                .overlay(
-                    shape.strokeBorder(
-                        selected ? Color.accentColor : (contrast == .increased ? Self.swatchEdgeStrong : Self.swatchEdge),
-                        lineWidth: selected ? 2 : 1
-                    )
-                )
-
-                Text(verbatim: filter.displayName)
-                    .font(.caption)
-                    .foregroundStyle(selected ? .primary : .secondary)
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: filter.displayName))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -5,53 +5,38 @@ import Testing
 /// A capture is saved once however many ways ask for it at the same time.
 @MainActor
 struct SingleFlightTests {
-    /// Work that waits until the test lets it finish, and counts the times it was started.
-    @MainActor
-    private final class Gate {
-        var started = 0
-        private var waiting: CheckedContinuation<Void, Never>?
-        private var isOpen = false
-
-        func work(returning value: Int) async -> Int {
-            started += 1
-            if !isOpen { await withCheckedContinuation { waiting = $0 } }
-            return value
-        }
-
-        func open() {
-            isOpen = true
-            waiting?.resume()
-            waiting = nil
-        }
-    }
-
-    @Test func aSecondRequestWhileTheWorkGoesWaitsForItAndHasItsAnswer() async {
+    @Test func aSecondRequestWhileTheWorkGoesWaitsForItAndHasItsAnswer() async throws {
         let flight = SingleFlight<String, Int>()
-        let gate = Gate()
-        var asked = 0
-        // Each request is counted and made in one step on the main actor, so once all three are counted each has either
-        // started the work or joined it.
-        let first = Task { asked += 1; return await flight.run("card") { await gate.work(returning: 1) } }
-        let second = Task { asked += 1; return await flight.run("card") { await gate.work(returning: 2) } }
-        let third = Task { asked += 1; return await flight.run("card") { await gate.work(returning: 3) } }
-        while asked < 3 || gate.started == 0 { await Task.yield() }
+        let gate = TestGate()
+        defer { gate.open() }
+        let first = Task { await flight.run("card") { await gate.wait(); return 1 } }
+        try await requireEventually { gate.arrivals == 1 }
+        var followers = 0
+        // Counting and joining the flight happen in the same step on the main actor.
+        let second = Task { followers += 1; return await flight.run("card") { await gate.wait(); return 2 } }
+        let third = Task { followers += 1; return await flight.run("card") { await gate.wait(); return 3 } }
+        try await requireEventually { followers == 2 }
         #expect(flight.isRunning("card"))
         gate.open()
         let answers = await [first.value, second.value, third.value]
         #expect(answers == [1, 1, 1])
-        #expect(gate.started == 1)
+        #expect(gate.arrivals == 1)
         #expect(!flight.isRunning("card"))
     }
 
-    @Test func workForOtherKeysGoesOnAlongside() async {
+    @Test func workForOtherKeysGoesOnAlongside() async throws {
         let flight = SingleFlight<String, Int>()
-        let gate = Gate()
-        let one = Task { await flight.run("one") { await gate.work(returning: 1) } }
-        while gate.started == 0 { await Task.yield() }
-        // Another key is not held up by the first's work.
-        let other = await flight.run("two") { 2 }
+        let gate = TestGate()
+        defer { gate.open() }
+        let one = Task { await flight.run("one") { await gate.wait(); return 1 } }
+        try await requireEventually { gate.arrivals == 1 }
+        // A serialized second key must fail the deadline and release the first.
+        var other: Int?
+        let two = Task { other = await flight.run("two") { 2 } }
+        try await requireEventually { other != nil }
         #expect(other == 2 && flight.isRunning("one"))
         gate.open()
+        await two.value
         #expect(await one.value == 1)
     }
 

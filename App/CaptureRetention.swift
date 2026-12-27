@@ -86,7 +86,7 @@ final class CaptureRetention {
     func releaseIfUnheld(_ id: UUID) {
         clipboard.check()
         guard settings.historyRetention == .never, !heldCaptureIDs(for: .never).contains(id), let entry = history.item(id: id) else { return }
-        history.delete(entry)
+        guard history.deleteIfPresent(entry) else { return }
         historyChanged([id])
         sweepWallpaperPictures()
     }
@@ -120,11 +120,11 @@ final class CaptureRetention {
             // none of them goes. With history off, that is every capture but the ones still in use.
             let current = history.stillExpired(expired, retention: retention, now: now)
             let removable = HistoryStore.removable(current, held: heldCaptureIDs(for: retention), checkedAt: now)
-            removable.forEach(history.delete)
-            if !removable.isEmpty {
-                Log.capture.notice("Removed \(removable.count, privacy: .public) expired capture(s) from the history")
+            let removed = removable.filter(history.deleteIfPresent)
+            if !removed.isEmpty {
+                Log.capture.notice("Removed \(removed.count, privacy: .public) expired capture(s) from the history")
             }
-            historyChanged(removable.map(\.id))
+            historyChanged(removed.map(\.id))
             sweepWallpaperPictures()
         }
     }

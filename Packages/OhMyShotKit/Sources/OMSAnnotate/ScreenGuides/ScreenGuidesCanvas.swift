@@ -1,7 +1,6 @@
 import AppKit
 import OMSCore
 import OMSDesign
-import QuartzCore
 
 /// One display's live guide and layout board: a transparent floating panel over the display and its interactive view.
 @MainActor
@@ -10,23 +9,18 @@ final class GuidesBoard {
     let panel: GuidesPanel
     let view: GuidesCanvasView
 
-    init(screen: NSScreen, controller: ScreenGuidesController) {
-        display = screen.guideDisplayID
-        panel = GuidesPanel(frame: screen.frame)
-        view = GuidesCanvasView(
-            frame: CGRect(origin: .zero, size: screen.frame.size),
+    convenience init(screen: NSScreen, controller: ScreenGuidesController) {
+        self.init(
+            frame: screen.frame,
             safeArea: Self.flippedSafeArea(for: screen),
             backingScale: screen.backingScaleFactor,
-            display: display,
+            display: screen.guideDisplayID,
             controller: controller
         )
-        panel.contentView = view
-        panel.initialFirstResponder = view
         panel.orderFrontRegardless()
     }
 
-    #if DEBUG
-    init(headlessFrame frame: CGRect, safeArea: CGRect? = nil, backingScale: CGFloat = 2, display: CGDirectDisplayID, controller: ScreenGuidesController) {
+    init(frame: CGRect, safeArea: CGRect?, backingScale: CGFloat, display: CGDirectDisplayID, controller: ScreenGuidesController) {
         self.display = display
         panel = GuidesPanel(frame: frame)
         view = GuidesCanvasView(
@@ -39,7 +33,6 @@ final class GuidesBoard {
         panel.contentView = view
         panel.initialFirstResponder = view
     }
-    #endif
 
     /// Converts `screen.visibleFrame` (AppKit bottom-left global coordinates) into the panel's flipped top-left coordinates.
     static func flippedSafeArea(for screen: NSScreen) -> CGRect {
@@ -51,14 +44,11 @@ final class GuidesBoard {
     }
 
     func fit(to screen: NSScreen) {
-        view.updateDisplayMetrics(safeArea: Self.flippedSafeArea(for: screen), backingScale: screen.backingScaleFactor)
-        guard panel.frame != screen.frame else {
-            view.needsDisplay = true
-            return
+        if panel.frame != screen.frame {
+            panel.setFrame(screen.frame, display: true)
+            view.frame = CGRect(origin: .zero, size: screen.frame.size)
         }
-        panel.setFrame(screen.frame, display: true)
-        view.frame = CGRect(origin: .zero, size: screen.frame.size)
-        view.needsDisplay = true
+        view.updateDisplayMetrics(safeArea: Self.flippedSafeArea(for: screen), backingScale: screen.backingScaleFactor)
     }
 
     func takeKeyboard() {
@@ -72,30 +62,14 @@ final class GuidesBoard {
     }
 }
 
-/// Clear, borderless, non-activating panel covering a display on every Space and over full-screen apps.
-final class GuidesPanel: NSPanel {
+final class GuidesPanel: ScreenCanvasPanel {
     /// Over ordinary app windows, but below modal dialogs so they remain interactive.
     static let level = NSWindow.Level.floating
 
     init(frame: CGRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        level = Self.level
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = false
-        ignoresMouseEvents = false
-        acceptsMouseMovedEvents = true
-        animationBehavior = .none
+        super.init(frame: frame, level: Self.level)
         setAccessibilityLabel(String(localized: "Guides & Layout Canvas", bundle: .module))
     }
-
-    var allowsKey = true
-    override var canBecomeKey: Bool { allowsKey }
-    override var canBecomeMain: Bool { false }
 }
 
 nonisolated private final class GuideElement: NSAccessibilityElement {
@@ -156,15 +130,33 @@ final class GuidesCanvasView: NSView {
     private(set) var safeArea: CGRect
     private(set) var backingScale: CGFloat
 
-    var guides: [ScreenGuide] = [] {
+    /// Keep original positions for persistence and undo when the same display temporarily shrinks.
+    var workspaceGuides: [ScreenGuide] = [] {
+        didSet { projectGuides() }
+    }
+
+    /// Drawing, hit testing, accessibility and edits all use the same visible coordinates.
+    private(set) var guides: [ScreenGuide] = [] {
         didSet {
             needsDisplay = true
+            if draggingGuideID == nil, hoveredGuideID != nil { refreshHoverAndCursor() }
             if !oldValue.elementsEqual(guides, by: { $0.id == $1.id }) {
                 let ids = Set(guides.map(\.id))
                 guideElements = guideElements.filter { ids.contains($0.key) }
                 NSAccessibility.post(element: self, notification: .layoutChanged)
             }
         }
+    }
+
+    private func projectGuides() {
+        let size = bounds.size
+        var visible = workspaceGuides
+        for (index, guide) in workspaceGuides.enumerated() {
+            let extent = guide.axis == .horizontal ? size.height : size.width
+            let position = ScreenGuidesGeometry.clamp(guide.position, within: extent)
+            if position != guide.position { visible[index].position = position }
+        }
+        guides = visible
     }
 
     var selectedGuideID: UUID? {
@@ -193,8 +185,7 @@ final class GuidesCanvasView: NSView {
     private var draggingGuideID: UUID?
     private var draggingDidRecordUndo = false
     private var draggingWillDelete = false
-    private var optionHeld = false
-    private var shiftHeld = false
+    private var placementModifiers: NSEvent.ModifierFlags = []
     private var displayOptionsObserver: (any NSObjectProtocol)?
 
     init(
@@ -306,6 +297,7 @@ final class GuidesCanvasView: NSView {
     func updateDisplayMetrics(safeArea: CGRect, backingScale: CGFloat) {
         self.safeArea = safeArea
         self.backingScale = max(backingScale, 1)
+        projectGuides()
     }
 
     override func viewDidMoveToWindow() {
@@ -353,10 +345,15 @@ final class GuidesCanvasView: NSView {
 
     /// Places a guide (or crosshair pair) at the current preview point (Space / Return).
     @discardableResult
-    func commitPreviewGuide() -> Bool {
+    func commitPreviewGuide(modifiers: NSEvent.ModifierFlags? = nil) -> Bool {
         guard let controller, !controller.clicksThrough, controller.tool != .select, draggingGuideID == nil else { return false }
+        if let modifiers { updatePlacementModifiers(modifiers) }
         let base = pointer ?? CGPoint(x: bounds.midX, y: bounds.midY)
-        let resolved = resolvedPreviewPosition(at: base, snap: shouldSnapNow)
+        return placePreview(at: base, controller: controller)
+    }
+
+    private func placePreview(at point: CGPoint, controller: ScreenGuidesController) -> Bool {
+        let resolved = resolvedPreviewPosition(at: point, snap: shouldSnapNow)
         switch effectivePlacementMode(for: controller.tool) {
         case .horizontal:
             controller.addGuide(on: display, axis: .horizontal, position: resolved.y)
@@ -383,9 +380,7 @@ final class GuidesCanvasView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        pointer = convert(event.locationInWindow, from: nil)
-        refreshHoverAndCursor()
-        needsDisplay = true
+        mouseMoved(with: event)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -400,36 +395,34 @@ final class GuidesCanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         pointer = convert(event.locationInWindow, from: nil)
-        optionHeld = event.modifierFlags.contains(.option)
-        shiftHeld = event.modifierFlags.contains(.shift)
+        placementModifiers = event.modifierFlags
         refreshHoverAndCursor()
         needsDisplay = true
     }
 
     override func flagsChanged(with event: NSEvent) {
-        let newOption = event.modifierFlags.contains(.option)
-        let newShift = event.modifierFlags.contains(.shift)
-        if newOption != optionHeld || newShift != shiftHeld {
-            optionHeld = newOption
-            shiftHeld = newShift
-            refreshHoverAndCursor()
-            needsDisplay = true
-        }
+        controller?.previewModifiersChanged(event.modifierFlags, receiving: display)
         super.flagsChanged(with: event)
+    }
+
+    func updatePlacementModifiers(_ flags: NSEvent.ModifierFlags) {
+        let changes = placementModifiers.symmetricDifference(flags)
+        placementModifiers = flags
+        if !changes.isDisjoint(with: [.shift, .option]) { needsDisplay = true }
     }
 
     override func cursorUpdate(with event: NSEvent) {
         currentCursor().set()
     }
 
-    private func refreshHoverAndCursor() {
+    func refreshHoverAndCursor() {
         guard let pointer else {
             hoveredGuideID = nil
             return
         }
         let hit = ScreenGuidesGeometry.hitTest(at: pointer, guides: guides)
         hoveredGuideID = hit?.id
-        currentCursor().set()
+        if let window, window.isVisible, !window.ignoresMouseEvents { currentCursor().set() }
     }
 
     private func currentCursor() -> NSCursor {
@@ -437,10 +430,9 @@ final class GuidesCanvasView: NSView {
         if let draggingID = draggingGuideID, let guide = guides.first(where: { $0.id == draggingID }) {
             return guide.axis == .horizontal ? .resizeUpDown : .resizeLeftRight
         }
-        if let hoveredID = hoveredGuideID, let guide = guides.first(where: { $0.id == hoveredID }) {
-            if controller.tool == .select || !guide.isLocked {
-                return guide.axis == .horizontal ? .resizeUpDown : .resizeLeftRight
-            }
+        if let hoveredID = hoveredGuideID, let guide = guides.first(where: { $0.id == hoveredID }),
+           controller.tool.canDrag(guide) {
+            return guide.axis == .horizontal ? .resizeUpDown : .resizeLeftRight
         }
         switch controller.tool {
         case .select: return .arrow
@@ -452,12 +444,12 @@ final class GuidesCanvasView: NSView {
 
     private var shouldSnapNow: Bool {
         guard let controller else { return false }
-        if optionHeld && draggingGuideID != nil { return false }
-        return controller.snapsToGrid || shiftHeld
+        if placementModifiers.contains(.option) && draggingGuideID != nil { return false }
+        return controller.snapsToGrid || placementModifiers.contains(.shift)
     }
 
     private func effectivePlacementMode(for tool: ScreenGuidesController.Tool) -> ScreenGuidesController.Tool {
-        guard optionHeld else { return tool }
+        guard placementModifiers.contains(.option) else { return tool }
         switch tool {
         case .horizontal: return .vertical
         case .vertical: return .horizontal
@@ -487,8 +479,7 @@ final class GuidesCanvasView: NSView {
         controller.dismissPopover()
         let point = convert(event.locationInWindow, from: nil)
         pointer = point
-        optionHeld = event.modifierFlags.contains(.option)
-        shiftHeld = event.modifierFlags.contains(.shift)
+        placementModifiers = event.modifierFlags
 
         let hit = ScreenGuidesGeometry.hitTest(at: point, guides: guides)
 
@@ -500,9 +491,9 @@ final class GuidesCanvasView: NSView {
 
         // In Select mode, always interact with existing guides; in Horizontal/Vertical mode, grab an existing unlocked
         // guide when directly over it (just like Red Lines Tools), otherwise place a new guide.
-        if let hit, controller.tool == .select || (!hit.isLocked && (controller.tool == .horizontal || controller.tool == .vertical)) {
+        if let hit, controller.tool == .select || controller.tool.canDrag(hit) {
             controller.selectGuide(hit.id, on: display)
-            if !hit.isLocked {
+            if controller.tool.canDrag(hit) {
                 draggingGuideID = hit.id
                 draggingDidRecordUndo = false
                 draggingWillDelete = false
@@ -518,17 +509,7 @@ final class GuidesCanvasView: NSView {
             return
         }
 
-        let resolved = resolvedPreviewPosition(at: point, snap: shouldSnapNow)
-        switch effectivePlacementMode(for: controller.tool) {
-        case .horizontal:
-            controller.addGuide(on: display, axis: .horizontal, position: resolved.y)
-        case .vertical:
-            controller.addGuide(on: display, axis: .vertical, position: resolved.x)
-        case .crosshair:
-            controller.addCrosshair(on: display, at: resolved)
-        case .select:
-            break
-        }
+        _ = placePreview(at: point, controller: controller)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -538,8 +519,7 @@ final class GuidesCanvasView: NSView {
 
         let point = convert(event.locationInWindow, from: nil)
         pointer = point
-        optionHeld = event.modifierFlags.contains(.option)
-        shiftHeld = event.modifierFlags.contains(.shift)
+        placementModifiers = event.modifierFlags
 
         if !draggingDidRecordUndo {
             controller.willChange()
@@ -559,8 +539,7 @@ final class GuidesCanvasView: NSView {
             let resolved = resolvedPreviewPosition(at: point, snap: shouldSnapNow)
             nextPosition = axis == .horizontal ? resolved.y : resolved.x
         }
-        guides[index].position = nextPosition
-        needsDisplay = true
+        workspaceGuides[index].position = nextPosition
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -813,7 +792,7 @@ final class GuidesCanvasView: NSView {
             }
         }
 
-        // 5. Drag Feedback Capsule (active drag distance or "Release to delete")
+        // 5. Drag Feedback Capsule (current coordinate or "Release to delete")
         if let draggingID = draggingGuideID, let guide = guides.first(where: { $0.id == draggingID }), let pointer {
             if draggingWillDelete {
                 drawFloatingCapsule(String(localized: "Release to delete", bundle: .module), near: pointer, dark: dark, contrast: contrast, destructive: true, in: context)
@@ -827,7 +806,7 @@ final class GuidesCanvasView: NSView {
         }
     }
 
-    private func drawLayoutOverlay(
+    func drawLayoutOverlay(
         in context: CGContext,
         config: LayoutOverlayConfig,
         dark: Bool,
@@ -843,79 +822,51 @@ final class GuidesCanvasView: NSView {
 
         context.saveGState()
 
-        // Column bands
-        let columns = ScreenGuidesGeometry.columnRects(in: container, config: config)
-        if !columns.isEmpty {
-            context.setFillColor(config.color.withAlpha(Double(fillAlpha)).cgColor)
-            for col in columns {
-                context.fill(col)
+        func addLine(_ axis: ScreenGuide.Axis, at position: CGFloat, across rect: CGRect, width: CGFloat) {
+            let coord = alignedStroke(position, width: width)
+            if axis == .horizontal {
+                context.move(to: CGPoint(x: rect.minX, y: coord))
+                context.addLine(to: CGPoint(x: rect.maxX, y: coord))
+            } else {
+                context.move(to: CGPoint(x: coord, y: rect.minY))
+                context.addLine(to: CGPoint(x: coord, y: rect.maxY))
             }
+        }
+
+        func paintBands(_ bands: [CGRect], edges: ScreenGuide.Axis, alpha: CGFloat) {
+            guard !bands.isEmpty else { return }
+            context.setFillColor(config.color.withAlpha(Double(alpha)).cgColor)
+            for band in bands { context.fill(band) }
+            let width = contrast ? max(1, hairline * 2) : hairline
             context.setStrokeColor(config.color.withAlpha(Double(edgeAlpha)).cgColor)
-            context.setLineWidth(contrast ? max(1, hairline * 2) : hairline)
-            for col in columns {
-                let left = alignedStroke(col.minX, width: hairline)
-                let right = alignedStroke(col.maxX, width: hairline)
-                context.move(to: CGPoint(x: left, y: col.minY))
-                context.addLine(to: CGPoint(x: left, y: col.maxY))
-                context.move(to: CGPoint(x: right, y: col.minY))
-                context.addLine(to: CGPoint(x: right, y: col.maxY))
+            context.setLineWidth(width)
+            for band in bands {
+                addLine(edges, at: edges == .vertical ? band.minX : band.minY, across: band, width: width)
+                addLine(edges, at: edges == .vertical ? band.maxX : band.maxY, across: band, width: width)
             }
             context.strokePath()
         }
 
-        // Row bands
-        let rows = ScreenGuidesGeometry.rowRects(in: container, config: config)
-        if !rows.isEmpty {
-            context.setFillColor(config.color.withAlpha(Double(fillAlpha * 0.8)).cgColor)
-            for row in rows {
-                context.fill(row)
-            }
-            context.setStrokeColor(config.color.withAlpha(Double(edgeAlpha)).cgColor)
-            context.setLineWidth(contrast ? max(1, hairline * 2) : hairline)
-            for row in rows {
-                let top = alignedStroke(row.minY, width: hairline)
-                let bottom = alignedStroke(row.maxY, width: hairline)
-                context.move(to: CGPoint(x: row.minX, y: top))
-                context.addLine(to: CGPoint(x: row.maxX, y: top))
-                context.move(to: CGPoint(x: row.minX, y: bottom))
-                context.addLine(to: CGPoint(x: row.maxX, y: bottom))
-            }
-            context.strokePath()
-        }
+        paintBands(ScreenGuidesGeometry.columnRects(in: container, config: config), edges: .vertical, alpha: fillAlpha)
+        paintBands(ScreenGuidesGeometry.rowRects(in: container, config: config), edges: .horizontal, alpha: fillAlpha * 0.8)
 
-        // Square grid or baseline lines
         let grid = ScreenGuidesGeometry.gridLines(in: container, config: config)
+        func paintGrid(major: Bool, alpha: CGFloat, width: CGFloat) {
+            context.setStrokeColor(config.color.withAlpha(Double(alpha)).cgColor)
+            context.setLineWidth(width)
+            for line in grid.horizontal where line.major == major {
+                addLine(.horizontal, at: line.position, across: container, width: width)
+            }
+            for line in grid.vertical where line.major == major {
+                addLine(.vertical, at: line.position, across: container, width: width)
+            }
+            context.strokePath()
+        }
+
         if !grid.horizontal.isEmpty || !grid.vertical.isEmpty {
-            let minorAlpha = min(config.opacity * 1.15 * alphaBoost, 0.55)
-            let majorAlpha = min(config.opacity * 2.6 * alphaBoost, 0.88)
-
-            context.setStrokeColor(config.color.withAlpha(Double(minorAlpha)).cgColor)
-            context.setLineWidth(hairline)
-            for line in grid.horizontal where !line.major {
-                let y = alignedStroke(line.position, width: hairline)
-                context.move(to: CGPoint(x: container.minX, y: y))
-                context.addLine(to: CGPoint(x: container.maxX, y: y))
-            }
-            for line in grid.vertical where !line.major {
-                let x = alignedStroke(line.position, width: hairline)
-                context.move(to: CGPoint(x: x, y: container.minY))
-                context.addLine(to: CGPoint(x: x, y: container.maxY))
-            }
-            context.strokePath()
-
-            context.setStrokeColor(config.color.withAlpha(Double(majorAlpha)).cgColor)
-            context.setLineWidth(contrast ? max(1.5, hairline * 2) : max(1, hairline))
-            for line in grid.horizontal where line.major {
-                let y = alignedStroke(line.position, width: 1)
-                context.move(to: CGPoint(x: container.minX, y: y))
-                context.addLine(to: CGPoint(x: container.maxX, y: y))
-            }
-            for line in grid.vertical where line.major {
-                let x = alignedStroke(line.position, width: 1)
-                context.move(to: CGPoint(x: x, y: container.minY))
-                context.addLine(to: CGPoint(x: x, y: container.maxY))
-            }
-            context.strokePath()
+            let majorWidth = contrast ? max(1.5, hairline * 2) : max(1, hairline)
+            paintGrid(major: false, alpha: min(config.opacity * 1.15 * alphaBoost, 0.55), width: hairline)
+            paintGrid(major: true, alpha: min(config.opacity * 2.6 * alphaBoost, 0.88), width: majorWidth)
         }
 
         // Centered container boundary indicator when maxContainerWidth is narrower than the display.
@@ -923,12 +874,8 @@ final class GuidesCanvasView: NSView {
             context.setStrokeColor(config.color.withAlpha(Double(min(edgeAlpha + 0.15, 0.92))).cgColor)
             context.setLineWidth(1)
             context.setLineDash(phase: 0, lengths: [4, 4])
-            let left = alignedStroke(container.minX, width: 1)
-            let right = alignedStroke(container.maxX, width: 1)
-            context.move(to: CGPoint(x: left, y: container.minY))
-            context.addLine(to: CGPoint(x: left, y: container.maxY))
-            context.move(to: CGPoint(x: right, y: container.minY))
-            context.addLine(to: CGPoint(x: right, y: container.maxY))
+            addLine(.vertical, at: container.minX, across: container, width: 1)
+            addLine(.vertical, at: container.maxX, across: container, width: 1)
             context.strokePath()
             context.setLineDash(phase: 0, lengths: [])
 
@@ -957,7 +904,10 @@ final class GuidesCanvasView: NSView {
         contrast: Bool,
         in context: CGContext
     ) {
-        let coord = alignedStroke(position, width: width)
+        // A hairline aligned beyond the trailing edge would fall entirely outside the canvas.
+        let extent = axis == .horizontal ? bounds.height : bounds.width
+        let aligned = alignedStroke(position, width: width)
+        let coord = aligned > extent ? max(0, extent - 0.5 / backingScale) : aligned
         let start = axis == .horizontal ? CGPoint(x: 0, y: coord) : CGPoint(x: coord, y: 0)
         let end = axis == .horizontal ? CGPoint(x: bounds.width, y: coord) : CGPoint(x: coord, y: bounds.height)
 
@@ -993,30 +943,12 @@ final class GuidesCanvasView: NSView {
         // Skip passive spacing pills while actively dragging a guide (the active drag draws live adjacent gaps).
         guard draggingGuideID == nil else { return }
 
-        // Horizontal guides -> vertical gaps displayed along the right side so they stay out of center content.
-        for gap in ScreenGuidesGeometry.consecutiveGaps(axis: .horizontal, guides: guides) where gap.length >= 24 {
-            let x = max(safeArea.maxX - 44, bounds.width - 56)
-            drawDimensionBracket(
-                from: CGPoint(x: x, y: gap.start),
-                to: CGPoint(x: x, y: gap.end),
-                text: ScreenGuidesGeometry.format(gap.length, unit: controller.unit, backingScale: backingScale),
-                dark: dark,
-                contrast: contrast,
-                in: context
-            )
-        }
-
-        // Vertical guides -> horizontal gaps displayed near the bottom of the safe area.
-        for gap in ScreenGuidesGeometry.consecutiveGaps(axis: .vertical, guides: guides) where gap.length >= 36 {
-            let y = max(safeArea.maxY - 28, bounds.height - 40)
-            drawDimensionBracket(
-                from: CGPoint(x: gap.start, y: y),
-                to: CGPoint(x: gap.end, y: y),
-                text: ScreenGuidesGeometry.format(gap.length, unit: controller.unit, backingScale: backingScale),
-                dark: dark,
-                contrast: contrast,
-                in: context
-            )
+        for axis in ScreenGuide.Axis.allCases {
+            let minimum: CGFloat = axis == .horizontal ? 24 : 36
+            let cross = axis == .horizontal ? safeArea.maxX - 44 : safeArea.maxY - 28
+            for gap in ScreenGuidesGeometry.consecutiveGaps(axis: axis, guides: guides) where gap.length >= minimum {
+                drawDimensionBracket(for: gap, crossingAt: cross, unit: controller.unit, dark: dark, contrast: contrast, in: context)
+            }
         }
     }
 
@@ -1036,34 +968,30 @@ final class GuidesCanvasView: NSView {
         )
         let offsetCross = min(max(crossCoord + 56, 72), (axis == .horizontal ? bounds.width : bounds.height) - 72)
         for gap in [gaps.before, gaps.after].compactMap(\.self) where gap.length >= 16 {
-            // Only show edge gaps when no parallel guide exists or when moving/placing near an edge.
             guard gap.isBetweenGuides || guides.filter({ $0.axis == axis && $0.id != excludingID }).isEmpty else { continue }
-            let start = axis == .horizontal ? CGPoint(x: offsetCross, y: gap.start) : CGPoint(x: gap.start, y: offsetCross)
-            let end = axis == .horizontal ? CGPoint(x: offsetCross, y: gap.end) : CGPoint(x: gap.end, y: offsetCross)
-            drawDimensionBracket(
-                from: start,
-                to: end,
-                text: ScreenGuidesGeometry.format(gap.length, unit: controller.unit, backingScale: backingScale),
-                dark: dark,
-                contrast: contrast,
-                in: context
-            )
+            drawDimensionBracket(for: gap, crossingAt: offsetCross, unit: controller.unit, dark: dark, contrast: contrast, in: context)
         }
     }
 
     private func drawDimensionBracket(
-        from start: CGPoint,
-        to end: CGPoint,
-        text: String,
+        for gap: ScreenGuidesGeometry.Gap,
+        crossingAt cross: CGFloat,
+        unit: MeasureUnit,
         dark: Bool,
         contrast: Bool,
         in context: CGContext
     ) {
-        let horizontal = abs(end.y - start.y) < abs(end.x - start.x)
+        let text = ScreenGuidesGeometry.format(gap.length, unit: unit, backingScale: backingScale)
+        let safe = safeArea.intersection(bounds)
+        guard let center = ScreenGuidesGeometry.spacingCenter(for: gap, crossingAt: cross, capsule: capsuleSize(for: text), in: safe) else { return }
+        let horizontal = gap.axis == .vertical
+        let start = horizontal ? CGPoint(x: gap.start, y: center.y) : CGPoint(x: center.x, y: gap.start)
+        let end = horizontal ? CGPoint(x: gap.end, y: center.y) : CGPoint(x: center.x, y: gap.end)
         let cap: CGFloat = 4
         let lineWidth: CGFloat = contrast ? 1.5 : 1
 
         context.saveGState()
+        context.clip(to: safe)
         let haloColor = CGColor(gray: dark ? 0 : 1, alpha: contrast ? 0.9 : 0.72)
         let strokeColor = dark ? CGColor(gray: 1, alpha: 0.72) : CGColor(gray: 0, alpha: 0.56)
 
@@ -1094,8 +1022,7 @@ final class GuidesCanvasView: NSView {
         context.strokePath()
         context.restoreGState()
 
-        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        drawCapsuleCentered(text, at: mid, dark: dark, contrast: contrast, accentBorder: nil, destructive: false, in: context)
+        drawCapsuleCentered(text, at: center, dark: dark, contrast: contrast, accentBorder: nil, destructive: false, in: context)
     }
 
     private func drawEdgeTag(

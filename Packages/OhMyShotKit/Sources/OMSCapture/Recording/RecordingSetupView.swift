@@ -13,16 +13,6 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     /// What is chosen changed: the choices on the bar, or the area once an adjustment ends.
     var onChange: ((RecordingTarget, RecordingChoices) -> Void)?
     var onRecord: ((RecordingTarget, RecordingChoices) -> Void)?
-    /// The camera's menu asked the bubble to move or to fill what is recorded.
-    var onCameraCommand: ((CameraBubbleCommand) -> Void)? {
-        get { bar.onCameraCommand }
-        set { bar.onCameraCommand = newValue }
-    }
-    /// Whether the camera fills what is recorded.
-    var cameraFills: () -> Bool {
-        get { bar.cameraFills }
-        set { bar.cameraFills = newValue }
-    }
 
     private(set) var target: RecordingTarget
     private(set) var choices: RecordingChoices
@@ -39,24 +29,14 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
             display: display,
             bar: RecordingBar(choices: choices, recordsWindow: isWindow, showsResolution: showsResolution, sourcePixelSize: nativePixels)
         )
-        bar.onOutput = { [weak self] output in self?.choose(output) }
-        bar.onToggle = { [weak self] toggle in self?.toggle(toggle) }
-        bar.onMicrophone = { [weak self] id in self?.chooseMicrophone(id) }
-        bar.onCamera = { [weak self] id in self?.chooseCamera(id) }
-        bar.onCameraStyle = { [weak self] style in self?.setCameraStyle(style) }
-        bar.onResolution = { [weak self] resolution in self?.chooseResolution(resolution) }
-        bar.onTargetSize = { [weak self] mb, stops in self?.chooseTargetSize(mb: mb, stopsAtLimit: stops) }
-        bar.onCursorCamera = { [weak self] clickZoom, clickScale, follow, followScale in
-            self?.chooseCursorCamera(clickToZoom: clickZoom, clickZoomScale: clickScale, followMouse: follow, followZoomScale: followScale)
-        }
+        bar.onChoiceChange { [weak self] change in self?.change(change) }
         bar.onRecord = { [weak self] in self?.record() }
         bar.onCancel = { [weak self] in self?.onCancel?() }
         sizeCapsule.isHidden = true
-        sizeCapsule.onSize = { [weak self] width, height in self?.type(width: width, height: height) }
-        sizeCapsule.onDone = { [weak self] in self?.dismissSizeCapsule() }
+        sizeCapsule.sizeFields.onSize = { [weak self] width, height in self?.type(width: width, height: height) }
+        sizeCapsule.sizeFields.onDone = { [weak self] in self?.dismissSizeCapsule() }
         addSubview(sizeCapsule)
         setAccessibilityLabel(String(localized: "Recording area", bundle: .module))
-        setAccessibilityHelp(String(localized: "Press Return to start recording. The arrow keys move the area; with Option they resize it. Tab edits its size in pixels. Press Escape to cancel.", bundle: .module))
         update()
     }
 
@@ -68,7 +48,16 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     /// Says what to do next, and what is chosen to begin with.
     override func begin() {
         onChange?(target, choices)
-        VoiceOver.announce(String(localized: "Press Return to start recording, or Escape to cancel.", bundle: .module), from: self)
+        VoiceOver.announce(startHelp, from: self)
+    }
+
+    private var startHelp: String {
+        String(localized: "Press Return to start recording, or Escape to cancel.", bundle: .module)
+    }
+
+    override func accessibilityHelp() -> String? {
+        guard adjustableArea != nil else { return startHelp }
+        return String(localized: "Press Return to start recording. The arrow keys move the area; with Option they resize it. Tab edits its size in pixels. Press Escape to cancel.", bundle: .module)
     }
 
     /// An area can be moved and resized; a window or the whole display is framed as it is.
@@ -87,6 +76,16 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     override func areaAdjusted(_ area: CGRect) {
         target = .area(area)
         update()
+    }
+
+    override func adjustmentRestoration() -> () -> Void {
+        guard adjustableArea == nil else { return super.adjustmentRestoration() }
+        return { [weak self, target] in
+            guard let self, self.target != target else { return }
+            self.target = target
+            update()
+            onChange?(target, choices)
+        }
     }
 
     override func primaryAction() {
@@ -189,7 +188,7 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
             if case .window(let window) = target, !window.ownerName.isEmpty { return "\(window.ownerName)  ·  \(pixelReading)" }
             return pixelReading
         }()
-        if !sizeCapsule.isHidden { sizeCapsule.show(pixelSize: pixelSize) }
+        if !sizeCapsule.isHidden { sizeCapsule.sizeFields.show(pixelSize) }
         placeBar()
         setAccessibilityValue(pixelReading)
     }
@@ -211,10 +210,10 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     }
 
     private func showSizeCapsule() {
-        sizeCapsule.show(pixelSize: pixelSize)
+        sizeCapsule.sizeFields.show(pixelSize)
         sizeCapsule.isHidden = false
         placeBar()
-        sizeCapsule.focusWidth()
+        sizeCapsule.sizeFields.focusWidth()
     }
 
     private func dismissSizeCapsule() {
@@ -226,14 +225,7 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
 
     private func type(width: Int?, height: Int?) {
         guard case .area(let rect) = target else { return }
-        let scale = display.pixelsPerPoint
-        var size = rect.size
-        if let width { size.width = CGFloat(width) / scale }
-        if let height { size.height = CGFloat(height) / scale }
-        size.width = max(size.width, minimumSide)
-        size.height = max(size.height, minimumSide)
-        let sized = AreaFrame.sized(AreaFrame.local(rect, on: display), to: size, in: bounds)
-        if setArea(sized) {
+        if setArea(typedArea(rect, width: width, height: height, keeping: nil)) {
             adjustmentEnded()
             NSAccessibility.post(element: self, notification: .valueChanged)
         }
@@ -242,75 +234,24 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
     /// Whether the on-demand pixel size editor is currently open, for tests.
     var isEditingSize: Bool { !sizeCapsule.isHidden }
 
-    /// What the on-demand size fields show, for tests.
-    var sizeFieldSummary: String { sizeCapsule.shownText }
-
     // MARK: Choices
 
-    private func choose(_ output: RecordingOutput) {
-        guard output != choices.output else { return }
-        choices.output = output
-        bar.update(choices)
-        placeBar()
-        onChange?(target, choices)
-    }
-
-    /// A camera by its unique ID (empty for the system's default), or none.
-    private func chooseCamera(_ id: String?) {
-        choices.camera = id != nil
-        if let id { choices.cameraID = id }
-        bar.update(choices)
-        onChange?(target, choices)
-    }
-
-    private func setCameraStyle(_ style: CameraStyle) {
-        choices.cameraStyle = style
-        bar.update(choices)
-        onChange?(target, choices)
-    }
-
-    private func chooseResolution(_ resolution: RecordingResolution) {
-        guard resolution != choices.resolution else { return }
-        choices.resolution = resolution
-        update()
-        onChange?(target, choices)
-    }
-
-    private func chooseTargetSize(mb: Int, stopsAtLimit: Bool) {
-        let clamped = RecordingSizeTarget.clampedMB(mb)
-        guard clamped != choices.targetSizeMB || stopsAtLimit != choices.stopsAtTargetSize else { return }
-        choices.targetSizeMB = clamped
-        choices.stopsAtTargetSize = stopsAtLimit
-        update()
-        onChange?(target, choices)
-    }
-
-    private func chooseCursorCamera(clickToZoom: Bool, clickZoomScale: Double, followMouse: Bool, followZoomScale: Double) {
-        choices.clickToZoom = clickToZoom
-        choices.clickZoomScale = SettingsStore.clampedRecordingZoom(clickZoomScale)
-        choices.followMouse = followMouse
-        choices.followZoomScale = SettingsStore.clampedRecordingZoom(followZoomScale)
-        update()
-        onChange?(target, choices)
-    }
-
-    /// A microphone by its unique ID (empty for the system's default), or none.
-    private func chooseMicrophone(_ id: String?) {
-        choices.microphone = id != nil
-        if let id { choices.microphoneID = id }
-        bar.update(choices)
-        onChange?(target, choices)
-    }
-
-    private func toggle(_ toggle: RecordingBar.Toggle) {
-        switch toggle {
-        case .systemAudio: choices.systemAudio.toggle()
-        case .microphone: choices.microphone.toggle()
-        case .camera: choices.camera.toggle()
-        case .clicks: choices.showsClicks.toggle()
-        case .keystrokes: choices.showsKeystrokes.toggle()
+    private func change(_ change: RecordingChoices.Change) {
+        let previous = choices
+        choices.apply(change)
+        switch change {
+        case .output:
+            guard choices.output != previous.output else { return }
+            bar.update(choices)
+            placeBar()
+        case .resolution, .targetSize:
+            guard choices != previous else { return }
+            update()
+        case .cursorCamera:
+            update()
+        case .toggle, .camera, .cameraStyle, .microphone:
+            bar.update(choices)
         }
-        bar.update(choices)
         onChange?(target, choices)
     }
 
@@ -332,27 +273,23 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
 
     /// Turns a choice on or off as its chip would, for scripted checks.
     func debugToggle(_ toggle: RecordingBar.Toggle) {
-        self.toggle(toggle)
+        change(.toggle(toggle))
     }
 
     /// Chooses Video or GIF as its chip would, for scripted checks.
     func debugChoose(_ output: RecordingOutput) {
-        choose(output)
+        change(.output(output))
     }
     #endif
 }
 
 /// Compact capsule holding `AreaSizeFields`, shown above the recording bar on demand when Tab is pressed.
 private final class RecordingSizeCapsule: CapsuleBar {
-    var onSize: ((Int?, Int?) -> Void)?
-    var onDone: (() -> Void)?
-    private let sizeFields = AreaSizeFields()
+    let sizeFields = AreaSizeFields()
 
     override init() {
         super.init()
         addView(sizeFields)
-        sizeFields.onSize = { [weak self] width, height in self?.onSize?(width, height) }
-        sizeFields.onDone = { [weak self] in self?.onDone?() }
         setAccessibilityLabel(String(localized: "Recording area size", bundle: .module))
     }
 
@@ -360,14 +297,4 @@ private final class RecordingSizeCapsule: CapsuleBar {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
-
-    func show(pixelSize: CGSize) {
-        sizeFields.show(pixelSize)
-    }
-
-    func focusWidth() {
-        sizeFields.focusWidth()
-    }
-
-    var shownText: String { sizeFields.shownText }
 }

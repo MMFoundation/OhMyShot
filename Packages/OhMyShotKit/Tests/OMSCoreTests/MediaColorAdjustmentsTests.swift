@@ -22,11 +22,13 @@ struct MediaColorAdjustmentsTests {
     private static func centerRGB(_ image: CGImage) throws -> (r: Int, g: Int, b: Int) {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         var pixel = [UInt8](repeating: 0, count: 4)
-        let ctx = try #require(CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        ctx.draw(image, in: CGRect(x: -(image.width / 2), y: -(image.height / 2), width: image.width, height: image.height))
+        try pixel.withUnsafeMutableBytes { buffer in
+            let ctx = try #require(CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.draw(image, in: CGRect(x: -(image.width / 2), y: -(image.height / 2), width: image.width, height: image.height))
+        }
         return (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
     }
 
@@ -46,14 +48,12 @@ struct MediaColorAdjustmentsTests {
     @Test func colorSlidersAlterPixelsAndPreserveExtent() throws {
         let base = try Self.solidRGB(red: 180, green: 60, blue: 40)
 
-        // Brighten
         let bright = MediaColorAdjustments(isColorEnabled: true, brightness: 85)
         let brightImage = try #require(bright.apply(to: base))
         #expect(brightImage.width == base.width && brightImage.height == base.height)
         let brightPixel = try Self.centerRGB(brightImage)
         #expect(brightPixel.r > 200 && brightPixel.g > 90)
 
-        // Desaturate completely
         let gray = MediaColorAdjustments(isColorEnabled: true, saturation: 0)
         let grayImage = try #require(gray.apply(to: base))
         let grayPixel = try Self.centerRGB(grayImage)
@@ -65,7 +65,6 @@ struct MediaColorAdjustmentsTests {
         let shiftedPixel = try Self.centerRGB(shiftedImage)
         #expect(shiftedPixel != (180, 60, 40))
 
-        // CIImage extent preserved
         let ci = CIImage(cgImage: base)
         #expect(bright.apply(to: ci).extent == ci.extent)
     }

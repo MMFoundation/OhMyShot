@@ -1,8 +1,20 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Synchronization
 import Testing
 @testable import OMSCore
+
+func appendRequestBody(from stream: InputStream, to body: inout Data) {
+    stream.open()
+    defer { stream.close() }
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: buffer.count)
+        if count <= 0 { break }
+        body.append(buffer, count: count)
+    }
+}
 
 /// Answers requests to a host with a status and a body delivered in pieces cut at the byte offsets given, as a
 /// stream arrives in packets that split its lines anywhere.
@@ -35,27 +47,57 @@ final class CloudStubProtocol: URLProtocol, @unchecked Sendable {
         return configuration
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { answers.withLock { $0[request.url?.host() ?? ""] != nil } }
+    static func reader(_ secrets: InMemorySecretStore, _ resources: ActiveResources) -> CloudReader {
+        CloudReader(secrets: secrets, resources: resources, sessionConfiguration: CloudStubProtocol.configuration)
+    }
+
+    static func keyed(_ model: CloudModel, _ key: String, in secrets: InMemorySecretStore) throws {
+        try secrets.setSecret(key, field: try #require(CloudModelStore.keyField(for: model)), of: model.id)
+    }
+
+    static func json(_ data: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    static func encoded(_ object: Any) -> String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+    }
+
+    static func messagesStream(_ text: String) -> String {
+        """
+        event: message_start
+        data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":70}}}
+
+        event: content_block_delta
+        data: \(encoded(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": text]]))
+
+        event: message_delta
+        data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
+
+        event: message_stop
+        data: {"type":"message_stop"}
+
+        """
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         var body = request.httpBody ?? Data()
         if body.isEmpty, let stream = request.httpBodyStream {
-            stream.open()
-            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                body.append(buffer, count: count)
-            }
-            stream.close()
+            appendRequestBody(from: stream, to: &body)
         }
         let url = request.url!
         let host = url.host() ?? ""
         Self.seen.withLock { $0[host, default: []].append(request) }
         Self.bodies.withLock { $0[host, default: []].append(body) }
+        guard let answer = Self.answers.withLock({ $0[host] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
         // Status 0: never answers, as a model still thinking, until the request is stopped.
-        guard let answer = Self.answers.withLock({ $0[host] }), answer.status != 0 else { return }
+        guard answer.status != 0 else { return }
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let data = Data(answer.body.utf8)
@@ -85,6 +127,7 @@ struct CloudModelTests {
         #expect(endpoint(.anthropic, "https://api.anthropic.com/") == "https://api.anthropic.com/v1/messages")
         #expect(endpoint(.anthropic, "https://proxy.test/anthropic/v1") == "https://proxy.test/anthropic/v1/messages")
         #expect(endpoint(.anthropic, "https://proxy.test/v1/messages") == "https://proxy.test/v1/messages")
+        #expect(endpoint(.anthropic, "https://proxy.test/anthropic/v1/messages/") == "https://proxy.test/anthropic/v1/messages")
         #expect(endpoint(.openAICompatible, "api.openai.com/v1") == nil)
         #expect(endpoint(.openAICompatible, "ftp://x.test") == nil)
         #expect(endpoint(.openAICompatible, "") == nil)
@@ -207,6 +250,47 @@ struct CloudPictureTests {
         #expect(plan.pieces.last?.upperBound == 7999)
     }
 
+    @Test func roundingCropsOutwardKeepsEveryEncodedPieceWithinBudget() throws {
+        for (width, height, limits) in [(2560, 2479, CloudPicture.Limits.openAICompatible), (3024, 3342, .anthropic)] {
+            let plan = CloudPicture.plan(width: width, height: height, limits: limits)
+            try #require(plan.pieces.count == 2)
+            #expect(plan.pieces.first?.lowerBound == 0)
+            #expect(plan.pieces.last?.upperBound == height - 1)
+            let overlap = plan.pieces[0].upperBound - plan.pieces[1].lowerBound + 1
+            #expect(Double(overlap) * plan.scale >= Double(limits.overlap))
+            let prepared = try CloudPicture.prepare(picture(width: width, height: height), limits: limits)
+            #expect(prepared.pieces.count == 2)
+            for piece in prepared.pieces {
+                let source = try #require(CGImageSourceCreateWithData(piece.data as CFData, nil))
+                let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                #expect(decoded.width == piece.width && decoded.height == piece.height)
+                #expect(decoded.width == limits.longEdge)
+                #expect(decoded.height == limits.pixels / decoded.width)
+                #expect(decoded.width * decoded.height <= limits.pixels)
+            }
+        }
+    }
+
+    @Test func veryTallImagesStillRespectThePieceLimit() throws {
+        let custom = CloudPicture.Limits(longEdge: 1000, pixels: 500_000, pieces: 3, bytes: 1_000_000, overlap: 20, requestBytes: 10_000_000)
+        for (height, limits) in [(64_000, custom), (500_000, .openAICompatible)] {
+            let plan = CloudPicture.plan(width: 40, height: height, limits: limits)
+            #expect((1...limits.pieces).contains(plan.pieces.count))
+            #expect(plan.pieces.first?.lowerBound == 0)
+            #expect(plan.pieces.last?.upperBound == height - 1)
+            for (one, next) in zip(plan.pieces, plan.pieces.dropFirst()) {
+                #expect(one.overlaps(next))
+            }
+        }
+        let image = try picture(width: 40, height: 64_000)
+        let prepared = try CloudPicture.prepare(image, limits: custom)
+        #expect((1...custom.pieces).contains(prepared.pieces.count))
+        var invalid = custom
+        invalid.pieces = 0
+        #expect(CloudPicture.plan(width: 40, height: 64_000, limits: invalid).pieces.isEmpty)
+        #expect(throws: CloudPicture.PictureError.unencodable) { try CloudPicture.prepare(image, limits: invalid) }
+    }
+
     @Test func piecesAreDrawnAndEncoded() throws {
         let image = try picture(width: 800, height: 3000)
         let limits = CloudPicture.Limits(longEdge: 1200, pixels: 800 * 1200, pieces: 8, bytes: 5_000_000, overlap: 32, requestBytes: 20_000_000)
@@ -254,10 +338,6 @@ extension CloudPictureTests {
 }
 
 struct CloudAnswerTests {
-    private func lines(_ text: String) -> [String] {
-        text.components(separatedBy: "\n")
-    }
-
     @Test func chatCompletionChunksMakeTheText() throws {
         var answer = CloudAnswer(kind: .openAICompatible, requestedModel: "asked")
         let stream = """
@@ -274,7 +354,7 @@ struct CloudAnswerTests {
         data: [DONE]
         """
         var ended = false
-        for line in lines(stream) where !ended { ended = !(try answer.take(line: line)) }
+        for line in stream.components(separatedBy: "\n") where !ended { ended = !(try answer.take(line: line)) }
         #expect(ended)
         let reading = try answer.reading(pieces: 1, scale: 1)
         #expect(reading.text == "由此 $x^2$\n| a | b |")
@@ -332,7 +412,7 @@ struct CloudAnswerTests {
         data: {"type":"message_stop"}
         """
         var ended = false
-        for line in lines(stream) where !ended { ended = !(try answer.take(line: line)) }
+        for line in stream.components(separatedBy: "\n") where !ended { ended = !(try answer.take(line: line)) }
         #expect(ended)
         let reading = try answer.reading(pieces: 2, scale: 0.5)
         #expect(reading.text == "Hello, 世界")
@@ -386,6 +466,20 @@ struct CloudAnswerTests {
         #expect(CloudAnswer.unwrapped("```\na\n```\ntext\n```\nb\n```") == "```\na\n```\ntext\n```\nb\n```")
     }
 
+    @Test(arguments: ["\r\n", "\r"])
+    func carriageReturnsInTheAnswerAreLineBreaks(_ separator: String) throws {
+        let wrapped = ["", "  ", "```markdown", "  first", "", "second", "```", ""].joined(separator: separator)
+        let payload = try JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": wrapped]]]])
+        var answer = CloudAnswer(kind: .openAICompatible, requestedModel: "m")
+        _ = try answer.take(line: "data: " + String(decoding: payload, as: UTF8.self))
+        #expect(try answer.reading(pieces: 1, scale: 1).text == "  first\n\nsecond")
+        let code = "```swift\n    let a = 1\n```"
+        let mixed = "```\na\n```\ntext\n```\nb\n```"
+        for text in [code, mixed] {
+            #expect(CloudAnswer.unwrapped(text.replacingOccurrences(of: "\n", with: separator)) == text)
+        }
+    }
+
     @Test func errorBodiesGiveTheServicesMessage() {
         #expect(CloudReadingError.from(status: 401, body: Data(#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.utf8)) == .keyRejected("invalid x-api-key"))
         #expect(CloudReadingError.from(status: 404, body: Data(#"{"error":"model \"llava\" not found"}"#.utf8)) == .notFound(#"model "llava" not found"#))
@@ -411,37 +505,22 @@ struct CloudReaderTests {
         return try #require(context.makeImage())
     }
 
-    private func json(_ data: Data) throws -> [String: Any] {
-        try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    }
-
     @Test func anthropicRequestsCarryTheKeyThePictureAndTheFallback() async throws {
         let host = "api.anthropic.com"
         let secrets = InMemorySecretStore()
         let resources = ActiveResources()
-        let reader = CloudReader(secrets: secrets, resources: resources, sessionConfiguration: CloudStubProtocol.configuration)
+        let reader = CloudStubProtocol.reader(secrets, resources)
         let model = CloudModel(kind: .anthropic, name: "Claude", address: "https://api.anthropic.com", model: "claude-opus-5-5")
-        let field = try #require(CloudModelStore.keyField(for: model))
-        try secrets.setSecret("sk-ant-test", field: field, of: model.id)
-        let body = """
-        event: message_start
-        data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":70}}}
-
-        event: content_block_delta
-        data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Read me"}}
-
-        event: message_delta
-        data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
-
-        event: message_stop
-        data: {"type":"message_stop"}
-
-        """
-        // Cut inside a line, inside a UTF-8 sequence's line, and between lines.
-        CloudStubProtocol.install(host: host, .init(status: 200, body: body, cuts: [7, 50, 131, 132, 200]))
+        try CloudStubProtocol.keyed(model, "sk-ant-test", in: secrets)
+        let body = CloudStubProtocol.messagesStream("Read me 读")
+        let bytes = Data(body.utf8)
+        let lineEnd = try #require(bytes.firstIndex(of: 0x0A)) + 1
+        let scalar = try #require(bytes.range(of: Data("读".utf8)))
+        let cuts = [7, lineEnd, 50, 131, 132, 200, scalar.lowerBound + 1, scalar.lowerBound + 2]
+        CloudStubProtocol.install(host: host, .init(status: 200, body: body, cuts: cuts))
 
         let reading = try await reader.read(try picture(), with: model)
-        #expect(reading.text == "Read me")
+        #expect(reading.text == "Read me 读")
         #expect(reading.model == "claude-opus-5-5")
         #expect(resources.isIdle)
 
@@ -451,7 +530,7 @@ struct CloudReaderTests {
         #expect(sent.request.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
         #expect(sent.request.value(forHTTPHeaderField: "anthropic-beta") == "server-side-fallback-2026-07-01")
         #expect(sent.request.value(forHTTPHeaderField: "Authorization") == nil)
-        let sentBody = try json(sent.body)
+        let sentBody = try CloudStubProtocol.json(sent.body)
         #expect(sentBody["model"] as? String == "claude-opus-5-5")
         #expect(sentBody["max_tokens"] as? Int == 16_000)
         #expect(sentBody["stream"] as? Bool == true)
@@ -472,14 +551,14 @@ struct CloudReaderTests {
         for (model, address) in [("claude-haiku-5-5", "https://api.anthropic.com"), ("claude-opus-5-5", "https://proxy.test")] {
             let cloud = CloudModel(kind: .anthropic, name: "c", address: address, model: model)
             let request = try CloudReader.request(for: cloud, endpoint: cloud.endpoint!, key: "k", pieces: [piece])
-            let body = try json(request.httpBody!)
+            let body = try CloudStubProtocol.json(request.httpBody!)
             #expect(body["fallbacks"] == nil)
             #expect(request.value(forHTTPHeaderField: "anthropic-beta") == nil)
         }
         // An older model takes no effort.
         let old = CloudModel(kind: .anthropic, name: "c", address: "https://api.anthropic.com", model: "claude-haiku-4-5")
         let request = try CloudReader.request(for: old, endpoint: old.endpoint!, key: "k", pieces: [piece])
-        #expect(try json(request.httpBody!)["output_config"] == nil)
+        #expect(try CloudStubProtocol.json(request.httpBody!)["output_config"] == nil)
     }
 
     @Test func chatCompletionRequestsCarryABearerKeyAndEveryPieceInOrder() throws {
@@ -488,7 +567,7 @@ struct CloudReaderTests {
         let request = try CloudReader.request(for: model, endpoint: model.endpoint!, key: "sk-test", pieces: pieces)
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
         #expect(request.value(forHTTPHeaderField: "x-api-key") == nil)
-        let body = try json(request.httpBody!)
+        let body = try CloudStubProtocol.json(request.httpBody!)
         #expect(body["max_tokens"] == nil && body["temperature"] == nil)
         let content = try #require(((body["messages"] as? [[String: Any]])?.first)?["content"] as? [[String: Any]])
         // "Part n of 3:", the piece, three times, then the instruction.
@@ -507,16 +586,16 @@ struct CloudReaderTests {
         let gemini = CloudModel.Preset.gemini.makeModel()
         let request = try CloudReader.request(for: gemini, endpoint: gemini.endpoint!, key: "gemini-key", pieces: [piece])
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer gemini-key")
-        #expect(try json(request.httpBody!)["reasoning_effort"] as? String == "low")
+        #expect(try CloudStubProtocol.json(request.httpBody!)["reasoning_effort"] as? String == "low")
         let openAI = CloudModel(kind: .openAICompatible, name: "OpenAI", address: "https://api.openai.com/v1", model: "gpt-5")
-        #expect(try json(CloudReader.request(for: openAI, endpoint: openAI.endpoint!, key: "k", pieces: [piece]).httpBody!)["reasoning_effort"] == nil)
+        #expect(try CloudStubProtocol.json(CloudReader.request(for: openAI, endpoint: openAI.endpoint!, key: "k", pieces: [piece]).httpBody!)["reasoning_effort"] == nil)
     }
 
     @Test func errorsAndAMissingKeyAreSaid() async throws {
         let host = "errors.test"
         let secrets = InMemorySecretStore()
         let resources = ActiveResources()
-        let reader = CloudReader(secrets: secrets, resources: resources, sessionConfiguration: CloudStubProtocol.configuration)
+        let reader = CloudStubProtocol.reader(secrets, resources)
         let model = CloudModel(kind: .openAICompatible, name: "E", address: "https://\(host)/v1", model: "m")
         CloudStubProtocol.install(host: host, .init(status: 401, body: #"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#))
         await #expect(throws: CloudReadingError.keyMissing) { try await reader.read(try picture(), with: model) }
@@ -525,8 +604,7 @@ struct CloudReaderTests {
         await #expect(throws: CloudReadingError.keyMissing) { try await reader.read(try picture(), with: model) }
         #expect(CloudStubProtocol.requests(host: host).isEmpty)
 
-        let field = try #require(CloudModelStore.keyField(for: model))
-        try secrets.setSecret("bad", field: field, of: model.id)
+        try CloudStubProtocol.keyed(model, "bad", in: secrets)
         await #expect(throws: CloudReadingError.keyRejected("Incorrect API key provided")) { try await reader.read(try picture(), with: model) }
         let sent = try #require(CloudStubProtocol.requests(host: host).first)
         #expect(sent.request.value(forHTTPHeaderField: "Authorization") == "Bearer bad")
@@ -539,14 +617,29 @@ struct CloudReaderTests {
         #expect(config.timeoutIntervalForResource == 30)
     }
 
+    @Test func eachClientGetsFreshStatelessConfigurationWithItsOwnTimeouts() {
+        let cloud = CloudReader.defaultConfiguration(), upload = Uploader.defaultConfiguration()
+        let download = ModelPackDownloader.defaultConfiguration()
+        for configuration in [cloud, upload, download, CloudReader.testConfiguration()] {
+            #expect(configuration.httpCookieStorage == nil && !configuration.httpShouldSetCookies)
+            #expect(configuration.urlCache == nil && !configuration.waitsForConnectivity)
+        }
+        #expect(cloud.timeoutIntervalForRequest == 180 && cloud.timeoutIntervalForResource == 600)
+        #expect(upload.timeoutIntervalForRequest == 60 && upload.timeoutIntervalForResource == 6 * 3600)
+        #expect(download.timeoutIntervalForRequest == 60 && download.timeoutIntervalForResource == 24 * 3600)
+        #expect(download.requestCachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(cloud !== CloudReader.defaultConfiguration())
+        #expect(upload !== Uploader.defaultConfiguration())
+        #expect(download !== ModelPackDownloader.defaultConfiguration())
+    }
+
     @Test func cancellingStopsTheReading() async throws {
         let host = "silent.test"
         let secrets = InMemorySecretStore()
         let resources = ActiveResources()
-        let reader = CloudReader(secrets: secrets, resources: resources, sessionConfiguration: CloudStubProtocol.configuration)
+        let reader = CloudStubProtocol.reader(secrets, resources)
         let model = CloudModel(kind: .openAICompatible, name: "S", address: "https://\(host)/v1", model: "m")
-        let field = try #require(CloudModelStore.keyField(for: model))
-        try secrets.setSecret("k", field: field, of: model.id)
+        try CloudStubProtocol.keyed(model, "k", in: secrets)
         CloudStubProtocol.install(host: host, .init(status: 0, body: ""))
         let image = try picture()
         let task = Task { try await reader.read(image, with: model) }
@@ -559,16 +652,17 @@ struct CloudReaderTests {
 }
 
 @MainActor
-struct CloudModelStoreTests {
-    private func makeStore() throws -> (CloudModelStore, UserDefaults, InMemorySecretStore, () -> Void) {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        let secrets = InMemorySecretStore()
-        return (CloudModelStore(defaults: defaults, secrets: secrets), defaults, secrets, { defaults.removePersistentDomain(forName: suite) })
-    }
+func makeCloudStore(prefix: String = "OMSCoreTests-") throws -> (CloudModelStore, UserDefaults, InMemorySecretStore, () -> Void) {
+    let suite = prefix + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    let secrets = InMemorySecretStore()
+    return (CloudModelStore(defaults: defaults, secrets: secrets), defaults, secrets, { defaults.removePersistentDomain(forName: suite) })
+}
 
+@MainActor
+struct CloudModelStoreTests {
     @Test func theModelIsKeptWithoutItsKey() throws {
-        let (store, defaults, secrets, cleanup) = try makeStore()
+        let (store, defaults, secrets, cleanup) = try makeCloudStore()
         defer { cleanup() }
         #expect(store.model == nil && store.usableModel == nil)
         store.choose(.anthropic)
@@ -603,7 +697,7 @@ struct CloudModelStoreTests {
     }
 
     @Test func switchingServicesOrOffPreservesKeysAndClearKeyRemovesActiveKey() throws {
-        let (store, defaults, secrets, cleanup) = try makeStore()
+        let (store, defaults, secrets, cleanup) = try makeCloudStore()
         defer { cleanup() }
         store.choose(.anthropic)
         let claude = try #require(store.model)
@@ -653,8 +747,7 @@ struct CloudModelStoreTests {
     }
 
     @Test func theFirstCutsModelUsedLastIsKeptButItsUnscopedKeyIsNotUsed() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let secrets = InMemorySecretStore()
         let claude = CloudModel(kind: .anthropic, name: "Claude", address: "https://api.anthropic.com", model: "claude-opus-5-5")
@@ -687,7 +780,7 @@ struct CloudModelStoreTests {
     }
 
     @Test func captureTextReadsWithItOnlyWhenAskedAndReady() throws {
-        let (store, _, _, cleanup) = try makeStore()
+        let (store, _, _, cleanup) = try makeCloudStore()
         defer { cleanup() }
         store.choose(.ollama)
         // Its model's name is the person's to give; then, on this Mac, it needs no key.

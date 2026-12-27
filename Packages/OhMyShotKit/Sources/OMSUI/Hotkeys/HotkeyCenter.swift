@@ -161,6 +161,37 @@ public enum CaptureShortcut: String, CaseIterable, Sendable {
     }
 }
 
+protocol DoubleTapMonitoring: AnyObject {
+    var isRunning: Bool { get }
+    func start()
+    func stop()
+}
+
+extension ModifierDoubleTapMonitor: DoubleTapMonitoring {}
+
+/// KeyboardShortcuts uses process-wide storage and handlers, independent of the double-tap defaults suite.
+struct ShortcutKeyboard {
+    typealias Name = KeyboardShortcuts.Name
+    typealias Shortcut = KeyboardShortcuts.Shortcut
+
+    let read: @MainActor (Name) -> Shortcut?
+    let write: @MainActor (Shortcut?, Name) -> Void
+    let onKeyDown: @MainActor (Name, @escaping () -> Void) -> Void
+    let removeHandler: @MainActor (Name) -> Void
+    let makeMonitor: @MainActor (@escaping (ModifierDoubleTap) -> Void) -> any DoubleTapMonitoring
+    let isEnabled: @MainActor () -> Bool
+    let setEnabled: @MainActor (Bool) -> Void
+    let pauseDoubleTaps: @MainActor (Bool) -> Void
+
+    static let system = Self(
+        read: KeyboardShortcuts.getShortcut, write: KeyboardShortcuts.setShortcut,
+        onKeyDown: KeyboardShortcuts.onKeyDown, removeHandler: KeyboardShortcuts.removeHandler,
+        makeMonitor: ModifierDoubleTapMonitor.init,
+        isEnabled: { KeyboardShortcuts.isEnabled }, setEnabled: { KeyboardShortcuts.isEnabled = $0 },
+        pauseDoubleTaps: { ModifierDoubleTapMonitor.isPausedForRecording = $0 }
+    )
+}
+
 /// Registers global shortcuts as Carbon hot keys (through KeyboardShortcuts) and, when any action is bound to a
 /// modifier double-tap (⌘⌘, ⌥⌥, ⌃⌃, ⇧⇧), listens for modifier taps without needing Accessibility permission.
 public final class HotkeyCenter {
@@ -174,19 +205,25 @@ public final class HotkeyCenter {
 
     private let profile: Profile
     private let defaults: UserDefaults
+    private let keyboard: ShortcutKeyboard
     private var builtInHandler: ((CaptureShortcut) -> Void)?
     private var registeredCustomIDs: Set<UUID> = []
     private var customHandler: ((UUID) -> Void)?
-    private var doubleTapMonitor: ModifierDoubleTapMonitor?
+    private var doubleTapMonitor: (any DoubleTapMonitoring)?
     private var doubleTapObserver: NSObjectProtocol?
 
     var isDoubleTapMonitorRunning: Bool {
         doubleTapMonitor?.isRunning ?? false
     }
 
-    public init(profile: Profile, defaults: UserDefaults = .standard) {
+    public convenience init(profile: Profile, defaults: UserDefaults = .standard) {
+        self.init(profile: profile, defaults: defaults, keyboard: .system)
+    }
+
+    init(profile: Profile, defaults: UserDefaults, keyboard: ShortcutKeyboard) {
         self.profile = profile
         self.defaults = defaults
+        self.keyboard = keyboard
     }
 
     isolated deinit {
@@ -229,24 +266,22 @@ public final class HotkeyCenter {
         var map = (defaults.dictionary(forKey: doubleTapDefaultsKey) as? [String: String]) ?? [:]
         let next = tap?.rawValue
         guard map[name.rawValue] != next else { return false }
-        if let next {
-            map[name.rawValue] = next
-        } else {
-            map.removeValue(forKey: name.rawValue)
-        }
+        map[name.rawValue] = next
         if map.isEmpty {
             defaults.removeObject(forKey: doubleTapDefaultsKey)
         } else {
             defaults.set(map, forKey: doubleTapDefaultsKey)
         }
-        if notify {
-            NotificationCenter.default.post(
-                name: .modifierDoubleTapShortcutsDidChange,
-                object: nil,
-                userInfo: ["name": name]
-            )
-        }
+        if notify { postDoubleTapChange(for: name) }
         return true
+    }
+
+    private static func postDoubleTapChange(for name: KeyboardShortcuts.Name) {
+        NotificationCenter.default.post(
+            name: .modifierDoubleTapShortcutsDidChange,
+            object: nil,
+            userInfo: ["name": name]
+        )
     }
 
     /// Reads whichever shortcut (standard key combination or modifier double-tap) is assigned to `name`.
@@ -254,7 +289,13 @@ public final class HotkeyCenter {
         for name: KeyboardShortcuts.Name,
         in defaults: UserDefaults = .standard
     ) -> AssignedShortcut? {
-        if let regular = KeyboardShortcuts.getShortcut(for: name) {
+        assignedShortcut(for: name, in: defaults, keyboard: .system)
+    }
+
+    static func assignedShortcut(
+        for name: KeyboardShortcuts.Name, in defaults: UserDefaults, keyboard: ShortcutKeyboard
+    ) -> AssignedShortcut? {
+        if let regular = keyboard.read(name) {
             return .keys(regular)
         }
         if let tap = doubleTap(for: name, in: defaults) {
@@ -269,22 +310,22 @@ public final class HotkeyCenter {
         for name: KeyboardShortcuts.Name,
         in defaults: UserDefaults = .standard
     ) {
+        setAssignedShortcut(shortcut, for: name, in: defaults, keyboard: .system)
+    }
+
+    static func setAssignedShortcut(
+        _ shortcut: AssignedShortcut?, for name: KeyboardShortcuts.Name, in defaults: UserDefaults, keyboard: ShortcutKeyboard
+    ) {
         switch shortcut {
         case .keys(let regular):
             let removedDoubleTap = writeDoubleTap(nil, for: name, in: defaults, notify: false)
-            KeyboardShortcuts.setShortcut(regular, for: name)
-            if removedDoubleTap {
-                NotificationCenter.default.post(
-                    name: .modifierDoubleTapShortcutsDidChange,
-                    object: nil,
-                    userInfo: ["name": name]
-                )
-            }
+            keyboard.write(regular, name)
+            if removedDoubleTap { postDoubleTapChange(for: name) }
         case .doubleTap(let tap):
-            KeyboardShortcuts.setShortcut(nil, for: name)
+            keyboard.write(nil, name)
             writeDoubleTap(tap, for: name, in: defaults, notify: true)
         case nil:
-            KeyboardShortcuts.setShortcut(nil, for: name)
+            keyboard.write(nil, name)
             writeDoubleTap(nil, for: name, in: defaults, notify: true)
         }
     }
@@ -309,18 +350,34 @@ public final class HotkeyCenter {
     /// user cleared stays cleared and one added later still gets its default. A default already taken
     /// by another shortcut is left out.
     public func installDefaultShortcutsIfNeeded() {
+        installDefaultShortcutsIfNeeded(
+            assignment: { Self.assignedShortcut(for: $0, in: defaults, keyboard: keyboard) },
+            install: { keyboard.write($0, $1) }
+        )
+    }
+
+    func installDefaultShortcutsIfNeeded(
+        assignment: (KeyboardShortcuts.Name) -> AssignedShortcut?,
+        install: (KeyboardShortcuts.Shortcut, KeyboardShortcuts.Name) -> Void
+    ) {
         let key = "installedDefaultShortcuts"
         var installed = Set(defaults.stringArray(forKey: key) ?? [])
         if defaults.object(forKey: key) == nil, defaults.bool(forKey: "didInstallDefaultShortcuts") {
             // Installed before shortcuts were tracked one by one: every one that existed then.
             installed = Set(CaptureShortcut.allCases.filter { ![.translateArea, .annotateArea, .pinArea, .pickColor, .measure, .recordScreen].contains($0) }.map(\.rawValue))
         }
-        for shortcut in CaptureShortcut.allCases where shortcut.isAvailable && !installed.contains(shortcut.rawValue) {
-            let taken = CaptureShortcut.allCases.compactMap { KeyboardShortcuts.getShortcut(for: $0.name) }
-            if !Self.hasShortcut(for: shortcut.name, in: defaults),
-               let candidate = defaultShortcut(for: shortcut),
-               !taken.contains(candidate) {
-                KeyboardShortcuts.setShortcut(candidate, for: shortcut.name)
+        let pending = CaptureShortcut.allCases.filter { $0.isAvailable && !installed.contains($0.rawValue) }
+        guard !pending.isEmpty else { return }
+
+        // Custom handlers are registered later, but their persisted keys already have owners.
+        let custom = CustomCaptureShortcutStore(defaults: defaults).shortcuts
+        let names = Self.allShortcutNames(customShortcuts: custom)
+        var taken = Set(names.compactMap { assignment($0)?.regularShortcut })
+        for shortcut in pending {
+            if let candidate = defaultShortcut(for: shortcut),
+               assignment(shortcut.name) == nil,
+               taken.insert(candidate).inserted {
+                install(candidate, shortcut.name)
             }
             installed.insert(shortcut.rawValue)
         }
@@ -329,12 +386,12 @@ public final class HotkeyCenter {
 
     /// The keys a shortcut is set to, as the menu shows them (such as "⌃⌥⌘7" or "⌘⌘"); nil when it has none.
     public func keys(for shortcut: CaptureShortcut) -> String? {
-        Self.displayKeys(for: shortcut.name, in: defaults)
+        Self.assignedShortcut(for: shortcut.name, in: defaults, keyboard: keyboard)?.displayString
     }
 
     /// The keys a custom capture shortcut is set to, or nil when unset.
     public func keys(forCustomShortcut id: UUID) -> String? {
-        Self.displayKeys(for: CustomCaptureShortcut.keyboardShortcutName(for: id), in: defaults)
+        Self.assignedShortcut(for: CustomCaptureShortcut.keyboardShortcutName(for: id), in: defaults, keyboard: keyboard)?.displayString
     }
 
     /// Restores every available built-in shortcut to its default keys (and clears shortcuts without defaults).
@@ -352,7 +409,7 @@ public final class HotkeyCenter {
                 clearedAnyDoubleTap = true
             }
             let candidate = defaultShortcut(for: shortcut)
-            KeyboardShortcuts.setShortcut(candidate, for: shortcut.name)
+            keyboard.write(candidate, shortcut.name)
             if let candidate { restoredKeys.insert(candidate) }
         }
         clearCollidingCustomShortcuts(customShortcuts, against: restoredKeys)
@@ -369,8 +426,8 @@ public final class HotkeyCenter {
     ) {
         for custom in customShortcuts {
             let name = custom.keyboardShortcutName
-            if let assigned = KeyboardShortcuts.getShortcut(for: name), restoredKeys.contains(assigned) {
-                KeyboardShortcuts.setShortcut(nil, for: name)
+            if let assigned = keyboard.read(name), restoredKeys.contains(assigned) {
+                keyboard.write(nil, name)
             }
         }
     }
@@ -395,10 +452,10 @@ public final class HotkeyCenter {
         if let handler { customHandler = handler }
         let next = Set(ids)
         for removed in registeredCustomIDs.subtracting(next) {
-            KeyboardShortcuts.removeHandler(for: CustomCaptureShortcut.keyboardShortcutName(for: removed))
+            keyboard.removeHandler(CustomCaptureShortcut.keyboardShortcutName(for: removed))
         }
         for added in next.subtracting(registeredCustomIDs) {
-            KeyboardShortcuts.onKeyDown(for: CustomCaptureShortcut.keyboardShortcutName(for: added)) { [weak self] in
+            keyboard.onKeyDown(CustomCaptureShortcut.keyboardShortcutName(for: added)) { [weak self] in
                 self?.customHandler?(added)
             }
         }
@@ -414,9 +471,10 @@ public final class HotkeyCenter {
     static func clearOtherAssignments(
         of shortcut: KeyboardShortcuts.Shortcut?,
         keeping name: KeyboardShortcuts.Name,
-        among names: [KeyboardShortcuts.Name] = CaptureShortcut.allCases.map(\.name)
+        among names: [KeyboardShortcuts.Name] = CaptureShortcut.allCases.map(\.name),
+        keyboard: ShortcutKeyboard = .system
     ) -> [KeyboardShortcuts.Name] {
-        clearOtherAssignments(of: shortcut.map { .keys($0) }, keeping: name, among: names)
+        clearOtherAssignments(of: shortcut.map { .keys($0) }, keeping: name, among: names, keyboard: keyboard)
     }
 
     /// Gives `name` sole ownership of `shortcut` (regular combo or double-tap), clearing any other action in `names`
@@ -426,14 +484,15 @@ public final class HotkeyCenter {
         of shortcut: AssignedShortcut?,
         keeping name: KeyboardShortcuts.Name,
         among names: [KeyboardShortcuts.Name] = CaptureShortcut.allCases.map(\.name),
-        in defaults: UserDefaults = .standard
+        in defaults: UserDefaults = .standard,
+        keyboard: ShortcutKeyboard = .system
     ) -> [KeyboardShortcuts.Name] {
         guard let shortcut else { return [] }
         var cleared: [KeyboardShortcuts.Name] = []
         switch shortcut {
         case .keys(let regular):
-            for other in names where other != name && KeyboardShortcuts.getShortcut(for: other) == regular {
-                KeyboardShortcuts.setShortcut(nil, for: other)
+            for other in names where other != name && keyboard.read(other) == regular {
+                keyboard.write(nil, other)
                 cleared.append(other)
             }
         case .doubleTap(let tap):
@@ -449,7 +508,7 @@ public final class HotkeyCenter {
     public func activate(_ handler: @escaping (CaptureShortcut) -> Void) {
         builtInHandler = handler
         for shortcut in CaptureShortcut.allCases where shortcut.isAvailable {
-            KeyboardShortcuts.onKeyDown(for: shortcut.name) {
+            keyboard.onKeyDown(shortcut.name) {
                 handler(shortcut)
             }
         }
@@ -459,7 +518,7 @@ public final class HotkeyCenter {
 
     /// Dispatches a recognized modifier double-tap to the matching built-in or custom action.
     func handleDoubleTap(_ tap: ModifierDoubleTap) {
-        guard KeyboardShortcuts.isEnabled else { return }
+        guard keyboard.isEnabled() else { return }
         if let builtInHandler,
            let shortcut = CaptureShortcut.allCases.first(where: {
                $0.isAvailable && Self.doubleTap(for: $0.name, in: defaults) == tap
@@ -497,7 +556,7 @@ public final class HotkeyCenter {
         }
         if needsBuiltIn || needsCustom {
             if doubleTapMonitor == nil {
-                doubleTapMonitor = ModifierDoubleTapMonitor { [weak self] tap in
+                doubleTapMonitor = keyboard.makeMonitor { [weak self] tap in
                     self?.handleDoubleTap(tap)
                 }
             }

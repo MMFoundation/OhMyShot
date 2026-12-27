@@ -254,4 +254,37 @@ struct SelectionModelTests {
         model.move(by: CGVector(dx: -5000, dy: 1000))
         #expect(model.rect == CGRect(x: -2056, y: 1240, width: 200, height: 200))
     }
+
+    @Test(arguments: [false, true])
+    func movingToADisplayTooSmallKeepsTheLastCapturableSelection(transposed: Bool) throws {
+        let large = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        let small = transposed ? CGRect(x: 500, y: 1000, width: 500, height: 1000)
+            : CGRect(x: 1000, y: 500, width: 1000, height: 500)
+        let displays = [large, small].map { SelectionModel.DisplayBounds(frame: $0, pixelsPerPoint: 1) }
+        var model = SelectionModel(bounds: large.union(small), pixelsPerPoint: 1, displays: displays)
+        let delta = transposed ? CGVector(dx: 0, dy: 1000) : CGVector(dx: 1000, dy: 0)
+        let start = transposed ? CGPoint(x: 50, y: 100) : CGPoint(x: 100, y: 50)
+        model.begin(at: start)
+        model.drag(to: transposed ? CGPoint(x: 950, y: 200) : CGPoint(x: 200, y: 950))
+        let original = try #require(model.rect)
+        model.move(by: delta)
+        let kept = try #require(model.rect)
+        #expect(kept == original && model.anchor == start)
+        #expect(model.bounds.contains(kept))
+        let context = try OverlayPanelTestFixtures.filledContext(width: 1000, height: 1000)
+        let frame = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: 1, frame: large)
+        let crop = try #require(frame.cropped(to: kept))
+        #expect(crop.frame == kept)
+        #expect(model.pixelSize == (crop.image.width, crop.image.height))
+
+        // A small selection aimed directly at the second display can still move across.
+        let control = transposed ? CGPoint(x: 550, y: 100) : CGPoint(x: 100, y: 550)
+        model.begin(at: control)
+        model.drag(to: CGPoint(x: control.x + 100, y: control.y + 100))
+        model.move(by: delta)
+        let destination = try #require(model.rect)
+        #expect(small.contains(destination))
+        #expect(destination.origin == CGPoint(x: control.x + delta.dx, y: control.y + delta.dy))
+        #expect(model.pixelSize == (100, 100))
+    }
 }

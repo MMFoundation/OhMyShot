@@ -37,7 +37,6 @@ public struct KeystrokeCaption: Equatable, Sendable {
         guard !typed.isEmpty, !typed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return false }
         if press.keyCode == UInt16(kVK_Space), !isTyping {
             text = "␣"
-            isTyping = false
             return true
         }
         text = isTyping ? text + typed : (press.modifiers.contains(.shift) && special != nil ? "⇧" + typed : typed)
@@ -48,7 +47,7 @@ public struct KeystrokeCaption: Equatable, Sendable {
 
     /// Whether a press shows in Shortcuts only: held with Command, Control, or Option, or a function key.
     public static func isShortcut(_ press: Keystroke) -> Bool {
-        !press.modifiers.isDisjoint(with: [.command, .control, .option]) || functionKeys.contains(Int(press.keyCode))
+        !press.modifiers.isDisjoint(with: [.command, .control, .option]) || functionKeys[Int(press.keyCode)] != nil
     }
 
     /// The caption shown has faded: what comes next starts afresh.
@@ -67,9 +66,11 @@ public struct KeystrokeCaption: Equatable, Sendable {
         return symbols
     }
 
-    static let functionKeys: Set<Int> = [
-        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12,
-        kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+    private static let functionKeys: [Int: String] = [
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5",
+        kVK_F6: "F6", kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10",
+        kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15",
+        kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
     ]
 
     /// The name of a key that types nothing, or types something unseen: a symbol where the Mac has one.
@@ -91,27 +92,7 @@ public struct KeystrokeCaption: Equatable, Sendable {
         case kVK_PageUp: "⇞"
         case kVK_PageDown: "⇟"
         case kVK_Help: "Help"
-        case kVK_F1: "F1"
-        case kVK_F2: "F2"
-        case kVK_F3: "F3"
-        case kVK_F4: "F4"
-        case kVK_F5: "F5"
-        case kVK_F6: "F6"
-        case kVK_F7: "F7"
-        case kVK_F8: "F8"
-        case kVK_F9: "F9"
-        case kVK_F10: "F10"
-        case kVK_F11: "F11"
-        case kVK_F12: "F12"
-        case kVK_F13: "F13"
-        case kVK_F14: "F14"
-        case kVK_F15: "F15"
-        case kVK_F16: "F16"
-        case kVK_F17: "F17"
-        case kVK_F18: "F18"
-        case kVK_F19: "F19"
-        case kVK_F20: "F20"
-        default: nil
+        default: functionKeys[Int(keyCode)]
         }
     }
 }

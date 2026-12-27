@@ -309,15 +309,13 @@ def main():
     arguments = parser.parse_args()
     text = document(arguments.source_packages.resolve())
     current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else None
-    if arguments.check:
-        if current != text:
-            fail(f"{OUTPUT.relative_to(ROOT)} isn't up to date: run Scripts/acknowledgments.py")
+    if current == text:
         print(f"{OUTPUT.relative_to(ROOT)} is up to date")
-    elif current != text:
+    elif arguments.check:
+        fail(f"{OUTPUT.relative_to(ROOT)} isn't up to date: run Scripts/acknowledgments.py")
+    else:
         OUTPUT.write_text(text, encoding="utf-8")
         print(f"Wrote {OUTPUT.relative_to(ROOT)}")
-    else:
-        print(f"{OUTPUT.relative_to(ROOT)} is up to date")
 
 
 if __name__ == "__main__":

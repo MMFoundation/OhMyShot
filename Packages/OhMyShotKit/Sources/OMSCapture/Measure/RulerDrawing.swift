@@ -167,7 +167,7 @@ final class RulerDrawing {
         boxReading.layer.isHidden = false
     }
 
-    private func clamped(_ origin: CGPoint, size readingSize: CGSize) -> CGPoint {
+    func clamped(_ origin: CGPoint, size readingSize: CGSize) -> CGPoint {
         CGPoint(
             x: min(max(origin.x, 6), max(6, size.width - readingSize.width - 6)),
             y: min(max(origin.y, 6), max(6, size.height - readingSize.height - 6))
@@ -216,12 +216,5 @@ final class PinnedRulerLayer {
         withoutAnimation {
             for drawing in drawings { drawing.applyAppearance(dark: dark, contrast: contrast, accent: accent) }
         }
-    }
-
-    private func withoutAnimation(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        body()
-        CATransaction.commit()
     }
 }

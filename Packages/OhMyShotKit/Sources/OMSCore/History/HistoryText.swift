@@ -3,20 +3,10 @@ import Foundation
 /// The text read in a capture, kept beside it (`HistoryStore.textURL(for:)`) so the history can be searched
 /// by what the pictures show.
 public struct HistoryText: Codable, Equatable, Sendable {
-    /// Raised when the reading changes, so every capture is read again.
-    public static let version = 1
+    /// Format written for new readings. HistoryStore also validates compatible version 1 records.
+    public static let version = 2
 
-    /// A file's size and when its content last changed: text read from a picture belongs to it while both
-    /// are the same. Only ever compared for equality: putting a capture back as taken brings back an older date.
-    public struct Stamp: Codable, Equatable, Sendable {
-        public var size: Int
-        public var modified: TimeInterval
-
-        public init(size: Int, modified: TimeInterval) {
-            self.size = size
-            self.modified = modified
-        }
-    }
+    public typealias Stamp = RegularFileStamp
 
     public var version: Int
     public var stamp: Stamp
@@ -37,14 +27,15 @@ public struct HistoryText: Codable, Equatable, Sendable {
     /// a symbol or an icon. The same test as the text reader's, `SecondReading.wanted`.
     static func mayReadBetter(_ text: String) -> Bool {
         var run = 0
-        for scalar in text.unicodeScalars where scalar != " " && scalar != "\u{3000}" {
-            switch scalar.value {
-            case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F:
-                run += 1
-                if run >= 2 { return true }
-            default:
-                run = 0
+        for character in text where character != " " && character != "\u{3000}" {
+            let hanOrKana = character.unicodeScalars.contains { scalar in
+                switch scalar.value {
+                case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F: true
+                default: false
+                }
             }
+            run = hanOrKana ? run + 1 : 0
+            if run >= 2 { return true }
         }
         return false
     }
@@ -55,8 +46,8 @@ public struct HistoryText: Codable, Equatable, Sendable {
 /// Text and query are compared folded: case, width (full-width Latin and half-width kana), Latin diacritics,
 /// and Traditional against Simplified Chinese count as the same, and spaces, line breaks, and punctuation are
 /// left out of both. OCR spaces Chinese beside English one way on one line and another way on the next, breaks
-/// a phrase across lines, and reads "›" as "，"; folded, "软件更新" finds "軟體 更新" read over a line break.
-/// Each word typed must appear, in the capture's text or in the name of the app it was taken in.
+/// a phrase across lines, and reads "›" as "，". After folding, "软件更新" finds "軟件 更新" across a line break.
+/// Each word must appear in the capture's text, app name, window title, or file name.
 public enum HistorySearch {
     /// A capture's text, app name, window title, and file name, ready to be searched.
     public struct Entry: Sendable {
@@ -98,8 +89,8 @@ public enum HistorySearch {
 
     /// Where a search found a capture.
     public struct Match: Equatable, Sendable {
-        /// The line of the capture's text around the first word found there; nil when every word was found in
-        /// the app's name alone.
+        /// The line around the first word found in the capture's text. Metadata-only matches and
+        /// membership checks without excerpts leave this nil.
         public var excerpt: Excerpt?
     }
 
@@ -173,7 +164,7 @@ public enum HistorySearch {
         }
         return Excerpt(
             continuesBefore: continuesBefore,
-            before: line(text[from..<start]).trimmingPrefixWhitespace(),
+            before: String(line(text[from..<start]).drop(while: \.isWhitespace)),
             found: line(text[start..<end]),
             after: line(text[end..<to])
         )
@@ -237,11 +228,5 @@ public enum HistorySearch {
             default: false
             }
         }
-    }
-}
-
-private extension String {
-    func trimmingPrefixWhitespace() -> String {
-        String(drop(while: \.isWhitespace))
     }
 }

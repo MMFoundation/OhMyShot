@@ -97,7 +97,10 @@ public struct PPOCRConfiguration: Decodable, Sendable, Equatable {
         guard detection.shapes.contains(where: { $0[0] >= detection.band && $0[1] >= detection.maxWidth }) else {
             return "no shape holds a band \(detection.band) tall and \(detection.maxWidth) wide"
         }
-        guard !recognition.widths.isEmpty, recognition.widths == recognition.widths.sorted(), recognition.height > 0 else { return "no recognition widths" }
+        guard let firstWidth = recognition.widths.first, firstWidth > 0, recognition.widths == recognition.widths.sorted(), recognition.height > 0 else {
+            return "invalid recognition dimensions"
+        }
+        guard recognition.blank == 0 else { return "the blank must be class zero" }
         return nil
     }
 

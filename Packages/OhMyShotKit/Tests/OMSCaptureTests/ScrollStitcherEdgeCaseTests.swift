@@ -132,7 +132,7 @@ extension ScrollStitcherTests {
     @Test(arguments: [false, true]) func aBlankStretchIsBridgedAtTheLeadingEdge(sideways: Bool) throws {
         let cross = 220, size = 200, block = 400, blank = 480, header = 16, footer = 20
         let tall = Self.blankStretches(width: cross, block: block, blank: blank)
-        let page = sideways ? Self.transposed(tall) : tall
+        let page = sideways ? Page(transposing: tall) : tall
         let stitcher = Self.stitcher(width: sideways ? size : cross, height: sideways ? cross : size)
         Self.scrollToLeadingEdge(with: stitcher, from: tall.height - size) { offset in
             Self.view(page, at: offset, size: size, sideways: sideways, header: header, footer: footer)
@@ -153,14 +153,6 @@ extension ScrollStitcherTests {
             end = found + rows.count
         }
         #expect(result.count / cross == end + footer)
-    }
-
-    private static func transposed(_ page: Page) -> Page {
-        var wide = Page(width: page.height, height: page.width)
-        forEachPixel(rows: 0..<page.width, columns: 0..<page.height) { x, y in
-            wide.pixels[y * page.height + x] = page.pixels[x * page.width + y]
-        }
-        return wide
     }
 
     private static func scrollToLeadingEdge(with stitcher: ScrollStitcher, from start: Int, view: (Int) -> [UInt32]) {

@@ -4,6 +4,8 @@
 # Vision's text recognition, Live Text, and a studio export's
 # colors failed, and the recording tests hung (Docs/release.md, Releasing from CI).
 # Usage: Scripts/test.sh [swift test arguments], given to both.
+# Run optimized product tests with -c release. To exercise the synthetic display and input
+# fixtures with optimizations too, use -c release -Xswiftc -DDEBUG on the test command.
 set -eu
 cd "$(dirname "$0")/.."
 

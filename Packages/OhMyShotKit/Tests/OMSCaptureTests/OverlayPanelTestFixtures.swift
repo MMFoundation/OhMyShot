@@ -4,37 +4,68 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
+/// Takes the keys the overlay passes on, so none reaches the end of the chain and beeps.
+@MainActor
+final class PassedOn: NSResponder {
+    var keys: [UInt16] = []
+
+    override func keyDown(with event: NSEvent) {
+        keys.append(event.keyCode)
+    }
+}
+
+@MainActor
+func overlayMouseEvent(_ type: NSEvent.EventType, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+    try #require(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: 1
+    ))
+}
+
+extension OverlayView {
+    func dragMeasurementBox(_ rect: CGRect) throws {
+        let ruler = try #require(measure)
+        let box = local(rect)
+        ruler.beginBox(at: CGPoint(x: box.minX, y: box.maxY))
+        ruler.dragBox(to: CGPoint(x: box.maxX, y: box.minY))
+        ruler.endBox()
+    }
+}
+
 @MainActor
 enum OverlayPanelTestFixtures {
+    static let retinaDisplay = DisplayInfo(
+        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
+        pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
+    )
+
+    static func key(
+        _ keyCode: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = [], windowNumber: Int = 0
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+    }
+
     final class ManualRefreshSleeper {
-        private var waiters: [CheckedContinuation<Void, Error>] = []
-        private var startObservers: [(Int, CheckedContinuation<Void, Never>)] = []
-        private var resumeObservers: [(Int, CheckedContinuation<Void, Never>)] = []
+        private var waiters: [CheckedContinuation<Void, Never>] = []
         private(set) var startedCount = 0
-        private(set) var resumedCount = 0
+        private var resumedCount = 0
 
         func sleep(for _: Duration) async throws {
-            try await withCheckedThrowingContinuation { continuation in
-                waiters.append(continuation)
-                startedCount += 1
-                let ready = startObservers.filter { $0.0 <= startedCount }
-                startObservers.removeAll { $0.0 <= startedCount }
-                ready.forEach { $0.1.resume() }
-            }
+            try Task.checkCancellation()
+            startedCount += 1
+            await withCheckedContinuation { waiters.append($0) }
             resumedCount += 1
-            let ready = resumeObservers.filter { $0.0 <= resumedCount }
-            resumeObservers.removeAll { $0.0 <= resumedCount }
-            ready.forEach { $0.1.resume() }
         }
 
-        func waitForSleeps(_ count: Int) async {
-            guard startedCount < count else { return }
-            await withCheckedContinuation { startObservers.append((count, $0)) }
+        func waitForSleeps(_ count: Int) async throws {
+            try await waitUntil { startedCount >= count }
         }
 
-        func waitForResumptions(_ count: Int) async {
-            guard resumedCount < count else { return }
-            await withCheckedContinuation { resumeObservers.append((count, $0)) }
+        func waitForResumptions(_ count: Int) async throws {
+            try await waitUntil { resumedCount >= count }
         }
 
         func advance() {
@@ -62,22 +93,28 @@ enum OverlayPanelTestFixtures {
         }
     }
 
-    static func solidFrame(on display: DisplayInfo) throws -> CapturedFrame {
-        let width = Int(display.pixelSize.width)
-        let height = Int(display.pixelSize.height)
+    /// A fresh sRGB bitmap for each drawing, white unless the caller specifies a fill.
+    static func filledContext(width: Int, height: Int, color: CGColor = CGColor(gray: 1, alpha: 1)) throws -> CGContext {
         let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        context.setFillColor(color)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context
+    }
+
+    static func solidFrame(
+        on display: DisplayInfo, color: CGColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    ) throws -> CapturedFrame {
+        let context = try filledContext(width: Int(display.pixelSize.width), height: Int(display.pixelSize.height), color: color)
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
     }
 
     static func panels(on displays: [DisplayInfo], in controller: OverlayController) throws -> [OverlayPanel] {
         try displays.map { display in
-            try #require(controller.debugPanel(for: display.id))
+            try #require(controller.entries[display.id]?.panel)
         }
     }
 
@@ -88,28 +125,38 @@ enum OverlayPanelTestFixtures {
     }
 
     static func haveSameInstances(_ expected: [OverlayPanel], _ actual: [OverlayPanel]) -> Bool {
-        zip(expected, actual).allSatisfy { $0.0 === $0.1 }
+        expected.count == actual.count && zip(expected, actual).allSatisfy { $0.0 === $0.1 }
     }
 
     static func haveDifferentInstances(_ expected: [OverlayPanel], _ actual: [OverlayPanel]) -> Bool {
-        zip(expected, actual).allSatisfy { $0.0 !== $0.1 }
+        expected.count == actual.count && zip(expected, actual).allSatisfy { $0.0 !== $0.1 }
     }
 
-    static func waitForScheduledRefresh(_ controller: OverlayController) async {
-        for _ in 0..<100 where controller.debugHasScheduledPanelRefresh {
-            await Task.yield()
+    private static func waitUntil(_ ready: () throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while try !ready(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
         }
+        try #require(try ready())
     }
 
-    static func waitForRefreshTaskCompletion(_ controller: OverlayController, count: Int) async {
-        for _ in 0..<100 where controller.debugCompletedPanelRefreshTasks < count {
-            await Task.yield()
-        }
+    static func refreshedPanels(
+        on displays: [DisplayInfo], in controller: OverlayController, replacing previous: [OverlayPanel]
+    ) async throws -> [OverlayPanel] {
+        try await waitUntil { try haveDifferentInstances(previous, panels(on: displays, in: controller)) }
+        #if DEBUG
+        #expect(!controller.debugHasScheduledPanelRefresh)
+        #endif
+        return try panels(on: displays, in: controller)
     }
 
-    static func waitForRelease(_ panels: [WeakPanelReference]) async {
-        for _ in 0..<100 where panels.contains(where: { $0.value != nil }) {
-            await Task.yield()
-        }
+    #if DEBUG
+    static func waitForRefreshTaskCompletion(_ controller: OverlayController, count: Int) async throws {
+        try await waitUntil { controller.debugCompletedPanelRefreshTasks >= count }
+    }
+    #endif
+
+    static func waitForRelease(_ panels: [WeakPanelReference]) async throws {
+        try await waitUntil { panels.allSatisfy { $0.value == nil } }
     }
 }

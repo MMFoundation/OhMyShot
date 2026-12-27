@@ -46,27 +46,21 @@ def translatable(entry):
 
 def english(key, entry):
     """The English of an entry: a string, or a dictionary of plural forms."""
-    unit = entry.get("localizations", {}).get(SOURCE)
-    if not unit:
-        return key
-    if "stringUnit" in unit:
-        return unit["stringUnit"]["value"]
-    plural = unit.get("variations", {}).get("plural")
-    if plural:
-        return {category: form["stringUnit"]["value"] for category, form in plural.items()}
-    return key
+    value = translation(entry, SOURCE, include_new=True)
+    return key if value is None else value
 
 
-def translation(entry, language):
+def translation(entry, language, *, include_new=False):
     """A language's translation of an entry, as english() gives the English, or None when it has none."""
     unit = entry.get("localizations", {}).get(language)
     if not unit:
         return None
     if "stringUnit" in unit:
-        return unit["stringUnit"]["value"] if unit["stringUnit"].get("state") != "new" else None
+        text = unit["stringUnit"]
+        return text["value"] if include_new or text.get("state") != "new" else None
     plural = unit.get("variations", {}).get("plural")
-    if plural:
-        return {category: form["stringUnit"]["value"] for category, form in plural.items()}
+    if isinstance(plural, dict):
+        return {category: form.get("stringUnit", {}).get("value") for category, form in plural.items()}
     return None
 
 
@@ -80,6 +74,10 @@ def languages():
 
 SPECIFIER = re.compile(r"%(?:(\d+)\$)?([-+ 0#]*\d*(?:\.\d+)?(?:lld|llu|ld|lu|lf|hhd|d|u|f|@|s|x|X|c|g|e))|%%")
 PARAMETER = re.compile(r"\$\{[A-Za-z_]+\}")
+TEMPLATE = re.compile(
+    r"(?<![$\\{])\{(?:date|time|app|window|counter|key|filename|response|responseurl|"
+    r"(?:header|json|xml|regex|random|base64)(?::[^{}]*)?)\}(?!\})"
+)
 
 
 def specifiers(text):
@@ -96,20 +94,27 @@ def specifiers(text):
 
 def problems(source, target):
     """What a translation gets wrong about the English's placeholders."""
-    if isinstance(source, dict):
-        source = source.get("other", next(iter(source.values())))
-    forms = target.items() if isinstance(target, dict) else [(None, target)]
     found = []
+    if isinstance(source, dict) and not isinstance(source.get("other"), str):
+        return ["English plural is missing the other form"]
+    if isinstance(target, dict) and "other" not in target:
+        found.append("plural is missing the other form")
+    forms = target.items() if isinstance(target, dict) else [(None, target)]
     for category, text in forms:
+        expected = source.get(category, source["other"]) if isinstance(source, dict) else source
         where = f" [{category}]" if category else ""
-        if category and category not in PLURAL_CATEGORIES:
+        if category is not None and category not in PLURAL_CATEGORIES:
             found.append(f"unknown plural category “{category}”")
         elif not isinstance(text, str) or not text.strip():
             found.append(f"empty translation{where}")
-        elif specifiers(source) != specifiers(text):
-            found.append(f"placeholders{where} {specifiers(text)} should be {specifiers(source)}")
-        elif Counter(PARAMETER.findall(source)) != Counter(PARAMETER.findall(text)):
+        elif not isinstance(expected, str):
+            found.append(f"invalid English source{where}")
+        elif specifiers(expected) != specifiers(text):
+            found.append(f"placeholders{where} {specifiers(text)} should be {specifiers(expected)}")
+        elif Counter(PARAMETER.findall(expected)) != Counter(PARAMETER.findall(text)):
             found.append(f"${{…}} parameters{where} differ from the English")
+        elif Counter(TEMPLATE.findall(expected)) != Counter(TEMPLATE.findall(text)):
+            found.append(f"template tokens{where} differ from the English")
     return found
 
 
@@ -170,27 +175,40 @@ def export(language, output, everything):
 def import_(file):
     data = json.loads(Path(file).read_text(encoding="utf-8"))
     language = data["language"]
-    by_catalog, rejected = {}, 0
+    available = {str(path.relative_to(ROOT)): path for path in catalogs()}
+    by_catalog = {}
     for item in data["strings"]:
         target = item.get("translation")
-        if not target:
+        if target is None or target == "":
             continue
-        if isinstance(target, str) and isinstance(item["english"], dict):
-            target = {"other": target}
-        found = problems(item["english"], target)
-        if found:
-            rejected += 1
-            print(f"Skipped “{item['key']}”: {'; '.join(found)}")
-            continue
-        by_catalog.setdefault(item["catalog"], []).append((item["key"], target))
-    imported = 0
+        by_catalog.setdefault(item["catalog"], []).append(item)
+    imported = rejected = 0
     for name, entries in by_catalog.items():
-        path = ROOT / name
+        path = available.get(name)
+        if path is None:
+            print(f"Skipped {len(entries)} entries in unknown catalog {name}")
+            rejected += len(entries)
+            continue
         catalog = load(path)
-        for key, target in entries:
+        changed = False
+        for item in entries:
+            key, target = item["key"], item["translation"]
             entry = catalog["strings"].get(key)
-            if entry is None:
-                print(f"Skipped “{key}”: no longer in {name}")
+            if entry is None or not translatable(entry):
+                print(f"Skipped “{key}”: no longer translatable in {name}")
+                rejected += 1
+                continue
+            source = english(key, entry)
+            if item.get("english") != source:
+                print(f"Skipped “{key}”: English changed since export")
+                rejected += 1
+                continue
+            if isinstance(target, str) and isinstance(source, dict):
+                target = {"other": target}
+            found = problems(source, target)
+            if found:
+                print(f"Skipped “{key}”: {'; '.join(found)}")
+                rejected += 1
                 continue
             if isinstance(target, dict):
                 unit = {"variations": {"plural": {
@@ -199,9 +217,12 @@ def import_(file):
                 }}}
             else:
                 unit = {"stringUnit": {"state": "translated", "value": target}}
-            entry.setdefault("localizations", {})[language] = unit
+            if entry.get("localizations", {}).get(language) != unit:
+                entry.setdefault("localizations", {})[language] = unit
+                changed = True
             imported += 1
-        save(path, catalog)
+        if changed:
+            save(path, catalog)
     print(f"Imported {imported} {language} translations" + (f"; skipped {rejected} with problems" if rejected else ""))
     return 1 if rejected else 0
 
@@ -211,17 +232,18 @@ def main(arguments):
         print(__doc__)
         return 0
     command, rest = arguments[0], arguments[1:]
-    if command == "status":
+    if command == "status" and not rest:
         status()
         return 0
-    if command == "check":
+    if command == "check" and not rest:
         return check()
-    if command == "export" and rest:
+    if command == "export":
         everything = "--all" in rest
         rest = [argument for argument in rest if argument != "--all"]
-        export(rest[0], rest[1] if len(rest) > 1 else None, everything)
-        return 0
-    if command == "import" and rest:
+        if len(rest) in (1, 2) and not rest[0].startswith("-"):
+            export(rest[0], rest[1] if len(rest) > 1 else None, everything)
+            return 0
+    if command == "import" and len(rest) == 1:
         return import_(rest[0])
     print(__doc__)
     return 2

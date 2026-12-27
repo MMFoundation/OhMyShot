@@ -8,8 +8,7 @@ import SwiftUI
 @MainActor
 @Observable
 public final class UpdateStatus {
-    /// The newer version a check of the app's own found, waiting until the person looks at it: the menu names it
-    /// rather than a window coming up in front of what they are doing.
+    /// The newer version the app offers in Settings, the menu bar and its update reminder.
     public var waiting: String?
     /// When the updater last looked, whoever asked it to.
     public var lastCheck: Date?
@@ -28,7 +27,7 @@ struct UpdatesRow: View {
 
     /// Its part of its group's help, which General's first row holds.
     static var help: HelpTopic {
-        HelpTopic(String(localized: "Check for updates automatically", bundle: .module), Text("OhMyShot checks at launch and about every six hours through its website, with GitHub as a backup. It asks before downloading. Update reminders stay until you install the new version.", bundle: .module))
+        HelpTopic(String(localized: "Check for updates automatically", bundle: .module), Text("OhMyShot checks at launch and about every six hours through its website, with GitHub as a backup. It asks before downloading. Update reminders stay until you install or skip that version.", bundle: .module))
     }
 
     var body: some View {

@@ -89,7 +89,8 @@ nonisolated struct ComparisonDetailRequest: Equatable, Sendable {
 }
 
 nonisolated struct ComparisonPicture: Sendable {
-    /// A 6K screenshot fits at native resolution. Larger pictures use a preview and a visible crop.
+    enum DetailError: Error { case exceedsDecodeLimit }
+
     static let maximumPixels: CGFloat = 20_000_000
     let image: CGImage
     let size: CGSize
@@ -159,8 +160,11 @@ nonisolated struct ComparisonPicture: Sendable {
                   let pixels = ImageLoader.orientedPixelSize(in: properties) else { throw ImageExporter.ExportError.cannotRead }
             if let png = try cropPNG(url, rect: request.rect, longest: request.longest, properties: properties) { return png }
             // Do not retain a full-size image through CGImage.cropping, which shares the original bytes.
-            guard Double(pixels.width) * Double(pixels.height) <= 64_000_000,
-                  let decoded = ImageLoader.orientedImage(from: source),
+            guard Double(pixels.width) * Double(pixels.height) <= 64_000_000 else {
+                try batch.validate()
+                throw DetailError.exceedsDecodeLimit
+            }
+            guard let decoded = ImageLoader.orientedImage(from: source),
                   let crop = decoded.cropping(to: request.rect) else { throw ImageExporter.ExportError.cannotRead }
             let ratio = min(1, CGFloat(request.longest) / max(request.rect.width, request.rect.height))
             let width = max(1, Int((request.rect.width * ratio).rounded()))

@@ -13,9 +13,7 @@ import ImageIO
 // MARK: - Layout (points, from the top left of the window's content)
 
 enum Layout {
-    /// What the window shows under its title bar. The picture is exactly this large and ends in white on every side,
-    /// which is what Finder shows past a picture's edge: a window made larger, or one with a shorter title bar, shows
-    /// more white and no seam.
+    /// The picture fills the window below its title bar. Finder shows a white margin if the window grows.
     static let content = CGSize(width: 740, height: 400)
     /// Finder's title bar since macOS 26.
     static let titleBar: CGFloat = 32
@@ -94,8 +92,7 @@ func distanceFromBeam(_ x: Double, _ y: Double) -> Double {
     return inside ? 0 : nearest
 }
 
-/// The ground's color at a point: the Ocean inside the beam, strongest at the selection, where it is the room around
-/// a chosen area, and gone before any edge of the content, so the picture ends in white.
+/// The Ocean glows brightest at the selection and fades into the dimmed room at the picture's edges.
 func ground(_ x: Double, _ y: Double) -> RGB {
     let s = Layout.selection
     // From the app to the selection the beam grows stronger and its edge softer.
@@ -108,7 +105,6 @@ func ground(_ x: Double, _ y: Double) -> RGB {
     let lit = mix(RGB(r: 1, g: 1, b: 1), mix(oceanBlue, oceanTeal, along), (0.3 + 0.36 * near) * falloff)
     // The room's dimming, black at 0.26, everywhere but the selection and the beam: the beam is what the lens sees,
     // as clear of the dimming as the area it chose.
-    if s.contains(CGPoint(x: x, y: y)) { return lit }
     let dim = 0.26 * (1 - falloff)
     return RGB(r: lit.r * (1 - dim), g: lit.g * (1 - dim), b: lit.b * (1 - dim))
 }
@@ -372,7 +368,9 @@ func picture(scale: Int, retina: CGImage) -> CGImage {
     context.strokePath()
 
     // Its reading 8 pt under it, the target's place and color, kept clear of the selection's corner.
-    let bytes = CFDataGetBytePtr(retina.dataProvider!.data)!
+    let bitmap = retina.dataProvider!.data!
+    defer { withExtendedLifetime(bitmap) {} }
+    let bytes = CFDataGetBytePtr(bitmap)!
     let at = target.y * retina.bytesPerRow + target.x * 4
     let sample = RGB(r: Double(bytes[at]) / 255, g: Double(bytes[at + 1]) / 255, b: Double(bytes[at + 2]) / 255)
     let hex = String(format: "#%02X%02X%02X", bytes[at], bytes[at + 1], bytes[at + 2])

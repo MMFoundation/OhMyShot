@@ -102,48 +102,22 @@ struct LaraKeySetting: View {
                             .labelsHidden()
                             .onSubmit(runTest)
                         if hasKey {
-                            Image(systemName: "lock.fill")
-                                .foregroundStyle(.secondary)
-                                .help(Text("Saved in the Keychain. Type a new key to replace it.", bundle: .module))
-                                .accessibilityHidden(true)
-                            Button {
-                                confirmingClearKey = true
-                            } label: {
-                                Text("Clear", bundle: .module)
-                            }
-                            .controlSize(.small)
-                            .help(Text("Remove saved API key from the Keychain", bundle: .module))
+                            SavedCloudKeyControls(confirming: $confirmingClearKey)
                         }
                     }
                     .frame(width: 250)
                 }
             }
-            if typedKey != nil {
-                SettingsWarning(Text("This key isn’t saved yet. Press Test to check it and save it.", bundle: .module))
-                    .frame(maxWidth: 340, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if isTyping || !hasKey {
-                SettingsWarning(Text("Enter the access key ID and secret.", bundle: .module))
-                    .frame(maxWidth: 340, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            let pending = typedKey != nil
+            let missing = !pending && (isTyping || !hasKey)
+            CloudKeyWarning(issue: missing ? String(localized: "Enter the access key ID and secret.", bundle: .module) : nil, pending: pending)
             SettingsTestRow(state: test, title: Text("Test", bundle: .module), cancel: cancelTest, run: runTest)
         }
-        .confirmationDialog(
-            Text("Remove saved API key?", bundle: .module),
-            isPresented: $confirmingClearKey,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) {
-                store.clearKey(for: .lara)
-                id = ""
-                secret = ""
-                cancelTest()
-            } label: {
-                Text("Remove Key", bundle: .module)
-            }
-        } message: {
-            Text("The API key saved for \(CloudModel.Preset.lara.title) will be deleted from the Keychain.", bundle: .module)
+        .confirmCloudKeyRemoval($confirmingClearKey, service: CloudModel.Preset.lara.title) {
+            cancelTest()
+            guard store.clearKey(for: .lara) else { test = .keyRemovalFailed; return }
+            id = ""
+            secret = ""
         }
         .onDisappear {
             cancelTest()

@@ -58,8 +58,7 @@ final class ModelPackUpdateReminder {
     }
 
     /// Asks once about each version of a pack, when the app is idle: called once the look at launch is done, when the
-    /// person comes back to the app, and when a capture ends. `preview` asks about what waits, or else about Tables and
-    /// Charts, without remembering it was asked.
+    /// person comes back to the app, and when a capture ends. `preview` uses the last available pack if no update waits and saves nothing.
     func presentIfNeeded(preview: Bool = false) {
         guard alert == nil, canPresent() else { return }
         let due: [ModelPackCenter.WaitingUpdate]

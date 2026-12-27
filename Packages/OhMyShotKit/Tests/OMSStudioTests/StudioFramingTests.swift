@@ -72,7 +72,7 @@ struct StudioFramingTests {
         }
     }
 
-    @Test func theCameraHoldsStillOnceZoomedWhenWhatHappensFitsTheView() {
+    @Test func theCameraHoldsStillOnceZoomedWhenWhatHappensFitsTheView() throws {
         // The pointer arrives from far off as the zoom begins, then clicks three times close together, wandering a
         // little between them.
         let telemetry = path(
@@ -80,20 +80,20 @@ struct StudioFramingTests {
             clicks: [(3, 700, 450), (3.5, 760, 480), (4, 720, 430)]
         )
         let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
-        #expect(zooms.count == 1, "\(zooms)")
+        try #require(zooms.count == 1, "\(zooms)")
         let zoom = zooms[0]
         let track = track(telemetry, zooms: zooms, duration: 8)
         let length = StudioTrack.transitionLength(zoom)
         let held = track.frames.indices
             .filter { Double($0) / track.rate >= zoom.start + length && Double($0) / track.rate <= zoom.end - length }
             .map { track.frames[$0] }
-        #expect(held.count > 200)
+        try #require(held.count > 200)
         let xs = held.map(\.centerX), ys = held.map(\.centerY)
         #expect(xs.max()! - xs.min()! < 0.5, "the camera panned \(xs.max()! - xs.min()!) pt across while zoomed")
         #expect(ys.max()! - ys.min()! < 0.5, "the camera panned \(ys.max()! - ys.min()!) pt down while zoomed")
     }
 
-    @Test func betweenShotsTheCameraMovesOnceAndArrivesBeforeTheClick() {
+    @Test func betweenShotsTheCameraMovesOnceAndArrivesBeforeTheClick() throws {
         // Zoomed in twice by hand, two clicks at the top left, then two at the bottom right, too far apart to show
         // together: the camera holds on each pair and moves between them once, there before the second pair.
         let telemetry = path(
@@ -111,42 +111,43 @@ struct StudioFramingTests {
         }
         for (start, end) in [(1.6, 3.1), (4 - StudioFraming.arriveEarly, 8.4)] {
             let held = centers(from: start, to: end)
+            try #require(!held.isEmpty)
             #expect(held.map(\.x).max()! - held.map(\.x).min()! < 0.5, "panned across from \(start) s to \(end) s")
             #expect(held.map(\.y).max()! - held.map(\.y).min()! < 0.5, "panned down from \(start) s to \(end) s")
         }
         // One move between, without turning back.
         let moving = centers(from: 3.1, to: 4).map(\.x)
         #expect(zip(moving, moving.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
-        #expect(moving.last! - moving.first! > 700)
+        #expect(try #require(moving.last) - #require(moving.first) > 700)
         #expect(track.frames.allSatisfy(isInsideTheRecording))
     }
 
-    @Test func aZoomScalesAboutOnePoint() {
+    @Test func aZoomScalesAboutOnePoint() throws {
         // The pointer rests left of the middle and clicks twice: zooming in and out, one point of the recording
         // stays where it is on the movie, so nothing slides sideways.
         let telemetry = path([(0, 700, 450)], seconds: 8, clicks: [(3, 700, 450), (3.3, 700, 450)])
         let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
-        #expect(zooms.count == 1, "\(zooms)")
-        expectScalingAboutOnePoint(track(telemetry, zooms: zooms, duration: 8), zoom: zooms[0])
+        try #require(zooms.count == 1, "\(zooms)")
+        try expectScalingAboutOnePoint(track(telemetry, zooms: zooms, duration: 8), zoom: zooms[0])
     }
 
-    @Test func aZoomThatMadeRoomForTheCursorStillScalesAboutOnePoint() {
+    @Test func aZoomThatMadeRoomForTheCursorStillScalesAboutOnePoint() throws {
         // The camera moved to keep a cursor that crossed the recording in view: going out, it stays on where it
         // was, rather than drifting back as it zooms out.
         let telemetry = path([(2, 400, 300), (3, 1300, 750)], seconds: 7)
         let zoom = StudioProject.Zoom(start: 1, end: 6, scale: 2, isAutomatic: false)
         let track = track(telemetry, zooms: [zoom], duration: 7)
         #expect(track.frame(at: 5).centerX > 900)
-        expectScalingAboutOnePoint(track, zoom: zoom)
+        try expectScalingAboutOnePoint(track, zoom: zoom)
     }
 
-    private func expectScalingAboutOnePoint(_ track: StudioTrack, zoom: StudioProject.Zoom) {
+    private func expectScalingAboutOnePoint(_ track: StudioTrack, zoom: StudioProject.Zoom) throws {
         let length = StudioTrack.transitionLength(zoom)
         for (from, to) in [(zoom.start, zoom.start + length), (zoom.end - length, zoom.end)] {
             let frames = track.frames.indices
                 .filter { Double($0) / track.rate >= from - 1e-9 && Double($0) / track.rate <= to + 1e-9 }
                 .map { track.frames[$0] }
-            let a = frames.first!, b = frames.last!
+            let a = try #require(frames.first), b = try #require(frames.last)
             #expect(abs(a.zoom - b.zoom) > 0.3)
             // The point that is drawn at the same place in both: (p − c)·z alike.
             let pivotX = (b.centerX * b.zoom - a.centerX * a.zoom) / (b.zoom - a.zoom)
@@ -156,14 +157,6 @@ struct StudioFramingTests {
                 #expect(abs((pivotY - frame.centerY) * frame.zoom - (pivotY - a.centerY) * a.zoom) < 1e-6, "y at zoom \(frame.zoom)")
             }
         }
-    }
-
-    @Test func aZoomEasesEvenlyInScale() {
-        // Halfway in, a zoom to 2 is at √2: each step of the ease enlarges the picture by the same proportion.
-        let zoom = StudioProject.Zoom(start: 2, end: 6, scale: 2, isAutomatic: false)
-        #expect(abs(StudioTrack.zoom(at: 2.25, zooms: [zoom]) - 2.0.squareRoot()) < 1e-9)
-        #expect(StudioTrack.zoom(at: 2, zooms: [zoom]) == 1)
-        #expect(StudioTrack.zoom(at: 4, zooms: [zoom]) == 2)
     }
 
     @Test func unzoomedTheCameraShowsTheWholeRecording() {

@@ -330,25 +330,7 @@ struct StudioZoomTargetTests {
             telemetry: Self.telemetry(), project: document.project, duration: 8,
             recordingSize: CGSize(width: 3200, height: 2000), background: nil
         )
-        let videoComposition: AVVideoComposition
-        if #available(macOS 26, *) {
-            let configuration = AVVideoComposition.Configuration(
-                customVideoCompositorClass: StudioCompositor.self, frameDuration: CMTime(value: 1, timescale: 60),
-                instructions: [], renderSize: renderer.layout.canvas
-            )
-            videoComposition = AVVideoComposition(configuration: configuration)
-        } else {
-            let mutable = AVMutableVideoComposition()
-            mutable.customVideoCompositorClass = StudioCompositor.self
-            mutable.frameDuration = CMTime(value: 1, timescale: 60)
-            mutable.instructions = []
-            mutable.renderSize = renderer.layout.canvas
-            videoComposition = mutable
-        }
-        let movie = StudioComposition(
-            asset: AVMutableComposition(), videoComposition: videoComposition,
-            renderer: renderer, duration: 8, colors: .init(of: nil)
-        )
+        let movie = studioPreview(renderer: renderer, duration: 8)
         document.compositionLoader = { _, _ in movie }
         await document.makeComposition()
         return (document, renderer)
@@ -360,14 +342,14 @@ struct StudioZoomTargetTests {
         return StudioProject.Zoom.Spot(x: frame.centerX / width, y: frame.centerY / height).clamped
     }
 
-    @Test func aimingAZoomKeepsItsSpotInsideTheRecordingAndMakesItAZoomByHand() {
+    @Test func aimingAZoomKeepsItsSpotInsideTheRecordingAndMakesItAZoomByHand() throws {
         let zoom = StudioProject.Zoom(start: 1, end: 3, scale: 2, isAutomatic: true)
         let document = document(zooms: [zoom])
         defer { try? FileManager.default.removeItem(at: document.folder) }
         // Following the pointer, and before a movie is made, it looks at the middle.
         #expect(document.aim(of: zoom.id) == .init(x: 0.5, y: 0.5))
         document.setZoomTarget(zoom.id, .init(x: 1.4, y: -0.2))
-        let aimed = document.project.zooms[0]
+        let aimed = try #require(document.project.zooms.first { $0.id == zoom.id })
         #expect(aimed.target == .init(x: 1, y: 0) && !aimed.isAutomatic)
         #expect(document.aim(of: zoom.id) == .init(x: 1, y: 0))
         // Turned on again, the automatic zooms leave it where it is.
@@ -433,20 +415,18 @@ struct StudioZoomTargetTests {
         }
     }
 
-    @Test func aimingByDragIsTakenBackAsOne() {
+    @Test func aimingByDragIsTakenBackAsOne() throws {
         let zoom = StudioProject.Zoom(start: 1, end: 3, scale: 2, isAutomatic: false)
         let document = document(zooms: [zoom])
         defer { try? FileManager.default.removeItem(at: document.folder) }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
         undo.beginUndoGrouping()
         document.beginContinuousChange()
         for step in 0..<10 { document.setZoomTarget(zoom.id, .init(x: 0.1 + Double(step) * 0.05, y: 0.5)) }
         document.endContinuousChange()
         undo.endUndoGrouping()
-        #expect(document.project.zooms[0].target == .init(x: 0.55, y: 0.5))
+        #expect(try #require(document.project.zooms.first { $0.id == zoom.id }).target == .init(x: 0.55, y: 0.5))
         undo.undo()
-        #expect(document.project.zooms[0].target == nil)
+        #expect(try #require(document.project.zooms.first { $0.id == zoom.id }).target == nil)
     }
 }

@@ -25,6 +25,7 @@ extension Uploader {
     private func customRequest(
         _ settings: CustomHTTPSettings, destination: UploadDestination, context: ShareXTemplate.Context, isProbe: Bool
     ) throws -> CustomRequest {
+        try settings.validateNames()
         let url = try customRequestURL(settings, destination: destination, context: context)
         var values = Set(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.compactMap(\.value) ?? [])
         var request = URLRequest(url: url)

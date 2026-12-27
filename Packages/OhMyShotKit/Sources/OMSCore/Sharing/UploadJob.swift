@@ -47,20 +47,20 @@ public final class UploadJob: Identifiable {
 
     /// Begins the upload. Calling it again while one is running does nothing.
     public func start() {
-        start(snapshot: false, ifCurrent: nil)
+        start(ifCurrent: nil)
     }
 
-    /// A screenshot's path can be replaced by an edit even while a transfer is reading it.
-    /// Copy it before the first network request and check the captured revision again after copying.
-    func start(snapshot shouldSnapshot: Bool, ifCurrent isCurrent: (@MainActor () -> Bool)?) {
+    /// History can replace a screenshot or movie while the server is preparing its destination.
+    /// For a versioned upload, snapshot the file and recheck its revision before any request.
+    func start(ifCurrent isCurrent: (@MainActor () -> Bool)?) {
         guard task == nil else { return }
         state = .uploading(fraction: 0)
         let uploader = uploader, fileURL = fileURL, destination = destination, originalName = originalName, multipartSource = multipartSource
         task = Task { [weak self] in
             let outcome: State
+            var snapshot: URL?
             do {
-                let snapshot = shouldSnapshot ? try await Self.snapshot(fileURL, in: uploader.temporaryDirectory) : nil
-                defer { if let snapshot { try? FileManager.default.removeItem(at: snapshot) } }
+                if isCurrent != nil { snapshot = try await Self.snapshot(fileURL, in: uploader.temporaryDirectory) }
                 try Task.checkCancellation()
                 guard isCurrent?() != false else { throw CancellationError() }
                 let result = try await uploader.upload(fileAt: snapshot ?? fileURL, to: destination, originalName: originalName ?? fileURL.lastPathComponent, progress: { fraction in
@@ -76,8 +76,14 @@ public final class UploadJob: Identifiable {
             } catch {
                 outcome = .failed(.invalidConfiguration(error.localizedDescription))
             }
+            if let snapshot { await Self.discard(snapshot) }
             self?.state = outcome
         }
+    }
+
+    @concurrent
+    private nonisolated static func discard(_ snapshot: URL) async {
+        try? FileManager.default.removeItem(at: snapshot)
     }
 
     @concurrent

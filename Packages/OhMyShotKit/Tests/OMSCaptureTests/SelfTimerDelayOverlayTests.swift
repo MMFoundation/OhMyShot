@@ -7,20 +7,38 @@ import Testing
 /// Unit tests for `SelfTimerDelayBar` and the overlay's temporary Self-Timer delay switcher (`M-21`).
 @MainActor
 struct SelfTimerDelayBarTests {
-    @Test func configureIncludesCustomDelayInSortedOrderAndPreservesItWhileSwitching() {
+    @Test func oneSecondKeepsSingularSpokenLabelsWhenReselected() throws {
+        let bar = SelfTimerDelayBar()
+        bar.configure(selected: 1)
+        let chip = try #require(bar.visibleChips.first { $0.tag == 1 })
+        let label = String(localized: "\(1) seconds", bundle: .module)
+        let help = String(localized: "Capture after \(1) seconds (this capture only)", bundle: .module)
+        #expect(chip.accessibilityLabel() == label)
+        #expect(chip.toolTip == help)
+        if Bundle.module.preferredLocalizations.first == "en" {
+            #expect(chip.accessibilityLabel() == "1 second")
+            #expect(chip.toolTip == "Capture after 1 second (this capture only)")
+        }
+        bar.select(3)
+        bar.select(1)
+        #expect(chip.state == .on && chip.accessibilityLabel() == label)
+        #expect(chip.accessibilityHelp() == help)
+    }
+
+    @Test func configureIncludesCustomDelayInSortedOrderAndPreservesItWhileSwitching() throws {
         let bar = SelfTimerDelayBar()
         bar.configure(selected: 7)
 
         #expect(bar.availableDelays == [2, 3, 5, 7, 10, 15])
         #expect(bar.selectedDelay == 7)
-        #expect(bar.visibleChips.count == 6)
+        try #require(bar.visibleChips.count == 6)
 
         // Accessibility label and tooltip describe each chip for VoiceOver and hover help.
         let sevenChip = bar.visibleChips[3]
         #expect(sevenChip.tag == 7)
         #expect(sevenChip.state == .on)
-        #expect(sevenChip.accessibilityLabel() == "7 seconds")
-        #expect(sevenChip.toolTip == "Capture after 7 seconds (this capture only)")
+        #expect(sevenChip.accessibilityLabel() == String(localized: "\(7) seconds", bundle: .module))
+        #expect(sevenChip.toolTip == String(localized: "Capture after \(7) seconds (this capture only)", bundle: .module))
 
         // Switching to a preset during the same session preserves the custom 7s chip.
         var picked: [Int] = []
@@ -29,6 +47,7 @@ struct SelfTimerDelayBarTests {
         #expect(picked == [5])
         #expect(bar.selectedDelay == 5)
         #expect(bar.availableDelays == [2, 3, 5, 7, 10, 15])
+        try #require(bar.visibleChips.count == 6)
         #expect(bar.visibleChips[2].state == .on)
         #expect(bar.visibleChips[3].state == .off)
 
@@ -58,6 +77,8 @@ struct SelfTimerDelayBarTests {
 #if DEBUG
 @MainActor
 struct SelfTimerDelayOverlayTests {
+    private typealias Fixtures = OverlayPanelTestFixtures
+
     /// Two synthetic displays far from real screen coordinates so `layout.primary` (`displayA`) is
     /// deterministically chosen as the pointer display.
     private static let displayA = DisplayInfo(
@@ -70,34 +91,21 @@ struct SelfTimerDelayOverlayTests {
     )
     private static let layout = DisplayLayout(displays: [displayA, displayB])
 
-    private static func solidFrame(on display: DisplayInfo) throws -> CapturedFrame {
-        let width = Int(display.pixelSize.width)
-        let height = Int(display.pixelSize.height)
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.3, blue: 0.4, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
+    private static func frames() throws -> [CGDirectDisplayID: CapturedFrame] {
+        let color = CGColor(srgbRed: 0.2, green: 0.3, blue: 0.4, alpha: 1)
+        return [
+            displayA.id: try Fixtures.solidFrame(on: displayA, color: color),
+            displayB.id: try Fixtures.solidFrame(on: displayB, color: color),
+        ]
     }
 
     private func makeController() throws -> OverlayController {
         let controller = OverlayController(layoutProvider: { Self.layout }, capturer: ScreenCapturer(content: ShareableContentCache()))
         controller.presentsPanels = false
         controller.freezesScreen = false
-        controller.injectedFrames = [
-            Self.displayA.id: try Self.solidFrame(on: Self.displayA),
-            Self.displayB.id: try Self.solidFrame(on: Self.displayB),
-        ]
+        controller.injectHoverWindows([])
+        controller.injectedFrames = try Self.frames()
         return controller
-    }
-
-    private func keyEvent(_ character: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode
-        ))
     }
 
     @Test func barIsHiddenForNormalSessionsAndShownAboveToolbarForSelfTimerSessions() throws {
@@ -116,16 +124,14 @@ struct SelfTimerDelayOverlayTests {
 
         var changes: [Int] = []
         controller.onSelfTimerDelayChange = { changes.append($0) }
-        viewA.keyDown(with: try keyEvent("d", keyCode: 2))
-        viewA.keyDown(with: try keyEvent("1", keyCode: 18))
+        viewA.keyDown(with: try Fixtures.key(2, "d"))
+        viewA.keyDown(with: try Fixtures.key(18, "1"))
         #expect(changes.isEmpty)
         controller.cancel()
 
         // Re-inject frames before starting the reused session (`end(_:)` clears `injectedFrames`).
-        controller.injectedFrames = [
-            Self.displayA.id: try Self.solidFrame(on: Self.displayA),
-            Self.displayB.id: try Self.solidFrame(on: Self.displayB),
-        ]
+        controller.injectHoverWindows([])
+        controller.injectedFrames = try Self.frames()
         // Reused session with selfTimerDelay: delay bar appears centered just above the mode toolbar on displayA.
         controller.begin(mode: .area, purpose: .screenshot, options: .init(recapturesLive: true, selfTimerDelay: 5)) { _ in }
         let refreshedViewA = try #require(controller.overlayView(for: Self.displayA.id))
@@ -137,7 +143,7 @@ struct SelfTimerDelayOverlayTests {
         let barFrame = try #require(refreshedViewA.debugSelfTimerBarFrame)
         let toolbarFrame = refreshedViewA.debugToolbarFrame
         #expect(barFrame.minY >= toolbarFrame.maxY + 9)
-        #expect(!barFrame.intersects(toolbarFrame))
+        #expect(abs(barFrame.midX - toolbarFrame.midX) <= 0.5)
         #expect(refreshedViewB.debugSelfTimerBarFrame == nil)
         #expect(refreshedViewA.accessibilityHelp()?.contains("D") == true)
     }
@@ -157,29 +163,30 @@ struct SelfTimerDelayOverlayTests {
         let viewB = try #require(controller.overlayView(for: Self.displayB.id))
 
         // Clicking a chip on the delay bar fires onSelfTimerDelayChange and syncs both displays.
+        try #require(viewA.debugSelfTimerBar.visibleChips.count == 5)
         viewA.debugSelfTimerBar.visibleChips[3].performClick(nil) // 10s
         #expect(controller.currentSelfTimerDelay == 10)
         #expect(viewA.debugSelfTimerDelay == 10 && viewB.debugSelfTimerDelay == 10)
         #expect(changes == [10])
 
         // Pressing "d" cycles from 10s -> 15s -> 2s, including from the secondary display.
-        viewB.keyDown(with: try keyEvent("d", keyCode: 2))
+        viewB.keyDown(with: try Fixtures.key(2, "d"))
         #expect(controller.currentSelfTimerDelay == 15)
         #expect(viewA.debugSelfTimerDelay == 15 && viewB.debugSelfTimerDelay == 15)
 
-        viewA.keyDown(with: try keyEvent("d", keyCode: 2))
+        viewA.keyDown(with: try Fixtures.key(2, "d"))
         #expect(controller.currentSelfTimerDelay == 2)
         #expect(viewA.debugSelfTimerDelay == 2 && viewB.debugSelfTimerDelay == 2)
 
         // Pressing "1"–"5" selects the corresponding preset directly; modified keys are ignored.
-        viewA.keyDown(with: try keyEvent("2", keyCode: 19, modifiers: .command))
+        viewA.keyDown(with: try Fixtures.key(19, "2", modifiers: .command))
         #expect(controller.currentSelfTimerDelay == 2)
 
-        viewA.keyDown(with: try keyEvent("2", keyCode: 19))
+        viewA.keyDown(with: try Fixtures.key(19, "2"))
         #expect(controller.currentSelfTimerDelay == 3)
-        viewA.keyDown(with: try keyEvent("5", keyCode: 23))
+        viewA.keyDown(with: try Fixtures.key(23, "5"))
         #expect(controller.currentSelfTimerDelay == 15)
-        viewA.keyDown(with: try keyEvent("1", keyCode: 18))
+        viewA.keyDown(with: try Fixtures.key(18, "1"))
         #expect(controller.currentSelfTimerDelay == 2)
         #expect(changes == [10, 15, 2, 3, 15, 2])
 

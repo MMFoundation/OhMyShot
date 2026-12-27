@@ -6,32 +6,14 @@ vlm_score.py text    BENCH_DIR RESULT.json          content CER (ocr-bench's Nor
 vlm_score.py chart   CHARTS_DIR RESULT.json         categories found, and their values: exact where the chart writes them
                                                     (charts.py's "labelled"), else the error against the axis's range
 """
-import html, json, re, sys, unicodedata
+import html, json, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import score
 
-PUNCT = {"，": ",", "、": ",", "。": ".", "：": ":", "；": ";", "！": "!", "？": "?", "（": "(", "）": ")", "【": "[", "】": "]",
-         "「": "\"", "」": "\"", "『": "\"", "』": "\"", "“": "\"", "”": "\"", "‘": "'", "’": "'", "～": "~", "—": "-",
-         "–": "-", "−": "-", "…": "..."}
-
-def is_emoji(ch):
-    o = ord(ch)
-    return ch == "️" or 0x1F000 <= o <= 0x1FAFF or 0x2600 <= o <= 0x27BF and o > 0x238C
-
-def content(text):
-    out = []
-    for ch in unicodedata.normalize("NFC", text):
-        if ch.isspace() or is_emoji(ch):
-            continue
-        if ch in PUNCT:
-            out.extend(PUNCT[ch])
-        elif 0xFF01 <= ord(ch) <= 0xFF5E:
-            out.append(chr(ord(ch) - 0xFEE0))
-        else:
-            out.append(ch)
-    return out
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ocr_metrics import CONTENT_METRIC, cer, content
 
 def strip_markup(text):
     text = re.sub(r"<(fcel|ecel|lcel|ucel|xcel|nl)>", " ", text)
@@ -56,14 +38,17 @@ def parse_table(text):
         for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", text, flags=re.S):
             rows.append([html.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, flags=re.S)])
         return rows
-    rows = []
+    rows, bare_width = [], 0
     for line in text.splitlines():
         if "|" in line and not re.match(r"^\s*\|?\s*:?-{3,}", line):
-            rows.append([c.strip() for c in line.strip().strip("|").split("|")])
+            line = line.strip()
+            # With no outer bars in the header, a boundary pipe may separate an empty cell.
+            if not rows and not line.startswith("|") and not line.endswith("|"):
+                bare_width = line.count("|") + 1
+            if line.count("|") + 1 != bare_width:
+                line = line.removeprefix("|").removesuffix("|")
+            rows.append([c.strip() for c in line.split("|")])
     return rows
-
-def cer(a, b):
-    return score.edit(a, b) / max(1, len(b))
 
 mode = sys.argv[1] if __name__ == "__main__" else None  # screen_score.py imports content() and strip_markup()
 if mode == "formula":
@@ -100,8 +85,10 @@ elif mode == "text":
         rates.append((k, r))
     for k, r in rates:
         print(f"  {k}: {100*r:.1f}%")
-    print(f"mean content CER {100*sum(r for _, r in rates)/len(rates):.2f}% over {len(rates)}")
+    print(f"mean content CER {100*sum(r for _, r in rates)/len(rates):.2f}% over {len(rates)} ({CONTENT_METRIC})")
 elif mode == "chart":
+    import math
+
     charts, res = Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text())
 
     def number(cell):
@@ -111,30 +98,38 @@ elif mode == "chart":
         except ValueError:
             return None
 
-    found = rows_n = exact = values_n = 0
+    found = rows_n = exact = labelled = 0
     errors = []
     for k, v in sorted(res.items()):
-        truth = json.loads((charts / f"{k.rsplit('_', 1)[0]}.json").read_text())
+        name = k.rsplit("_", 1)[0]
+        truth = json.loads((charts / f"{name}.json").read_text())
+        if not truth["labelled"]:
+            # Older copies of the weekly chart have the same 0–50 scale but omit it in JSON.
+            span = truth.get("axis_range", 50 if name == "c-bars-unlabelled" else None)
+            if not isinstance(span, (int, float)) or not math.isfinite(span) or span <= 0:
+                raise SystemExit(f"Invalid or missing axis_range for {name}. Regenerate the chart with charts.py.")
         lines = [[c.strip() for c in line.split("|")] for line in v["text"].splitlines() if "|" in line]
-        ok = vals = 0
+        ok = vals = targets = 0
         for row in truth["rows"]:
-            label, want = row[0], [number(c) for c in row[1:]]
-            match = next((line for line in lines if any(content(c) == content(label) for c in line)), None)
-            rows_n += 1; values_n += len(want)
+            label, want = content(row[0]), [number(c) for c in row[1:]]
+            match = next((line for line in lines if any(content(c) == label for c in line)), None)
+            if truth["labelled"]:
+                targets += len(want)
             if match is None:
                 continue
-            found += 1
-            got = [number(c) for c in match if number(c) is not None and content(c) != content(label)]
+            ok += 1
+            got = [value for c in match if (value := number(c)) is not None and content(c) != label]
             for i, w in enumerate(want):
                 g = got[i] if i < len(got) else None
                 if truth["labelled"]:
                     vals += g is not None and abs(g - w) < 1e-6
                 elif g is not None:
-                    errors.append(abs(g - w) / max(abs(x) for x in want))
+                    errors.append(abs(g - w) / span)
+        found += ok
+        rows_n += len(truth["rows"])
         exact += vals
-        print(f"  {k}: categories {sum(1 for r in truth['rows'] if any(any(content(c) == content(r[0]) for c in l) for l in lines))}/{len(truth['rows'])}"
-              + (f", values {vals}/{sum(len(r) - 1 for r in truth['rows'])}" if truth["labelled"] else ""))
-    labelled = sum(sum(len(r) - 1 for r in json.loads((charts / f"{k.rsplit('_', 1)[0]}.json").read_text())["rows"])
-                   for k in res if json.loads((charts / f"{k.rsplit('_', 1)[0]}.json").read_text())["labelled"])
+        labelled += targets
+        print(f"  {k}: categories {ok}/{len(truth['rows'])}"
+              + (f", values {vals}/{targets}" if truth["labelled"] else ""))
     print(f"categories {found}/{rows_n}; written values {exact}/{labelled}"
-          + (f"; unwritten values off by {100 * sum(errors) / len(errors):.1f}% of the largest on average ({len(errors)})" if errors else ""))
+          + (f"; unwritten values off by {100 * sum(errors) / len(errors):.1f}% of the axis range on average ({len(errors)})" if errors else ""))

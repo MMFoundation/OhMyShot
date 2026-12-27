@@ -219,6 +219,10 @@ public final class ReplayBuffer {
         }
 
         ringBuffer.isMicrophoneMuted = request.isMicrophoneMuted
+        ringBuffer.observeEncoderFailure { [weak self, weak ringBuffer] status in
+            guard let self, let ringBuffer, self.ring === ringBuffer else { return }
+            await self.stopped(.bufferFailed, ReplayRingBuffer.ExportError.encoderUnavailable(status))
+        }
         output.attach(ring: ringBuffer)
         output.onStop = { [weak self] error in
             Task { @MainActor in await self?.stopped(.streamStopped, error) }
@@ -234,6 +238,9 @@ public final class ReplayBuffer {
             }
             try await stream.startCapture()
             try Task.checkCancellation()
+            if let status = ringBuffer.encoderFailure {
+                throw ReplayRingBuffer.ExportError.encoderUnavailable(status)
+            }
         } catch {
             output.detach()
             try? await stream.stopCapture()
@@ -273,7 +280,7 @@ public final class ReplayBuffer {
     public func beginSaving(
         to url: URL, duration: TimeInterval?, sound: ReplaySound
     ) -> Task<ReplayRingBuffer.ExportOutcome, any Error> {
-        guard isRunning, let ring else { return Task { throw ReplayError.notRunning } }
+        guard isRunning, let ring, ring.encoderFailure == nil else { return Task { throw ReplayError.notRunning } }
         let system = request.capturesSystemAudio && sound.keepsSystem
         let mic = request.microphone != nil && sound.keepsMicrophone
         return exports.begin {

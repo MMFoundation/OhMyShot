@@ -13,6 +13,9 @@ final class TextReaderProcesses: Sendable {
     private struct Entry {
         var process: Process?
         var worker: TextReaderWorker?
+        // The job owns its input and admission across retries. Only a final failure hands them to the exit handler.
+        var finishOnExit = false
+        var pendingVLMWrite: (@Sendable () -> Void)?
         let temporaryInput: URL?
         let cancel: @Sendable () -> Void
     }
@@ -21,8 +24,27 @@ final class TextReaderProcesses: Sendable {
         var entries: [String: Entry] = [:]
         var idleWorkers: [TextReaderWorker] = []
         var vlm: String?
+        // A retiring process can still hold the weights after the next job has been admitted.
+        var vlmWorker: TextReaderWorker?
         var waiting: [(id: String, continuation: CheckedContinuation<Void, Error>)] = []
         var shuttingDown = false
+
+        mutating func removeIdleVLMWorkers(into retired: inout [TextReaderWorker]) {
+            idleWorkers.removeAll { worker in
+                guard worker.snapshot.vlmLoaded else { return false }
+                retired.append(worker)
+                return true
+            }
+        }
+
+        mutating func writeVLMIfReady() {
+            guard let id = vlm, let entry = entries[id], !entry.finishOnExit,
+                  let write = entry.pendingVLMWrite, let worker = entry.worker, worker.activeJobID == id,
+                  vlmWorker == nil || vlmWorker === worker else { return }
+            vlmWorker = worker
+            entries[id]?.pendingVLMWrite = nil
+            write()
+        }
     }
 
     private let state = Mutex(State())
@@ -118,6 +140,14 @@ final class TextReaderProcesses: Sendable {
         }
     }
 
+    private static func eligible(
+        _ worker: TextReaderWorker, snapshot: TextReaderWorker.Snapshot, helper: URL,
+        priority: QualityOfService, resources: ActiveResources, vlmKey: String?
+    ) -> Bool {
+        snapshot.isReusable && (!snapshot.vlmLoaded || vlmKey.map(snapshot.loadedKeys.contains) == true)
+            && worker.helper == helper && worker.resources === resources && worker.priority.rawValue >= priority.rawValue
+    }
+
     /// Checks out a compatible warm idle worker for `job`, preferring workers that already hold its requested packs.
     /// Enforces that pure non-VLM jobs never borrow a VLM-loaded worker and that at most one VLM worker exists.
     func checkoutWorker(
@@ -127,30 +157,29 @@ final class TextReaderProcesses: Sendable {
         priority: QualityOfService,
         resources: ActiveResources
     ) throws -> TextReaderWorker? {
-        guard job.keepAlive == true, maxIdleWorkers > 0 else { return nil }
+        let canReuse = job.keepAlive == true && maxIdleWorkers > 0
+        guard canReuse || job.vlm != nil else { return nil }
         let targetHelper = helper.standardizedFileURL
-        let result: (worker: TextReaderWorker?, stale: [TextReaderWorker], evictedVLM: [TextReaderWorker]) = try state.withLock { state in
-            guard !state.shuttingDown else { throw CancellationError() }
-            var stale: [TextReaderWorker] = []
+        let vlmKey = job.vlm.map { "vlm:\($0)" }
+        let result: (worker: TextReaderWorker?, retired: [TextReaderWorker]) = try state.withLock { state in
+            guard !state.shuttingDown, state.entries[id] != nil else { throw CancellationError() }
+            var retired: [TextReaderWorker] = []
             var bestIndex: Int?
             var bestScore = Int.min
             var bestLastUsed: ContinuousClock.Instant?
 
             var index = 0
-            while index < state.idleWorkers.count {
+            while canReuse, index < state.idleWorkers.count {
                 let candidate = state.idleWorkers[index]
                 let snap = candidate.snapshot
                 guard snap.isReusable else {
-                    stale.append(state.idleWorkers.remove(at: index))
+                    retired.append(state.idleWorkers.remove(at: index))
                     continue
                 }
                 defer { index += 1 }
-                guard candidate.helper == targetHelper,
-                      candidate.resources === resources,
-                      candidate.priority.rawValue >= priority.rawValue
-                else { continue }
-                // Non-VLM jobs never borrow a VLM-loaded worker so at most one VLM helper ever runs.
-                if job.vlm == nil, snap.vlmLoaded { continue }
+                guard Self.eligible(
+                    candidate, snapshot: snap, helper: targetHelper, priority: priority, resources: resources, vlmKey: vlmKey
+                ) else { continue }
 
                 let score = Self.affinityScore(of: snap, for: job)
                 if bestIndex == nil || score > bestScore || (score == bestScore && snap.lastUsed > (bestLastUsed ?? snap.lastUsed)) {
@@ -160,47 +189,40 @@ final class TextReaderProcesses: Sendable {
                 }
             }
 
-            if let bestIndex {
-                let worker = state.idleWorkers.remove(at: bestIndex)
+            let worker = bestIndex.map { state.idleWorkers.remove(at: $0) }
+            if let worker {
                 worker.cancelIdleTimer()
                 worker.activeJobID = id
                 state.entries[id]?.worker = worker
-                state.entries[id]?.process = worker.process
-                return (worker, stale, [])
             }
-
-            // Before launching a fresh worker for a VLM job, evict any incompatible idle VLM worker so two VLM
-            // processes cannot coexist.
-            var evictedVLM: [TextReaderWorker] = []
-            if job.vlm != nil {
-                var i = 0
-                while i < state.idleWorkers.count {
-                    if state.idleWorkers[i].snapshot.vlmLoaded {
-                        evictedVLM.append(state.idleWorkers.remove(at: i))
-                    } else {
-                        i += 1
-                    }
-                }
-            }
-            return (nil, stale, evictedVLM)
+            // This job can load the VLM even if it borrowed a lightweight worker or runs only once.
+            if job.vlm != nil { state.removeIdleVLMWorkers(into: &retired) }
+            return (worker, retired)
         }
-        for worker in result.stale { worker.retireGracefully() }
-        for worker in result.evictedVLM { worker.retireGracefully() }
+        for worker in result.retired { worker.retireGracefully() }
         return result.worker
     }
 
     func launchWorker(_ worker: TextReaderWorker, for id: String) throws {
-        do {
-            try state.withLock { state in
-                guard !state.shuttingDown else { throw CancellationError() }
-                try worker.process.run()
-                worker.activeJobID = id
-                state.entries[id]?.worker = worker
-                state.entries[id]?.process = worker.process
-            }
-        } catch {
-            worker.launchFailed()
-            throw error
+        try state.withLock { state in
+            guard !state.shuttingDown, state.entries[id] != nil else { throw CancellationError() }
+            try worker.process.run()
+            worker.activeJobID = id
+            state.entries[id]?.worker = worker
+        }
+    }
+
+    /// Keep the replacement on stdin until any previous VLM process has really exited. The job's deadline
+    /// and cancellation handler remain active while waiting, and the actual write runs outside the lock.
+    func writeJob(
+        _ line: Data, for job: TextReaderWire.Job, to worker: TextReaderWorker,
+        sink: AsyncStream<TextReaderWorker.Event>.Continuation
+    ) {
+        let write: @Sendable () -> Void = { worker.write(line, closeAfter: job.keepAlive != true, sink: sink) }
+        guard job.vlm != nil else { return write() }
+        state.withLock { state in
+            state.entries[job.id]?.pendingVLMWrite = write
+            state.writeVLMIfReady()
         }
     }
 
@@ -211,7 +233,7 @@ final class TextReaderProcesses: Sendable {
             worker.activeJobID = nil
             if state.entries[id]?.worker === worker {
                 state.entries[id]?.worker = nil
-                state.entries[id]?.process = nil
+                state.entries[id]?.pendingVLMWrite = nil
             }
         }
         worker.stop()
@@ -238,76 +260,63 @@ final class TextReaderProcesses: Sendable {
             vlmUsed: vlmUsed,
             now: now
         )
-        let snap = worker.snapshot
         let pressure = max(currentPressure(), job.pressure ?? .normal)
-        let remainingTTL: Duration? = {
-            guard job.keepAlive == true,
-                  answer.keepAlive == true,
-                  answer.invalidPack == nil,
-                  answer.memoryPressure != true,
-                  pressure == .normal,
-                  maxIdleWorkers > 0,
-                  snap.isReusable
-            else { return nil }
+        let outcome: (temporaryInput: URL?, retired: [TextReaderWorker]) = state.withLock { state in
+            worker.activeJobID = nil
+            let snap = worker.snapshot
+            if !snap.vlmLoaded, state.vlmWorker === worker { state.vlmWorker = nil }
+            var ttl = idleTimeout
             if snap.vlmLoaded {
                 let vlmDeadline = (snap.lastVLMUsed ?? now) + vlmIdleTimeout
-                let remaining = vlmDeadline - now
-                guard remaining > .zero else { return nil }
-                return min(idleTimeout, remaining)
+                ttl = min(ttl, vlmDeadline - now)
             }
-            return idleTimeout
-        }()
-
-        let outcome: (temporaryInput: URL?, retired: [TextReaderWorker], parkedTTL: Duration?) = state.withLock { state in
-            worker.activeJobID = nil
             var retired: [TextReaderWorker] = []
-            var parkedTTL: Duration?
-            if !state.shuttingDown, let ttl = remainingTTL {
-                // Enforce at most one idle VLM worker.
-                if snap.vlmLoaded {
-                    var i = 0
-                    while i < state.idleWorkers.count {
-                        if state.idleWorkers[i].snapshot.vlmLoaded {
-                            retired.append(state.idleWorkers.remove(at: i))
-                        } else {
-                            i += 1
-                        }
-                    }
-                }
+            if pressure == .normal, !state.shuttingDown, maxIdleWorkers > 0, snap.isReusable, ttl > .zero {
+                if snap.vlmLoaded { state.removeIdleVLMWorkers(into: &retired) }
                 while state.idleWorkers.count >= maxIdleWorkers {
                     retired.append(state.idleWorkers.removeFirst())
                 }
                 state.idleWorkers.append(worker)
-                parkedTTL = ttl
+                worker.scheduleIdleRetirement(after: ttl) { [weak self] expired in
+                    self?.retireIdleWorker(expired)
+                }
             } else {
                 retired.append(worker)
             }
             let file = finishLocked(&state, id: id)
-            return (file, retired, parkedTTL)
+            return (file, retired)
         }
 
-        if let ttl = outcome.parkedTTL {
-            worker.scheduleIdleRetirement(after: ttl) { [weak self] expired in
-                self?.retireIdleWorker(expired)
-            }
-        }
         if let file = outcome.temporaryInput { try? FileManager.default.removeItem(at: file) }
         for doomed in outcome.retired { doomed.retireGracefully() }
-        if answer.memoryPressure == true || pressure > .normal {
+        if pressure > .normal {
             evictIdleWorkers()
         }
     }
 
-    func workerFailedWhileIdle(_ worker: TextReaderWorker) {
-        retireIdleWorker(worker)
+    /// The exit may race ahead of this handoff. Either side can finish the job, under the same lock.
+    func stopWorker(_ worker: TextReaderWorker, for id: String) {
+        let file: URL? = state.withLock { state in
+            guard state.entries[id]?.worker === worker else { return nil }
+            guard worker.activeJobID == id else { return finishLocked(&state, id: id) }
+            state.entries[id]?.finishOnExit = true
+            state.entries[id]?.pendingVLMWrite = nil
+            return nil
+        }
+        worker.stop()
+        if let file { try? FileManager.default.removeItem(at: file) }
     }
 
     func workerDidExit(_ worker: TextReaderWorker) {
         let file: URL? = state.withLock { state in
             state.idleWorkers.removeAll { $0 === worker }
+            if state.vlmWorker === worker {
+                state.vlmWorker = nil
+                state.writeVLMIfReady()
+            }
             guard let id = worker.activeJobID else { return nil }
             worker.activeJobID = nil
-            guard state.entries[id]?.worker === worker else { return nil }
+            guard let entry = state.entries[id], entry.worker === worker, entry.finishOnExit else { return nil }
             return finishLocked(&state, id: id)
         }
         if let file { try? FileManager.default.removeItem(at: file) }
@@ -323,11 +332,10 @@ final class TextReaderProcesses: Sendable {
         return state.withLock { state in
             state.idleWorkers.contains { worker in
                 let snap = worker.snapshot
-                return snap.isReusable
-                    && worker.helper == targetHelper
-                    && worker.resources === resources
-                    && worker.priority.rawValue >= priority.rawValue
-                    && snap.loadedKeys.contains(loadedKey)
+                return snap.loadedKeys.contains(loadedKey) && Self.eligible(
+                    worker, snapshot: snap, helper: targetHelper, priority: priority,
+                    resources: resources, vlmKey: loadedKey.hasPrefix("vlm:") ? loadedKey : nil
+                )
             }
         }
     }
@@ -355,7 +363,13 @@ final class TextReaderProcesses: Sendable {
             for waiter in state.waiting { waiter.continuation.resume(throwing: CancellationError()) }
             state.waiting.removeAll()
             let entries = Array(state.entries.values)
-            let idle = state.idleWorkers
+            state.entries.removeAll()
+            state.vlm = nil
+            var idle = state.idleWorkers
+            if let resident = state.vlmWorker, resident.activeJobID == nil, !idle.contains(where: { $0 === resident }) {
+                idle.append(resident)
+            }
+            state.vlmWorker = nil
             state.idleWorkers.removeAll()
             return (entries, idle)
         }
@@ -373,7 +387,7 @@ final class TextReaderProcesses: Sendable {
         }
     }
 
-    private func retireIdleWorker(_ worker: TextReaderWorker) {
+    func retireIdleWorker(_ worker: TextReaderWorker) {
         let removed: Bool = state.withLock { state in
             guard let index = state.idleWorkers.firstIndex(where: { $0 === worker }) else { return false }
             state.idleWorkers.remove(at: index)
@@ -399,7 +413,8 @@ final class TextReaderProcesses: Sendable {
 
     private static func affinityScore(of snapshot: TextReaderWorker.Snapshot, for job: TextReaderWire.Job) -> Int {
         var score = 0
-        if let vlm = job.vlm, snapshot.loadedKeys.contains("vlm:\(vlm)") { score += 100 }
+        // A matching resident VLM takes precedence over any combination of smaller packs.
+        if snapshot.vlmLoaded { return Int.max }
         if let formula = job.formula, snapshot.loadedKeys.contains("formula:\(formula)") { score += 60 }
         if let formulas = job.formulas, snapshot.loadedKeys.contains("formula:\(formulas)") { score += 40 }
         if let pack = job.pack, snapshot.loadedKeys.contains("pack:\(pack)") { score += 35 }

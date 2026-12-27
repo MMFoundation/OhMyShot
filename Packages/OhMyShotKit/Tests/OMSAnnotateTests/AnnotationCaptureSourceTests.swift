@@ -23,7 +23,8 @@ struct AnnotationCaptureSourceTests {
     }
 
     enum Damage: CaseIterable {
-        case missingMarks, newerFormat, wrongSize, empty, badScale, badCanvas, duplicateID, invalidRedaction, invalidTransform, missingOriginal, corruptOriginal
+        case missingMarks, corruptMarks, newerFormat, wrongSize, empty, badScale, badCanvas, duplicateID
+        case invalidRedaction, invalidTransform, missingOriginal, corruptOriginal
     }
 
     @Test(arguments: Damage.allCases) func brokenPairOnlyOffersTheFlattenedPixels(damage: Damage) async throws {
@@ -33,7 +34,19 @@ struct AnnotationCaptureSourceTests {
         let annotations = history.annotationsURL(for: item)
         switch damage {
         case .missingMarks: try FileManager.default.removeItem(at: annotations)
-        case .newerFormat: try Data(#"{"items":[{"futureShape":{}}]}"#.utf8).write(to: annotations)
+        case .corruptMarks: try Data("broken".utf8).write(to: annotations)
+        case .newerFormat:
+            // A decoder that silently drops the unfamiliar mark would still see an editable document.
+            fixture.document.items.append(Annotation(shape: .counter(Counter(center: CGPoint(x: 80, y: 50), value: 1)), style: Style()))
+            let encoded = try JSONEncoder().encode(fixture.document)
+            var sidecar = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            let valid = try JSONSerialization.data(withJSONObject: sidecar)
+            try #require(try JSONDecoder().decode(AnnotationDocument.self, from: valid) == fixture.document)
+            var marks = try #require(sidecar["items"] as? [[String: Any]])
+            try #require(marks.count == 2)
+            marks[0]["shape"] = ["futureShape": ["_0": ["x": 1]]]
+            sidecar["items"] = marks
+            try JSONSerialization.data(withJSONObject: sidecar).write(to: annotations)
         case .missingOriginal: try FileManager.default.removeItem(at: history.originalURL(for: item))
         case .corruptOriginal: try Data("bad image".utf8).write(to: history.originalURL(for: item))
         default:

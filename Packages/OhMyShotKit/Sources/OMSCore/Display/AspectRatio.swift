@@ -28,7 +28,7 @@ public struct AspectRatio: Equatable, Sendable {
     /// "16:9", "1:1", "1.85:1".
     public var label: String {
         func text(_ number: CGFloat) -> String {
-            number.rounded() == number && abs(number) < 1e9 ? String(Int(number)) : String(format: "%.2f", number).replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+            number.rounded() == number && abs(number) < 1e9 ? String(Int(number)) : String(format: "%.2f", number).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
         }
         return "\(text(width)):\(text(height))"
     }

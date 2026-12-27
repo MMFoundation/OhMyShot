@@ -7,7 +7,7 @@ import Foundation
 @MainActor
 public final class RecordingClipboardHold {
     @MainActor
-    final class Watch: Equatable {
+    final class Watch {
         private let center: NotificationCenter
         private var observers: [any NSObjectProtocol]
         private(set) var isCancelled = false
@@ -36,10 +36,6 @@ public final class RecordingClipboardHold {
                 center.removeObserver(observer)
             }
             observers.removeAll()
-        }
-
-        nonisolated static func == (lhs: Watch, rhs: Watch) -> Bool {
-            lhs === rhs
         }
     }
 
@@ -114,10 +110,8 @@ public final class RecordingClipboardHold {
     }
 
     func poll() {
-        guard watch != nil, let recordings, heldIDs.isEmpty else { return }
-        self.recordings = nil
-        stopWatching()
-        for id in recordings.ids { released(id) }
+        guard watch != nil else { return }
+        check()
     }
 
     private func stopWatching() {

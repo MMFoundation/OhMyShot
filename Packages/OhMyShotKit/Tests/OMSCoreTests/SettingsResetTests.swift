@@ -6,10 +6,8 @@ import Testing
 @MainActor
 struct SettingsResetTests {
     @Test func resetPutsChoicesBackAndKeepsWhatTheAppKeeps() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         settings.playSounds = false
         settings.freezeScreen = false
         settings.screenshotFormat = .jpeg

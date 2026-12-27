@@ -6,17 +6,13 @@ import Testing
 struct SavedColorsTests {
     private let scratch = ScratchDefaults()
 
-    private func makeDefaults() -> UserDefaults {
-        scratch.make()
-    }
-
     /// A color already on the 8-bit steps colors are kept at, so it compares equal to what was kept.
     private func color(_ index: Int) -> RGBA {
         RGBA(red: Double(index * 16) / 255, green: 128.0 / 255, blue: 64.0 / 255)
     }
 
     @Test func aColorIsKeptOnceAndWithoutItsTransparency() {
-        let saved = SavedColors(defaults: makeDefaults())
+        let saved = SavedColors(defaults: scratch.make())
         #expect(saved.add(RGBA(red: 0.2, green: 0.4, blue: 0.6, alpha: 0.5)))
         #expect(saved.colors == [RGBA(red: 0.2, green: 0.4, blue: 0.6)])
         // The same color again, from a color panel that reports it a hair differently.
@@ -26,7 +22,7 @@ struct SavedColorsTests {
     }
 
     @Test func atMostEightAreKeptAndARemovedOneMakesRoom() {
-        let saved = SavedColors(defaults: makeDefaults())
+        let saved = SavedColors(defaults: scratch.make())
         for index in 0..<SavedColors.limit { #expect(saved.add(color(index))) }
         #expect(SavedColors.limit == 8 && saved.isFull)
         #expect(!saved.add(color(9)))
@@ -39,14 +35,14 @@ struct SavedColorsTests {
     }
 
     @Test func removingAColorThatIsNotKeptDoesNothing() {
-        let saved = SavedColors(defaults: makeDefaults())
+        let saved = SavedColors(defaults: scratch.make())
         saved.add(color(1))
         saved.remove(color(2))
         #expect(saved.colors == [color(1)])
     }
 
     @Test func theColorsComeBackInTheNextEditor() {
-        let defaults = makeDefaults()
+        let defaults = scratch.make()
         let first = SavedColors(defaults: defaults)
         first.add(color(1))
         first.add(color(2))
@@ -56,7 +52,7 @@ struct SavedColorsTests {
     }
 
     @Test func storedPaletteIsTrimmedToTheLimitWithoutRepeats() throws {
-        let defaults = makeDefaults()
+        let defaults = scratch.make()
         let crowded = (0..<12).map { color($0 % 10) }
         defaults.set(try JSONEncoder().encode(crowded), forKey: "annotation.savedColors")
         let saved = SavedColors(defaults: defaults)
@@ -71,7 +67,7 @@ struct SavedColorsTests {
         nonisolated final class Count: @unchecked Sendable {
             var value = 0
         }
-        let saved = SavedColors(defaults: makeDefaults())
+        let saved = SavedColors(defaults: scratch.make())
         let heard = Count()
         let observer = NotificationCenter.default.addObserver(forName: SavedColors.didChange, object: saved, queue: nil) { _ in heard.value += 1 }
         defer { NotificationCenter.default.removeObserver(observer) }

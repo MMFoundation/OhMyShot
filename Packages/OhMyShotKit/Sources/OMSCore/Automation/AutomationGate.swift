@@ -9,8 +9,7 @@ public struct AutomationCaller: Equatable, Sendable {
         self.displayName = displayName
     }
 
-    /// Senders that are not apps (`open`, `osascript`, shell scripts) usually exit before their command
-    /// is handled, so they cannot be told apart. They are approved, or refused, as one group.
+    /// Identified command-line tools share one approval or refusal.
     public static let commandLine = AutomationCaller(identifier: "command-line", displayName: "Command-line tools")
 }
 

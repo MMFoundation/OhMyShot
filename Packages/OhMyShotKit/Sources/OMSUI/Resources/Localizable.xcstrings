@@ -347,41 +347,6 @@
         }
       }
     },
-    "%@ found no text either" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ tampoco ha encontrado texto"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ n’a pas trouvé de texte non plus"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@もテキストを見つけられませんでした"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 也没有找到文字"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 也沒有找到文字"
-          }
-        }
-      }
-    },
     "%@ inserts a mark with the tool in hand." : {
       "localizations" : {
         "es" : {
@@ -667,47 +632,6 @@
         }
       }
     },
-    "%@ reads it there, with %@. The picture leaves this Mac each time you choose Read with %@; your API key stays in the Keychain." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ reads it there, with %2$@. The picture leaves this Mac each time you choose Read with %3$@; your API key stays in the Keychain."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ la lee allí, con %2$@. La imagen sale de este Mac cada vez que eliges Leer con %3$@; tu clave de API se queda en el Llavero."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ la lit là-bas, avec %2$@. L’image quitte ce Mac chaque fois que vous choisissez Lire avec %3$@ ; votre clé d’API reste dans le trousseau."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@がそこで%2$@を使って読み取ります。「%3$@で読み取る」を選ぶたびに画像はこのMacから送信されます。APIキーはキーチェーンに残ります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ 会在那里用 %2$@ 读取它。每次选择“用 %3$@ 读取”，图片都会离开这台 Mac；你的 API 密钥保留在钥匙串中。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ 會在那裡以 %2$@ 讀取它。每次選擇「用 %3$@ 讀取」，圖片都會離開這台 Mac；你的 API 密鑰保留在鑰匙圈中。"
-          }
-        }
-      }
-    },
     "%@ sends the selected marks backward." : {
       "localizations" : {
         "es" : {
@@ -874,6 +798,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 用於將圖片上傳到預設目的地。"
+          }
+        }
+      }
+    },
+    "%@ will be removed from this Mac. Enhanced table and chart recognition and the pack’s handwriting option will be unavailable. macOS may still recognize some tables." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán %@ de este Mac. Se desactivarán el reconocimiento mejorado de tablas y gráficos y la opción de escritura a mano del paquete. macOS aún puede reconocer algunas tablas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ seront supprimés de ce Mac. La reconnaissance améliorée des tableaux et graphiques et l’option d’écriture manuscrite du pack seront indisponibles. macOS pourra encore reconnaître certains tableaux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacから%@を削除します。表とグラフの高度な認識と、このパックの手書き認識は使えなくなります。macOSで引き続き認識できる表もあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将从此 Mac 移除 %@。增强的表格和图表识别功能及此模型包的手写识别选项将不可用。macOS 仍有可能识别部分表格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將從這部 Mac 移除 %@。增強的表格和圖表辨識功能及此套件的手寫辨識選項將無法使用。macOS 仍可能辨識部分表格。"
           }
         }
       }
@@ -1306,41 +1264,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@，即時回放已開啟（%@）"
-          }
-        }
-      }
-    },
-    "%@…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@…"
           }
         }
       }
@@ -2823,41 +2746,6 @@
         }
       }
     },
-    "A model pack reads text that macOS reads poorly on its own. It’s downloaded once, from %@, and stays on this Mac; nothing you capture leaves it." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un paquete de modelos lee el texto que macOS lee mal por sí solo. Se descarga una vez, desde %@, y se queda en este Mac; nada de lo que capturas sale de él."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un pack de modèles lit le texte que macOS lit mal à lui seul. Il est téléchargé une fois, depuis %@, et reste sur ce Mac ; rien de ce que vous capturez n’en sort."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルパックは、macOS単体ではうまく読み取れないテキストを読み取ります。%@から一度だけダウンロードされ、このMacに保存されます。キャプチャした内容がこのMacから送られることはありません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型包能读出 macOS 自己读不好的文字。它只需从 %@ 下载一次，之后保存在这台 Mac 上；你截取的任何内容都不会离开这台 Mac。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型套件能讀出 macOS 自己讀不好的文字。它只需從 %@ 下載一次，之後保存在這台 Mac 上；你擷取的任何內容都不會離開這台 Mac。"
-          }
-        }
-      }
-    },
     "A model pack reads what macOS reads poorly or not at all, such as Chinese and Japanese text, math formulas, or tables and charts. It’s downloaded once, from %@, and stays on this Mac; nothing you capture leaves it." : {
       "localizations" : {
         "es" : {
@@ -2888,41 +2776,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "模型套件能讀出 macOS 自己讀不好或讀不了的內容，例如中文和日文文字、數學公式、表格和圖表。它只需從 %@ 下載一次，之後保存在這台 Mac 上；你擷取的任何內容都不會離開這台 Mac。"
-          }
-        }
-      }
-    },
-    "A model pack reads what macOS reads poorly or not at all, such as Chinese and Japanese text, or math formulas. It’s downloaded once, from %@, and stays on this Mac; nothing you capture leaves it." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un paquete de modelos lee lo que macOS lee mal o no puede leer por sí solo, como texto en chino y japonés, o fórmulas matemáticas. Se descarga una vez, desde %@, y se queda en este Mac; nada de lo que capturas sale de él."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un pack de modèles lit ce que macOS lit mal ou ne sait pas lire à lui seul, comme le texte chinois et japonais, ou les formules mathématiques. Il est téléchargé une fois, depuis %@, et reste sur ce Mac ; rien de ce que vous capturez n’en sort."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルパックは、中国語や日本語のテキスト、数式など、macOS単体ではうまく読み取れない、または読み取れない内容を読み取ります。%@から一度だけダウンロードされ、このMacに保存されます。キャプチャした内容がこのMacから送られることはありません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型包能读出 macOS 自己读不好或读不了的内容，比如中文和日文文字、数学公式。它只需从 %@ 下载一次，之后保存在这台 Mac 上；你截取的任何内容都不会离开这台 Mac。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型套件能讀出 macOS 自己讀不好或讀不了的內容，例如中文和日文文字、數學公式。它只需從 %@ 下載一次，之後保存在這台 Mac 上；你擷取的任何內容都不會離開這台 Mac。"
           }
         }
       }
@@ -2996,41 +2849,6 @@
         }
       }
     },
-    "A newer OhMyShot is ready. Update now for the latest improvements and fixes. Your captures will stay safe." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hay una nueva versión de OhMyShot. Actualiza para disfrutar de las últimas mejoras y correcciones. Tus capturas se conservarán."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une nouvelle version d’OhMyShot est disponible. Profitez des dernières améliorations et corrections. Vos captures seront conservées."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しい OhMyShot が利用できます。アップデートして、最新の改善と修正をご利用ください。キャプチャはそのまま保持されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新版 OhMyShot 已就绪。立即更新，体验最新改进与修复。你的截图将安全保留。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新版 OhMyShot 已就緒。立即更新，體驗最新改進與修正。你的截圖將安全保留。"
-          }
-        }
-      }
-    },
     "A screenshot taken at 2× is scaled down to its size in points where it leaves the app. The clipboard’s picture follows too." : {
       "localizations" : {
         "es" : {
@@ -3061,40 +2879,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以 2× 擷取的截圖在離開 App 時會縮小為其點數大小。剪貼簿上的圖片也會照此處理。"
-          }
-        }
-      }
-    },
-    "A small bar by the recording with the time, Pause, Restart, Delete, and Stop. It stays out of the recording. The menu bar shows the time too; click it to stop." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Una pequeña barra junto a la grabación con el tiempo, Pausar, Reiniciar, Eliminar y Detener. No aparece en la grabación. La barra de menús también muestra el tiempo; haz clic en él para detener."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une petite barre près de l’enregistrement, avec la durée, Pause, Recommencer, Supprimer et Arrêter. Elle n’apparaît pas dans l’enregistrement. La barre des menus affiche aussi la durée ; cliquez dessus pour arrêter."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "収録のそばに、時間、一時停止、やり直し、削除、停止を表示する小さなバーです。バーは収録には含まれません。メニューバーにも時間が表示され、クリックすると停止します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "录制区域旁的一个小栏，显示时间以及“暂停”、“重新开始”、“删除”和“停止”。它不会被录入。菜单栏中也会显示时间；点按即可停止。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "錄製區域旁的小工具列，含時間、暫停、重新開始、刪除和停止。它不會出現在錄影中。選單列也會顯示時間；按一下即可停止。"
           }
         }
       }
@@ -3469,41 +3253,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關於"
-          }
-        }
-      }
-    },
-    "About once a day, OhMyShot asks GitHub whether there is a newer version. It asks you before it downloads anything." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aproximadamente una vez al día, OhMyShot pregunta a GitHub si hay una versión más reciente. Te pregunta antes de descargar nada."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Environ une fois par jour, OhMyShot demande à GitHub s’il existe une version plus récente. Il vous demande votre accord avant de télécharger quoi que ce soit."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot は1日に1回ほど、新しいバージョンがあるかを GitHub に問い合わせます。何かをダウンロードする前には必ず確認します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 大约每天向 GitHub 询问一次是否有新版本。下载任何内容之前，都会先问你。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 大約每天向 GitHub 詢問一次是否有新版本。下載任何內容之前，都會先詢問你。"
           }
         }
       }
@@ -3917,41 +3666,6 @@
         }
       }
     },
-    "Add Cloud Model" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir modelo en la nube"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouter un modèle cloud"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クラウドモデルを追加"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加云端模型"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加入雲端模型"
-          }
-        }
-      }
-    },
     "Add Destination" : {
       "localizations" : {
         "es" : {
@@ -4050,41 +3764,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入標頭"
-          }
-        }
-      }
-    },
-    "Add Model" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir modelo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouter un modèle"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルを追加"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加模型"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加入模型"
           }
         }
       }
@@ -4397,6 +4076,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入箭頭、文字和醒目標示。"
+          }
+        }
+      }
+    },
+    "Adds your voice to screen recordings. Without microphone access, screen recordings include audio only if Computer Audio is on." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade tu voz a las grabaciones de pantalla. Sin acceso al micrófono solo se grabará sonido si está activado Audio del ordenador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoute votre voix aux enregistrements d’écran. Sans accès au micro, ils ne contiennent du son que si l’audio de l’ordinateur est activé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面収録に自分の声を追加します。マイクへのアクセスがない場合は、コンピュータのオーディオをオンにしたときだけ音声が収録されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在录屏中加入你的声音。没有麦克风权限时，只有打开“电脑音频”才会录制声音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在螢幕錄影中加入你的聲音。未允許取用麥克風時，只有開啟「電腦音訊」才會錄製聲音。"
           }
         }
       }
@@ -5807,41 +5520,6 @@
         }
       }
     },
-    "Anthropic" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anthropic"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anthropic"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anthropic"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anthropic"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anthropic"
-          }
-        }
-      }
-    },
     "Any Date" : {
       "localizations" : {
         "es" : {
@@ -6898,36 +6576,36 @@
         }
       }
     },
-    "Automatic picks the first of your preferred languages that the text isn’t already in. Translation runs on this Mac; a language is downloaded the first time it’s needed." : {
+    "Automatic chooses the first preferred language different from the source. On-device translation downloads languages as needed. If you select a translation service, it can receive text from this Mac." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“Automático” elige el primero de tus idiomas preferidos en el que no esté ya el texto. La traducción se hace en este Mac; cada idioma se descarga la primera vez que se necesita."
+            "value" : "Automático elige el primer idioma preferido distinto del original. La traducción en el dispositivo descarga los idiomas cuando los necesita. Si eliges un servicio de traducción, puede recibir texto de este Mac."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatique choisit la première de vos langues préférées dans laquelle le texte n’est pas déjà rédigé. La traduction s’effectue sur ce Mac ; une langue est téléchargée la première fois qu’elle est nécessaire."
+            "value" : "Automatique choisit la première langue préférée différente de la langue source. La traduction sur l’appareil télécharge les langues au besoin. Le service de traduction que vous sélectionnez peut recevoir du texte de ce Mac."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「自動」では、優先する言語のうち、テキストの言語ではない最初の言語が選ばれます。翻訳はこのMac上で行われ、言語は初めて必要になったときにダウンロードされます。"
+            "value" : "「自動」では、原文と異なる最初の優先言語を選びます。デバイス上の翻訳では必要に応じて言語をダウンロードします。翻訳サービスを選択すると、このMacからテキストが送信されることがあります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“自动”会选择你的偏好语言中第一个与文字原语言不同的语言。翻译在这台 Mac 上进行；语言会在首次需要时下载。"
+            "value" : "“自动”会选择首选语言中第一个与原文不同的语言。本机翻译会按需下载语言。如果选择翻译服务，该服务可能收到此 Mac 发送的文本。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「自動」會選擇你偏好語言中第一個與文字原文不同的語言。翻譯在這台 Mac 上執行；首次需要某語言時會下載該語言。"
+            "value" : "「自動」會選取偏好語言中第一個與原文不同的語言。裝置端翻譯會視需要下載語言。若選取翻譯服務，該服務可能會收到這部 Mac 傳送的文字。"
           }
         }
       }
@@ -7034,36 +6712,36 @@
         }
       }
     },
-    "Automatically zooms in up to 10× around clicks during recording, using sharp bicubic scaling and luminance sharpening so UI text stays crisp." : {
+    "Automatically zooms in up to 10× around clicks. Turn on Keep text sharp when zoomed to apply bicubic scaling and luminance sharpening." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acerca automáticamente hasta 10× alrededor de los clics durante la grabación, usando escalado bicúbico y nitidez de luminancia para mantener el texto nítido."
+            "value" : "Amplía automáticamente hasta 10× alrededor de los clics. Activa Mantener el texto nítido al ampliar para aplicar escalado bicúbico y aumentar la nitidez de la luminancia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zoome automatiquement jusqu’à 10× autour des clics pendant l’enregistrement, avec mise à l’échelle bicubique et netteté de luminance pour garder le texte net."
+            "value" : "Agrandit automatiquement jusqu’à 10× la zone des clics. Activez Garder le texte net lors du zoom pour appliquer une mise à l’échelle bicubique et accentuer la luminance."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "収録中のクリック周辺を最大10×まで自動ズームし、鮮明なバイキュービック拡大と輝度シャープニングで UI の文字をくっきり保ちます。"
+            "value" : "クリックした位置を中心に自動で最大10倍までズームします。「ズーム時にテキストを鮮明に保つ」をオンにすると、バイキュービック補間と輝度のシャープ処理を適用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "录制时在点击位置自动放大最高至 10×，通过清晰双三次缩放与亮度锐化让界面文字保持锐利。"
+            "value" : "自动以点按位置为中心放大，最高可达 10 倍。打开“放大时保持文字清晰”后，会应用双三次缩放和亮度锐化。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "錄製時在點擊位置自動放大最高至 10×，透過清晰雙三次縮放與亮度銳化讓介面文字保持銳利。"
+            "value" : "自動以按一下的位置為中心放大，最高可達 10 倍。開啟「放大時保持文字清晰」後，會套用雙三次縮放和亮度銳利化。"
           }
         }
       }
@@ -9319,40 +8997,6 @@
         }
       }
     },
-    "Captures you delete from a Quick Access card or Capture History are erased instead of going to the Trash, so they can’t be put back. Undo still brings one back for the few seconds before it goes. A copy a card saved goes with it." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las capturas que eliminas desde una tarjeta de Acceso rápido o el historial de capturas se borran en lugar de ir a la papelera, así que no se pueden recuperar. “Deshacer” aún las recupera durante los segundos previos a que se borren. La copia que guardó una tarjeta se borra con ella."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les captures supprimées depuis une carte Accès rapide ou l’historique des captures sont effacées au lieu d’aller dans la corbeille, et ne peuvent donc pas être récupérées. Annuler permet encore de les récupérer pendant les quelques secondes avant leur suppression. La copie enregistrée par une carte est supprimée avec elle."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クイックアクセスのカードやキャプチャ履歴から削除したキャプチャは、ゴミ箱に入れずに消去されるため、元に戻せません。消去されるまでの数秒間は「取り消す」で戻せます。カードが保存したコピーも一緒に消去されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从快速访问卡片或截图历史中删除的截图会被直接抹掉，而不是移到废纸篓，因此无法放回。在截图被删除前的几秒内，“撤销”仍可将其恢复。卡片存储的副本也会一并删除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從「快速取用」卡片或擷取記錄中刪除的擷取內容會直接清除，而不會丟到垃圾桶，因此無法放回。在刪除前的幾秒內，「還原」仍可將其復原。卡片儲存的副本也會一併刪除。"
-          }
-        }
-      }
-    },
     "Card Buttons" : {
       "localizations" : {
         "es" : {
@@ -9421,36 +9065,36 @@
         }
       }
     },
-    "Cards stand on the display the capture was taken on. With this on they stand on the display where the pointer is when the capture is taken." : {
+    "Cards normally appear on the display you captured. Turn this on to use the display under the pointer when the card appears." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las tarjetas aparecen en la pantalla en la que se hizo la captura. Con esta opción activada, aparecen en la pantalla en la que está el puntero al hacer la captura."
+            "value" : "Las tarjetas suelen aparecer en la pantalla capturada. Activa esta opción para usar la pantalla donde esté el puntero al aparecer la tarjeta."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les cartes s’affichent sur l’écran où la capture a été prise. Avec cette option, elles s’affichent sur l’écran où se trouve le pointeur au moment de la capture."
+            "value" : "Les cartes apparaissent normalement sur l’écran capturé. Activez cette option pour utiliser l’écran où se trouve le pointeur au moment où la carte apparaît."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カードは、キャプチャを撮影したディスプレイに表示されます。オンにすると、撮影時にポインタがあるディスプレイに表示されます。"
+            "value" : "通常、カードはキャプチャしたディスプレイに表示されます。オンにすると、カードが表示される時点でポインタのあるディスプレイを使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卡片显示在截图所在的显示器上。打开此项后，卡片会显示在截图时指针所在的显示器上。"
+            "value" : "卡片通常显示在截取时所在的显示器上。打开此选项后，卡片会显示在它出现时指针所在的显示器上。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卡片會顯示在擷取時所在的顯示器上。開啟此選項後，卡片會顯示在擷取時指標所在的顯示器上。"
+            "value" : "卡片通常顯示在擷取時所在的顯示器上。開啟此選項後，卡片會顯示在它出現時指標所在的顯示器上。"
           }
         }
       }
@@ -10031,6 +9675,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇「全部」以查看記錄中的每個擷取內容。"
+          }
+        }
+      }
+    },
+    "Choose Capture Area from the OhMyShot menu." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige Capturar área en el menú de OhMyShot."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez Capturer une zone dans le menu OhMyShot."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotのメニューから「範囲をキャプチャ」を選択します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 OhMyShot 菜单中选择“截取区域”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 OhMyShot 選單中選擇「擷取區域」。"
           }
         }
       }
@@ -11796,41 +11474,6 @@
         }
       }
     },
-    "Cloud models" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modelos en la nube"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modèles cloud"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クラウドモデル"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "云端模型"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雲端模型"
-          }
-        }
-      }
-    },
     "Cloud reading" : {
       "localizations" : {
         "es" : {
@@ -12684,40 +12327,6 @@
         }
       }
     },
-    "Continuously translates text on your screen—including vertical manga speech bubbles—without re-selecting each page. Replace original text overlays the translation in place; Beside original text floats callouts next to each block. Turn on Show live translations in recordings to include the overlay in screen recordings." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduce de forma continua el texto en pantalla —incluidos los bocadillos verticales de manga— sin volver a seleccionar cada página. Reemplazar texto original superpone la traducción en su lugar; Junto al texto original muestra avisos flotantes al lado de cada bloque. Activa Mostrar traducciones en vivo en grabaciones para incluirlas al grabar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduit en continu le texte à l’écran — y compris les bulles verticales de manga — sans resélectionner chaque page. Remplacer le texte d’origine superpose la traduction sur place ; À côté du texte d’origine affiche des encadrés flottants à côté de chaque bloc. Activez Afficher les traductions en direct dans les enregistrements pour les inclure dans vos captures vidéo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面上のテキスト（縦書きの漫画の吹き出しを含む）をページごとに範囲選択し直すことなく継続的に翻訳します。「元のテキストを置き換える」はその場に上書きし、「元のテキストの横に表示」は各ブロックの横に吹き出しを表示します。「収録にライブ翻訳を表示」をオンにすると画面収録にも含まれます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "持续监视并翻译屏幕上的文字（包括竖排漫画气泡），翻页时无需重复框选。“替换原文”会在原位置覆盖译文；“显示在原文旁边”会在每段文字旁浮动译文气泡。开启“在录制中显示实时翻译”即可在录屏中包含翻译浮层。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "持續監視並翻譯螢幕上的文字（包括直排漫畫對話框），翻頁時無需重複框選。「取代原文」會在原位置覆蓋譯文；「顯示於原文旁側」會在每段文字旁浮動顯示譯文。開啟「在錄製中顯示即時翻譯」即可在錄影中包含翻譯浮層。"
-          }
-        }
-      }
-    },
     "Contrast" : {
       "localizations" : {
         "es" : {
@@ -12945,13 +12554,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已拷贝 %lld 个截图"
+            "value" : "已拷贝 %lld 个项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已拷貝 %lld 張截圖"
+            "value" : "已拷貝 %lld 個項目"
           }
         }
       }
@@ -13351,13 +12960,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拷贝 %lld 个截图"
+            "value" : "拷贝 %lld 个项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拷貝 %lld 張截圖"
+            "value" : "拷貝 %lld 個項目"
           }
         }
       }
@@ -15578,6 +15187,74 @@
         }
       }
     },
+    "Couldn’t remove all saved keys and passwords from the Keychain. The destination is still listed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron eliminar todas las claves y contraseñas guardadas en el llavero. El destino sigue en la lista."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certaines clés et certains mots de passe n’ont pas pu être supprimés du trousseau. La destination reste dans la liste."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーチェーンから一部のキーとパスワードを削除できませんでした。送信先はリストに残っています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从钥匙串移除所有已保存的密钥和密码。目标位置仍在列表中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法從鑰匙圈移除所有已儲存的金鑰和密碼。目的地仍在列表中。"
+          }
+        }
+      }
+    },
+    "Couldn’t remove the API key from the Keychain. Click Clear to try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo eliminar la clave de API del llavero. Haz clic en Borrar para volver a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’API n’a pas pu être supprimée du trousseau. Cliquez sur Effacer pour réessayer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーチェーンからAPIキーを削除できませんでした。「消去」をクリックして再試行してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从钥匙串移除 API 密钥。请点按“清除”重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法從鑰匙圈移除 API 金鑰。請按一下「清除」再試一次。"
+          }
+        }
+      }
+    },
     "Couldn’t save the translated image." : {
       "localizations" : {
         "es" : {
@@ -15750,6 +15427,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法用 %1$@ 翻譯。已在這台 Mac 上翻譯成%2$@。"
+          }
+        }
+      }
+    },
+    "Couldn’t update Favorites for %lld captures." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo actualizar Favoritos para %lld capturas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de mettre à jour les favoris pour %lld captures."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld件のキャプチャのお気に入りを更新できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更新 %lld 个项目的收藏状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法更新 %lld 個項目的喜好項目狀態。"
+          }
+        }
+      }
+    },
+    "Couldn’t update Favorites for this capture." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo actualizar Favoritos para esta captura."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de mettre à jour les favoris pour cette capture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このキャプチャのお気に入りを更新できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更新此项目的收藏状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法更新此項目的喜好項目狀態。"
           }
         }
       }
@@ -16884,70 +16629,70 @@
         }
       }
     },
-    "DeepL accepted the key: %@ characters used this billing period." : {
+    "DeepL key verified. Character usage this billing period · %@" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL aceptó la clave: %@ caracteres usados en este período de facturación."
+            "value" : "Clave de DeepL verificada. Caracteres usados en este período de facturación · %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL a accepté la clé : %@ caractères utilisés pendant cette période de facturation."
+            "value" : "Clé DeepL vérifiée. Caractères utilisés sur la période de facturation · %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepLがキーを受け付けました。この請求期間の使用文字数：%@"
+            "value" : "DeepLのキーを確認しました。今請求期間の使用文字数 · %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL 已接受密钥：本计费周期已用 %@ 个字符。"
+            "value" : "DeepL 密钥已验证。本计费周期已用字符数 · %@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL 已接受密鑰：本計費週期已用 %@ 個字元。"
+            "value" : "已驗證 DeepL 金鑰。本計費週期已用字元數 · %@"
           }
         }
       }
     },
-    "DeepL accepted the key: %@ of %@ characters used this billing period." : {
+    "DeepL key verified. Character usage this billing period · %@ / %@" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL aceptó la clave: %1$@ de %2$@ caracteres usados en este período de facturación."
+            "value" : "Clave de DeepL verificada. Caracteres usados en este período de facturación · %@ / %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL a accepté la clé : %1$@ caractères sur %2$@ utilisés pendant cette période de facturation."
+            "value" : "Clé DeepL vérifiée. Caractères utilisés sur la période de facturation · %@ / %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepLがキーを受け付けました。この請求期間の使用文字数：%1$@ / %2$@"
+            "value" : "DeepLのキーを確認しました。今請求期間の使用文字数 · %@ / %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL 已接受密钥：本计费周期已用 %1$@ 个字符，共 %2$@ 个。"
+            "value" : "DeepL 密钥已验证。本计费周期已用字符数 · %@ / %@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepL 已接受密鑰：本計費週期已用 %1$@ 個字元，共 %2$@ 個。"
+            "value" : "已驗證 DeepL 金鑰。本計費週期已用字元數 · %@ / %@"
           }
         }
       }
@@ -17791,7 +17536,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已删除 %lld 个截图"
+            "value" : "已删除 %lld 个项目"
           }
         },
         "zh-Hant" : {
@@ -20305,6 +20050,108 @@
         }
       }
     },
+    "Estimated upload at %lld%% of the original size." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño de subida estimado del %lld%% del original."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taille d’envoi estimée à %lld%% de l’original."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のサイズの約%lld%%でアップロードします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预计上传大小为原图的 %lld%%。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預計上傳大小為原圖的 %lld%%。"
+          }
+        }
+      }
+    },
+    "Estimated upload of %lld pieces at %lld%% of the original size." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se estima que se subirán %1$lld partes al %2$lld%% del tamaño original."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi estimé de %1$lld parties à %2$lld%% de la taille d’origine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のサイズの%2$lld%%で約%1$lld個に分割してアップロードします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预计分为 %1$lld 块上传，大小为原图的 %2$lld%%。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預計分成 %1$lld 塊上傳，大小為原圖的 %2$lld%%。"
+          }
+        }
+      }
+    },
+    "Estimated upload of %lld pieces." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se estima que se subirán %lld partes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi estimé de %lld parties."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約%lld個に分割してアップロードします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预计分为 %lld 块上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預計分成 %lld 塊上傳。"
+          }
+        }
+      }
+    },
     "Every choice in Settings goes back to how it was when OhMyShot was installed. Your shortcuts, upload destinations, cloud reading, language, approved apps, and capture history stay as they are." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -20779,40 +20626,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在輸出 Studio 影片，百分之 %lld"
-          }
-        }
-      }
-    },
-    "Exposes OhMyShot’s Studio timeline editor over a local user-only Model Context Protocol (MCP) server so AI coding tools like Claude Code, Codex, and Cursor can inspect clicks and pauses, render preview frames, add zooms up to 10×, cut, split, add titles, and export videos. Every batch edit stays a single Undo step. Off by default with zero background activity." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Expone el editor de línea de tiempo Studio de OhMyShot mediante un servidor local Model Context Protocol (MCP) exclusivo del usuario para que Claude Code, Codex y Cursor inspeccionen clics y pausas, rendericen fotogramas, añadan zooms hasta 10×, corten, dividan, agreguen títulos y exporten vídeos. Cada lote es un solo paso de deshacer. Desactivado por defecto sin actividad en segundo plano."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Expose l’éditeur de timeline Studio d’OhMyShot via un serveur local Model Context Protocol (MCP) réservé à l’utilisateur afin que Claude Code, Codex et Cursor puissent inspecter clics et pauses, rendre des images d’aperçu, ajouter des zooms jusqu’à 10×, couper, scinder, ajouter des titres et exporter des vidéos. Chaque lot correspond à une seule annulation. Désactivé par défaut, aucune activité en arrière-plan."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "現在のユーザー専用のローカル Model Context Protocol（MCP）サーバー経由で OhMyShot の Studio タイムラインエディタを公開し、Claude Code・Codex・Cursor などの AI ツールがクリックや無音の確認、プレビューフレームの描画、最大10×ズームの追加、カット、分割、タイトル追加、書き出しを行えるようにします。一括編集は1回の取り消し操作として扱われます。デフォルトはオフでバックグラウンド負荷ゼロです。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通过仅限当前用户的本地 Model Context Protocol（MCP）服务器开放 OhMyShot 的 Studio 时间轴编辑器，让 Claude Code、Codex、Cursor 等 AI 工具检查点击与停顿、渲染预览帧、添加最高 10× 缩放、剪切、拆分、添加标题并导出视频。每次批量编辑均为单次撤销步骤。默认关闭，零后台活动。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "透過僅限目前使用者的本機 Model Context Protocol（MCP）伺服器開放 OhMyShot 的 Studio 時間軸編輯器，讓 Claude Code、Codex、Cursor 等 AI 工具檢查點擊與停頓、算繪預覽影格、加入最高 10× 縮放、剪輯、分割、加入標題並匯出影片。每次批次編輯均為單次還原步驟。預設關閉，零背景活動。"
           }
         }
       }
@@ -23973,36 +23786,36 @@
         }
       }
     },
-    "Hidden from recordings (click to include in recordings)" : {
+    "Hidden from OhMyShot area and display recordings. Click to include." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oculto en grabaciones (clic para incluir en grabaciones)"
+            "value" : "Se oculta en las grabaciones de área y pantalla de OhMyShot. Haz clic para incluir."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Masqué dans les enregistrements (cliquer pour l’inclure)"
+            "value" : "Masqué dans les enregistrements de zone et d’écran d’OhMyShot. Cliquez pour inclure."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "収録から除外中（クリックで収録に含める）"
+            "value" : "OhMyShotの範囲収録と画面収録には含まれません。クリックで表示します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在录制中隐藏（点按以包含在录制中）"
+            "value" : "已从 OhMyShot 的区域录制和显示器录制中隐藏。点按可包含。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在錄製中隱藏（按一下以包含在錄製中）"
+            "value" : "已從 OhMyShot 的區域和顯示器錄影中隱藏。按一下可包含。"
           }
         }
       }
@@ -24961,41 +24774,6 @@
         }
       }
     },
-    "How the service is spoken to. Most services, and Ollama and LM Studio on this Mac, take OpenAI’s Chat Completions; Claude takes Anthropic’s Messages." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cómo se habla con el servicio. La mayoría de los servicios, y Ollama y LM Studio en este Mac, aceptan Chat Completions de OpenAI; Claude usa Messages de Anthropic."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La façon de parler au service. La plupart des services, ainsi qu’Ollama et LM Studio sur ce Mac, acceptent les Chat Completions d’OpenAI ; Claude utilise les Messages d’Anthropic."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "サービスとのやり取りの方式です。ほとんどのサービスと、このMac上のOllamaやLM StudioはOpenAIのChat Completionsを受け付けます。ClaudeはAnthropicのMessagesを使います。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与服务通信的方式。大多数服务，以及这台 Mac 上的 Ollama 和 LM Studio，都接受 OpenAI 的 Chat Completions；Claude 使用 Anthropic 的 Messages。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "與服務溝通的方式。大多數服務，以及這台 Mac 上的 Ollama 和 LM Studio，都接受 OpenAI 的 Chat Completions；Claude 使用 Anthropic 的 Messages。"
-          }
-        }
-      }
-    },
     "How to find the link in the server’s answer, as in ShareX: {json:path.to.link}, {response}, {header:Location}. Empty means the whole answer is the link." : {
       "localizations" : {
         "es" : {
@@ -25730,41 +25508,6 @@
         }
       }
     },
-    "Include window shadow captures the window’s native shadow; Background around windows is added outside the captured window. Screenshot background uses the automatic background from Screenshots, except Rounded corners and shadow is skipped because windows already have native rounded corners and a separately controlled native shadow. For an ordinary single-window capture, Shift toggles the chosen background off or on (a saved preset becomes transparent); in All-in-One, Shift adds or removes windows from the selection." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La sombra de la ventana es su sombra nativa y se captura junto con ella; el fondo alrededor de las ventanas se añade fuera de la ventana capturada. «Fondo de capturas» usa el fondo automático de Capturas, excepto «Esquinas redondeadas y sombra», que se omite porque las ventanas ya tienen esquinas redondeadas y una sombra nativa controlada por separado. En una captura normal de una sola ventana, Mayúsculas activa o desactiva el fondo elegido (un fondo guardado pasa a ser transparente); en Todo en uno, Mayúsculas añade o quita ventanas de la selección."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "L’option « Inclure l’ombre de la fenêtre » capture l’ombre native de la fenêtre ; l’arrière-plan autour des fenêtres est ajouté à l’extérieur de la fenêtre capturée. « Arrière-plan des captures » utilise l’arrière-plan automatique choisi dans Captures, sauf « Coins arrondis et ombre », ignoré car les fenêtres ont déjà leurs coins arrondis et une ombre native réglée séparément. Pour une capture classique d’une seule fenêtre, Maj active ou désactive l’arrière-plan choisi (un préréglage enregistré devient transparent) ; dans Tout-en-un, Maj ajoute ou retire des fenêtres de la sélection."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「ウインドウの影を含める」はウインドウ本来の影をキャプチャします。ウインドウ周囲の背景は、キャプチャしたウインドウの外側に追加されます。「スクリーンショットの背景」は「スクリーンショット」で選択した自動背景を使いますが、「角丸と影」はウインドウに元からある角丸と、別設定のネイティブな影が重複しないよう省略します。通常の単一ウインドウ撮影では Shift キーで選択中の背景を切り替えます（保存済みプリセットは透明になります）。All-in-One では Shift キーでウインドウを選択／解除します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“包含窗口阴影”会捕获窗口自身的原生阴影；窗口周围背景会添加在窗口之外。“截图背景”使用“截图”设置中的自动背景，但窗口会跳过“圆角与阴影”，因为窗口已有原生圆角，原生阴影由单独设置控制。普通单窗口截图中，按住 Shift 可切换所选背景的开/关（保存的预设会变为透明）；在 All-in-One 中，Shift 用于添加或移除窗口。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「包含視窗陰影」會擷取視窗本身的原生陰影；視窗周圍背景會加在視窗之外。「截圖背景」使用「截圖」設定中的自動背景，但視窗會略過「圓角與陰影」，因為視窗已有原生圓角，原生陰影由個別設定控制。一般單一視窗截圖中，按住 Shift 可切換所選背景的開／關（已儲存的預設組合會變成透明）；在 All-in-One 中，Shift 用於新增或移除視窗。"
-          }
-        }
-      }
-    },
     "Include window shadow captures the window’s native shadow; Background around windows is added outside the captured window. Screenshot background uses the automatic background from Screenshots, except Rounded corners and shadow is skipped because windows already have native rounded corners and a separately controlled native shadow. Hold Option as you click a window to toggle the chosen background off or on (a saved preset becomes transparent); in All-in-One, Shift adds or removes windows from the selection." : {
       "localizations" : {
         "es" : {
@@ -25795,6 +25538,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「包含視窗陰影」會擷取視窗本身的原生陰影；視窗周圍背景會加在視窗之外。「截圖背景」使用「截圖」設定中的自動背景，但視窗會略過「圓角與陰影」，因為視窗已有原生圓角，原生陰影由個別設定控制。按一下視窗時按住 Option 可切換所選背景的開／關（已儲存的預設組合會變成透明）；在 All-in-One 中，Shift 用於新增或移除視窗。"
+          }
+        }
+      }
+    },
+    "Included in OhMyShot area and display recordings. Click to hide." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se incluye en las grabaciones de área y pantalla de OhMyShot. Haz clic para ocultar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inclus dans les enregistrements de zone et d’écran d’OhMyShot. Cliquez pour masquer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotの範囲収録と画面収録に含まれます。クリックで非表示にします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已包含在 OhMyShot 的区域录制和显示器录制中。点按可隐藏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已包含在 OhMyShot 的區域和顯示器錄影中。按一下可隱藏。"
           }
         }
       }
@@ -26328,40 +26105,6 @@
         }
       }
     },
-    "Its %@ are deleted from this Mac. Tables and charts are read as plain text until it’s downloaded again." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se eliminan sus %@ de este Mac. Las tablas y los gráficos se leerán como texto normal hasta que lo vuelvas a descargar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ses %@ sont supprimés de ce Mac. Les tableaux et graphiques sont lus comme du texte simple jusqu’à ce qu’il soit de nouveau téléchargé."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacから%@が削除されます。再度ダウンロードするまで、表やグラフは通常のテキストとして読み取られます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它占用的 %@ 将从这台 Mac 上删除。重新下载之前，表格和图表会按普通文字读取。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它佔用的 %@ 將從這台 Mac 上刪除。重新下載之前，表格和圖表會按一般文字讀取。"
-          }
-        }
-      }
-    },
     "Its %@ are deleted from this Mac. Text is read without it until it’s downloaded again." : {
       "localizations" : {
         "es" : {
@@ -26392,41 +26135,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它佔用的 %@ 將從這台 Mac 上刪除。重新下載之前，辨識文字時不會用到它。"
-          }
-        }
-      }
-    },
-    "Its API key is deleted from the Keychain." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Su clave de API se elimina del Llavero."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sa clé d’API est supprimée du trousseau."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "APIキーはキーチェーンから削除されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的 API 密钥会从钥匙串中删除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的 API 密鑰會從鑰匙圈中刪除。"
           }
         }
       }
@@ -27704,40 +27412,6 @@
         }
       }
     },
-    "Languages are downloaded once. After that, translation runs on this Mac without a connection." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los idiomas se descargan una vez. Después, la traducción se hace en este Mac sin conexión."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les langues sont téléchargées une seule fois. Ensuite, la traduction s’effectue sur ce Mac sans connexion."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "言語のダウンロードは一度だけです。その後は、翻訳はネットワーク接続なしでこのMac上で行われます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语言只需下载一次。之后，翻译将在这台 Mac 上离线进行。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "語言只需下載一次。之後翻譯就能在這台 Mac 上離線執行。"
-          }
-        }
-      }
-    },
     "Languages to download · Return opens a window" : {
       "localizations" : {
         "es" : {
@@ -28210,6 +27884,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本次儲存長度"
+          }
+        }
+      }
+    },
+    "Let AI tools inspect and edit Studio projects using a local MCP server for your account. Each batch in an open window has one Undo step. Edits made by package path are saved directly and cannot be undone. The server is off by default." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que las herramientas de IA consulten y editen proyectos de Studio mediante un servidor MCP local para tu cuenta. En una ventana abierta puedes deshacer cada lote en un paso. Las ediciones por ruta de paquete se guardan directamente y no se pueden deshacer. El servidor está desactivado por omisión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez les outils d’IA à consulter et modifier les projets Studio via un serveur MCP local réservé à votre compte. Chaque lot dans une fenêtre ouverte s’annule en une fois. Les modifications par chemin de paquet sont enregistrées directement et ne peuvent pas être annulées. Le serveur est désactivé par défaut."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のアカウント専用のローカルMCPサーバ経由で、AIツールがStudioプロジェクトを確認、編集できるようにします。開いたウインドウでは一括編集を1回で取り消せます。パッケージのパスを指定した編集は直接保存され、取り消せません。サーバはデフォルトでオフです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 AI 工具通过当前账户专用的本地 MCP 服务器查看和编辑 Studio 项目。在已打开的窗口中，每批编辑可以一次撤销。通过项目包路径进行的编辑会直接保存，无法撤销。服务器默认关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 AI 工具透過目前帳號專用的本機 MCP 伺服器檢視和編輯 Studio 專案。在已開啟的視窗中，每批編輯可一次還原。透過專案套件路徑進行的編輯會直接儲存，無法還原。伺服器預設為關閉。"
           }
         }
       }
@@ -28823,6 +28531,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "即時翻譯顯示方式"
+          }
+        }
+      }
+    },
+    "Live Translate repeatedly reads the selected area and sends recognized text to your chosen translation service when enabled. Place translations over or beside the original text. You can include them in OhMyShot area and display recordings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducción en directo lee continuamente el área seleccionada y envía el texto reconocido al servicio de traducción que hayas activado. Coloca las traducciones sobre el texto original o a su lado. Puedes incluirlas en las grabaciones de áreas y pantallas de OhMyShot."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduction en direct lit régulièrement la zone sélectionnée et envoie le texte reconnu au service de traduction choisi s’il est activé. Affichez les traductions sur le texte d’origine ou à côté. Vous pouvez les inclure dans les enregistrements de zone ou d’écran d’OhMyShot."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブ翻訳は選択範囲を繰り返し読み取ります。翻訳サービスを有効にすると、認識したテキストがそのサービスに送られます。訳文は原文の上または横に表示でき、OhMyShotの範囲収録と画面収録に含められます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实时翻译会持续读取所选区域。启用翻译服务后，识别出的文本会发送到所选服务。译文可覆盖原文或显示在旁边，也可包含在 OhMyShot 的区域录制和显示器录制中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即時翻譯會持續讀取所選區域。啟用翻譯服務後，辨識出的文字會傳送到所選服務。譯文可覆蓋原文或顯示在旁邊，也可包含在 OhMyShot 的區域和顯示器錄影中。"
           }
         }
       }
@@ -31307,7 +31049,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已将 %lld 个截图移到废纸篓"
+            "value" : "已将 %lld 个项目移到废纸篓"
           }
         },
         "zh-Hant" : {
@@ -32543,41 +32285,6 @@
         }
       }
     },
-    "No cloud models" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No hay modelos en la nube"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun modèle cloud"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クラウドモデルはありません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有云端模型"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有雲端模型"
-          }
-        }
-      }
-    },
     "No destinations yet" : {
       "localizations" : {
         "es" : {
@@ -33233,36 +32940,36 @@
         }
       }
     },
-    "OhMyShot checks at launch and about every six hours through its website, with GitHub as a backup. It asks before downloading. Update reminders stay until you install the new version." : {
+    "OhMyShot checks at launch and about every six hours through its website, with GitHub as a backup. It asks before downloading. Update reminders stay until you install or skip that version." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot busca actualizaciones al iniciarse y aproximadamente cada seis horas en su web, con GitHub como alternativa. Pide permiso antes de descargar. Los avisos permanecen hasta que instales la nueva versión."
+            "value" : "OhMyShot busca actualizaciones al iniciarse y aproximadamente cada seis horas en su web, con GitHub como alternativa. Pregunta antes de descargar. Los avisos se mantienen hasta que instales u omitas esa versión."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot recherche les mises à jour au lancement et environ toutes les six heures sur son site, avec GitHub en secours. Il demande votre accord avant le téléchargement. Les rappels restent visibles jusqu’à l’installation de la nouvelle version."
+            "value" : "OhMyShot recherche les mises à jour au lancement et environ toutes les six heures sur son site, ou sur GitHub si nécessaire. Il vous demande confirmation avant le téléchargement. Les rappels persistent jusqu’à ce que vous installiez ou ignoriez cette version."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot は起動時と約6時間ごとに公式サイトで更新を確認し、接続できない場合は GitHub を使用します。ダウンロード前に確認します。更新の通知は、新しいバージョンをインストールするまで表示されます。"
+            "value" : "OhMyShotは起動時と約6時間ごとに公式サイトでアップデートを確認し、接続できない場合はGitHubを使用します。ダウンロードの前に確認を求めます。そのバージョンをインストールするかスキップするまで通知が続きます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot 在启动时及大约每六小时通过官网检查更新，GitHub 作为备用。下载前会征求你的同意，更新提示会持续显示，直到安装新版本。"
+            "value" : "OhMyShot 会在启动时及此后大约每六小时通过官网检查更新，必要时改用 GitHub。下载前会询问你。安装或跳过相应版本后，更新提醒将停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot 在啟動時及大約每六小時透過官網檢查更新，GitHub 作為備用。下載前會徵求你的同意，更新提示會持續顯示，直到安裝新版本。"
+            "value" : "OhMyShot 會在啟動時及此後大約每六小時透過官網檢查更新，必要時改用 GitHub。下載前會先詢問你。安裝或略過該版本後，更新提醒就會停止。"
           }
         }
       }
@@ -33741,13 +33448,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 %lld 个截图"
+            "value" : "打开 %lld 个项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打開 %lld 張截圖"
+            "value" : "打開 %lld 個項目"
           }
         }
       }
@@ -34430,41 +34137,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Studio 時間軸編輯器中開啟，以使用縮放、分割、標題、轉場和剪輯功能"
-          }
-        }
-      }
-    },
-    "OpenAI-compatible" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compatible con OpenAI"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compatible OpenAI"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenAI互換"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenAI 兼容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenAI 相容"
           }
         }
       }
@@ -35637,6 +35309,40 @@
         }
       }
     },
+    "Permanently deletes captures. Quick Access allows Undo only if a delay is set. History allows Undo for one capture and asks for confirmation for a batch. Deleting from a card also removes its own unchanged saved copy." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina las capturas de forma permanente. El acceso rápido solo permite deshacer si se ha fijado un plazo. El historial permite deshacer una eliminación individual y pide confirmación para un grupo. Al eliminar desde una tarjeta también se borra la copia que guardó esa tarjeta si no se ha modificado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprime définitivement les captures. L’accès rapide ne permet d’annuler que si un délai est défini. L’historique permet d’annuler la suppression d’une capture et demande confirmation pour plusieurs. Supprimer depuis une carte efface aussi la copie enregistrée par cette carte si elle est restée intacte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャを完全に削除します。クイックアクセスで取り消せるのは猶予時間がある場合のみです。履歴では1件の削除を取り消せます。複数の場合は削除前に確認します。カードから削除すると、そのカードで保存した未変更のコピーも削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久删除截图或录制。快速访问仅在设有延迟时允许撤销。历史记录中删除单个项目可以撤销，批量删除前会要求确认。从卡片删除还会移除该卡片保存且未经更改的副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久刪除截圖或錄影。快速取用僅在設有延遲時允許還原。記錄中刪除單一項目可以還原，批次刪除前會要求確認。從卡片刪除也會移除該卡片儲存且未經更改的副本。"
+          }
+        }
+      }
+    },
     "Permissions" : {
       "localizations" : {
         "es" : {
@@ -36783,6 +36489,40 @@
         }
       }
     },
+    "Preparing text recognition…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando el reconocimiento de texto…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation de la reconnaissance de texte…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキスト認識を準備中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备文字识别…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備文字辨識⋯"
+          }
+        }
+      }
+    },
     "Preparing text recognition… · Esc" : {
       "localizations" : {
         "es" : {
@@ -37153,41 +36893,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "列印…"
-          }
-        }
-      }
-    },
-    "Protocol" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Protocolo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Protocole"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "プロトコル"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "协议"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "協定"
           }
         }
       }
@@ -37907,41 +37612,6 @@
         }
       }
     },
-    "Read a picture with a model you have an account with, such as Claude, GPT, or Qwen, where this Mac reads it poorly: handwriting, dense tables, complex layouts. Nothing is sent until you choose Read with… in the Recognized Text window; then the picture goes from this Mac straight to the service, which may charge for it. Keys stay in the Keychain." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lee una imagen con un modelo en el que tengas cuenta, como Claude, GPT o Qwen, donde este Mac la lee mal: escritura a mano, tablas densas, maquetaciones complejas. No se envía nada hasta que eliges Leer con… en la ventana Texto reconocido; entonces la imagen va de este Mac directamente al servicio, que puede cobrar por ello. Las claves se quedan en el Llavero."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lisez une image avec un modèle pour lequel vous avez un compte, comme Claude, GPT ou Qwen, là où ce Mac la lit mal : écriture manuscrite, tableaux denses, mises en page complexes. Rien n’est envoyé tant que vous ne choisissez pas Lire avec… dans la fenêtre Texte reconnu ; l’image part alors de ce Mac directement vers le service, qui peut la facturer. Les clés restent dans le trousseau."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacがうまく読み取れない画像（手書き、細かい表、複雑なレイアウト）を、Claude、GPT、Qwenなど、アカウントを持っているモデルで読み取ります。「認識されたテキスト」ウインドウで「…で読み取る」を選ぶまで何も送信されません。選ぶと画像はこのMacからそのサービスへ直接送られ、料金がかかる場合があります。キーはキーチェーンに残ります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在这台 Mac 读不好的地方（手写、密集的表格、复杂的版式），用你有账户的模型读取图片，比如 Claude、GPT 或通义千问。在“识别的文字”窗口中选择“用…读取”之前，什么都不会发送；选择后，图片直接从这台 Mac 发送到该服务，服务可能会为此收费。密钥保留在钥匙串中。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在這台 Mac 讀不好的地方（手寫、密集的表格、複雜的版面），用你有帳號的模型讀取圖片，例如 Claude、GPT 或通義千問。在「辨識出的文字」視窗中選擇「用…讀取」之前，什麼都不會傳送；選擇後，圖片會直接從這台 Mac 傳送到該服務，服務可能會為此收費。密鑰保留在鑰匙圈中。"
-          }
-        }
-      }
-    },
     "Read as handwriting on this Mac" : {
       "localizations" : {
         "es" : {
@@ -38120,41 +37790,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動讀取於"
-          }
-        }
-      }
-    },
-    "Read on this Mac" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leído en este Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lu sur ce Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacで読み取り"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在这台 Mac 上读取"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在這台 Mac 上讀取"
           }
         }
       }
@@ -38505,77 +38140,37 @@
         }
       }
     },
-    "Reading with %@… %@ characters" : {
+    "Reading with %@… %@" : {
+      "comment" : "Reading with a model. The second argument is a localized character count, including the unit.",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Reading with %1$@… %2$@ characters"
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leyendo con %1$@… %2$@ caracteres"
+            "value" : "Leyendo con %1$@… %2$@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lecture avec %1$@… %2$@ caractères"
+            "value" : "Lecture avec %1$@… %2$@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@で読み取り中… %2$@文字"
+            "value" : "%1$@で読み取り中… %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在用 %1$@ 读取… %2$@ 个字符"
+            "value" : "正在用 %1$@ 读取… %2$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在用 %1$@ 讀取… %2$@ 個字元"
-          }
-        }
-      }
-    },
-    "Reads a small picture of a few words with this model, to check the address, the model, and the key." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lee con este modelo una imagen pequeña con unas palabras, para comprobar la dirección, el modelo y la clave."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lit avec ce modèle une petite image de quelques mots, pour vérifier l’adresse, le modèle et la clé."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "数語が書かれた小さな画像をこのモデルで読み取り、アドレス、モデル、キーを確認します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用这个模型读取一张有几个词的小图片，以检查地址、模型和密钥。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用這個模型讀取一張有幾個字的小圖片，以檢查位址、模型和密鑰。"
+            "value" : "正在用 %1$@ 讀取… %2$@"
           }
         }
       }
@@ -39562,19 +39157,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las grabaciones son archivos MP4. H.264 se reproduce en todas partes; las grabaciones de más de 4096 píxeles de ancho o alto usan HEVC, ya que H.264 no puede codificarlas por hardware. HEVC crea archivos más pequeños, pero algunos reproductores y navegadores no pueden reproducirlo."
+            "value" : "Las grabaciones son archivos MP4. H.264 ofrece amplia compatibilidad. Si el ancho o el alto supera los 4096 píxeles se usa HEVC por los límites de la codificación de H.264 por hardware. HEVC crea archivos más pequeños, pero algunos reproductores, navegadores y formularios de subida no lo admiten."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les enregistrements sont des fichiers MP4. H.264 est lisible partout ; les enregistrements de plus de 4096 pixels de large ou de haut utilisent HEVC, que H.264 ne peut pas encoder matériellement. HEVC produit des fichiers plus légers, mais certains lecteurs et navigateurs ne le prennent pas en charge."
+            "value" : "Les enregistrements sont au format MP4. H.264 est largement compatible. Au-delà de 4 096 pixels en largeur ou en hauteur, les limites de l’encodage matériel H.264 imposent HEVC. Les fichiers HEVC sont plus petits, mais certains lecteurs, navigateurs et formulaires d’envoi n’acceptent pas ce format."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "収録は MP4 ファイルになります。H.264 はほぼすべての環境で再生できますが、幅または高さが 4096 ピクセルを超える収録ではハードウェアエンコードの制限により HEVC を使用します。HEVC はファイルサイズが小さくなりますが、一部のプレーヤーやブラウザでは再生できないことがあります。"
+            "value" : "収録はMP4ファイルになります。H.264は多くの環境で再生できます。幅または高さが4096ピクセルを超える場合は、H.264のハードウェアエンコードの制限によりHEVCを使用します。HEVCはファイルサイズが小さくなりますが、一部のプレーヤー、ブラウザ、アップロードフォームは対応していません。"
           }
         },
         "zh-Hans" : {
@@ -39689,40 +39284,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "錄影不會保留在任何地方。"
-          }
-        }
-      }
-    },
-    "Records your voice with screen recordings. Without it, recordings keep only the Mac’s sound." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Graba tu voz con las grabaciones de pantalla. Sin él, las grabaciones solo conservan el sonido del Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistre votre voix avec les enregistrements d’écran. Sans lui, les enregistrements ne gardent que le son du Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面収録であなたの声を録音します。許可しない場合、収録には Mac の音声のみが残ります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在屏幕录制时录下你的声音。没有此权限，录制只保留 Mac 的声音。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在螢幕錄製時錄下你的聲音。沒有此權限，錄製只保留 Mac 的聲音。"
           }
         }
       }
@@ -39859,6 +39420,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「減少透明度」或「增加對比」已開啟，因此此視窗會保持不透明。"
+          }
+        }
+      }
+    },
+    "Reduced-resolution preview" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista previa de resolución reducida"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçu en résolution réduite"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低解像度プレビュー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低分辨率预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低解析度預覽"
           }
         }
       }
@@ -40103,41 +39698,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許「輸入監控」後需要重新啟動。"
-          }
-        }
-      }
-    },
-    "Remind Me Tomorrow" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recordármelo mañana"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Me rappeler demain"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "明日通知する"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "明天提醒我"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "明天提醒我"
           }
         }
       }
@@ -41764,13 +41324,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "恢复 %lld 个截图"
+            "value" : "恢复 %lld 个项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "還原 %lld 張截圖"
+            "value" : "還原 %lld 個項目"
           }
         }
       }
@@ -44944,6 +44504,46 @@
         }
       }
     },
+    "SEARCH_KEYWORDS_MENU_BAR_BASIC" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "status bar, menubar, tray, hide icon, list view"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barra de estado, barra de menús, icono, bandeja del sistema, ocultar icono, vista de lista"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "barre d’état, barre des menus, icône, zone de notification, masquer l’icône, présentation en liste"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステータスバー, メニューバーアイコン, システムトレイ, アイコンを隠す, リスト表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "状态栏, 菜单栏图标, 系统托盘, 隐藏图标, 列表视图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "狀態列, 選單列圖像, 系統匣, 隱藏圖像, 列表顯示方式"
+          }
+        }
+      }
+    },
     "SEARCH_KEYWORDS_MICROPHONE" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -46785,13 +46385,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "存储 %lld 个截图"
+            "value" : "存储 %lld 个项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "儲存 %lld 張截圖"
+            "value" : "儲存 %lld 個項目"
           }
         }
       }
@@ -46860,40 +46460,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "另存新檔…"
-          }
-        }
-      }
-    },
-    "Save Instant Replay" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guardar repetición instantánea"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrer le replay instantané"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "インスタントリプレイを保存"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存即时回放"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存即時回放"
           }
         }
       }
@@ -47194,7 +46760,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“存储”以及截图后自动存储时，会先询问文件名，并预填上方的名称。按下 Return 键存储；按下 Esc 键则不存储。由 URL 命令或快捷键发起的存储不会询问，“全部存储”或卡片在关闭时自动存储也不会询问。"
+            "value" : "选择“存储”或在截图后自动存储时，会先询问文件名，并预填上方的名称。按 Return 键存储，按 Esc 键取消。由 URL 命令或“快捷指令”发起的存储不会询问。“全部存储”和卡片关闭时的自动存储也不会询问。"
           }
         },
         "zh-Hant" : {
@@ -48448,41 +48014,6 @@
         }
       }
     },
-    "Send" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "送信"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "傳送"
-          }
-        }
-      }
-    },
     "Send by Email" : {
       "localizations" : {
         "es" : {
@@ -48553,205 +48084,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "傳送選用的使用資料"
-          }
-        }
-      }
-    },
-    "Send this picture to %@ and read it with %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Send this picture to %1$@ and read it with %2$@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar esta imagen a %1$@ y leerla con %2$@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer cette image à %1$@ et la lire avec %2$@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この画像を%1$@に送信して%2$@で読み取ります"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将这张图片发送到 %1$@，并用 %2$@ 读取"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將這張圖片傳送到 %1$@，並用 %2$@ 讀取"
-          }
-        }
-      }
-    },
-    "Send this picture to %@ and read it with %@. It goes at %lld%% of its size." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Send this picture to %1$@ and read it with %2$@. It goes at %3$lld%% of its size."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar esta imagen a %1$@ y leerla con %2$@. Se envía al %3$lld%% de su tamaño."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer cette image à %1$@ et la lire avec %2$@. Elle part à %3$lld %% de sa taille."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この画像を%1$@に送信して%2$@で読み取ります。元のサイズの%3$lld%%で送信されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将这张图片发送到 %1$@，并用 %2$@ 读取。它会以原尺寸的 %3$lld%% 发送。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將這張圖片傳送到 %1$@，並用 %2$@ 讀取。它會以原尺寸的 %3$lld%% 傳送。"
-          }
-        }
-      }
-    },
-    "Send this picture to %@ and read it with %@. It goes in %lld pieces, at %lld%% of its size." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Send this picture to %1$@ and read it with %2$@. It goes in %3$lld pieces, at %4$lld%% of its size."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar esta imagen a %1$@ y leerla con %2$@. Se envía en %3$lld partes, al %4$lld%% de su tamaño."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer cette image à %1$@ et la lire avec %2$@. Elle part en %3$lld morceaux, à %4$lld %% de sa taille."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この画像を%1$@に送信して%2$@で読み取ります。%3$lld個に分け、元のサイズの%4$lld%%で送信されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将这张图片发送到 %1$@，并用 %2$@ 读取。它会分成 %3$lld 块，以原尺寸的 %4$lld%% 发送。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將這張圖片傳送到 %1$@，並用 %2$@ 讀取。它會分成 %3$lld 塊，以原尺寸的 %4$lld%% 傳送。"
-          }
-        }
-      }
-    },
-    "Send this picture to %@ and read it with %@. It goes in %lld pieces." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Send this picture to %1$@ and read it with %2$@. It goes in %3$lld pieces."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar esta imagen a %1$@ y leerla con %2$@. Se envía en %3$lld partes."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer cette image à %1$@ et la lire avec %2$@. Elle part en %3$lld morceaux."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この画像を%1$@に送信して%2$@で読み取ります。%3$lld個に分けて送信されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将这张图片发送到 %1$@，并用 %2$@ 读取。它会分成 %3$lld 块发送。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將這張圖片傳送到 %1$@，並用 %2$@ 讀取。它會分成 %3$lld 塊傳送。"
-          }
-        }
-      }
-    },
-    "Send this picture to %@?" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "¿Enviar esta imagen a %@?"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer cette image à %@ ?"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この画像を%@に送信しますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要将这张图片发送到 %@ 吗？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要將這張圖片傳送到 %@ 嗎？"
           }
         }
       }
@@ -49071,41 +48403,6 @@
         }
       }
     },
-    "Set up a model under Cloud reading to translate with it." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configura un modelo en Lectura en la nube para traducir con él."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configurez un modèle dans Lecture dans le cloud pour traduire avec."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「クラウド読み取り」でモデルを設定すると、そのモデルで翻訳できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在“云端读取”中设置一个模型，即可用它翻译。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在「雲端讀取」中設定一個模型，即可用它翻譯。"
-          }
-        }
-      }
-    },
     "Sets the automatic background for new captures. Rounded corners and shadow rounds area and display captures and adds a soft shadow. Window captures keep native rounded corners; their native shadow is controlled separately in Capture › Windows. In Capture › Windows, Screenshot background uses the saved preset selected here, skipping Rounded corners and shadow for windows. Save a background as a preset with the editor’s Background tool." : {
       "localizations" : {
         "es" : {
@@ -49299,13 +48596,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "共享 %lld 个截图…"
+            "value" : "共享 %lld 个项目…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "分享 %lld 張截圖…"
+            "value" : "分享 %lld 個項目…"
           }
         }
       }
@@ -49724,6 +49021,40 @@
         }
       }
     },
+    "Show Clicks marks clicks with system circles or accent rings. A standard single-window recording uses system circles. Studio and cursor-camera recordings draw their own effects. You can edit them in Studio." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar clics marca cada clic con círculos del sistema o anillos del color de acento. Una grabación estándar de una sola ventana usa círculos del sistema. Studio y la cámara de cursor dibujan sus propios efectos. Puedes editarlos en Studio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les clics utilise les cercles du système ou des anneaux de la couleur d’accentuation. L’enregistrement standard d’une seule fenêtre utilise les cercles du système. Studio et la caméra du pointeur produisent leurs propres effets. Vous pouvez les modifier dans Studio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「クリックを表示」ではシステムの円またはアクセントカラーのリングを表示します。通常の単一ウインドウ収録ではシステムの円を使います。Studioとカーソルカメラでは独自のエフェクトを描画します。Studioで編集できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“显示点按”可使用系统圆圈或强调色圆环。标准的单窗口录制使用系统圆圈。Studio 和光标相机录制会绘制自己的效果。你可以在 Studio 中编辑这些效果。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「顯示點按」可使用系統圓圈或強調色圓環。標準的單一視窗錄影使用系統圓圈。Studio 和游標相機錄影會繪製自己的效果。你可以在 Studio 中編輯這些效果。"
+          }
+        }
+      }
+    },
     "Show Fewer" : {
       "localizations" : {
         "es" : {
@@ -49788,6 +49119,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示群組"
+          }
+        }
+      }
+    },
+    "Show Keystrokes needs Input Monitoring. It can show shortcuts or typed keys near the bottom of the recording. Password fields are excluded. For a single window, only Studio can show captions, and only for keys sent to that window while it has focus." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar pulsaciones de teclas requiere permiso de monitorización de entrada. Puede mostrar atajos o teclas pulsadas en la parte inferior de la grabación. Los campos de contraseña se excluyen. Al grabar una sola ventana, solo Studio puede mostrar las pulsaciones enviadas a esa ventana mientras tenga el foco."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les touches nécessite l’autorisation de surveillance de l’entrée. Les raccourcis ou touches s’affichent en bas de l’enregistrement, sauf dans les champs de mot de passe. Pour une seule fenêtre, seul Studio peut afficher les touches qui lui sont destinées lorsqu’elle a le focus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「キー操作を表示」には入力監視の許可が必要です。ショートカットや入力したキーを収録画面の下部に表示できます。パスワード欄は対象外です。単一ウインドウの収録でキーを表示できるのはStudioのみで、そのウインドウにフォーカスがある間に送られたキーに限ります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“显示按键”需要输入监控权限。可以在录制画面底部显示快捷键或输入的按键，但不包含密码栏。单窗口录制仅支持在 Studio 中显示按键，而且只显示该窗口获得焦点时收到的按键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「顯示按鍵」需要輸入監控權限。可以在錄影畫面底部顯示快速鍵或輸入的按鍵，但不包含密碼欄位。單一視窗錄影只有 Studio 可顯示按鍵，而且只顯示該視窗取得焦點時收到的按鍵。"
           }
         }
       }
@@ -50649,6 +50014,40 @@
         }
       }
     },
+    "Show the previous result from %@ (⇧⌘R)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar el resultado anterior de %@ (⇧⌘R)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher le résultat précédent de %@ (⇧⌘R)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の前回の結果を表示（⇧⌘R）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示 %@ 上次的结果 (⇧⌘R)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示 %@ 上次的結果 (⇧⌘R)"
+          }
+        }
+      }
+    },
     "Show the text as read (⇧⌘T)" : {
       "localizations" : {
         "es" : {
@@ -50683,41 +50082,6 @@
         }
       }
     },
-    "Show the text read by" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostrar el texto leído por"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Afficher le texte lu par"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み取り元を表示"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示读取者"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示讀取者"
-          }
-        }
-      }
-    },
     "Show the text read on this Mac (⇧⌘R)" : {
       "localizations" : {
         "es" : {
@@ -50748,41 +50112,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示在這台 Mac 上讀取的文字（⇧⌘R）"
-          }
-        }
-      }
-    },
-    "Show the text read on this Mac, or the text %@ read" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Muestra el texto leído en este Mac o el texto que ha leído %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Affiche le texte lu sur ce Mac, ou le texte lu par %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacで読み取ったテキスト、または%@が読み取ったテキストを表示します"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示在这台 Mac 上读取的文字，或 %@ 读取的文字"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示在這台 Mac 上讀取的文字，或 %@ 讀取的文字"
           }
         }
       }
@@ -51021,6 +50350,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前顯示離線授權條款預覽。下載時仍會驗證此套件本身的授權條款。"
+          }
+        }
+      }
+    },
+    "Shows the current file size and checks the final size against your target. Automatic stop tries to end recording near the target. Finishing or converting the recording can produce a larger file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra el tamaño actual del archivo y compara el tamaño final con el objetivo. La parada automática intenta detener la grabación cerca del objetivo. Al finalizar o convertir la grabación, el archivo puede aumentar de tamaño."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche la taille actuelle du fichier et compare sa taille finale à la cible. L’arrêt automatique tente de terminer l’enregistrement à l’approche de la cible. La finalisation ou la conversion peut produire un fichier plus volumineux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のファイルサイズを表示し、完成後に目標サイズと比較します。自動停止は目標に近づくと収録の終了を試みます。仕上げや変換でファイルが大きくなることがあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示当前文件大小，并将最终大小与目标值进行比较。自动停止会尝试在接近目标大小时结束录制。录制完成处理或转换后，文件可能比目标值更大。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示目前的檔案大小，並將最終大小與目標值比較。自動停止會嘗試在接近目標大小時結束錄製。完成處理或轉換後，檔案可能會超過目標大小。"
           }
         }
       }
@@ -52426,41 +51789,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止緩衝。已儲存的片段不受影響。"
-          }
-        }
-      }
-    },
-    "Stop reading with %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dejar de leer con %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arrêter la lecture avec %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@での読み取りを中止"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止用 %@ 读取"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止用 %@ 讀取"
           }
         }
       }
@@ -54025,6 +53353,74 @@
         }
       }
     },
+    "The control bar shows the time and recording controls and stays out of the video. Click the time in the menu bar to stop while recording or open the controls while paused." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La barra muestra el tiempo y los controles de grabación sin aparecer en el vídeo. Haz clic en el tiempo de la barra de menús para detener la grabación o, si está en pausa, abrir los controles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La barre affiche la durée et les commandes sans apparaître dans la vidéo. Cliquez sur la durée dans la barre des menus pour arrêter l’enregistrement ou, en pause, afficher les commandes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コントロールバーには時間と収録操作が表示され、ビデオには映りません。メニューバーの時間をクリックすると、収録中は停止し、一時停止中は操作メニューが開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制栏显示录制时间和操作按钮，不会出现在视频中。录制时点按菜单栏中的时间可停止录制，暂停时点按则打开操作菜单。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制列顯示錄製時間和操作按鈕，不會出現在影片中。錄製時按一下選單列中的時間可停止錄製，暫停時按一下則會開啟操作選單。"
+          }
+        }
+      }
+    },
+    "The download lets this Mac translate offline. If a translation service is selected, OhMyShot tries it first, including when you retry." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La descarga permite traducir sin conexión en este Mac. Si eliges un servicio de traducción, OhMyShot lo prueba primero, incluso al reintentar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le téléchargement permet à ce Mac de traduire hors ligne. Si vous avez choisi un service de traduction, OhMyShot l’essaie en premier, même lors d’une nouvelle tentative."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードするとこのMacでオフライン翻訳ができます。翻訳サービスを選んでいる場合は、再試行時も先にそのサービスを使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载后，此 Mac 可以离线翻译。如果选择了翻译服务，OhMyShot 会优先尝试该服务，重试时也是如此。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載後，這部 Mac 可離線翻譯。若已選取翻譯服務，OhMyShot 會優先嘗試該服務，重試時也是如此。"
+          }
+        }
+      }
+    },
     "The edited recording couldn’t be kept" : {
       "localizations" : {
         "es" : {
@@ -54536,41 +53932,6 @@
         }
       }
     },
-    "The service’s address with its version, as its documentation gives it, such as https://api.openai.com/v1. Plain http:// works only on this Mac or your local network." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La dirección del servicio con su versión, tal como la indica su documentación, como https://api.openai.com/v1. http:// sin cifrar solo funciona en este Mac o en tu red local."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "L’adresse du service avec sa version, telle que sa documentation l’indique, comme https://api.openai.com/v1. http:// sans chiffrement ne fonctionne que sur ce Mac ou votre réseau local."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ドキュメントに記載されている、バージョンを含むサービスのアドレスです（例：https://api.openai.com/v1）。http:// はこのMacかローカルネットワーク上でのみ使えます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服务的地址（含版本），按其文档给出的写，例如 https://api.openai.com/v1。普通的 http:// 只能用于这台 Mac 或本地网络。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服務的位址（含版本），依其文件提供的寫，例如 https://api.openai.com/v1。一般的 http:// 只能用於這台 Mac 或區域網路。"
-          }
-        }
-      }
-    },
     "The service’s address with its version, as its documentation gives it. Plain http:// works only on this Mac or your local network." : {
       "localizations" : {
         "es" : {
@@ -54771,41 +54132,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它們會連同標註和文字一起離開擷取記錄，從垃圾桶放回也不會回到這裡。儲存在其他位置的副本不受影響。"
-          }
-        }
-      }
-    },
-    "This Mac" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ce Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMac"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这台 Mac"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這台 Mac"
           }
         }
       }
@@ -55308,41 +54634,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此快速鍵需要上傳目的地。請在「設定」›「分享」中加入一個，或關閉「上傳」。"
-          }
-        }
-      }
-    },
-    "This update includes improvements and fixes." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta actualización incluye mejoras y correcciones."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cette mise à jour apporte des améliorations et des corrections."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このアップデートには改善と不具合の修正が含まれています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此更新包含体验改进与问题修复。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此更新包含體驗改進與問題修正。"
           }
         }
       }
@@ -55857,40 +55148,6 @@
         }
       }
     },
-    "Tracks the live file size while recording and reports whether the finished recording met your target size. Turn on automatic stop to end the recording before exceeding the limit." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Supervisa el tamaño del archivo en tiempo real durante la grabación e informa si el archivo final cumplió el objetivo. Activa la detención automática para finalizar antes de superar el límite."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suit la taille du fichier en direct pendant l’enregistrement et indique si le fichier final respecte l’objectif. Activez l’arrêt automatique pour terminer avant de dépasser la limite."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "収録中にファイルサイズをリアルタイムで監視し、完了後に目標サイズに収まったかを通知します。自動停止をオンにすると上限を超える前に収録を終了します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "录制时实时跟踪文件大小，并在完成后报告是否符合目标大小。开启自动停止后，会在超出上限前自动结束录制。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "錄製時即時追蹤檔案大小，並在完成後報告是否符合目標大小。開啟自動停止後，會在超出上限前自動結束錄製。"
-          }
-        }
-      }
-    },
     "Transform" : {
       "localizations" : {
         "es" : {
@@ -56129,36 +55386,36 @@
         }
       }
     },
-    "Translate the text, and show the translation in the image (⇧⌘T)" : {
+    "Translate text (⇧⌘T). Only unedited on-device readings can also show translations on the image." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Traducir el texto y mostrar la traducción en la imagen (⇧⌘T)"
+            "value" : "Traducir texto (⇧⌘T). Solo las lecturas sin editar realizadas en el dispositivo permiten mostrar la traducción sobre la imagen."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Traduire le texte et afficher la traduction dans l’image (⇧⌘T)"
+            "value" : "Traduire le texte (⇧⌘T). Seul le texte reconnu sur l’appareil et non modifié permet aussi d’afficher la traduction sur l’image."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "テキストを翻訳して、イメージ内に翻訳を表示（⇧⌘T）"
+            "value" : "テキストを翻訳します（⇧⌘T）。画像にも訳文を表示できるのは、このデバイスで読み取り、編集していない場合のみです。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "翻译文字，并在图像中显示译文（⇧⌘T）"
+            "value" : "翻译文本（⇧⌘T）。只有未经编辑的本机识别结果才能同时在图片上显示译文。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "翻譯文字，並在影像中顯示譯文（⇧⌘T）"
+            "value" : "翻譯文字（⇧⌘T）。只有未經編輯的裝置端辨識結果才能同時在圖片上顯示譯文。"
           }
         }
       }
@@ -56521,40 +55778,6 @@
         }
       }
     },
-    "Translates with DeepL or Lara Translate, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. A model under Local AI runs on this Mac or your local network, and the text goes no further. When the service can’t translate, this Mac translates and says why." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduce con DeepL o Lara Translate, o con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Un modelo de IA local se ejecuta en este Mac o en tu red local, y el texto no va más allá. Cuando el servicio no puede traducir, este Mac traduce y explica por qué."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduit avec DeepL ou Lara Translate, ou avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Un modèle de la section IA locale tourne sur ce Mac ou sur votre réseau local, et le texte ne va pas plus loin. Quand le service ne peut pas traduire, ce Mac traduit et indique pourquoi."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacの代わりに、DeepLやLara Translate、または「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。「ローカルAI」のモデルはこのMacまたはローカルネットワーク上で動作し、テキストはその外へ出ません。サービスが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用 DeepL、Lara Translate 或你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。“本地 AI”下的模型运行在这台 Mac 或你的局域网中，文字不会再往外发送。服务无法翻译时，由这台 Mac 翻译，并说明原因。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用 DeepL、Lara Translate 或你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。「本機 AI」下的模型在這台 Mac 或你的區域網路中執行，文字不會再往外傳送。服務無法翻譯時，由這台 Mac 翻譯，並說明原因。"
-          }
-        }
-      }
-    },
     "Translates with DeepL, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the service can’t translate, this Mac translates and says why." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -56586,41 +55809,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用 DeepL 或你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。服務無法翻譯時，由這台 Mac 翻譯，並說明原因。"
-          }
-        }
-      }
-    },
-    "Translates with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. When the model can’t translate, this Mac translates and says why." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduce con un modelo que hayas configurado en Lectura en la nube, en lugar de este Mac: Traducir área y la ventana Texto reconocido envían el texto leído de la imagen, nunca la imagen, de este Mac directamente al servicio, que puede cobrar por ello. Cuando el modelo no puede traducir, este Mac traduce y explica por qué."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traduit avec un modèle configuré dans Lecture dans le cloud, à la place de ce Mac : Traduire une zone et la fenêtre Texte reconnu envoient le texte lu dans l’image, jamais l’image, de ce Mac directement au service, qui peut le facturer. Quand le modèle ne peut pas traduire, ce Mac traduit et indique pourquoi."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このMacの代わりに、「クラウド読み取り」で設定したモデルで翻訳します。「範囲を翻訳」と「認識されたテキスト」ウインドウは、画像から読み取ったテキストをこのMacからそのサービスへ直接送ります（画像は送りません）。料金がかかる場合があります。モデルが翻訳できないときは、このMacが翻訳し、その理由を表示します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用你在“云端读取”中设置的模型代替这台 Mac 翻译：“翻译区域”和“识别的文字”窗口会把从图片中读出的文字直接从这台 Mac 发送到该服务（不会发送图片），服务可能会为此收费。模型无法翻译时，由这台 Mac 翻译，并说明原因。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用你在「雲端讀取」中設定的模型取代這台 Mac 翻譯：「翻譯區域」和「辨識出的文字」視窗會把從圖片中讀出的文字直接從這台 Mac 傳送到該服務（不會傳送圖片），服務可能會為此收費。模型無法翻譯時，由這台 Mac 翻譯，並說明原因。"
           }
         }
       }
@@ -56859,41 +56047,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前無法使用翻譯。"
-          }
-        }
-      }
-    },
-    "Translation works on the text read on this Mac" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La traducción funciona con el texto leído en este Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La traduction porte sur le texte lu sur ce Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻訳はこのMacで読み取ったテキストに対してのみ使えます"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻译只对在这台 Mac 上读取的文字可用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻譯只適用於在這台 Mac 上讀取的文字"
           }
         }
       }
@@ -57336,41 +56489,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "試試文字更大或對比度更高的圖片，或用 %@ 讀取。"
-          }
-        }
-      }
-    },
-    "Try an image with larger text or more contrast, or read it with a cloud model." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prueba con una imagen con el texto más grande o con más contraste, o léela con un modelo en la nube."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Essayez une image au texte plus grand ou plus contrasté, ou lisez-la avec un modèle cloud."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文字が大きい画像やコントラストが高い画像を試すか、クラウドモデルで読み取ってください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "试试文字更大或对比度更高的图片，或用云端模型读取。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "試試文字更大或對比度更高的圖片，或用雲端模型讀取。"
           }
         }
       }
@@ -58237,41 +57355,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新"
-          }
-        }
-      }
-    },
-    "Update Now" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualizar ahora"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mettre à jour"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今すぐアップデート"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即更新"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即更新"
           }
         }
       }
@@ -59633,40 +58716,6 @@
         }
       }
     },
-    "Visible in recordings (click to hide from recordings)" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visible en grabaciones (clic para ocultar en grabaciones)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visible dans les enregistrements (cliquer pour masquer)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "収録に含めています（クリックで除外）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在录制中可见（点按以从录制中隐藏）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在錄製中可見（按一下以從錄製中隱藏）"
-          }
-        }
-      }
-    },
     "Voice Isolation" : {
       "localizations" : {
         "es" : {
@@ -59985,41 +59034,6 @@
         }
       }
     },
-    "What the Recognized Text window’s button calls it: Read with Claude." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cómo lo llama el botón de la ventana Texto reconocido: Leer con Claude."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le nom que lui donne le bouton de la fenêtre Texte reconnu : Lire avec Claude."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「認識されたテキスト」ウインドウのボタンでの呼び名です（例：Claudeで読み取る）。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“识别的文字”窗口的按钮这样称呼它：用 Claude 读取。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「辨識出的文字」視窗的按鈕這樣稱呼它：用 Claude 讀取。"
-          }
-        }
-      }
-    },
     "What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Magnified enlarges the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays." : {
       "localizations" : {
         "es" : {
@@ -60122,41 +59136,6 @@
         }
       }
     },
-    "What’s New…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novedades…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouveautés…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新内容…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日志…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日誌…"
-          }
-        }
-      }
-    },
     "When a recording stops, Apple’s voice isolation keeps your voice in the microphone and takes out the sounds around it, such as a fan, typing, or a room’s hum. It can change how your voice sounds. The computer audio is left as it was. Finishing a long recording takes a little longer." : {
       "localizations" : {
         "es" : {
@@ -60187,6 +59166,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "錄製停止時，Apple 的語音隔離會保留麥克風中你的聲音，並去除周圍的聲音，例如風扇聲、打字聲或房間裡的嗡嗡聲。它可能會改變你的聲音聽起來的樣子。電腦音訊會維持原樣。較長的錄製需要稍長的時間才能完成。"
+          }
+        }
+      }
+    },
+    "When enabled, Translate Area, Live Translate and Recognized Text send text, including edited text, to the chosen service for translation. Translate Text automatically sends eligible edits as you type. These requests contain text only. Services may charge. Local AI uses this Mac or your local network. On-device translation can take over if the service fails." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si está activo, Traducir área, Traducción en directo y Texto reconocido envían texto, incluidas tus ediciones, al servicio elegido. Traducir texto envía automáticamente los cambios que se pueden traducir mientras escribes. Las solicitudes solo contienen texto. El servicio puede cobrar por su uso. La IA local usa este Mac o tu red local. Si falla el servicio, la traducción puede continuar en el dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si cette option est activée, Traduire une zone, Traduction en direct et Texte reconnu envoient du texte, y compris vos modifications, au service choisi. Traduire du texte transmet automatiquement les modifications traduisibles pendant la saisie. Ces requêtes contiennent uniquement du texte. Le service peut être payant. L’IA locale utilise ce Mac ou votre réseau local. En cas d’échec, la traduction sur l’appareil peut prendre le relais."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有効にすると、範囲翻訳、ライブ翻訳、認識されたテキストから、編集内容を含むテキストが選択したサービスに送信されます。テキスト翻訳では、翻訳可能な変更内容を入力中に自動送信します。送信するのはテキストのみで、料金がかかる場合があります。ローカルAIはこのMacまたはローカルネットワークを使用します。サービスが失敗した場合はデバイス上で翻訳できることがあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用后，翻译区域、实时翻译和“识别的文字”会将文本（包括编辑后的内容）发送至所选服务。“翻译文字”会在你输入时自动发送可翻译的修改。这些请求仅包含文本，服务可能收费。本地 AI 使用此 Mac 或本地网络。如果服务失败，可改用本机翻译。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用後，翻譯區域、即時翻譯和「辨識出的文字」會將文字（包括編輯後的內容）傳送至所選服務。「翻譯文字」會在你輸入時自動傳送可翻譯的修改。這些要求只包含文字，服務可能收費。本機 AI 使用這部 Mac 或區域網路。若服務失敗，可改用裝置端翻譯。"
           }
         }
       }
@@ -60845,74 +59858,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "視窗"
-          }
-        }
-      }
-    },
-    "With Show Clicks on the recording bar, each click shows in the recording: as the system’s dark circles, or as a ring in your accent color that widens and fades. A window recorded on its own always gets the system’s circles." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Con “Mostrar clics” activado en la barra de grabación, cada clic aparece en la grabación: como los círculos oscuros del sistema o como un anillo de tu color de acento que se amplía y se desvanece. Una ventana grabada por sí sola siempre usa los círculos del sistema."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lorsque Afficher les clics est activé dans la barre d’enregistrement, chaque clic apparaît dans l’enregistrement : sous forme des cercles sombres du système, ou d’un anneau à votre couleur d’accentuation qui s’élargit et s’estompe. Une fenêtre enregistrée seule reçoit toujours les cercles du système."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "収録バーで「クリックを表示」をオンにすると、クリックが収録に表示されます：システムの暗い円、またはアクセントカラーで広がりながら消えるリングで表示されます。単独で収録したウインドウでは、常にシステムの円になります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在录制栏中打开“显示点按”后，每次点按都会显示在录制中：显示为系统的深色圆圈，或显示为以你的强调色扩散并淡出的圆环。单独录制的窗口始终使用系统圆圈。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在錄製工具列上開啟「顯示點按」後，每次點按都會顯示在錄影中：以系統的深色圓圈，或以你的強調色圓圈擴大並淡出。單獨錄製的視窗一律使用系統的圓圈。"
-          }
-        }
-      }
-    },
-    "With Show Keystrokes on the recording bar, the keys you press appear near the bottom of the recording. Shortcuts are keys held with Command, Control, or Option, and the function keys. Keys typed into password fields never appear. A window recorded on its own shows none. Needs Input Monitoring." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Con “Mostrar pulsaciones de teclas” activado en la barra de grabación, las teclas que pulsas aparecen cerca de la parte inferior de la grabación. Los atajos son las teclas pulsadas junto con Comando, Control u Opción, y las teclas de función. Las teclas escritas en campos de contraseña nunca aparecen. Una ventana grabada por sí sola no muestra ninguna. Requiere Monitorización de entrada."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lorsque Afficher les touches est activé dans la barre d’enregistrement, les touches sur lesquelles vous appuyez apparaissent près du bas de l’enregistrement. Les raccourcis sont les touches combinées avec Commande, Contrôle ou Option, ainsi que les touches de fonction. Les touches tapées dans des champs de mot de passe n’apparaissent jamais. Une fenêtre enregistrée seule n’en affiche aucune. Nécessite la surveillance de l’entrée."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "収録バーで「キー操作を表示」をオンにすると、押したキーが収録の下部付近に表示されます。ショートカットとは、command、control、optionキーを押しながら押したキーとファンクションキーです。パスワードフィールドに入力したキーは表示されません。単独で収録したウインドウでは何も表示されません。入力監視が必要です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在录制栏中打开“显示按键”后，你按下的按键会显示在录制画面底部附近。快捷键是指按住 Command、Control 或 Option 键时按下的键，以及功能键。在密码栏中输入的按键永远不会显示。单独录制的窗口不显示任何按键。需要“输入监控”权限。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在錄製工具列上開啟「顯示按鍵」後，你按下的按鍵會出現在錄影底部附近。快速鍵是指按住 Command、Control 或 Option 的按鍵，以及功能鍵。在密碼欄位中輸入的按鍵永遠不會出現。單獨錄製的視窗不會顯示任何按鍵。需要「輸入監控」權限。"
           }
         }
       }

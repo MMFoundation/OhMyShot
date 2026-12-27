@@ -34,13 +34,16 @@ struct StudioAutoZoomRegressionTests {
         #expect(!AutoZoom.events(in: telemetry).isEmpty)
     }
 
-    @Test func distantPairsCloseInTimePullBackInsteadOfWhippingAcrossTheScreen() {
+    @Test func distantPairsCloseInTimePullBackInsteadOfWhippingAcrossTheScreen() throws {
         let telemetry = StudioTelemetry(width: 1600, height: 1000, pixelsPerPoint: 1, clicks: [
             .init(time: 2, x: 100, y: 100, button: .primary), .init(time: 2.2, x: 120, y: 100, button: .primary),
             .init(time: 2.4, x: 1450, y: 900, button: .primary), .init(time: 2.6, x: 1470, y: 900, button: .primary),
         ])
         let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
-        #expect(zooms.count == 2)
+        try #require(zooms.count == 2)
+        #expect(zooms.allSatisfy { $0.scale == AutoZoom.lightScale })
+        #expect(zooms[0].end <= zooms[1].start)
+        #expect(zooms[0].end >= 2.2 && zooms[1].start <= 2.4)
         #expect(abs(zooms[0].end - zooms[1].start) < 1e-9)
         let track = StudioTrack(telemetry: telemetry, project: StudioProject(zooms: zooms), duration: 8)
         // At the boundary between the two distant clusters the camera pulls back to 1x.
@@ -61,7 +64,7 @@ struct StudioAutoZoomRegressionTests {
         ], keys: keys)
         let zooms = AutoZoom.zooms(for: telemetry, duration: 10)
         #expect(zooms.count == 1)
-        #expect(zooms[0].scale == AutoZoom.standardScale)
+        #expect(zooms.first?.scale == AutoZoom.standardScale)
         let track = StudioTrack(telemetry: telemetry, project: StudioProject(zooms: zooms), duration: 10)
         // At 2x on 1600x1000, framing (300, 200) clamps to center (400, 250) and keeps (300, 200) squarely in view,
         // without drifting toward the parked pointer at (1100, 700).
@@ -142,7 +145,7 @@ struct StudioAutoZoomRegressionTests {
         #expect(peakPan(for: track, width: telemetry.width) < 9.0)
     }
 
-    @Test func aHandPlacedZoomSplitsSurroundingAutomaticZoomsInsteadOfCancelingThem() {
+    @Test func aHandPlacedZoomSplitsSurroundingAutomaticZoomsInsteadOfCancelingThem() throws {
         // N-19: hand-placed zoom overlapping the second burst keeps the first burst's automatic zoom.
         let hand = [StudioProject.Zoom(start: 4.8, end: 7, scale: 2, isAutomatic: false)]
         let near = StudioTelemetry(
@@ -160,7 +163,7 @@ struct StudioAutoZoomRegressionTests {
             clicks: (1...9).map { .init(time: Double($0), x: 400, y: 300, button: .primary) }
         )
         let split = AutoZoom.zooms(for: steady, duration: 12, around: short)
-        #expect(split.count == 2, "\(split)")
+        try #require(split.count == 2, "\(split)")
         #expect(split[0].end <= 5.0 + 1e-9)
         #expect(split[1].start >= 5.5 - 1e-9)
         #expect(split.allSatisfy { auto in !short.contains { $0.start < auto.end && auto.start < $0.end } })

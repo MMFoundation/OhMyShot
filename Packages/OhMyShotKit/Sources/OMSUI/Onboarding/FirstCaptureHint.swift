@@ -84,16 +84,11 @@ private final class FirstCaptureHintPanel: NSPanel {
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         // The card draws the floating card's shadow itself, as the Quick Access card beside it does.
         hasShadow = false
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
-        isReleasedWhenClosed = false
-        animationBehavior = .none
         title = String(localized: "Your First Capture", bundle: .module)
     }
 

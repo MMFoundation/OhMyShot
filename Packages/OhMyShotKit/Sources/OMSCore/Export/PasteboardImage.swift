@@ -29,11 +29,14 @@ public enum PasteboardImage {
         return types.contains(.fileURL) || dataType(in: types) != nil
     }
 
-    /// Whether the pasteboard holds an image. Reads file URLs, so it is for dragging pasteboards.
+    /// For drags only. Check file types, including ImageIO's header probe for extensionless files,
+    /// without decoding pixels or asking the pasteboard to produce any promised image data.
     public static func holdsImage(_ pasteboard: NSPasteboard) -> Bool {
         let urls = fileURLs(on: pasteboard)
-        guard urls.isEmpty else { return urls.contains(where: ImageLoader.canLoad) }
-        return dataType(in: pasteboard.types ?? []) != nil
+        let types = pasteboard.types ?? []
+        if urls.isEmpty { return dataType(in: types) != nil }
+        if urls.contains(where: isPicture) { return true }
+        return !types.contains(iconType) && dataType(in: types) != nil && urls.contains(where: isUnidentified)
     }
 
     /// The image on the pasteboard: the first of `readAll`'s.
@@ -56,8 +59,7 @@ public enum PasteboardImage {
             return dataType(in: types).flatMap(pasteboard.data(forType:)).map { [.data($0)] } ?? []
         }
         let pictures = urls.filter(isPicture)
-        let untold = urls.contains { $0.pathExtension.isEmpty && !canReadWithoutAsking($0) }
-        guard !pictures.isEmpty || untold, !types.contains(iconType), let type = dataType(in: types) else {
+        guard !pictures.isEmpty || urls.contains(where: isUnidentified), !types.contains(iconType), let type = dataType(in: types) else {
             return pictures.map(Content.file)
         }
         let readable = pictures.filter(canReadWithoutAsking)
@@ -83,6 +85,10 @@ public enum PasteboardImage {
               let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) })
         else { return false }
         return type.conforms(to: .image)
+    }
+
+    private static func isUnidentified(_ url: URL) -> Bool {
+        url.pathExtension.isEmpty && !canReadWithoutAsking(url)
     }
 
     /// Whether a picture file can be read without asking the person, judged by where it is and by its permissions, never

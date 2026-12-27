@@ -45,12 +45,14 @@ public enum QuietRows {
     public static func steadyRows(of image: CGImage, rows: Int) -> [Bool] {
         let width = min(image.width, 512)
         let height = max(min(rows, image.height), 1)
-        var pixels = [UInt8](repeating: 0, count: width * height)
         guard let context = CGContext(
-            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else { return [Bool](repeating: false, count: height) }
+        ), let data = context.data else { return [Bool](repeating: false, count: height) }
+        defer { withExtendedLifetime(context) {} }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
         context.interpolationQuality = .low
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         // The context's first row is the picture's top.
         return (0..<height).map { row in

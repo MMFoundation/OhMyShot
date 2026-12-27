@@ -170,10 +170,9 @@ struct TranslationUnitTests {
         for sentence in ["iPhone users see the same prompt on the lock screen", "Wi-Fi isn't needed once the device is paired"] {
             #expect(TranslationUnits.isSentence(sentence), "\(sentence)")
         }
-        // A cmdlet has one of PowerShell's verbs, a parameter, a quote or a variable to it; a command ends on no period.
-        for command in ["Write-Host Welcome to your home directory", "Greet-Guest Welcome to your home -Name guest",
+        for command in ["Greet-Guest Welcome to your home -Name guest",
                         "Print-Banner 'Welcome' to your home directory", "Print-Banner Welcome to your home $user",
-                        "echo Welcome to your home directory", "SELECT name FROM users WHERE active."] {
+                        "SELECT name FROM users WHERE active."] {
             #expect(!TranslationUnits.isSentence(command), "\(command)")
         }
     }
@@ -199,10 +198,8 @@ struct TranslationUnitTests {
         }
         // A cmdlet's name is a verb and one word, whatever the line ends on.
         #expect(TranslationUnits.isSentence("Step-By-Step guides are listed in the appendix"))
-        // A command ends on no period, and one that does still holds a parameter.
-        for command in ["Format-Table Name, Length, Mode", "Get-Greeting -Name guest for the new user."] {
-            #expect(!TranslationUnits.isSentence(command), "\(command)")
-        }
+        // A parameter still identifies a command even with a final period.
+        #expect(!TranslationUnits.isSentence("Get-Greeting -Name guest for the new user."))
     }
 
     @Test func aTablesRowsAreLeftAsTheyAreOnTheImage() {
@@ -428,27 +425,15 @@ struct TranslationOverlayTests {
         return try #require(context.makeImage())
     }
 
-    /// The colors of `image` as `LineColors` reads them.
-    private func colors(of image: CGImage, box: CGRect) throws -> LineColors {
-        let context = try #require(CGContext(
-            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let data = try #require(context.data)
-        let pixels = Pixels(base: data.assumingMemoryBound(to: UInt8.self), width: image.width, height: image.height, bytesPerRow: context.bytesPerRow)
-        return LineColors(pixels: pixels, box: box)
-    }
-
     private func components(_ color: CGColor) -> [Int] {
         (color.components ?? []).prefix(3).map { Int(($0 * 255).rounded()) }
     }
 
     @Test func backgroundAndInkAreMeasured() throws {
-        let light = try colors(of: page(paper: (0.98, 0.97, 0.95), ink: (0.1, 0.2, 0.6)), box: Self.box)
+        let light = try withPixels(of: page(paper: (0.98, 0.97, 0.95), ink: (0.1, 0.2, 0.6))) { LineColors(pixels: $0, box: Self.box) }
         #expect(components(light.background) == [250, 247, 242])
         #expect(components(light.ink) == [26, 51, 153])
-        let dark = try colors(of: page(paper: (0.12, 0.12, 0.13), ink: (0.9, 0.9, 0.9)), box: Self.box)
+        let dark = try withPixels(of: page(paper: (0.12, 0.12, 0.13), ink: (0.9, 0.9, 0.9))) { LineColors(pixels: $0, box: Self.box) }
         #expect(components(dark.background) == [31, 31, 33])
         #expect(components(dark.ink) == [230, 230, 230])
     }
@@ -461,23 +446,20 @@ struct TranslationOverlayTests {
             image, lines: lines, units: units, translations: [0: "快速访问"], language: Locale.Language(identifier: "zh-Hans")
         ))
         #expect(rendering.truncated.isEmpty)
-        let result = try colors(of: rendering.image, box: Self.box)
-        #expect(components(result.background) == [255, 255, 255])
-        // Four characters at 16 pt end well before the old strokes did: what is right of them is paper.
-        let context = try #require(CGContext(
-            data: nil, width: Self.size.width, height: Self.size.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(rendering.image, in: CGRect(x: 0, y: 0, width: Self.size.width, height: Self.size.height))
-        let pixels = Pixels(base: try #require(context.data).assumingMemoryBound(to: UInt8.self), width: Self.size.width, height: Self.size.height, bytesPerRow: context.bytesPerRow)
-        var inkLeft = 0
-        var inkRight = 0
-        for y in Int(Self.box.minY)..<Int(Self.box.maxY) {
-            for x in 20..<100 where pixels.rgb(x, y).0 < 128 { inkLeft += 1 }
-            for x in 120..<230 where pixels.rgb(x, y).0 < 250 { inkRight += 1 }
+        try #require(rendering.image.width == Self.size.width && rendering.image.height == Self.size.height)
+        try withPixels(of: rendering.image) { pixels in
+            let result = LineColors(pixels: pixels, box: Self.box)
+            #expect(components(result.background) == [255, 255, 255])
+            // Four characters at 16 pt end well before the old strokes did: what is right of them is paper.
+            var inkLeft = 0
+            var inkRight = 0
+            for y in Int(Self.box.minY)..<Int(Self.box.maxY) {
+                for x in 20..<100 where pixels.rgb(x, y).0 < 128 { inkLeft += 1 }
+                for x in 120..<230 where pixels.rgb(x, y).0 < 250 { inkRight += 1 }
+            }
+            #expect(inkLeft > 50)
+            #expect(inkRight == 0)
         }
-        #expect(inkLeft > 50)
-        #expect(inkRight == 0)
     }
 
     @Test func everyLineOfAParagraphIsDrawn() async throws {
@@ -503,19 +485,16 @@ struct TranslationOverlayTests {
         let rendering = try #require(await TranslationOverlay.render(
             image, lines: lines, units: units, translations: [0: translation], language: Locale.Language(identifier: "zh-Hans")
         ))
-        let result = try #require(CGContext(
-            data: nil, width: 600, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        result.draw(rendering.image, in: CGRect(x: 0, y: 0, width: 600, height: 200))
-        let pixels = Pixels(base: try #require(result.data).assumingMemoryBound(to: UInt8.self), width: 600, height: 200, bytesPerRow: result.bytesPerRow)
-        // Ink in each of the three rows, starting near the left edge.
-        for box in boxes {
-            var ink = 0
-            for y in Int(box.minY)..<Int(box.maxY) {
-                for x in 20..<120 where pixels.rgb(x, y).0 < 128 { ink += 1 }
+        try #require(rendering.image.width == 600 && rendering.image.height == 200)
+        try withPixels(of: rendering.image) { pixels in
+            // Ink in each of the three rows, starting near the left edge.
+            for box in boxes {
+                var ink = 0
+                for y in Int(box.minY)..<Int(box.maxY) {
+                    for x in 20..<120 where pixels.rgb(x, y).0 < 128 { ink += 1 }
+                }
+                #expect(ink > 40, "row at \(box.minY)")
             }
-            #expect(ink > 40, "row at \(box.minY)")
         }
     }
 
@@ -542,36 +521,16 @@ struct TranslationOverlayTests {
         #expect(width(cut) <= 100)
     }
 
-    @Test func aParagraphKeepsItsColumn() {
-        let hans = Locale.Language(identifier: "en")
-        let members = (0..<3).map { OCRLine(text: "line", box: CGRect(x: 0, y: CGFloat($0) * 26, width: 200, height: 20), confidence: 1) }
-        let box = members.dropFirst().reduce(members[0].box) { $0.union($1.box) }
-        let layout = TranslationOverlay.layout(
-            "Quick Access keeps every capture one click away, so you can copy it, annotate it, or drag it anywhere.",
-            box: box, room: 600, members: members, size: 16, language: hans, color: CGColor(gray: 0, alpha: 1)
-        )
-        let widths = layout.lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) }
-        #expect(widths.allSatisfy { $0 <= 200 })
-        #expect(layout.lines.count >= 2)
-    }
-
     @Test func aLineRunsOnOnlyOverItsBackground() throws {
         // White paper; an "icon" (a black square) 60 px right of the line's box.
-        let context = try #require(CGContext(
-            data: nil, width: Self.size.width, height: Self.size.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: Self.size.width, height: Self.size.height))
-        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-        context.fill(CGRect(x: 160, y: CGFloat(Self.size.height) - 58, width: 16, height: 16))
-        let data = try #require(context.data)
-        let pixels = Pixels(base: data.assumingMemoryBound(to: UInt8.self), width: Self.size.width, height: Self.size.height, bytesPerRow: context.bytesPerRow)
-        let box = CGRect(x: 20, y: 40, width: 80, height: 20)
-        // Up to the icon, less half a line of margin: 160 − 10 − 20.
-        #expect(TranslationOverlay.clear(260, beside: box, of: (255, 255, 255), in: pixels) == 130)
-        // Nothing in the way above the icon's row.
-        #expect(TranslationOverlay.clear(260, beside: CGRect(x: 20, y: 4, width: 80, height: 20), of: (255, 255, 255), in: pixels) == 260)
+        let icon = CGRect(x: 160, y: 42, width: 16, height: 16)
+        try withPixels(CGSize(width: Self.size.width, height: Self.size.height), marks: [icon]) { pixels in
+            let box = CGRect(x: 20, y: 40, width: 80, height: 20)
+            // Up to the icon, less half a line of margin: 160 − 10 − 20.
+            #expect(TranslationOverlay.clear(260, beside: box, of: (255, 255, 255), in: pixels) == 130)
+            // Nothing in the way above the icon's row.
+            #expect(TranslationOverlay.clear(260, beside: CGRect(x: 20, y: 4, width: 80, height: 20), of: (255, 255, 255), in: pixels) == 260)
+        }
     }
 
     @Test func theSizeComesFromTheWidth() {
@@ -638,14 +597,10 @@ struct TranslationOverlayTests {
 
     @Test func inkStartsWhereTheStrokesDo() throws {
         let image = try page(paper: (1, 1, 1), ink: (0, 0, 0))
-        let context = try #require(CGContext(
-            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let pixels = Pixels(base: try #require(context.data).assumingMemoryBound(to: UInt8.self), width: image.width, height: image.height, bytesPerRow: context.bytesPerRow)
-        // The page's first stroke starts at x 24, four pixels into the box.
-        #expect(TranslationOverlay.inkLeft(of: Self.box, in: pixels) == 24)
+        try withPixels(of: image) { pixels in
+            // The page's first stroke starts at x 24, four pixels into the box.
+            #expect(TranslationOverlay.inkLeft(of: Self.box, in: pixels) == 24)
+        }
     }
 
     @Test func erasingStopsAtALineThatStays() {

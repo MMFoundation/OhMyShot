@@ -15,11 +15,12 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     typealias Handler = @Sendable (Seen) -> (status: Int, headers: [String: String], body: String)
 
-    private static let handlers = Mutex<[String: Handler]>([:])
+    private static let handlers = Mutex<[String: (gate: UploadResponseGate?, handler: Handler)]>([:])
     private static let log = Mutex<[String: [Seen]]>([:])
+    private var stopped = false
 
-    static func install(host: String, handler: @escaping Handler) {
-        handlers.withLock { $0[host] = handler }
+    static func install(host: String, gate: UploadResponseGate? = nil, handler: @escaping Handler) {
+        handlers.withLock { $0[host] = (gate, handler) }
         log.withLock { $0[host] = [] }
     }
 
@@ -31,70 +32,171 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         return configuration
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { handlers.withLock { $0[request.url?.host() ?? ""] != nil } }
+    // This protocol is local to the injected session. Unregistered hosts must never reach the network.
+    override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         var body = Data()
         if let stream = request.httpBodyStream {
-            stream.open()
-            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                body.append(buffer, count: count)
-            }
-            stream.close()
+            appendRequestBody(from: stream, to: &body)
         } else if let data = request.httpBody {
             body = data
         }
-        let url = request.url!
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
         let seen = Seen(method: request.httpMethod ?? "GET", url: url, headers: request.allHTTPHeaderFields ?? [:], body: body)
         let host = url.host() ?? ""
         Self.log.withLock { $0[host, default: []].append(seen) }
-        guard let handler = Self.handlers.withLock({ $0[host] }) else { return }
-        let answer = handler(seen)
+        guard let route = Self.handlers.withLock({ $0[host] }) else {
+            Issue.record("Unexpected upload host")
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let answer = route.handler(seen)
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let respond: @Sendable () -> Void = { [weak self] in
+            guard let self, !stopped else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            guard !stopped else { return }
+            client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+            guard !stopped else { return }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if route.gate?.hold(seen, respond: respond) != true { respond() }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() { stopped = true }
+}
+
+struct UploadTestRig: Sendable {
+    let uploader: Uploader
+    let secrets = InMemorySecretStore()
+    let resources = ActiveResources()
+    let temporary: URL
+    let file: URL
+    let content: Data
+
+    init(size: Int = 4096, multipart: Bool = false) throws {
+        let directory = URL.temporaryDirectory.appending(path: "OMSUploadTests-\(UUID())")
+        file = directory.appending(path: multipart ? "big.mov" : "shot.png")
+        content = Data((0..<size).map { UInt8(($0 * (multipart ? 7 : 1)) % 251) })
+        temporary = directory.appending(path: "tmp")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        do {
+            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+            try content.write(to: file)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        if multipart {
+            uploader = Uploader(secrets: secrets, resources: resources, sessionConfiguration: StubURLProtocol.configuration,
+                                temporaryDirectory: temporary, multipartThreshold: 1000, multipartPartSize: 1024)
+        } else {
+            uploader = Uploader(secrets: secrets, resources: resources, sessionConfiguration: StubURLProtocol.configuration, temporaryDirectory: temporary)
+        }
+    }
+
+    func cleanup() {
+        do { try FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        catch { Issue.record(error) }
+    }
+}
+
+func expectInvalidDeletion(_ record: UploadRecord, from target: UploadDestination, using uploader: Uploader,
+                           sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    do {
+        try await uploader.delete(record, from: target)
+        Issue.record("A deletion without matching storage or request metadata succeeded", sourceLocation: sourceLocation)
+    } catch UploadError.invalidConfiguration {}
+}
+
+/// Hold matching responses without blocking URLSession's shared protocol thread.
+final class UploadResponseGate: Sendable {
+    private typealias Pending = (loop: CFRunLoop, respond: @Sendable () -> Void)
+    private let pending = Mutex<[Pending]?>([]) // nil once opened
+    private let matches: @Sendable (StubURLProtocol.Seen) -> Bool
+
+    init(matching matches: @escaping @Sendable (StubURLProtocol.Seen) -> Bool = { _ in true }) {
+        self.matches = matches
+    }
+
+    var waitingCount: Int { pending.withLock { $0?.count ?? 0 } }
+
+    fileprivate func hold(_ request: StubURLProtocol.Seen, respond: @escaping @Sendable () -> Void) -> Bool {
+        guard matches(request) else { return false }
+        return pending.withLock {
+            guard $0 != nil else { return false }
+            $0?.append((CFRunLoopGetCurrent(), respond))
+            return true
+        }
+    }
+
+    func open() {
+        pending.withLock { pending in
+            guard let responses = pending else { return }
+            pending = nil
+            // Serialize delivery with stopLoading on the protocol's original run loop.
+            for (loop, respond) in responses {
+                CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, respond)
+                CFRunLoopWakeUp(loop)
+            }
+        }
+    }
+
+    func install(host: String, handler: @escaping StubURLProtocol.Handler = { _ in (200, [:], "") }) {
+        StubURLProtocol.install(host: host, gate: self, handler: handler)
+    }
 }
 
 struct UploaderTests {
-    private struct Rig {
-        let uploader: Uploader
-        let secrets: InMemorySecretStore
-        let resources: ActiveResources
-        let temporary: URL
-        let file: URL
-        let content: Data
-    }
-
-    private func rig(fileName: String = "shot.png") throws -> Rig {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "OMSUploadTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let content = Data((0..<4096).map { UInt8($0 % 251) })
-        let file = directory.appending(path: fileName)
-        try content.write(to: file)
-        let temporary = directory.appending(path: "tmp")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let secrets = InMemorySecretStore()
-        let resources = ActiveResources()
-        let uploader = Uploader(secrets: secrets, resources: resources, sessionConfiguration: StubURLProtocol.configuration, temporaryDirectory: temporary)
-        return Rig(uploader: uploader, secrets: secrets, resources: resources, temporary: temporary, file: file, content: content)
-    }
-
     private func destination(_ configuration: UploadDestination.Configuration, naming: FileNaming = .original) -> UploadDestination {
         UploadDestination(name: "Test", fileNaming: naming, configuration: configuration)
+    }
+
+    @Test func duplicateLegacyHeadersBlockBothRequestsBeforeAnyTraffic() async throws {
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
+        let host = "duplicate-headers.test"
+        let deletion = CustomHTTPSettings.DeletionRequest(urlTemplate: "https://\(host)/delete/{key}")
+        let target = destination(.customHTTP(.init(
+            requestURL: "https://\(host)/upload", headerNames: ["X-Label", "x-label"], bodyType: .binary, deletionRequest: deletion
+        )))
+        for field in target.secretFields { try rig.secrets.setSecret("fixture", field: field, of: target.id) }
+        let result = UploadResult(link: URL(string: "https://\(host)/picture")!, fileName: "a.png",
+                                  deletionCredential: .init(key: "picture", origin: deletion.origin))
+        let record = UploadRecord(captureID: nil, date: .now, fileName: result.fileName, destination: target, result: result)
+        StubURLProtocol.install(host: host) { _ in (200, [:], "https://\(host)/picture") }
+        let expected = UploadError.invalidConfiguration("Two rows have the same name.")
+        await #expect(throws: expected) { try await rig.uploader.upload(fileAt: rig.file, to: target) }
+        await #expect(throws: expected) { try await rig.uploader.delete(record, from: target) }
+        var repeated = target
+        repeated.configuration = .customHTTP(.init(requestURL: "https://\(host)/upload", parameterNames: ["tag", "tag"],
+                                                   bodyType: .binary, deletionRequest: deletion))
+        try rig.secrets.setSecret("fixture", field: SecretField.parameter("tag"), of: repeated.id)
+        await #expect(throws: UploadError.invalidConfiguration(CustomHTTPSettings.duplicateParameterIssue)) {
+            try await rig.uploader.upload(fileAt: rig.file, to: repeated)
+        }
+        // Deletion uses the headers but sends no upload query.
+        #expect(try repeated.deletionAddress(for: record).path == "/delete/picture")
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+
+    @Test func onlyTransportErrorsAreMapped() {
+        #expect(UploadError.from(UploadError.fileUnreadable, host: "h") as? UploadError == .fileUnreadable)
+        #expect(UploadError.from(CancellationError(), host: "h") is CancellationError)
+        #expect(UploadError.from(URLError(.cancelled), host: "h") is CancellationError)
+        #expect(UploadError.from(URLError(.timedOut), host: "h") as? UploadError == .unreachable(host: "h"))
     }
 
     // MARK: S3
 
     @Test func s3SignsTheBodyAndTheKeyAsItIsSent() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-a.test"
         var settings = S3Settings(endpoint: URL(string: "https://\(host)")!, region: "auto", bucket: "my-bucket", keyPrefix: "/shots/2026/", publicBaseURL: URL(string: "https://img.example.com/"))
         settings.acl = "public-read"
@@ -129,7 +231,8 @@ struct UploaderTests {
     }
 
     @Test func s3VirtualHostedAddressAndRandomNames() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-b.test"
         let target = destination(.s3(S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk", usesPathStyle: false)), naming: .random)
         try rig.secrets.setSecret("a", field: SecretField.s3AccessKeyID, of: target.id)
@@ -144,10 +247,10 @@ struct UploaderTests {
     }
 
     @Test func s3PresignedLinkExpiresAndIsCappedAtSevenDays() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-c.test"
-        var settings = S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk", linkStyle: .presigned, presignedExpiry: 30 * 86_400)
-        settings.region = "us-east-1"
+        let settings = S3Settings(endpoint: URL(string: "https://\(host)")!, region: "us-east-1", bucket: "bk", linkStyle: .presigned, presignedExpiry: 30 * 86_400)
         let target = destination(.s3(settings))
         try rig.secrets.setSecret("a", field: SecretField.s3AccessKeyID, of: target.id)
         try rig.secrets.setSecret("b", field: SecretField.s3SecretAccessKey, of: target.id)
@@ -175,7 +278,8 @@ struct UploaderTests {
     }
 
     @Test func s3ErrorsBecomeTheRightSentences() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-d.test"
         let target = destination(.s3(S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk")))
         try rig.secrets.setSecret("a", field: SecretField.s3AccessKeyID, of: target.id)
@@ -193,7 +297,8 @@ struct UploaderTests {
     }
 
     @Test func aMissingSecretIsReportedBeforeAnythingIsSent() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-e.test"
         StubURLProtocol.install(host: host) { _ in (200, [:], "") }
         let target = destination(.s3(S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk")))
@@ -206,7 +311,8 @@ struct UploaderTests {
     // MARK: WebDAV
 
     @Test func webDAVMakesMissingFoldersOnAConflictAndTriesAgain() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "dav-a.test"
         let settings = WebDAVSettings(baseURL: URL(string: "https://\(host)/dav/me")!, username: "u", publicBaseURL: URL(string: "https://pub.example.com/s"), keyPrefix: "a/b c")
         let target = destination(.webDAV(settings))
@@ -237,7 +343,8 @@ struct UploaderTests {
     }
 
     @Test func webDAVLinkFallsBackToTheFileAddressAndWrongPasswordsAreRejected() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "dav-b.test"
         let target = destination(.webDAV(WebDAVSettings(baseURL: URL(string: "http://\(host):8080/dav/")!, username: "u")))
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
@@ -251,8 +358,8 @@ struct UploaderTests {
     }
 
     @Test func randomWebDAVNamesStayDirectlyInTheConfiguredFolder() async throws {
-        let rig = try rig()
-        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "dav-random-name.test"
         let target = destination(.webDAV(.init(baseURL: URL(string: "https://\(host)/dav")!, username: "u", keyPrefix: "shots")), naming: .random)
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
@@ -274,8 +381,8 @@ struct UploaderTests {
 
     @Test(arguments: [403, 405, 409])
     func originalNameNeverFallsBackToTheSharedWebDAVFolder(status: Int) async throws {
-        let rig = try rig()
-        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "dav-create-\(status).test"
         let target = destination(.webDAV(.init(baseURL: URL(string: "https://\(host)/dav/")!, username: "u", keyPrefix: "shots")))
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
@@ -287,8 +394,8 @@ struct UploaderTests {
 
     @Test(arguments: [false, true])
     func concurrentUploadsKeepTheSameLeafNameButSeparateObjectsAndDeletion(webDAV: Bool) async throws {
-        let rig = try rig()
-        defer { try? FileManager.default.removeItem(at: rig.file.deletingLastPathComponent()) }
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = webDAV ? "dav-same-name.test" : "s3-same-name.test"
         let endpoint = URL(string: "https://\(host)")!
         let target = destination(webDAV
@@ -333,7 +440,8 @@ struct UploaderTests {
     // MARK: Custom HTTP
 
     @Test func multipartUploadSendsTheArgumentsThenTheFileAndReadsTheLink() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "http-a.test"
         let json = #"""
         {"Version":"16.1.0","RequestURL":"https://http-a.test/up/{filename}?x=1","Headers":{"Authorization":"Bearer TOK"},
@@ -369,7 +477,8 @@ struct UploaderTests {
     }
 
     @Test func binaryPutSendsTheFileAsIsAndTheWholeAnswerIsTheLink() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "http-b.test"
         let json = #"{"Version":"16.1.0","RequestMethod":"PUT","RequestURL":"https://http-b.test/f/{filename}","Body":"Binary","Headers":{"X-Token":"t"}}"#
         let imported = try ShareXImporter.importUploader(from: Data(json.utf8))
@@ -384,7 +493,8 @@ struct UploaderTests {
     }
 
     @Test func aServerErrorShowsTheUploadersOwnMessageAndAnAnswerWithoutALinkIsReported() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "http-c.test"
         let json = #"{"Version":"16.1.0","RequestURL":"https://http-c.test/up","Body":"MultipartFormData","FileFormName":"f","URL":"{json:data.link}","ErrorMessage":"{json:error.message}"}"#
         let imported = try ShareXImporter.importUploader(from: Data(json.utf8))
@@ -411,7 +521,8 @@ struct UploaderTests {
     }
 
     @Test func cancellingStopsTheUploadAndLeavesNothingBehind() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "http-d.test"
         let json = #"{"Version":"16.1.0","RequestURL":"https://http-d.test/up","Body":"MultipartFormData","FileFormName":"f"}"#
         let imported = try ShareXImporter.importUploader(from: Data(json.utf8))
@@ -425,7 +536,8 @@ struct UploaderTests {
 
     @MainActor
     @Test func aJobReportsItsOutcome() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         let host = "s3-f.test"
         let target = destination(.s3(S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk")))
         try rig.secrets.setSecret("a", field: SecretField.s3AccessKeyID, of: target.id)
@@ -451,7 +563,8 @@ struct UploaderTests {
     }
 
     @Test func webDAVRequiresPasswordCustomHTTPToleratesBrokenOptionalTemplatesAndHostWithPortNormalizesCase() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig()
+        defer { rig.cleanup() }
         // Missing WebDAV password must fail explicitly rather than sending "user:".
         let davHost = "dav-missing-pw.test"
         let davTarget = destination(.webDAV(WebDAVSettings(baseURL: URL(string: "https://\(davHost)/dav/")!, username: "u")))

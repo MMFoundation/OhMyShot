@@ -186,7 +186,7 @@ struct CloudAnswer {
 
     /// The text without a code fence the model put around all of it, and without blank lines at its ends.
     static func unwrapped(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)[...]
         while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
         while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
         if lines.count >= 2,
@@ -194,7 +194,7 @@ struct CloudAnswer {
            ["", "text", "plaintext", "markdown", "md"].contains(first.dropFirst(3).lowercased()),
            lines.last?.trimmingCharacters(in: .whitespaces) == "```",
            !lines.dropFirst().dropLast().contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }) {
-            lines = Array(lines.dropFirst().dropLast())
+            lines = lines.dropFirst().dropLast()
         }
         return lines.joined(separator: "\n")
     }

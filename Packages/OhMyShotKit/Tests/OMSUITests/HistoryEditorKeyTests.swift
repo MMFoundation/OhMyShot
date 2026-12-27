@@ -15,11 +15,10 @@ struct HistoryEditorKeyTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryEditorKeyTests-\(UUID().uuidString)"))
         var annotated: [UUID] = []
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { annotated.append($0.id) }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        var actions = HistoryActions.inert
+        actions.annotate = { annotated.append($0.id) }
         let model = HistoryModel(store: store, settings: SettingsStore(defaults: defaults), actions: actions)
+        defer { model.release() }
         let items = (0..<2).map { HistoryItem(kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil, fileName: "\($0).png") }
         model.items = items
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 920, height: 640), styleMask: [.titled], backing: .buffered, defer: false)

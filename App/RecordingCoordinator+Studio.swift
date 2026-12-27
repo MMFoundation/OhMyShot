@@ -26,40 +26,49 @@ extension RecordingCoordinator {
 
     /// Hands a kept recording on as a capture is: copied, saved, uploaded, and given a card as the choices Settings has
     /// for recordings say.
+    @discardableResult
     func present(
-        _ entry: HistoryItem, displayID: CGDirectDisplayID, copiesToClipboard: Bool = true,
-        sizeReport: RecordingSizeReport? = nil
-    ) async {
-        guard studioDeliveries[entry.id]?.isCancelled != true else { return }
+        _ entry: HistoryItem, displayID: CGDirectDisplayID, delivery: Delivery = .ordinary,
+        sizeReport: RecordingSizeReport? = nil, draft: RecordingDrafts.Draft? = nil
+    ) async -> Bool {
         let url = history.fileURL(for: entry)
-        guard canDeliverRecording(id: entry.id, at: url) else { return }
-        let after = settings.afterCapture(for: .recording)
-        if copiesToClipboard, after.copies, !leavesClipboard {
-            PasteboardWriter.write(fileURL: url)
-            copiedToClipboard?(entry.id)
+        func canPresent() -> Bool {
+            guard studioDeliveries[entry.id]?.isCancelled != true,
+                  let current = history.item(forFileAt: url), current.id == entry.id,
+                  current.effectiveContentRevision == entry.effectiveContentRevision else { return false }
+            return canDeliverRecording(id: entry.id, at: url)
         }
+        guard canPresent() else { return false }
+        let after = settings.afterCapture(for: .recording)
+        let wantsCopy = delivery == .ordinary && after.copies
+        let copied = wantsCopy && files.copyRecording(fileAt: url)
         let thumbnail = await HistoryStore.thumbnail(of: url, maxPixels: QuickAccessItem.thumbnailPixels) ?? Self.blankThumbnail
-        guard studioDeliveries[entry.id]?.isCancelled != true, canDeliverRecording(id: entry.id, at: url) else { return }
+        guard canPresent() else { return false }
         var item = QuickAccessItem(entry, fileURL: url, thumbnail: thumbnail, displayID: displayID, recordingSizeReport: sizeReport)
         let saved = after.saves ? files.saveRecording(fileAt: url) : nil
         item.savedURL = saved?.url
         item.ownSavedURL = saved?.url
-        if after.uploads { uploadKept?(entry) }
-        presentSavedRecording(item, entry: entry, saved: saved)
+        // An unresolved draft can be recovered again on every launch. An automatic upload
+        // would send it each time and could put the returned link on the clipboard.
+        if delivery == .ordinary, after.uploads { uploadKept?(entry) }
+        // Launch recovery never overwrites the clipboard. With no saved copy or retained History,
+        // keep the draft until this card is saved or explicitly dismissed, even across another quit.
+        let needsRecovery = settings.historyRetention == .never && saved?.url == nil
+            && (delivery == .quiet || (wantsCopy && !copied) || (saved?.failure != nil && !after.showsQuickAccess))
+        if needsRecovery, onRecordingSaveRecovery == nil { return false }
+        if let draft {
+            pendingRecoveries[entry.id] = draft
+        }
+        let show = needsRecovery ? onRecordingSaveRecovery : onRecorded
+        show?(item)
+        if !needsRecovery, draft != nil { recoveryFinished(entry.id) }
         if let failure = saved?.failure { saveFailed?(failure, entry.id) }
+        return true
     }
 
-    private func presentSavedRecording(_ item: QuickAccessItem, entry: HistoryItem, saved: SaveOutcome?) {
-        if saved?.failure != nil, settings.historyRetention == .never, !settings.afterCapture(for: .recording).showsQuickAccess {
-            if let onRecordingSaveRecovery {
-                onRecordingSaveRecovery(item)
-            } else {
-                open(entry)
-                onRecorded?(item)
-            }
-        } else {
-            onRecorded?(item)
-        }
+    func recoveryFinished(_ id: UUID) {
+        if let draft = pendingRecoveries.removeValue(forKey: id) { drafts.remove(draft) }
+        recoveryLeases.removeValue(forKey: id)?()
     }
 
     /// Saves a copy of a recording from its window or Studio, which beep when it is not saved; why is said by the pointer.
@@ -77,13 +86,14 @@ extension RecordingCoordinator {
         case .starting, .recording: stop()
         case .idle: break
         }
-        guard finishing > 0 || !openCaptureIDs.isEmpty else { return false }
+        guard finishing > 0 || !openCaptureIDs.isEmpty || !playerWindows.isEmpty else { return false }
         Task {
             await waitForFinishing()
-            guard await closeSavedWindows(Array(windows.values), close: { $0.closeIfSaved(then: $1) }) else { return done(false) }
+            let recordingWindows = Array(windows.values) + Array(playerWindows.values)
+            guard await closeSavedWindows(recordingWindows, close: { $0.closeIfSaved(then: $1) }) else { return done(false) }
             guard await closeSavedWindows(Array(studioWindows.values), close: { $0.closeIfSaved(then: $1) }) else { return done(false) }
             await waitForFinishing()
-            done(openCaptureIDs.isEmpty && !isRecording && !isCountingDown)
+            done(openCaptureIDs.isEmpty && playerWindows.isEmpty && !isRecording && !isCountingDown)
         }
         return true
     }
@@ -166,10 +176,10 @@ extension RecordingCoordinator {
             mode: .player,
             actions: playerActions(for: key)
         )
-        controller.onClose = { [weak self, weak controller] in
-            guard let self, let controller, playerWindows[key] === controller else { return }
+        controller.writeRecordingToClipboard = { [weak self] in self?.files.copyRecording(fileAt: $0) ?? false }
+        controller.onClose = MemoryRelief.unlinkOnClose(controller) { [weak self] closing in
+            guard let self, playerWindows[key] === closing else { return }
             playerWindows[key] = nil
-            MemoryRelief.releasingOnNextTurn { withExtendedLifetime(controller) {} }()
         }
         playerWindows[key] = controller
         controller.show()
@@ -189,8 +199,13 @@ extension RecordingCoordinator {
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 let movie = try await RecordingFinisher.export(url, to: temporary, edits: Self.edits(edit), progress: progress)
                 try Task.checkCancellation()
+                try AtomicFileCopy.refuseSaving(over: url, at: destination)
                 let outcome = await AtomicFileCopy.save(movie.url, as: destination)
-                if case .failed(let failure) = outcome { throw failure }
+                switch outcome {
+                case .failed(let failure): throw failure
+                case .cancelled: throw CancellationError()
+                case .saved: break
+                }
             },
             openInTimelineEditor: { [weak self] fileURL, edit in
                 guard let self else { return }
@@ -280,18 +295,16 @@ extension RecordingCoordinator {
             release?()
             finished()
         }
-        guard let (duration, size) = await studioMovieDimensions(at: history.fileURL(for: entry)),
-              duration.isFinite, duration > 0, size.width > 0, size.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        guard let (duration, size) = await studioMovieDimensions(at: history.fileURL(for: entry)) else { throw CocoaError(.fileReadCorruptFile) }
         let scale = max(entry.pixelsPerPoint ?? 1, 1)
         let telemetry = StudioTelemetry(width: size.width / scale, height: size.height / scale, pixelsPerPoint: scale)
         let project = Self.timelineProject(from: edit, duration: duration, size: size)
         try await StudioProjectStorage.createTimeline(for: entry, in: history, telemetry: telemetry, project: project)
         let folder = history.studioURL(for: entry)
         do {
-            let document = StudioDocument(
+            let document = studioDocument(
                 source: history.studioSourceURL(for: entry), telemetry: telemetry, project: project, duration: duration,
-                recordingSize: size, folder: folder, hasBeenExported: false,
-                background: { name, size in BackdropGradient(rawValue: name)?.image(width: Int(size.width), height: Int(size.height)) }
+                size: size, folder: folder
             )
             await document.makeComposition()
             try Task.checkCancellation()
@@ -299,9 +312,7 @@ extension RecordingCoordinator {
             try await document.flushSave()
             guard history.item(id: id)?.effectiveContentRevision == entry.effectiveContentRevision,
                   studioWindows[id] == nil, openingStudio[id] == nil else { throw CocoaError(.fileReadUnknown) }
-            installStudioWindow(for: entry, document: document, hasBeenExported: false)
-            guard let studio = studioWindows[id], studio.studio === document else { throw CocoaError(.fileReadUnknown) }
-            studio.show()
+            installStudioWindow(for: entry, document: document, hasBeenExported: false).show()
         } catch {
             // Only this handoff's new folder can be discarded; a pre-existing project was refused before staging.
             if studioWindows[id] == nil, openingStudio[id] == nil, history.item(id: id) != nil {
@@ -366,14 +377,10 @@ extension RecordingCoordinator {
         }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let (naturalSize, transform) = try? await track.load(.naturalSize, .preferredTransform) else {
+              let size = try? await StudioVideoGeometry.displaySize(of: track) else {
             return nil
         }
-        let oriented = CGRect(origin: .zero, size: naturalSize).applying(transform)
-        let width = Int(abs(oriented.width).rounded())
-        let height = Int(abs(oriented.height).rounded())
-        guard width > 0, height > 0 else { return nil }
-        return (width, height)
+        return (Int(size.width.rounded()), Int(size.height.rounded()))
     }
 
     /// Opens a Studio recording in the Studio window: its telemetry and project from beside it, the recording
@@ -431,12 +438,22 @@ extension RecordingCoordinator {
         // Compared as Studio opens them: the times the camera filled what was recorded are stretches by then.
         let hasBeenExported = project.canDeliverMovie(exportedProject: made)
             && made?.opened(for: telemetry, duration: duration) == project.opened(for: telemetry, duration: duration)
-        let document = StudioDocument(
+        let document = studioDocument(
+            source: source, telemetry: telemetry, project: project, duration: duration,
+            size: size, folder: folder, hasBeenExported: hasBeenExported
+        )
+        installStudioWindow(for: entry, document: document, hasBeenExported: hasBeenExported)
+    }
+
+    private func studioDocument(
+        source: URL, telemetry: StudioTelemetry, project: StudioProject, duration: Double,
+        size: CGSize, folder: URL, hasBeenExported: Bool = false
+    ) -> StudioDocument {
+        StudioDocument(
             source: source, telemetry: telemetry, project: project, duration: duration, recordingSize: size, folder: folder,
             hasBeenExported: hasBeenExported,
             background: { name, size in BackdropGradient(rawValue: name)?.image(width: Int(size.width), height: Int(size.height)) }
         )
-        installStudioWindow(for: entry, document: document, hasBeenExported: hasBeenExported)
     }
 
     private func readStudioAssets(for entry: HistoryItem) -> (folder: URL, telemetry: StudioTelemetry, saved: StudioProject?, source: URL)? {
@@ -475,8 +492,9 @@ extension RecordingCoordinator {
     private func studioMovieDimensions(at source: URL) async -> (TimeInterval, CGSize)? {
         let asset = AVURLAsset(url: source)
         guard
-            let duration = try? await asset.load(.duration).seconds,
-            let size = try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)
+            let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0,
+            let track = try? await asset.loadTracks(withMediaType: .video).first,
+            let size = try? await StudioVideoGeometry.displaySize(of: track)
         else {
             // Said by the pointer, as a recording that couldn't start is: a beep alone left Edit… looking dead.
             NSSound.beep()
@@ -486,7 +504,8 @@ extension RecordingCoordinator {
         return (duration, size)
     }
 
-    private func installStudioWindow(for entry: HistoryItem, document: StudioDocument, hasBeenExported: Bool) {
+    @discardableResult
+    private func installStudioWindow(for entry: HistoryItem, document: StudioDocument, hasBeenExported: Bool) -> StudioWindowController {
         let swatches = BackdropGradient.allCases.compactMap { gradient in
             gradient.image(width: 88, height: 60).map { StudioWindowController.Swatch(name: gradient.rawValue, title: gradient.title, picture: $0) }
         }
@@ -498,10 +517,13 @@ extension RecordingCoordinator {
             actions: studioActions(for: id),
             retainsInHistory: settings.historyRetention != .never
         )
+        controller.currentHistoryRetention = { [settings] in settings.historyRetention != .never }
+        controller.copyRecording = { [weak self] in self?.files.copyRecording(fileAt: $0) ?? false }
         controller.onDiscard = { [weak self] in
             guard let self else { return }
             studioDeliveries[id]?.cancel()
             studioDisplays[id] = nil
+            recoveryFinished(id)
             if let entry = history.item(id: id) { history.delete(entry) }
             onStudioDiscarded?(id)
         }
@@ -512,6 +534,7 @@ extension RecordingCoordinator {
             MemoryRelief.returnFreedPages()
         }
         studioWindows[id] = controller
+        return controller
     }
 
     private func studioActions(for id: UUID) -> StudioWindowController.Actions {
@@ -591,7 +614,8 @@ extension RecordingCoordinator {
     }
 
     /// Imports a standalone `.omsstudio` project package into Capture History and opens it in Studio.
-    func importStudioPackage(at packageURL: URL) async {
+    @discardableResult
+    func importStudioPackage(at packageURL: URL) async -> UUID? {
         finishing += 1
         defer { finished() }
         let staging = FileManager.default.temporaryDirectory.appending(path: "omsstudio-import-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -606,27 +630,36 @@ extension RecordingCoordinator {
                   let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
                 throw StudioPackage.PackageError.missingMovie
             }
-            let size = try await videoTrack.load(.naturalSize)
-            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
-                throw StudioPackage.PackageError.missingMovie
-            }
+            let size = try await StudioVideoGeometry.displaySize(of: videoTrack)
             let pixelWidth = max(2, Int(size.width.rounded()))
             let pixelHeight = max(2, Int(size.height.rounded()))
             let name = packageURL.deletingPathExtension().lastPathComponent
+            try Task.checkCancellation()
             let entry = try history.add(
                 movingFileAt: stagedMovie, name: name.isEmpty ? "Studio Recording" : name, kind: .recording,
                 pixelWidth: pixelWidth, pixelHeight: pixelHeight, appName: nil, duration: duration,
-                pixelsPerPoint: imported.telemetry.pixelsPerPoint
+                pixelsPerPoint: imported.telemetry.pixelsPerPoint, movingStudioAt: stagedStudio
             )
             let releaseDelivery = acquireDeliveryLease?(entry.id)
             defer { releaseDelivery?() }
-            let studioDestination = history.studioURL(for: entry)
-            if FileManager.default.fileExists(atPath: studioDestination.path(percentEncoded: false)) {
-                try FileManager.default.removeItem(at: studioDestination)
+            let source: URL
+            do {
+                source = try history.studioSource(for: entry)
+            } catch {
+                history.delete(entry)
+                throw error
             }
-            try FileManager.default.moveItem(at: stagedStudio, to: studioDestination)
+            let document = studioDocument(
+                source: source, telemetry: imported.telemetry, project: imported.project,
+                duration: duration, size: size, folder: history.studioURL(for: entry)
+            )
+            let controller = installStudioWindow(for: entry, document: document, hasBeenExported: false)
+            windowOpened?(entry.id)
             onKept?(entry)
-            await openStudio(entry)
+            controller.show()
+            return entry.id
+        } catch is CancellationError {
+            return nil
         } catch {
             Log.recording.error("Importing Studio package \(packageURL.lastPathComponent, privacy: .private) failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             NSSound.beep()
@@ -636,6 +669,7 @@ extension RecordingCoordinator {
             alert.informativeText = error.localizedDescription
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
+            return nil
         }
     }
 
@@ -657,12 +691,12 @@ extension RecordingCoordinator {
             sourcePath: entry.sourcePath, appName: entry.appName,
             actions: recordingActions(for: id)
         )
+        controller.writeRecordingToClipboard = { [weak self] in self?.files.copyRecording(fileAt: $0) ?? false }
         controller.onSaved = { [weak self] destination, isCurrent in self?.onSaved?(id, destination, isCurrent) }
-        controller.onClose = { [weak self, weak controller] in
-            guard let self, let controller, windows[id] === controller else { return }
+        controller.onClose = MemoryRelief.unlinkOnClose(controller) { [weak self] closing in
+            guard let self, windows[id] === closing else { return }
             windows[id] = nil
             releaseWindowIfClosed(id)
-            MemoryRelief.releasingOnNextTurn { withExtendedLifetime(controller) {} }()
         }
         windows[id] = controller
         if openingStudio[id] == nil { windowOpened?(id) }
@@ -763,20 +797,27 @@ extension RecordingCoordinator {
     }
 
     #if DEBUG
+    private func addDemoRecording(_ movie: URL, extension ext: String, name: String) async throws -> (HistoryItem, TimeInterval) {
+        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(ext)")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try FileManager.default.copyItem(at: movie, to: copy)
+        let asset = AVURLAsset(url: copy)
+        let duration = try await asset.load(.duration).seconds
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
+        let size = try await StudioVideoGeometry.displaySize(of: track)
+        let entry = try history.add(
+            movingFileAt: copy, name: name, kind: .recording, pixelWidth: Int(size.width.rounded()), pixelHeight: Int(size.height.rounded()),
+            appName: "Demo", duration: duration, pixelsPerPoint: 2
+        )
+        return (entry, duration)
+    }
+
     /// Puts a copy of `movie` in the history as a recording and opens it in the recording window behind the
     /// desktop picture, nothing shown. Returns the window.
     func debugOpenDemo(movie: URL, dark: Bool) async -> NSWindow? {
         debugRemoveDemo()
-        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(movie.pathExtension)")
         do {
-            try FileManager.default.copyItem(at: movie, to: copy)
-            let asset = AVURLAsset(url: copy)
-            let duration = try await asset.load(.duration).seconds
-            let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) ?? .zero
-            let entry = try history.add(
-                movingFileAt: copy, name: "Demo Recording", kind: .recording, pixelWidth: Int(size.width), pixelHeight: Int(size.height),
-                appName: "Demo", duration: duration, pixelsPerPoint: 2
-            )
+            let (entry, _) = try await addDemoRecording(movie, extension: movie.pathExtension, name: "Demo Recording")
             debugDemoID = entry.id
             let controller = makeWindow(for: entry)
             controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -811,20 +852,16 @@ extension RecordingCoordinator {
     /// window behind the desktop picture, nothing shown. Returns the window.
     func debugOpenStudioDemo(movie: URL, telemetry: StudioTelemetry, dark: Bool, camera: URL? = nil) async -> NSWindow? {
         debugRemoveStudioDemo()
-        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
         do {
-            try FileManager.default.copyItem(at: movie, to: copy)
-            let asset = AVURLAsset(url: copy)
-            let duration = try await asset.load(.duration).seconds
-            let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) ?? .zero
-            let entry = try history.add(
-                movingFileAt: copy, name: "Demo Studio Recording", kind: .recording, pixelWidth: Int(size.width), pixelHeight: Int(size.height),
-                appName: "Demo", duration: duration, pixelsPerPoint: 2
-            )
+            let (entry, duration) = try await addDemoRecording(movie, extension: "mp4", name: "Demo Studio Recording")
             debugStudioDemoID = entry.id
             var project = StudioProject(zooms: AutoZoom.zooms(for: telemetry, duration: duration), showsCursor: settings.recordingShowsCursor)
             project.camera = telemetry.camera?.bubble ?? StudioProject.Camera()
-            _ = saveStudioProject(telemetry, project: project, camera: camera, for: entry)
+            let saved = saveStudioProject(telemetry, project: project, camera: camera, for: entry)
+            guard saved.isComplete, camera == nil || saved.savedCamera else {
+                debugRemoveStudioDemo()
+                throw CocoaError(.fileWriteUnknown)
+            }
             await openStudio(entry, shows: false)
             guard let controller = studioWindows[entry.id] else { return nil }
             controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -875,12 +912,4 @@ extension RecordingCoordinator {
         if let entry = history.item(id: id) { history.delete(entry) }
     }
     #endif
-
-    private var leavesClipboard: Bool {
-        #if DEBUG
-        debugLeavesClipboard
-        #else
-        false
-        #endif
-    }
 }

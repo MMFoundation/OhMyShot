@@ -5,24 +5,11 @@ import Testing
 
 /// A page turned in the picture (a photograph of it) is put in order and assembled as it lies turned level.
 struct PageSlantTests {
-    private static func line(_ text: String, y: CGFloat, x: CGFloat = 40, width: CGFloat = 600) -> OCRLine {
-        let box = CGRect(x: x, y: y, width: width, height: 24)
-        return OCRLine(text: text, box: box, confidence: 0.9, corners: OCRLine.Corners(box))
+    static let page = TableMergeTests.page.map { line in
+        var copy = line
+        copy.corners = OCRLine.Corners(line.box)
+        return copy
     }
-
-    /// The page TableMergeTests reads: a paragraph, a table of four columns, a paragraph.
-    private static let page: [OCRLine] = [
-        line("Revenue grew in every region but the South, where a supplier change", y: 85),
-        line("delayed two large orders into the next quarter.", y: 115),
-        line("Region Q1 Q2 Change", y: 182),
-        line("North 1,240 1,385 +11.7%", y: 230),
-        line("South 980 912 -6.9%", y: 278),
-        line("West 1,105 1,230 +11.3%", y: 326),
-        line("East 860 940 +9.3%", y: 374),
-        line("Next quarter we expect the South to recover once the new supplier", y: 450),
-        line("ships the backlog, which would put the total near 4,700.", y: 480),
-    ]
-    private static let tableBox = CGRect(x: 37, y: 169, width: 785, height: 240)
 
     /// Turns the picture's points by `degrees` (positive down to the right) about the page's middle.
     private static func turning(_ degrees: Double) -> CGAffineTransform {
@@ -96,12 +83,11 @@ struct PageSlantTests {
     }
 
     @Test func aTableOnATurnedPageTakesItsPlaceAmongTheLines() throws {
-        let read = TableText.rows(otsl: "<fcel>Region<fcel>Q1<fcel>Q2<fcel>Change<nl><fcel>North<fcel>1,240<fcel>1,385<fcel>+11.7%<nl><fcel>South<fcel>980<fcel>912<fcel>-6.9%<nl><fcel>West<fcel>1,105<fcel>1,230<fcel>+11.3%<nl><fcel>East<fcel>860<fcel>940<fcel>+9.3%<nl>")
         for degrees in [12.0, -25] {
             let turned = Self.turned(Self.page, by: degrees)
             // The layout model's region: upright around the turned table.
-            let region = OCRLine.Corners(Self.tableBox).applying(Self.turning(degrees)).bounds
-            let merge = TableMerge.merged(turned, with: [TableMerge.Table(kind: .table, box: region, rows: read, isWhole: true)])
+            let region = OCRLine.Corners(TableMergeTests.box).applying(Self.turning(degrees)).bounds
+            let merge = TableMerge.merged(turned, with: [TableMerge.Table(kind: .table, box: region, rows: TableMergeTests.read, isWhole: true)])
             #expect(merge.taken == [0])
             // Its rows stand where Vision's lines of it stood, the paragraphs around them untouched.
             let texts = ReadingOrder.sorted(merge.lines).map(\.text)

@@ -168,8 +168,7 @@ struct PieceMergeTests {
         let whole = CGRect(x: 2570, y: 1045, width: 954, height: 24)
         #expect(!PieceMerge.completes(end, text: "crosses the narrow orchard near the old", box: whole, before: 2624, after: nil))
         // What the other reading has more of at that end, a period the column missed, is no loss.
-        let plain = line("es the narrow orchard near the old mill", x: 2624, y: 1045, width: 900, height: 24)
-        #expect(PieceMerge.completes(plain, text: "crosses the narrow orchard near the old mill.", box: whole, before: 2624, after: nil))
+        #expect(PieceMerge.completes(end, text: "crosses the narrow orchard near the old mill.", box: whole, before: 2624, after: nil))
     }
 
     @Test func aLineNoCutIsNearIsNotReadAgain() {

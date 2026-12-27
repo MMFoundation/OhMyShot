@@ -89,6 +89,24 @@ struct CardControlLayoutTests {
 
     private let screenshot: [CardControlLayout.Extra] = [.annotate, .pin, .upload, .recognizeText, .trash]
 
+    @Test func uploadNeedsItsFullGapAboveTheButtonAndClearanceBelow() {
+        for recording in [false, true] {
+            let reserve: CGFloat = recording ? 24 : 0
+            let threshold: CGFloat = recording ? 124 : 130
+            let extras = CardControlLayout.defaultArrangement(onRecording: recording)
+            for height in stride(from: threshold - 6, through: threshold, by: 0.5) {
+                let slots = CardControlLayout.slots(for: extras, onRecording: recording, height: height, leadingReserve: reserve)
+                let visible = zip(extras, slots).compactMap { extra, slot in slot == nil ? nil : extra }
+                #expect(visible.contains(.upload) == (height >= threshold))
+                let spacing = CardControlLayout.spacing(on: .leading, for: extras, onRecording: recording, height: height, reserve: reserve)
+                for slot in slots.compactMap(\.self) where slot.side == .leading {
+                    let bottom = CardControlLayout.top(of: slot, spacing: spacing) + CardControlLayout.buttonSize
+                    #expect(bottom <= height - CardControlLayout.inset - reserve)
+                }
+            }
+        }
+    }
+
     /// An upload that starts or ends takes Upload away or brings it back, and no other button moves: a click aimed at
     /// Recognize Text or Trash lands where it was aimed.
     @Test func uploadComingOrGoingMovesNoOtherButton() {
@@ -197,8 +215,6 @@ struct QuickAccessSettingsTests {
         #expect(SettingsStore.quickAccessCloseDelays == [0, 1, 2, 3, 5, 10, 20, 30, 60])
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.quickAccessCloseAfter == 0)
-        settings.quickAccessCloseAfter = 3
-        #expect(SettingsStore(defaults: defaults).quickAccessPreferences.closeInterval == 3)
     }
 
     @Test(arguments: [0, 1, 2, 3, 5, 10, 20, 30, 60])
@@ -248,7 +264,6 @@ struct QuickAccessSettingsTests {
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.quickAccessCloseAfter == 0)
         #expect(settings.quickAccessCorner == .bottomLeft)
-        #expect(SettingsStore.quickAccessCloseDelays.first == 0)
     }
 
     @Test func aDeletedCardWaitsFiveSecondsUnderUndoUntilSettingsSaysOtherwise() throws {

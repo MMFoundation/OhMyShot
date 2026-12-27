@@ -90,11 +90,11 @@ struct SigV4SignerTests {
         #expect(hash == "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072")
     }
 
-    @Test func bucketLifecycleQueryWithAnEmptyValue() {
-        let signed = Self.signer.sign(
+    private func signedBucketGET(query: [(name: String, value: String)]) -> SigV4Signer.Signed {
+        Self.signer.sign(
             method: "GET",
             canonicalPath: "/",
-            query: [("lifecycle", "")],
+            query: query,
             headers: [
                 "host": "examplebucket.s3.amazonaws.com",
                 "x-amz-date": "20130524T000000Z",
@@ -103,24 +103,17 @@ struct SigV4SignerTests {
             payloadHash: SigV4Signer.emptyPayloadHash,
             date: Self.date
         )
+    }
+
+    @Test func bucketLifecycleQueryWithAnEmptyValue() {
+        let signed = signedBucketGET(query: [("lifecycle", "")])
         #expect(signed.canonicalRequest.contains("\n/\nlifecycle=\n"))
         #expect(signed.stringToSign.hasSuffix("9766c798316ff2757b517bc739a67f6213b4ab36dd5da2f94eaebf79c77395ca"))
         #expect(signed.signature == "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543")
     }
 
     @Test func listObjectsSortsItsQuery() {
-        let signed = Self.signer.sign(
-            method: "GET",
-            canonicalPath: "/",
-            query: [("prefix", "J"), ("max-keys", "2")],
-            headers: [
-                "host": "examplebucket.s3.amazonaws.com",
-                "x-amz-date": "20130524T000000Z",
-                "x-amz-content-sha256": SigV4Signer.emptyPayloadHash,
-            ],
-            payloadHash: SigV4Signer.emptyPayloadHash,
-            date: Self.date
-        )
+        let signed = signedBucketGET(query: [("prefix", "J"), ("max-keys", "2")])
         #expect(signed.canonicalRequest.contains("\n/\nmax-keys=2&prefix=J\n"))
         #expect(signed.stringToSign.hasSuffix("df57d21db20da04d7fa30298dd4488ba3a2b47ca3a489c74750e0f1e7df1b9b7"))
         #expect(signed.signature == "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7")

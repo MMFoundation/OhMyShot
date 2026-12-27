@@ -8,16 +8,12 @@ struct FormulaTokens: Sendable {
     /// Ids below this are special tokens.
     let special: Int
 
-    init(tokens: [String], special: Int) {
-        self.tokens = tokens
-        self.special = special
-    }
-
     static func load(from folder: URL, _ configuration: FormulaConfiguration) throws -> FormulaTokens {
         let text = try String(contentsOf: folder.appending(path: configuration.tokens.file), encoding: .utf8)
         var lines = text.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }
-        guard lines.count > configuration.tokens.special, configuration.decoder.end < lines.count, configuration.decoder.start < lines.count else {
+        guard lines.indices.contains(configuration.tokens.special),
+              lines.indices.contains(configuration.decoder.start), lines.indices.contains(configuration.decoder.end) else {
             throw FormulaError.badPack("\(configuration.tokens.file) holds \(lines.count) tokens")
         }
         return FormulaTokens(tokens: lines, special: configuration.tokens.special)
@@ -71,27 +67,13 @@ struct FormulaTokens: Sendable {
 enum FormulaText {
     static func tidy(_ text: String) -> String {
         var text = replacing(chineseText, in: text, with: "$1").replacingOccurrences(of: "\"", with: "")
-        // Upstream's (PaddleX's) handling of a command inside \operatorname, \mathrm, \text, or \mathbf followed by a
-        // space and a letter, kept as it is: the spaces go from the whole text, the command is marked, and each such
-        // \operatorname{…} is replaced by the text as it then stood.
-        var names: [String] = []
+        // As in PaddleX, mark the commands that need a space before the following letter.
+        // Strip spaces from the whole expression, then restore the marked ones after tidying.
         for match in matches(textCommand, in: text) {
             for macro in captures(macro, in: match) where !protectedMacros.contains(macro) && !macro.trimmingCharacters(in: .whitespaces).isEmpty {
                 text = text.replacingOccurrences(of: macro, with: macro + "XXXXXXX")
                 text = text.replacingOccurrences(of: " ", with: "")
-                names.append(text)
             }
-        }
-        if !names.isEmpty {
-            let ns = text as NSString
-            var result = ""
-            var last = 0
-            for found in textCommand.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                result += ns.substring(with: NSRange(location: last, length: found.range.location - last))
-                result += names.isEmpty ? "" : names.removeFirst()
-                last = found.range.location + found.range.length
-            }
-            text = result + ns.substring(from: last)
         }
         while true {
             var next = replacing(noLetterNoLetter, in: text, with: "$1$2")

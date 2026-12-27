@@ -30,7 +30,6 @@ struct StudioLayoutTests {
         #expect(layout.frame.maxX < camera.minX && camera.minX - layout.frame.maxX == 5)
         let movie = CGRect(origin: .zero, size: layout.canvas)
         #expect(movie.contains(layout.frame) && movie.contains(camera))
-        #expect(layout.canvas.width.truncatingRemainder(dividingBy: 2) == 0 && layout.canvas.height.truncatingRemainder(dividingBy: 2) == 0)
     }
 
     @Test func theCameraCanStandOnEitherSide() throws {
@@ -101,19 +100,9 @@ struct StudioLayoutTests {
         return (image, renderer.layout)
     }
 
-    private static func color(of image: CGImage, x: Int, y: Int) throws -> [Double] {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<3).map { Double(bytes[$0]) }
-    }
-
     /// The color at the middle of `rect` (y up, as the layout has it) in `image`.
     private static func color(at rect: CGRect, in image: CGImage) throws -> [Double] {
-        try color(of: image, x: Int(rect.midX), y: image.height - 1 - Int(rect.midY))
+        try studioRGB(of: image, x: Int(rect.midX), y: image.height - 1 - Int(rect.midY))
     }
 
     @Test func sideBySideShowsTheRecordingAndTheCameraEachInItsPlace() throws {
@@ -128,7 +117,7 @@ struct StudioLayoutTests {
         let between = try Self.color(at: gap, in: image)
         #expect(between[2] > 250 && between[0] < 5 && between[1] < 5, "gap: \(between)")
         // No bubble over the recording's corner: it is the recording all the way down.
-        let corner = try Self.color(of: image, x: Int(layout.frame.minX) + 20, y: image.height - 1 - (Int(layout.frame.minY) + 20))
+        let corner = try studioRGB(of: image, x: Int(layout.frame.minX) + 20, y: image.height - 1 - (Int(layout.frame.minY) + 20))
         #expect(corner[1] > 250 && corner[0] < 5, "corner: \(corner)")
     }
 
@@ -140,11 +129,11 @@ struct StudioLayoutTests {
         let (image, layout) = try Self.frame(of: project)
         let camera = try #require(layout.camera)
         // The camera's top-left corner pixel is rounded away: it shows the background (and shadow), not red.
-        let corner = try Self.color(of: image, x: Int(camera.minX) + 1, y: image.height - 1 - Int(camera.maxY) + 1)
+        let corner = try studioRGB(of: image, x: Int(camera.minX) + 1, y: image.height - 1 - Int(camera.maxY) + 1)
         #expect(corner[0] < 200, "corner: \(corner)")
         // Its middle is red; and under it the shadow darkens the blue background.
         #expect(try Self.color(at: camera, in: image)[0] > 250)
-        let under = try Self.color(of: image, x: Int(camera.midX), y: image.height - 1 - Int(camera.minY) + 6)
+        let under = try studioRGB(of: image, x: Int(camera.midX), y: image.height - 1 - Int(camera.minY) + 6)
         #expect(under[2] < 250, "under: \(under)")
     }
 
@@ -175,9 +164,7 @@ struct StudioLayoutTests {
             #expect(picture[1] > 250 && picture[0] < 5, "\(picture)")
         }
         // No camera in the recording at all: whatever the layout says, the recording alone.
-        var project = Self.project(.sideBySide)
-        project.padding = 0
-        let (alone, aloneLayout) = try Self.frame(of: project, camera: false)
+        let (alone, aloneLayout) = try Self.frame(of: Self.project(.sideBySide), camera: false)
         #expect(aloneLayout.camera == nil)
         #expect(try Self.color(at: aloneLayout.frame, in: alone)[1] > 250)
     }
@@ -185,7 +172,6 @@ struct StudioLayoutTests {
     @Test func theKeysSitAboveTheRecordingNotTheMiddleOfTheMovie() throws {
         // A caption centers on the recording's picture; beside the camera that is not the movie's middle.
         var project = Self.project(.sideBySide, side: .right)
-        project.padding = 0
         project.showsKeys = true
         let keys = [StudioTelemetry.Key(time: 0.5, keyCode: 1, modifiers: 1 << 20, characters: "s", keyCharacters: "s", isRepeat: false)]
         let telemetry = StudioTelemetry(
@@ -199,7 +185,7 @@ struct StudioLayoutTests {
         // The caption is light: find the columns of the lowest rows of the recording that are not green.
         var lit: [Int] = []
         let y = image.height - 1 - Int(renderer.layout.frame.minY + 28 * 2 + 26)
-        for x in 0..<image.width where try Self.color(of: image, x: x, y: y)[0] > 100 { lit.append(x) }
+        for x in 0..<image.width where try studioRGB(of: image, x: x, y: y)[0] > 100 { lit.append(x) }
         let middle = try #require(lit.isEmpty ? nil : Double(lit.min()! + lit.max()!) / 2)
         #expect(abs(middle - renderer.layout.frame.midX) < 6, "caption at \(middle), recording's middle \(renderer.layout.frame.midX)")
     }

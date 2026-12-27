@@ -8,6 +8,14 @@ enum PinGeometry {
     /// The opacities the pin's menu offers.
     static let opacitySteps: [CGFloat] = [1, 0.8, 0.6, 0.4, 0.2]
 
+    /// Leave room for the full zoom range in integral window dimensions, even for a malformed archive.
+    static func pictureScale(_ scale: CGFloat, for image: CGImage) -> CGFloat {
+        guard scale.isFinite, scale > 0,
+              CGFloat(max(image.width, image.height)) / scale <= CGFloat(Int32.max) / zoomRange.upperBound
+        else { return 1 }
+        return scale
+    }
+
     /// Where a pin of `size` points first appears, and at what zoom. Over `requested` (the screen area a
     /// capture came from) at 1:1, so nothing seems to move until it is dragged; centered on it when the
     /// picture is larger (a window's shadow). Without one, centered in `visible`, scaled down to fit
@@ -52,9 +60,7 @@ enum PinGeometry {
             hypot(max(rect.minX - center.x, 0, center.x - rect.maxX), max(rect.minY - center.y, 0, center.y - rect.maxY))
         }
         guard let visible = screens.min(by: { distance(to: $0.frame) < distance(to: $1.frame) })?.visible else { return nil }
-        let x = frame.width > visible.width ? visible.minX : min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-        let y = frame.height > visible.height ? visible.maxY - frame.height : min(max(frame.minY, visible.minY), visible.maxY - frame.height)
-        return CGRect(x: x, y: y, width: frame.width, height: frame.height)
+        return clamped(frame, to: visible)
     }
 
     /// `frame` at `size`, keeping `anchor` (a point in the same space: the pointer, or the pin's center)
@@ -117,8 +123,7 @@ enum PinGeometry {
         step: CGVector = CGVector(dx: 24, dy: -24)
     ) -> CGRect {
         var candidate = clamped(initial, to: visible)
-        let maxSteps = max(existing.count + 1, 1)
-        for _ in 0..<maxSteps {
+        for _ in 0...existing.count {
             let collides = existing.contains { abs($0.minX - candidate.minX) < 1 && abs($0.maxY - candidate.maxY) < 1 }
             guard collides else { return candidate }
             let next = clamped(candidate.offsetBy(dx: step.dx, dy: step.dy), to: visible)
@@ -128,20 +133,6 @@ enum PinGeometry {
             candidate = next
         }
         return candidate
-    }
-
-    /// Relocates `frame` onto `fallback` if it no longer intersects any connected screen's visible frame; nil when
-    /// it is already visible on a connected screen.
-    static func rescuedFrame(for frame: CGRect, screens: [CGRect], fallback: CGRect) -> CGRect? {
-        guard !screens.isEmpty else { return nil }
-        guard !screens.contains(where: { !$0.intersection(frame).isEmpty }) else { return nil }
-        let centered = CGRect(
-            x: fallback.midX - frame.width / 2,
-            y: fallback.midY - frame.height / 2,
-            width: frame.width,
-            height: frame.height
-        )
-        return clamped(centered, to: fallback)
     }
 
     enum Corner: CaseIterable, Equatable, Sendable {

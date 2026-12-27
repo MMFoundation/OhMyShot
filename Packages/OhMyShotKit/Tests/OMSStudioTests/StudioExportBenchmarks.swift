@@ -1,12 +1,10 @@
 import AppKit
 import AVFoundation
-import CoreText
 import CryptoKit
 import Darwin
 import Foundation
 import OMSCore
 import Testing
-import VideoToolbox
 @testable import OMSStudio
 @testable import OMSRecording
 
@@ -160,35 +158,12 @@ struct StudioExportBenchmarks {
     /// A generated recording of `seconds`, 1280 × 720 at a frame a second: bands of gray shifting each frame.
     static func longRecording(seconds: Int) async throws -> URL {
         let width = 1280, height = 720
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioBench-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-        for frame in 0..<seconds {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
-            let row = CVPixelBufferGetBytesPerRow(pixels)
-            let base = try #require(CVPixelBufferGetBaseAddress(pixels))
+        return try await StudioTestMedia.movie(
+            width: width, height: height, frames: 0..<seconds, time: { CMTime(value: CMTimeValue($0), timescale: 1) },
+            end: CMTime(value: CMTimeValue(seconds), timescale: 1)
+        ) { frame, base, row in
             for y in 0..<height { memset(base + y * row, Int32(40 + ((y / 24 + frame) % 9) * 22), row) }
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 1))
         }
-        input.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(seconds), timescale: 1))
-        await writer.finishWriting()
-        guard writer.status == .completed else { throw StudioError.writingFailed(String(describing: writer.error)) }
-        return url
     }
 
     /// A background of `size`, a light blue at the top to a paler one at the foot.
@@ -271,78 +246,24 @@ struct StudioExportBenchmarks {
     /// the recorder encodes (constant quality 0.6, real time, no B-frames, a key frame every two seconds).
     static func recording() async throws -> URL {
         let (width, height) = pixels
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioBench-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoQualityKey: 0.6, AVVideoExpectedSourceFrameRateKey: 30, AVVideoMaxKeyFrameIntervalDurationKey: 2,
-                AVVideoAllowFrameReorderingKey: false, kVTCompressionPropertyKey_RealTime as String: true,
-            ],
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-
-        // Lines of words, drawn once, as tall as the screen and all it scrolls.
         let pageHeight = height + scrolled(at: duration)
-        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let pageContext = try #require(CGContext(
-            data: nil, width: width, height: pageHeight, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: bitmapInfo
-        ))
-        pageContext.setFillColor(CGColor(red: 0.97, green: 0.97, blue: 0.97, alpha: 1))
-        pageContext.fill(CGRect(x: 0, y: 0, width: width, height: pageHeight))
-        let words = ["screen", "capture", "studio", "movie", "quality", "export", "pointer", "zoom", "frame", "cursor", "the", "of", "and", "a", "to", "in", "is", "that", "for", "with"]
-        let attributes: [NSAttributedString.Key: Any] = [
-            kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("Helvetica" as CFString, 26, nil),
-            kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0.1, green: 0.1, blue: 0.12, alpha: 1),
-        ]
-        var seed: UInt64 = 12345
-        var baseline = Double(pageHeight) - 40
-        while baseline > 20 {
-            var line = ""
-            while line.count < 110 {
-                seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                line += words[Int(seed >> 33) % words.count] + " "
-            }
-            pageContext.textPosition = CGPoint(x: 40, y: baseline)
-            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: attributes)), pageContext)
-            baseline -= 38
-        }
-        let page = try #require(pageContext.makeImage())
-
+        let (page, sRGB, bitmapInfo) = try StudioTestMedia.textPage(
+            width: width, pageHeight: pageHeight, fontSize: 26, characters: 110, left: 40, top: 40, lineHeight: 38
+        )
         let times = [0.0] + scrolling.flatMap { stretch in
             stride(from: stretch.lowerBound + 1.0 / 30, to: stretch.upperBound, by: 1.0 / 30).map { $0 }
         }
-        for time in times {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
+        return try await StudioTestMedia.movie(
+            width: width, height: height, frames: times.indices, settings: StudioTestMedia.scrollingSettings,
+            time: { CMTime(value: CMTimeValue((times[$0] * 600).rounded()), timescale: 600) },
+            end: CMTime(value: CMTimeValue(duration * 600), timescale: 600)
+        ) { index, base, row in
             let context = try #require(CGContext(
-                data: CVPixelBufferGetBaseAddress(pixels), width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: sRGB, bitmapInfo: bitmapInfo
+                data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: sRGB, bitmapInfo: bitmapInfo
             ))
-            // The page's top at the screen's top, moved up as it scrolls.
-            context.draw(page, in: CGRect(x: 0, y: height - pageHeight + scrolled(at: time), width: width, height: pageHeight))
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue((time * 600).rounded()), timescale: 600))
+            // Keep the source time unrounded while positioning the page.
+            context.draw(page, in: CGRect(x: 0, y: height - pageHeight + scrolled(at: times[index]), width: width, height: pageHeight))
         }
-        input.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(duration * 600), timescale: 600))
-        await writer.finishWriting()
-        guard writer.status == .completed else { throw StudioError.writingFailed(String(describing: writer.error)) }
-        return url
     }
 
     // MARK: Measuring
@@ -366,7 +287,7 @@ struct StudioExportBenchmarks {
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
             frames += 1
             guard digesting else { continue }
-            let digest = Self.digest(of: buffer)
+            let digest = try Self.digest(of: buffer)
             all.update(data: Data(digest.utf8))
             lines.append("\(String(format: "%.4f", sample.presentationTimeStamp.seconds)) \(digest)")
         }
@@ -383,42 +304,52 @@ struct StudioExportBenchmarks {
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         ])
         output.videoComposition = composition.videoComposition
+        try #require(reader.canAdd(output))
         reader.add(output)
-        guard reader.startReading() else { throw StudioError.readingFailed(String(describing: reader.error)) }
+        guard reader.startReading() else { throw reader.error ?? StudioError.readingFailed("Benchmark reader did not start") }
+        defer { if reader.status == .reading { reader.cancelReading() } }
         var buffers: [CVPixelBuffer] = []
         while let sample = output.copyNextSampleBuffer() {
-            if let buffer = CMSampleBufferGetImageBuffer(sample) { buffers.append(buffer) }
+            try Task.checkCancellation()
+            buffers.append(try #require(CMSampleBufferGetImageBuffer(sample)))
         }
+        guard reader.status == .completed else { throw reader.error ?? StudioError.readingFailed("Incomplete encoder input") }
+        // The benchmark appends at 60 fps. Never recycle a partial second as a full one.
+        try #require(buffers.count == 60 && count > 0)
         let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioBench-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: StudioExporter.videoSettings(
             canvas: composition.renderer.layout.canvas, quality: composition.renderer.project.quality, colors: composition.colors
         ))
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        try #require(writer.canAdd(input))
         writer.add(input)
         let start = Date.timeIntervalSinceReferenceDate
-        guard writer.startWriting() else { throw StudioError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: .zero)
-        let feed = EncodeFeed(buffers: buffers, count: count, input: input, adaptor: adaptor)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            feed.run { continuation.resume() }
-        }
+        try StudioTestMedia.start(writer)
+        let feed = EncodeFeed(buffers: buffers, count: count, writer: writer, input: input, adaptor: adaptor)
+        let submitted = try await feed.run()
+        try Task.checkCancellation()
+        try #require(submitted == count)
         await writer.finishWriting()
-        guard writer.status == .completed else { throw StudioError.writingFailed(String(describing: writer.error)) }
+        try Task.checkCancellation()
+        guard writer.status == .completed else { throw writer.error ?? StudioError.writingFailed("Benchmark writer did not finish") }
         return Date.timeIntervalSinceReferenceDate - start
     }
 
     /// A 4:2:0 frame's digest: each plane's rows, without their padding.
-    static func digest(of buffer: CVPixelBuffer) -> String {
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    static func digest(of buffer: CVPixelBuffer) throws -> String {
+        guard CVPixelBufferGetPlaneCount(buffer) == 2,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw StudioError.renderFailed }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         var hash = SHA256()
         for plane in 0..<CVPixelBufferGetPlaneCount(buffer) {
-            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { continue }
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { throw StudioError.renderFailed }
             let row = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
             // Two bytes a pixel in the chroma plane, one in the luma.
             let used = CVPixelBufferGetWidthOfPlane(buffer, plane) * (plane == 0 ? 1 : 2)
+            guard used > 0, used <= row else { throw StudioError.renderFailed }
             for y in 0..<CVPixelBufferGetHeightOfPlane(buffer, plane) {
                 hash.update(bufferPointer: UnsafeRawBufferPointer(start: base + y * row, count: used))
             }
@@ -435,34 +366,74 @@ struct StudioExportBenchmarks {
     }
 }
 
-/// The frames the encoder-only run appends, one after another, as fast as the encoder takes them; touched
-/// only on its queue.
+/// Keep the benchmark's encoder-driven feed. Readiness callbacks, cancellation and the stall
+/// watchdog all finish the same waiter on this serial queue, including cancellation before setup.
 nonisolated private final class EncodeFeed: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "OhMyShot.bench.encode")
     private let buffers: [CVPixelBuffer]
     private let count: Int
+    private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private var index = 0
-    private var finished = false
+    private var cancelled = false
+    private var deadline = ContinuousClock.now + .seconds(30)
+    private var waiter: CheckedContinuation<Int, Error>?
 
-    init(buffers: [CVPixelBuffer], count: Int, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor) {
+    init(buffers: [CVPixelBuffer], count: Int, writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor) {
         self.buffers = buffers
         self.count = count
+        self.writer = writer
         self.input = input
         self.adaptor = adaptor
     }
 
-    /// Appends all `count` frames, then marks the input finished and calls `done`, once.
-    func run(_ done: @escaping @Sendable () -> Void) {
-        input.requestMediaDataWhenReady(on: DispatchQueue(label: "OhMyShot.bench.encode")) { [self] in
-            while input.isReadyForMoreMediaData, index < count, !buffers.isEmpty {
-                adaptor.append(buffers[index % buffers.count], withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 60))
-                index += 1
+    func run() async throws -> Int {
+        let watchdog = DispatchSource.makeTimerSource(queue: queue)
+        watchdog.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+        watchdog.setEventHandler { [weak self] in
+            guard let self, waiter != nil else { return }
+            if writer.status != .writing {
+                finish(.failure(writer.error ?? StudioError.writingFailed("Benchmark encoder stopped")))
+            } else if .now >= deadline {
+                finish(.failure(StudioError.writingFailed("Benchmark encoder stalled")))
             }
-            guard index >= count || buffers.isEmpty, !finished else { return }
-            finished = true
-            input.markAsFinished()
-            done()
         }
+        watchdog.activate()
+        defer { watchdog.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async { [self] in
+                    guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
+                    waiter = continuation
+                    input.requestMediaDataWhenReady(on: queue) { [weak self] in self?.pump() }
+                }
+            }
+        } onCancel: {
+            self.queue.async { [self] in
+                cancelled = true
+                finish(.failure(CancellationError()))
+            }
+        }
+    }
+
+    private func pump() {
+        guard waiter != nil else { return }
+        while index < count, input.isReadyForMoreMediaData {
+            let time = CMTime(value: CMTimeValue(index), timescale: 60)
+            guard writer.status == .writing, adaptor.append(buffers[index % buffers.count], withPresentationTime: time) else {
+                return finish(.failure(writer.error ?? StudioError.writingFailed("Benchmark encoder rejected frame")))
+            }
+            index += 1
+            deadline = .now + .seconds(30)
+        }
+        if index == count { finish(.success(index)) }
+    }
+
+    private func finish(_ result: Result<Int, Error>) {
+        guard let waiter else { return }
+        self.waiter = nil
+        if writer.status == .writing { input.markAsFinished() }
+        waiter.resume(with: result)
     }
 }

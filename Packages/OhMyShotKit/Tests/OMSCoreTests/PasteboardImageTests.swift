@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import OMSCore
@@ -20,17 +19,8 @@ struct PasteboardImageTests {
     }
 
     private func encoded(width: Int, height: Int, as type: UTType) throws -> Data {
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let data = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
-        #expect(CGImageDestinationFinalize(destination))
-        return data as Data
+        let color = CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)
+        return try encodedTestImage(width: width, height: height, color: color, type: type.identifier).data
     }
 
     /// A picture file at `path` in the test's folder, of the type its extension names.
@@ -211,14 +201,21 @@ struct PasteboardImageTests {
         try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
         let tiff = try encoded(width: 30, height: 20, as: .tiff)
         let icon = try encoded(width: 32, height: 32, as: .icns)
+        try withPasteboard { pasteboard in
+            put([picture], on: pasteboard)
+            #expect(PasteboardImage.holdsImage(pasteboard))
+            #expect(PasteboardImage.readAll(pasteboard).map(fileName) == ["Picture"])
+        }
         for finderIcon in [nil, icon] {
             try withPasteboard { pasteboard in
                 put([picture], tiff: tiff, icon: finderIcon, on: pasteboard)
+                #expect(PasteboardImage.holdsImage(pasteboard))
                 #expect(PasteboardImage.readAll(pasteboard).map(fileName) == ["Picture"])
             }
             for other in [notes, album] {
                 try withPasteboard { pasteboard in
                     put([other], tiff: tiff, icon: finderIcon, on: pasteboard)
+                    #expect(!PasteboardImage.holdsImage(pasteboard))
                     #expect(PasteboardImage.readAll(pasteboard).isEmpty)
                 }
             }
@@ -237,11 +234,18 @@ struct PasteboardImageTests {
         let icon = try encoded(width: 32, height: 32, as: .icns)
         for file in [contained, locked] {
             try withPasteboard { pasteboard in
+                put([file], on: pasteboard)
+                #expect(!PasteboardImage.holdsImage(pasteboard))
+                #expect(PasteboardImage.readAll(pasteboard).isEmpty)
+            }
+            try withPasteboard { pasteboard in
                 put([file], tiff: tiff, on: pasteboard)
+                #expect(PasteboardImage.holdsImage(pasteboard))
                 #expect(PasteboardImage.readAll(pasteboard) == [.data(tiff)])
             }
             try withPasteboard { pasteboard in
                 put([file], tiff: tiff, icon: icon, on: pasteboard)
+                #expect(!PasteboardImage.holdsImage(pasteboard))
                 #expect(PasteboardImage.readAll(pasteboard).isEmpty)
             }
         }

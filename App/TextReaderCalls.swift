@@ -100,18 +100,18 @@ extension TextCaptureCoordinator {
     private nonisolated static func readerPicture(_ image: CGImage, in folderName: String) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appending(path: folderName, directoryHint: .isDirectory)
         let file = folder.appending(path: "\(UUID().uuidString).tiff")
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
-              let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.tiff.identifier as CFString, 1, nil)
-        else {
-            try? FileManager.default.removeItem(at: file)
-            return nil
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        return writeReaderPicture(image, to: file, as: .tiff)
+    }
+
+    /// Writes one image at a new temporary URL, removing any partial file on failure.
+    nonisolated static func writeReaderPicture(_ image: CGImage, to file: URL, as type: UTType) -> URL? {
+        if let destination = CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(destination, image, nil)
+            if CGImageDestinationFinalize(destination) { return file }
         }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            try? FileManager.default.removeItem(at: file)
-            return nil
-        }
-        return file
+        try? FileManager.default.removeItem(at: file)
+        return nil
     }
 
     /// How long the panel waits for the second reading once Vision's is done. A pack whose models are compiled answers

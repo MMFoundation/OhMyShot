@@ -58,11 +58,8 @@ public struct CloudModel: Codable, Hashable, Identifiable, Sendable {
             // The address carries its version ("/v1", "/compatible-mode/v1", "/api/paas/v4"): nothing is added to it.
             if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
         case .anthropic:
-            if path.hasSuffix("/messages") {
-            } else if path.hasSuffix("/v1") {
-                path += "/messages"
-            } else {
-                path += "/v1/messages"
+            if !path.hasSuffix("/messages") {
+                path += path.hasSuffix("/v1") ? "/messages" : "/v1/messages"
             }
         }
         components.path = path

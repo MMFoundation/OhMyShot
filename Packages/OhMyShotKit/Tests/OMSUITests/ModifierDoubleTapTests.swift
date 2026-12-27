@@ -201,13 +201,7 @@ struct ModifierDoubleTapTests {
         let customB = CustomCaptureShortcut(name: "Quick Window", mode: .window)
         let builtInName = CaptureShortcut.captureArea.name
         let unrelatedName = CaptureShortcut.captureWindow.name
-        defer {
-            HotkeyCenter.setDoubleTap(nil, for: builtInName, in: defaults)
-            HotkeyCenter.setDoubleTap(nil, for: unrelatedName, in: defaults)
-            HotkeyCenter.removeCustomShortcutKeys(for: customA.id, in: defaults)
-            HotkeyCenter.removeCustomShortcutKeys(for: customB.id, in: defaults)
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { defaults.removePersistentDomain(forName: suite) }
 
         HotkeyCenter.setDoubleTap(.command, for: builtInName, in: defaults)
         HotkeyCenter.setDoubleTap(.command, for: customA.keyboardShortcutName, in: defaults)
@@ -233,23 +227,19 @@ struct ModifierDoubleTapTests {
         let suite = "OMSUITests-DoubleTapReset-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let custom = CustomCaptureShortcut(name: "Double Cmd Area", mode: .area)
-        let snapshot = CaptureShortcut.allCases.map { ($0.name, KeyboardShortcuts.getShortcut(for: $0.name)) }
-        defer {
-            for (name, keys) in snapshot { KeyboardShortcuts.setShortcut(keys, for: name) }
-            HotkeyCenter.removeCustomShortcutKeys(for: custom.id, in: defaults)
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        let center = HotkeyCenter(profile: .development, defaults: defaults)
-        HotkeyCenter.setAssignedShortcut(.doubleTap(.command), for: CaptureShortcut.captureArea.name, in: defaults)
-        HotkeyCenter.setAssignedShortcut(.doubleTap(.option), for: custom.keyboardShortcutName, in: defaults)
+        let input = ShortcutTestKeyboard()
+        let center = HotkeyCenter(profile: .development, defaults: defaults, keyboard: input.keyboard)
+        HotkeyCenter.setAssignedShortcut(.doubleTap(.command), for: CaptureShortcut.captureArea.name, in: defaults, keyboard: input.keyboard)
+        HotkeyCenter.setAssignedShortcut(.doubleTap(.option), for: custom.keyboardShortcutName, in: defaults, keyboard: input.keyboard)
         #expect(center.keys(for: .captureArea) == "⌘⌘")
         #expect(center.keys(forCustomShortcut: custom.id) == "⌥⌥")
 
         center.resetToDefaults(clearingConflictsOn: [custom])
 
         #expect(HotkeyCenter.doubleTap(for: CaptureShortcut.captureArea.name, in: defaults) == nil)
-        #expect(KeyboardShortcuts.getShortcut(for: CaptureShortcut.captureArea.name) == center.defaultShortcut(for: .captureArea))
+        #expect(input.keys[CaptureShortcut.captureArea.name] == center.defaultShortcut(for: .captureArea))
         #expect(HotkeyCenter.doubleTap(for: custom.keyboardShortcutName, in: defaults) == .option)
     }
 
@@ -257,48 +247,60 @@ struct ModifierDoubleTapTests {
         let suite = "OMSUITests-DoubleTapDispatch-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let customID = UUID()
-        let savedEnabled = KeyboardShortcuts.isEnabled
-        defer {
-            KeyboardShortcuts.isEnabled = savedEnabled
-            HotkeyCenter.removeCustomShortcutKeys(for: customID, in: defaults)
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        let center = HotkeyCenter(profile: .development, defaults: defaults)
+        let input = ShortcutTestKeyboard()
+        let center = HotkeyCenter(profile: .development, defaults: defaults, keyboard: input.keyboard)
         var firedBuiltIn: [CaptureShortcut] = []
         var firedCustom: [UUID] = []
 
         center.activate { firedBuiltIn.append($0) }
         center.syncCustomShortcuts([customID]) { firedCustom.append($0) }
+        let custom = CustomCaptureShortcut.keyboardShortcutName(for: customID)
+        let builtIns = Set(CaptureShortcut.allCases.filter(\.isAvailable).map(\.name))
+        #expect(Set(input.handlers.keys) == builtIns.union([custom]))
         #expect(!center.isDoubleTapMonitorRunning)
 
-        // Assigning a double-tap to a built-in shortcut activates monitoring & dispatches it.
         HotkeyCenter.setDoubleTap(.command, for: CaptureShortcut.captureArea.name, in: defaults)
-        center.handleDoubleTap(.command)
-        #expect(firedBuiltIn == [.captureArea])
-
-        // Respects KeyboardShortcuts.isEnabled == false.
-        KeyboardShortcuts.isEnabled = false
-        center.handleDoubleTap(.command)
-        #expect(firedBuiltIn == [.captureArea])
-        KeyboardShortcuts.isEnabled = true
-
-        // Assigning a double-tap to a custom shortcut dispatches it.
-        HotkeyCenter.setDoubleTap(.option, for: CustomCaptureShortcut.keyboardShortcutName(for: customID), in: defaults)
-        center.handleDoubleTap(.option)
-        #expect(firedCustom == [customID])
-
-        // Re-syncing confirms monitor stays active while custom double-tap exists, then stops once all are cleared.
         center.syncCustomShortcuts([customID])
         #expect(center.isDoubleTapMonitorRunning)
+        input.trigger(.command)
+        #expect(firedBuiltIn == [.captureArea])
 
+        input.isEnabled = false
+        input.trigger(.command)
+        #expect(firedBuiltIn == [.captureArea])
+        input.isEnabled = true
+
+        HotkeyCenter.setDoubleTap(.option, for: custom, in: defaults)
+        input.trigger(.option)
+        #expect(firedCustom == [customID])
+
+        // Monitoring stays active for a custom binding alone, then stops when it too is cleared.
         HotkeyCenter.setDoubleTap(nil, for: CaptureShortcut.captureArea.name, in: defaults)
-        HotkeyCenter.setDoubleTap(nil, for: CustomCaptureShortcut.keyboardShortcutName(for: customID), in: defaults)
+        center.syncCustomShortcuts([customID])
+        #expect(center.isDoubleTapMonitorRunning)
+        HotkeyCenter.setDoubleTap(nil, for: custom, in: defaults)
         center.syncCustomShortcuts([customID])
         #expect(!center.isDoubleTapMonitorRunning)
+        center.syncCustomShortcuts([])
+        #expect(Set(input.handlers.keys) == builtIns)
     }
 
     // MARK: - ShortcutRecorderField UI Integration
+
+    private func focus(_ recorder: ShortcutRecorderField) -> NSWindow {
+        recorder.activityProvider = { .zero }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(recorder)
+        #expect(window.makeFirstResponder(recorder))
+        return window
+    }
 
     @Test func recorderCapturesDoubleTapRegularComboDeleteAndEscape() throws {
         let suite = "OMSUITests-Recorder-\(UUID().uuidString)"
@@ -315,29 +317,21 @@ struct ModifierDoubleTapTests {
         var recordedChanges: [AssignedShortcut?] = []
         let recorder = ShortcutRecorderField(for: name, defaults: defaults) { recordedChanges.append($0) }
         recorder.locale = Locale(identifier: "en")
-        recorder.activityProvider = { .zero }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.contentView?.addSubview(recorder)
-        #expect(window.makeFirstResponder(recorder))
+        let window = focus(recorder)
+        defer { withExtendedLifetime(window) {} }
         #expect(!KeyboardShortcuts.isEnabled)
         #expect(ModifierDoubleTapMonitor.isPausedForRecording)
 
         // Tap 1 of ⌘: shows pending "⌘…" hint without committing yet.
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: .command, keyCode: 55, timestamp: 20.00))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: [], keyCode: 55, timestamp: 20.06))
+        _ = recorder.processRecordingEvent(try flags(.command, keyCode: 55, timestamp: 20.00))
+        _ = recorder.processRecordingEvent(try flags([], keyCode: 55, timestamp: 20.06))
         #expect(recorder.placeholderString == "⌘…")
         #expect(recorder.stringValue.isEmpty)
         #expect(recordedChanges.isEmpty)
 
         // Tap 2 of ⌘: commits ⌘⌘, updates display, restores global hotkey pause flags.
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: .command, keyCode: 55, timestamp: 20.14))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: [], keyCode: 55, timestamp: 20.20))
+        _ = recorder.processRecordingEvent(try flags(.command, keyCode: 55, timestamp: 20.14))
+        _ = recorder.processRecordingEvent(try flags([], keyCode: 55, timestamp: 20.20))
         #expect(recorder.stringValue == "⌘⌘")
         #expect(HotkeyCenter.assignedShortcut(for: name, in: defaults) == .doubleTap(.command))
         #expect(recordedChanges == [.doubleTap(.command)])
@@ -347,7 +341,7 @@ struct ModifierDoubleTapTests {
 
         // Re-focus and press Escape: keeps ⌘⌘ unchanged and restores global flags.
         #expect(window.makeFirstResponder(recorder))
-        _ = recorder.processRecordingEvent(try makeKeyDownEvent(keyCode: UInt16(kVK_Escape), characters: "\u{1B}", modifiers: []))
+        _ = recorder.processRecordingEvent(try keyDown("\u{1B}", keyCode: kVK_Escape))
         #expect(recorder.stringValue == "⌘⌘")
         #expect(HotkeyCenter.assignedShortcut(for: name, in: defaults) == .doubleTap(.command))
         #expect(KeyboardShortcuts.isEnabled == savedEnabled)
@@ -355,7 +349,7 @@ struct ModifierDoubleTapTests {
 
         // Re-focus and record a regular combo (⌃⌥⌘K): replaces ⌘⌘ cleanly.
         #expect(window.makeFirstResponder(recorder))
-        let comboEvent = try makeKeyDownEvent(keyCode: UInt16(kVK_ANSI_K), characters: "k", modifiers: [.control, .option, .command])
+        let comboEvent = try keyDown("k", keyCode: kVK_ANSI_K, modifiers: [.control, .option, .command])
         _ = recorder.processRecordingEvent(comboEvent)
         let expectedCombo = KeyboardShortcuts.Shortcut(.k, modifiers: [.control, .option, .command])
         #expect(HotkeyCenter.assignedShortcut(for: name, in: defaults) == .keys(expectedCombo))
@@ -365,7 +359,7 @@ struct ModifierDoubleTapTests {
 
         // Re-focus and press Delete: clears shortcut completely.
         #expect(window.makeFirstResponder(recorder))
-        _ = recorder.processRecordingEvent(try makeKeyDownEvent(keyCode: UInt16(kVK_Delete), characters: "\u{7F}", modifiers: []))
+        _ = recorder.processRecordingEvent(try keyDown("\u{7F}", keyCode: kVK_Delete))
         #expect(HotkeyCenter.assignedShortcut(for: name, in: defaults) == nil)
         #expect(recorder.stringValue.isEmpty)
         #expect(recordedChanges.last == .some(nil))
@@ -382,21 +376,13 @@ struct ModifierDoubleTapTests {
 
         var latest: AssignedShortcut?
         let recorder = ShortcutRecorderField(shortcut: nil, defaults: defaults) { latest = $0 }
-        recorder.activityProvider = { .zero }
+        let window = focus(recorder)
+        defer { withExtendedLifetime(window) {} }
 
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.contentView?.addSubview(recorder)
-        #expect(window.makeFirstResponder(recorder))
-
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: .option, keyCode: 58, timestamp: 30.00))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: [], keyCode: 58, timestamp: 30.05))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: .option, keyCode: 58, timestamp: 30.12))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: [], keyCode: 58, timestamp: 30.17))
+        _ = recorder.processRecordingEvent(try flags(.option, keyCode: 58, timestamp: 30.00))
+        _ = recorder.processRecordingEvent(try flags([], keyCode: 58, timestamp: 30.05))
+        _ = recorder.processRecordingEvent(try flags(.option, keyCode: 58, timestamp: 30.12))
+        _ = recorder.processRecordingEvent(try flags([], keyCode: 58, timestamp: 30.17))
 
         #expect(latest == .doubleTap(.option))
         #expect(recorder.shortcut == .doubleTap(.option))
@@ -437,20 +423,12 @@ struct ModifierDoubleTapTests {
         HotkeyCenter.setAssignedShortcut(.doubleTap(.shift), for: name, in: defaults)
         let recorder = ShortcutRecorderField(for: name, defaults: defaults)
         recorder.locale = Locale(identifier: "en")
-        recorder.activityProvider = { .zero }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.contentView?.addSubview(recorder)
-        #expect(window.makeFirstResponder(recorder))
+        let window = focus(recorder)
+        defer { withExtendedLifetime(window) {} }
 
         // First tap of ⌘ temporarily shows "⌘…" pending hint.
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: .command, keyCode: 55, timestamp: 50.00))
-        _ = recorder.processRecordingEvent(try makeFlagsEvent(flags: [], keyCode: 55, timestamp: 50.05))
+        _ = recorder.processRecordingEvent(try flags(.command, keyCode: 55, timestamp: 50.00))
+        _ = recorder.processRecordingEvent(try flags([], keyCode: 55, timestamp: 50.05))
         #expect(recorder.placeholderString == "⌘…")
         #expect(recorder.stringValue.isEmpty)
 
@@ -459,45 +437,5 @@ struct ModifierDoubleTapTests {
         #expect(recorder.stringValue == "⇧⇧")
         #expect(recorder.placeholderString == "Press Shortcut")
         recorder.endRecording()
-    }
-
-    // MARK: - Synthetic NSEvent Helpers
-
-    private func makeFlagsEvent(
-        flags: NSEvent.ModifierFlags,
-        keyCode: UInt16,
-        timestamp: TimeInterval
-    ) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .flagsChanged,
-            location: .zero,
-            modifierFlags: flags,
-            timestamp: timestamp,
-            windowNumber: 0,
-            context: nil,
-            characters: "",
-            charactersIgnoringModifiers: "",
-            isARepeat: false,
-            keyCode: keyCode
-        ))
-    }
-
-    private func makeKeyDownEvent(
-        keyCode: UInt16,
-        characters: String,
-        modifiers: NSEvent.ModifierFlags
-    ) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: modifiers,
-            timestamp: 40.0,
-            windowNumber: 0,
-            context: nil,
-            characters: characters,
-            charactersIgnoringModifiers: characters,
-            isARepeat: false,
-            keyCode: keyCode
-        ))
     }
 }

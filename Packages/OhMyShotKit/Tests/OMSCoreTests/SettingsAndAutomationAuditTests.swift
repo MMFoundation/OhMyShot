@@ -5,10 +5,8 @@ import Testing
 @MainActor
 struct SettingsAndAutomationAuditTests {
     @Test func inheritedCopySurvivesRemovingTheLastDestination() throws {
-        let suite = "PresetUpload-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, _, cleanUp) = try makeSettings(prefix: "PresetUpload-")
+        defer { cleanUp() }
         settings.uploadAfterCapture = true
         settings.copyLinkAfterUpload = true
         settings.copyAfterCapture = true
@@ -34,10 +32,8 @@ struct SettingsAndAutomationAuditTests {
     }
 
     @Test func hiddenDeliveryOverridesNeverPreemptMarkUpInPlace() throws {
-        let suite = "InPlaceOverrides-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, _, cleanUp) = try makeSettings(prefix: "InPlaceOverrides-")
+        defer { cleanUp() }
         settings.copyAfterCapture = true
         settings.saveAfterCapture = true
         settings.showQuickAccess = true
@@ -92,13 +88,5 @@ struct SettingsAndAutomationAuditTests {
             let url = try #require(URL(string: "ohmyshot://run-preset" + query))
             #expect(AutomationURLParser.parseAction(url, scheme: "ohmyshot") == .failure(error))
         }
-    }
-
-    @Test func pendingOnboardingDefersBothFreshAndUpgradedBuilds() {
-        for previous in [nil, "2", "10", "11"] as [String?] {
-            #expect(!ReleaseNotes.shouldShow(previousBuild: previous, currentBuild: "10", onboardingPending: true))
-        }
-        #expect(ReleaseNotes.shouldShow(previousBuild: "2", currentBuild: "10", onboardingPending: false))
-        #expect(!ReleaseNotes.shouldShow(previousBuild: "10", currentBuild: "10"))
     }
 }

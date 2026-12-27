@@ -63,10 +63,10 @@ final class LiveTranslationCoordinator {
     private let pasteboard: NSPasteboard
     private let liveOverlay = LiveTranslationOverlay()
     private lazy var toolbar = LiveTranslationToolbar(actions: .init(
-        onChangePlacement: { [weak self] placement in self?.setPlacement(placement) },
+        onChangePlacement: { [weak self] placement in self?.settings.liveTranslationPlacement = placement },
         onSelectScope: { [weak self] choice in self?.selectScope(choice) },
-        onChangeTargetLanguage: { [weak self] id in self?.setTargetLanguage(id) },
-        onToggleAppearsInRecordings: { [weak self] in self?.toggleAppearsInRecordings() },
+        onChangeTargetLanguage: { [weak self] id in self?.settings.translationTarget = id },
+        onToggleAppearsInRecordings: { [weak self] in self?.settings.liveTranslationAppearsInRecordings.toggle() },
         onTogglePause: { [weak self] in self?.togglePause() },
         onRefreshNow: { [weak self] in self?.refreshNow() },
         onCopy: { [weak self] in self?.copyTranslation() },
@@ -83,6 +83,7 @@ final class LiveTranslationCoordinator {
     private var scope: Scope?
     private var status: LiveTranslationToolbar.Status = .watching
     private var availableLanguages: [(id: String, name: String)] = []
+    private var settingsTask: Task<Void, Never>?
     private var watchTask: Task<Void, Never>?
     private var watchSession: WatchSession?
     private var removeScrollMonitors: (() -> Void)?
@@ -132,8 +133,7 @@ final class LiveTranslationCoordinator {
 
     /// Starts Live Translate watching the display currently under the pointer.
     func startWholeScreen() {
-        let display = displays.layout.pointerDisplay ?? displays.layout.primary
-        guard let display else { return }
+        guard let display = displays.layout.pointerDisplay else { return }
         start(scope: .display(display))
     }
 
@@ -145,9 +145,27 @@ final class LiveTranslationCoordinator {
         status = .translating
         lastSnapshot = nil
         liveOverlay.clear()
+        settingsTask?.cancel()
+        settingsTask = Self.observeSettings(settings, watching: { [weak self] in self?.watchSession != nil }) {
+            [weak self] refresh, visibilityChanged in
+            guard let self, isActive else { return }
+            updateToolbar()
+            if visibilityChanged { notifyRecordingVisibilityIfChanged() }
+            switch refresh {
+            case .toolbar: break
+            case .read: refreshNow()
+            case .render:
+                guard let snapshot = lastSnapshot else { return }
+                let currentGeneration = generation
+                Task { [weak self] in
+                    await self?.renderSnapshot(snapshot, generation: currentGeneration)
+                }
+            }
+        }
         showToolbar()
         loadAvailableLanguagesIfNeeded()
         startWatchingLoop()
+        notifyRecordingVisibilityIfChanged()
         onStateChange?()
         VoiceOver.announce(String(localized: "Live Translate started."))
     }
@@ -161,6 +179,8 @@ final class LiveTranslationCoordinator {
         }
         warmup?.cancel()
         warmup = nil
+        settingsTask?.cancel()
+        settingsTask = nil
         isActive = false
         isPaused = false
         scope = nil
@@ -180,33 +200,39 @@ final class LiveTranslationCoordinator {
         guard let snapshot = lastSnapshot else { return }
         let text = snapshot.reading.units.indices.compactMap { snapshot.translations[$0] }.joined(separator: "\n")
         guard !text.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-    }
-
-    private func setPlacement(_ placement: LiveTranslationPlacement) {
-        guard settings.liveTranslationPlacement != placement else { return }
-        settings.liveTranslationPlacement = placement
-        updateToolbar()
-        guard let snapshot = lastSnapshot, isActive, !isPaused else { return }
-        let currentGeneration = generation
-        Task { [weak self] in
-            guard let self else { return }
-            await self.renderSnapshot(snapshot, generation: currentGeneration)
+        if !pasteboard.writeRecognizedText(text) {
+            notice.show(String(localized: "Couldn’t copy. Try again."), near: NSEvent.mouseLocation)
         }
     }
 
-    private func setTargetLanguage(_ identifier: String) {
-        guard settings.translationTarget != identifier else { return }
-        settings.translationTarget = identifier
-        updateToolbar()
-        refreshNow()
-    }
+    enum Refresh { case toolbar, render, read }
 
-    private func toggleAppearsInRecordings() {
-        settings.liveTranslationAppearsInRecordings.toggle()
-        updateToolbar()
-        notifyRecordingVisibilityIfChanged()
+    // Settings and the toolbar share one observer, including when a stationary frame needs no further OCR.
+    static func observeSettings(
+        _ settings: SettingsStore, watching: @escaping () -> Bool, changed: @escaping (Refresh, _ visibilityChanged: Bool) -> Void
+    ) -> Task<Void, Never> {
+        let read = { @MainActor [settings] in
+            (target: settings.translationTarget, placement: settings.liveTranslationPlacement,
+             recordings: settings.liveTranslationAppearsInRecordings)
+        }
+        let initial = read()
+        return Task {
+            var previous = initial
+            for await current in observeValues(read) {
+                guard !Task.isCancelled else { return }
+                guard current != previous else { continue }
+                let refresh: Refresh
+                if !watching() {
+                    refresh = .toolbar
+                } else if current.target != previous.target {
+                    refresh = .read
+                } else {
+                    refresh = current.placement == previous.placement ? .toolbar : .render
+                }
+                changed(refresh, current.recordings != previous.recordings)
+                previous = current
+            }
+        }
     }
 
     private func togglePause() {
@@ -216,11 +242,11 @@ final class LiveTranslationCoordinator {
             stopWatchingLoop()
             status = .paused
             clearTranslation()
-            notifyRecordingVisibilityIfChanged()
         } else {
             status = .translating
             startWatchingLoop()
         }
+        notifyRecordingVisibilityIfChanged()
         updateToolbar()
     }
 

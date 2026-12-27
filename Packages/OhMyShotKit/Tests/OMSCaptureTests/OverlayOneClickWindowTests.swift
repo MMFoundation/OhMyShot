@@ -4,6 +4,7 @@ import Testing
 @testable import OMSCapture
 @testable import OMSCore
 
+#if DEBUG
 /// Settings › Capture › Windows › All-In-One captures a window in one click: a click on the window Auto highlights
 /// captures it at once, as Capture on the bar would, without framing it first.
 @MainActor
@@ -17,19 +18,12 @@ struct OverlayOneClickWindowTests: OverlayControllerTestSupport {
         controller.begin(options: .init(allInOne: .init(capturesClickedWindow: capturesClickedWindow))) { outcome($0) }
     }
 
-    private func injectPixels(_ pixels: CapturedFrame, into controller: OverlayController, requests: (() -> Void)? = nil) {
+    private func injectPixels(_ pixels: CapturedFrame, into controller: OverlayController) {
         controller.injectWindowSnapshots { sessionID, target in
-            requests?()
             let window = CapturedFrame(image: pixels.image, hdrImage: nil, displayID: Self.displayA.id, frame: target.frame)
             return WindowSnapshot(sessionID: sessionID, target: target, frame: window, pictureFrame: target.frame,
                                   pixelsPerPoint: 2, capturedAt: Date())
         }
-    }
-
-    private func click(_ view: OverlayView, on controller: OverlayController, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) {
-        controller.overlayView(view, didMovePointerTo: point)
-        controller.overlayView(view, didPressAt: point)
-        controller.overlayView(view, didReleaseWith: modifiers)
     }
 
     @Test(arguments: [false, true])
@@ -163,3 +157,4 @@ struct OverlayOneClickWindowTests: OverlayControllerTestSupport {
         #expect(area == frame)
     }
 }
+#endif

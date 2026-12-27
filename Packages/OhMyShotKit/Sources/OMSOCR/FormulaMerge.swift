@@ -342,7 +342,6 @@ public enum FormulaMerge {
         // Edit distance with the match free to start and end anywhere in the line; `from` keeps where each match starts.
         var distance = Array(0...m).map { [Int](repeating: $0, count: n + 1) }
         var from = [[Int]](repeating: Array(0...n), count: m + 1)
-        distance[0] = [Int](repeating: 0, count: n + 1)
         for i in 1...m {
             for j in 1...n {
                 let substitute = distance[i - 1][j - 1] + (piece[i - 1] == normal(characters[text[j - 1]]) ? 0 : 1)

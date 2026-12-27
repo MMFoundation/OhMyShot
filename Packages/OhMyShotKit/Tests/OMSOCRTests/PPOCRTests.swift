@@ -199,7 +199,7 @@ struct PPOCRTests {
     @Test func theHomographyTakesEachCornerToItsMatch() throws {
         let from = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 30), CGPoint(x: 0, y: 30)]
         let to = [CGPoint(x: 12, y: 40), CGPoint(x: 113, y: 44), CGPoint(x: 111, y: 75), CGPoint(x: 10, y: 71)]
-        let m = try #require(PPOCRPixels.homography(from: from, to: to))
+        let m = try #require(Straightening.homography(from: from, to: to))
         for (p, q) in zip(from, to) {
             let w = m[6] * p.x + m[7] * p.y + m[8]
             #expect(abs((m[0] * p.x + m[1] * p.y + m[2]) / w - q.x) < 1e-6)
@@ -298,6 +298,16 @@ struct PPOCRTests {
         #expect(second.problem != nil)
         second.recognition.head = head
         #expect(second.problem == nil)
+        for pack in [configuration, second] {
+            var invalid = pack
+            invalid.recognition.blank = 1
+            #expect(invalid.problem != nil)
+            invalid = pack
+            for widths in [[0], [-1, 160], [320, 160]] {
+                invalid.recognition.widths = widths
+                #expect(invalid.problem != nil)
+            }
+        }
         second.recognition.head?.type = "float32"
         #expect(second.problem != nil)
         wrong = configuration

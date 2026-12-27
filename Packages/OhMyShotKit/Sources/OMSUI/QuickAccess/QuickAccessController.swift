@@ -3,8 +3,7 @@ import Foundation
 import OMSCore
 import OMSDesign
 
-/// Quick Access: after each capture a card appears in the corner of the screen, ready to be copied,
-/// saved, dragged into another app, or dismissed. Nothing is saved anywhere until the user asks.
+/// Presents and manages Quick Access cards for screenshots and recordings.
 public final class QuickAccessController {
     private struct StackQuickLookReturn {
         let token: UUID
@@ -36,6 +35,8 @@ public final class QuickAccessController {
         /// Prints the capture's picture through the print panel.
         public var print: (QuickAccessItem) async -> Bool = { _ in false }
         public var moveToTrash: (QuickAccessItem) throws -> Void
+        /// Without a permanent removal handler, Delete always moves the capture to the Trash.
+        public var deleteImmediately: ((QuickAccessItem) throws -> Void)?
         /// Neither the visible stack nor Recently Closed holds this capture any longer.
         public var closed: (QuickAccessItem) -> Void
         /// The file to hand to another app for a capture, when it is dragged out of its card or shared: the capture
@@ -227,8 +228,7 @@ public final class QuickAccessController {
     }
     #endif
     private(set) var stack: CardStackView?
-    /// The saves under way, by capture: a second request for one joins it instead of saving again, so a double ⌘S, or a
-    /// card closing by itself under a Save being asked for, saves once and takes one number.
+    /// A timed save and a manual request for the same revision share one export.
     private let saves = SingleFlight<UUID, SaveOutcome>()
     /// Why a copy of a card's capture could not be saved, by capture, while its card says so and is held from closing.
     private var failures: [UUID: ExportFailure] = [:]
@@ -252,10 +252,13 @@ public final class QuickAccessController {
         return context.makeImage()!
     }()
     var thumbnailUpdates: [UUID: Task<Void, Never>] = [:]
-    /// Cards moved to the Trash and waiting to go, oldest first, each with the task that sends it on. A card stays
-    /// under Undo for as long as Settings gives it, still in `items`, and only then is its capture moved to the Trash,
-    /// which takes its record, marks, and text with it: Undo, ⌘Z, and Restore Recently Closed bring it back until then.
-    private(set) var trashing: [(id: UUID, sender: Task<Void, Never>)] = []
+    /// The removal choice belongs to the request, even if Settings changes while Undo is available.
+    struct PendingTrash {
+        let id: UUID
+        let immediately: Bool
+        let sender: Task<Void, Never>
+    }
+    private(set) var trashing: [PendingTrash] = []
     /// Waits out a card's time under Undo; tests have it wait less.
     var waitUnderUndo: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// The display the stack sits on.
@@ -289,6 +292,7 @@ public final class QuickAccessController {
     /// What keeps each card from closing by itself right now, and when each card closes while Settings says
     /// cards do.
     private var schedule = CardCloseSchedule()
+    private var recoveryCompletions: [UUID: () -> Void] = [:]
     private var countdownVisuals: [UUID: CountdownVisual] = [:]
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private var lastCloseInterval: TimeInterval?
@@ -356,9 +360,9 @@ public final class QuickAccessController {
         items.first { $0.id == id }
     }
 
-    /// Whether a live card can show feedback or offer Retry, excluding overflow and pending Trash.
+    /// A tucked stack shows only its tab, so upload feedback and Retry need another home.
     public func hasVisibleCard(for id: UUID) -> Bool {
-        panel?.isVisible == true && !isTrashing(id) && screenFrame(ofCard: id) != nil
+        panel?.isVisible == true && !isTuckedAtEdge && !isTrashing(id) && screenFrame(ofCard: id) != nil
     }
 
     private func isTrashing(_ id: UUID) -> Bool {
@@ -377,11 +381,9 @@ public final class QuickAccessController {
     /// Shows a card for `item`, or brings an existing card for it back to the bottom of the stack.
     public func add(_ item: QuickAccessItem) {
         if firstCaptureHint?.captureID != item.id { dismissFirstCaptureHint() }
-        completing[item.id] = nil
-        hold(.action, for: item.id, if: false)
+        invalidateActions(for: item.id)
         // Restored while its card waits to go to the Trash: it stays.
-        if let index = trashing.firstIndex(where: { $0.id == item.id }) {
-            trashing.remove(at: index).sender.cancel()
+        if takePendingTrash(item.id) != nil {
             stack?.setTrashing(false, for: item.id)
         }
         insertIntoStack(item)
@@ -394,18 +396,39 @@ public final class QuickAccessController {
         if windowLease == nil {
             windowLease = ActiveResources.shared.acquire(.window)
         }
-        // A card brought back anew starts its time again; one already up keeps its own.
-        schedule.restart(item.id)
-        countdownVisuals[item.id] = nil
-        if let upload = actions.sharing.current(item) { hold(.upload, for: item.id, if: upload.holdsCard) }
-        if actions.isBeingEdited(item) { hold(.editor, for: item.id, if: true) }
+        restartCountdown(for: item)
         updateCountdowns()
         scheduleEdgeTuckIfEligible(delay: edgeHideInitialDelay)
     }
 
+    /// Trash drops the card's holds. History restore and Undo both need to put ongoing work back.
+    private func restartCountdown(for item: QuickAccessItem) {
+        schedule.restart(item.id)
+        countdownVisuals[item.id] = nil
+        if failures[item.id] != nil { hold(.failure, for: item.id, if: true) }
+        if readingText[item.id] != nil { hold(.reading, for: item.id, if: true) }
+        if let upload = actions.sharing.current(item) { hold(.upload, for: item.id, if: upload.holdsCard) }
+        if actions.isBeingEdited(item) { hold(.editor, for: item.id, if: true) }
+    }
+
+    /// The card may be the only way to save a recovered recording. Keep its draft through
+    /// Undo, failed saves and app termination until a save or an explicit dismissal.
+    public func holdForRecovery(_ id: UUID, untilResolved completion: @escaping () -> Void) {
+        guard item(id) != nil, !isTrashing(id) else { return }
+        recoveryCompletions[id] = completion
+        schedule.restart(id)
+        scheduleCloser()
+        cancelEdgeTuck()
+    }
+
+    func resolveRecovery(_ id: UUID) {
+        guard let completion = recoveryCompletions.removeValue(forKey: id) else { return }
+        completion()
+        updateCountdowns()
+    }
+
     func insertIntoStack(_ item: QuickAccessItem) {
         let item = restoreSavedCopies(for: item)
-        _ = displayItems
         items.removeAll { $0.id == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
         items.append(item)
@@ -561,23 +584,10 @@ public final class QuickAccessController {
     /// Brings back a card waiting to go to the Trash: the one moved last, without `id`. False when none waits.
     @discardableResult
     public func undoTrash(_ id: UUID? = nil) -> Bool {
-        let index = if let id { trashing.firstIndex { $0.id == id } } else { trashing.indices.last }
-        guard let index else { return false }
-        let pending = trashing.remove(at: index)
-        pending.sender.cancel()
-        stack?.setTrashing(false, for: pending.id)
-        // Brought back, it starts its time again, as a card restored from Recently Closed does; one whose copy could not
-        // be saved is held again, as it was before it went.
-        schedule.restart(pending.id)
-        countdownVisuals[pending.id] = nil
-        if failures[pending.id] != nil { hold(.failure, for: pending.id, if: true) }
-        // The Trash let its holds go; active upload, editor, or Copy Text holds it again.
-        if let restored = item(pending.id) {
-            if let upload = actions.sharing.current(restored) { hold(.upload, for: pending.id, if: upload.holdsCard) }
-            if actions.isBeingEdited(restored) { hold(.editor, for: pending.id, if: true) }
-        }
-        if readingText[pending.id] != nil { hold(.reading, for: pending.id, if: true) }
-        if panel?.isKeyWindow == true, selectedID == nil { select(pending.id) }
+        guard let id = id ?? trashing.last?.id, let restored = item(id), takePendingTrash(id) != nil else { return false }
+        stack?.setTrashing(false, for: id)
+        restartCountdown(for: restored)
+        if panel?.isKeyWindow == true, selectedID == nil { select(id) }
         stack?.updateOverflow(overflowItems)
         updateCountdowns()
         scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
@@ -590,7 +600,8 @@ public final class QuickAccessController {
         let saving = liveItems
         Task {
             for item in saving {
-                await finish(item) { [self] in
+                guard let activity = beginAction(.manual, for: item.id) else { continue }
+                await finish(item, activity: activity) { [self] in
                     guard let current = self.item(item.id), !isTrashing(item.id) else { return true }
                     if current.validatedSavedURL != nil { return true }
                     return await save(current, .quiet).url != nil
@@ -605,10 +616,11 @@ public final class QuickAccessController {
         savedCopiesByID[id] = nil
         thumbnailUpdates.removeValue(forKey: id)?.cancel()
         if firstCaptureHint?.captureID == id { dismissFirstCaptureHint() }
-        completing[id] = nil
+        activeActions[id] = nil
         failures[id] = nil
         recentlyClosed.removeAll { $0.item.id == id }
-        if let index = trashing.firstIndex(where: { $0.id == id }) { trashing.remove(at: index).sender.cancel() }
+        takePendingTrash(id)
+        resolveRecovery(id)
         guard items.contains(where: { $0.id == id }) else { return }
         items.removeAll { $0.id == id }
         schedule.forget(id)
@@ -633,7 +645,6 @@ public final class QuickAccessController {
             return
         }
         if newInterval != lastCloseInterval {
-            lastCloseInterval = newInterval
             for item in liveItems {
                 schedule.restart(item.id)
                 countdownVisuals[item.id] = nil
@@ -668,7 +679,11 @@ public final class QuickAccessController {
 
     /// A card that left the stack goes on as it was: to the Trash if it waited to go there, else closed.
     private func letGo(_ item: QuickAccessItem, evicted: Bool) {
-        if isTrashing(item.id) { sendToTrash(item) } else { close(item, evicted: evicted) }
+        if let pending = takePendingTrash(item.id) {
+            sendToTrash(item, immediately: pending.immediately)
+        } else {
+            close(item, evicted: evicted)
+        }
     }
 
     private func rememberEvicted(_ item: QuickAccessItem) {
@@ -677,7 +692,7 @@ public final class QuickAccessController {
 
     private func close(_ item: QuickAccessItem, evicted: Bool = false) {
         if firstCaptureHint?.captureID == item.id { dismissFirstCaptureHint() }
-        completing[item.id] = nil
+        activeActions[item.id] = nil
         failures[item.id] = nil
         recentlyClosed.append((item, evicted))
         if recentlyClosed.count > 20 {
@@ -686,7 +701,10 @@ public final class QuickAccessController {
         }
         schedule.forget(item.id)
         countdownVisuals[item.id] = nil
-        if !evicted { actions.closed(item) }
+        if !evicted {
+            resolveRecovery(item.id)
+            actions.closed(item)
+        }
         pruneSavedCopiesIfNeeded()
     }
 
@@ -717,7 +735,7 @@ public final class QuickAccessController {
         let stack = self.stack ?? makeStack()
         stack.size = size
         stack.corner = preferences.corner
-        stack.deletesImmediately = preferences.deletesImmediately
+        stack.deletesImmediately = preferences.deletesImmediately && actions.deleteImmediately != nil
         stack.buttons = preferences.buttons
         guard let panel else { return }
         let cornerFrame = QuickAccessPlacement.panelFrame(
@@ -729,14 +747,10 @@ public final class QuickAccessController {
         )
         restingPanelFrame = frame
         restingScreenFrame = screen.frame
-        if isTuckedAtEdge && (entering != nil || !preferences.autoHidesAtEdge) {
-            edgeAnimationGeneration += 1
-            edgeAnimationTask?.cancel()
-            edgeAnimationTask = nil
-            isTuckedAtEdge = false
-            stack.isTuckedAtEdge = false
-            stack.setEdgeTuckOffset(0, clipped: false, animated: false)
-        }
+        // A slide's final frame belongs to the layout that started it.
+        let wasSliding = edgeAnimationTask != nil
+        if wasSliding { cancelEdgeAnimation() }
+        if entering != nil || !preferences.autoHidesAtEdge { isTuckedAtEdge = false }
         if isTuckedAtEdge, let tuck = currentEdgeTuckLayout() {
             panel.setFrame(tuck.tuckedPanelFrame, display: true)
             stack.setEdgeTuckOffset(tuck.tuckedStackOriginXInTuckedPanel, clipped: true, animated: false)
@@ -744,6 +758,10 @@ public final class QuickAccessController {
             stack.select(selectedID)
             self.displayID = screen.displayID ?? displayID
             return
+        }
+        if wasSliding || stack.isTuckedAtEdge {
+            stack.isTuckedAtEdge = false
+            stack.setEdgeTuckOffset(0, clipped: false, animated: false)
         }
         let oldFrame = panel.frame
         let sameEdge = abs(oldFrame.minX - frame.minX) < 0.5
@@ -780,7 +798,6 @@ public final class QuickAccessController {
         let preferences = actions.preferences()
         switch phase {
         case .began(let pointer):
-            cancelEdgeTuck()
             untuckFromEdge(animated: false)
             resizeStart = ((liveSize ?? preferences.size).cardWidth, pointer.x)
             stack?.animatesLayout = false
@@ -795,12 +812,10 @@ public final class QuickAccessController {
             guard resizeStart != nil else { return }
             resizeStart = nil
             stack?.animatesLayout = true
-            guard let size = liveSize else {
-                scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
-                return
+            if let size = liveSize {
+                actions.resizeCards(size)
+                liveSize = nil
             }
-            actions.resizeCards(size)
-            liveSize = nil
             scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
         }
     }
@@ -811,7 +826,6 @@ public final class QuickAccessController {
         guard let panel else { return }
         switch phase {
         case .began(let pointer):
-            cancelEdgeTuck()
             untuckFromEdge(animated: false)
             moveStart = (panel.frame.origin, pointer)
         case .changed(let pointer):
@@ -852,8 +866,7 @@ public final class QuickAccessController {
         quickLookFocusReturn = nil
         dismissFirstCaptureHint()
         cancelEdgeTuck()
-        edgeAnimationTask?.cancel()
-        edgeAnimationTask = nil
+        cancelEdgeAnimation()
         isTuckedAtEdge = false
         isPointerInStack = false
         restingPanelFrame = nil
@@ -920,8 +933,7 @@ public final class QuickAccessController {
         stack.onEdgeHoverChange = { [weak self] hovering in self?.handleEdgeHoverChange(hovering) }
         stack.onEdgeRevealClick = { [weak self] in self?.handleEdgeRevealClick() }
         stack.quickLook.onMove = { [weak self] offset in
-            guard let self, let next = move(by: offset), actions.canPreview(next) else { return nil }
-            return next.fileURL
+            self?.move(by: offset, previewing: true)?.fileURL
         }
         stack.quickLook.onClose = { [weak self] in self?.previewClosed() }
         stack.quickLook.onOwnershipLost = { [weak self] in self?.endKeyboard() }
@@ -938,7 +950,13 @@ public final class QuickAccessController {
     }
 
     func restoreCardPresentation(_ card: CaptureCardView, for item: QuickAccessItem) {
-        card.isTrashing = isTrashing(item.id)
+        card.closesAfterAction = { [weak self, id = item.id] in
+            guard let self else { return false }
+            return recoveryCompletions[id] == nil && actions.preferences().closesAfterAction
+        }
+        let pending = trashing.first { $0.id == item.id }
+        if let pending { card.deletesImmediately = pending.immediately }
+        card.isTrashing = pending != nil
         if let display = countdownDisplay(for: item.id) { card.setCountdownDisplay(display) }
     }
 
@@ -966,49 +984,53 @@ public final class QuickAccessController {
         case quiet
     }
 
-    /// Saves a capture, and marks its card saved once it is, or has it say why it was not. A second request for a
-    /// capture still being saved waits for the first and has its answer, whatever kind it is, so a capture is saved
-    /// once however many ways ask.
-    @discardableResult
+    /// Join saves only for the same card and picture. An older export can still own its file,
+    /// but it cannot mark the new picture saved or close the replacement card.
     private func save(_ item: QuickAccessItem, _ kind: SaveKind) async -> SaveOutcome {
-        await saves.run(item.id) { [self] in
+        guard let activity = activeActions[item.id] else { return .cancelled }
+        return await saves.run(activity.saveKey) { [self] in
+            guard activeActions[item.id] === activity else { return .cancelled }
             let outcome = switch kind {
             case .save: await actions.save(item, true)
             case .saveAs: await actions.saveAs(item)
             case .quiet: await actions.save(item, false)
             }
+            let current = activeActions[item.id] === activity
             switch outcome {
-            case .saved(let url): markSaved(item.id, at: url, byCard: true)
-            case .failed(let failure): reportFailure(failure, for: item.id)
+            case .saved(let url): markSaved(item.id, at: url, byCard: true, isCurrent: current)
+            case .failed(let failure):
+                if current { reportFailure(failure, for: item.id) }
+                else if activity.running.contains(.manual) { showExportFailure(failure.summary) }
             case .cancelled: break
             }
-            return outcome
+            return current ? outcome : .cancelled
         }
     }
 
     /// Moves a capture to the Trash: its card waits under Undo as long as Settings gives it, then goes, and its capture
     /// with it; with Undo off it goes at once. When that card had the keyboard, the keyboard moves on to the card beside
     /// it; a card trashed with the pointer leaves the keyboard where it is.
-    private func trash(_ item: QuickAccessItem) {
-        guard items.contains(where: { $0.id == item.id }), !isTrashing(item.id) else { return }
+    private func trash(_ requested: QuickAccessItem) {
+        guard let item = item(requested.id), !isTrashing(item.id) else { return }
         guard !actions.isBeingEdited(item) else {
             showTrashFailure(String(localized: "Close the capture’s editor first.", bundle: .module))
             return
         }
-        cancelEdgeTuck()
-        if isTuckedAtEdge { untuckFromEdge(animated: true) }
+        let preferences = actions.preferences()
+        let immediately = preferences.deletesImmediately && actions.deleteImmediately != nil
+        untuckFromEdge(animated: true)
         actions.sharing.cancel(item)
-        completing[item.id] = nil
+        activeActions[item.id] = nil
         let next = visibleNeighbor(of: item.id)
         let hadKeyboard = selectedID == item.id
         schedule.forget(item.id)
         countdownVisuals[item.id] = nil
-        let undoTime = actions.preferences().undoTime
+        let undoTime = preferences.undoTime
         let hadPanel = panel != nil
         if undoTime > 0 {
-            holdUnderUndo(item, for: .seconds(undoTime))
+            holdUnderUndo(item.id, immediately: immediately, for: .seconds(undoTime))
         } else {
-            goToTrash(item)
+            goToTrash(item, immediately: immediately)
         }
         if hadKeyboard {
             if let next { focus(on: next) }
@@ -1017,33 +1039,41 @@ public final class QuickAccessController {
         syncPreviewAfterChange()
         let failedToGo = undoTime == 0 && self.item(item.id) != nil
         if hadPanel, !failedToGo {
-            VoiceOver.announce(CaptureDeletionWording(immediately: actions.preferences().deletesImmediately).done, from: panel)
+            VoiceOver.announce(CaptureDeletionWording(immediately: immediately).done, from: panel)
         }
     }
 
     /// Keeps a trashed card under Undo for `time`, and then sends it on.
-    private func holdUnderUndo(_ item: QuickAccessItem, for time: Duration) {
+    private func holdUnderUndo(_ id: UUID, immediately: Bool, for time: Duration) {
         let wait = waitUnderUndo
         let sender = Task { [weak self] in
             try? await wait(time)
             guard !Task.isCancelled else { return }
-            self?.finishTrashing(item.id)
+            self?.finishTrashing(id)
         }
-        trashing.append((item.id, sender))
-        stack?.setTrashing(true, for: item.id)
+        trashing.append(PendingTrash(id: id, immediately: immediately, sender: sender))
+        stack?.setTrashing(true, for: id, immediately: immediately)
         stack?.updateOverflow(overflowItems)
         updateCountdowns()
     }
 
+    @discardableResult
+    private func takePendingTrash(_ id: UUID) -> PendingTrash? {
+        guard let index = trashing.firstIndex(where: { $0.id == id }) else { return nil }
+        let pending = trashing.remove(at: index)
+        pending.sender.cancel()
+        return pending
+    }
+
     /// A card's wait under Undo is over: it goes, and its capture to the Trash.
     private func finishTrashing(_ id: UUID) {
-        guard isTrashing(id), let index = items.firstIndex(where: { $0.id == id }) else { return }
-        goToTrash(items[index])
+        guard let item = item(id), let pending = takePendingTrash(id) else { return }
+        goToTrash(item, immediately: pending.immediately)
     }
 
     /// The card goes, and its capture to the Trash.
-    private func goToTrash(_ item: QuickAccessItem) {
-        sendToTrash(item)
+    private func goToTrash(_ item: QuickAccessItem, immediately: Bool) {
+        sendToTrash(item, immediately: immediately)
         refresh()
         if !items.isEmpty, !isTuckedAtEdge {
             scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
@@ -1051,21 +1081,25 @@ public final class QuickAccessController {
     }
 
     /// Moves a capture to the Trash after Undo expires. A failure keeps its card available for retry.
-    private func sendToTrash(_ item: QuickAccessItem) {
-        if let index = trashing.firstIndex(where: { $0.id == item.id }) { trashing.remove(at: index).sender.cancel() }
+    private func sendToTrash(_ item: QuickAccessItem, immediately: Bool) {
         let message: String
         if actions.isBeingEdited(item) {
             message = String(localized: "Close the capture’s editor first.", bundle: .module)
         } else {
             do {
-                try actions.moveToTrash(item)
+                if immediately, let delete = actions.deleteImmediately {
+                    try delete(item)
+                } else {
+                    try actions.moveToTrash(item)
+                }
                 savedCopiesByID[item.id] = nil
                 items.removeAll { $0.id == item.id }
+                resolveRecovery(item.id)
                 failures[item.id] = nil
                 countdownVisuals[item.id] = nil
                 return
             } catch {
-                message = CaptureDeletionWording(immediately: actions.preferences().deletesImmediately).failed
+                message = CaptureDeletionWording(immediately: immediately).failed
             }
         }
         if items.contains(where: { $0.id == item.id }) {
@@ -1091,8 +1125,7 @@ public final class QuickAccessController {
         if schedule.isCounting(id) { scheduleCloser() }
         if Self.blocksEdgeTuck(hold) {
             if on {
-                cancelEdgeTuck()
-                if isTuckedAtEdge { untuckFromEdge(animated: true) }
+                untuckFromEdge(animated: true)
             } else {
                 scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
             }
@@ -1119,7 +1152,7 @@ public final class QuickAccessController {
               moveStart == nil,
               resizeStart == nil,
               firstCaptureHint == nil,
-              trashing.isEmpty,
+              trashing.isEmpty, recoveryCompletions.isEmpty,
               stack?.isOverflowPickerPresented != true,
               stack?.quickLook.isShowing != true else {
             return false
@@ -1144,6 +1177,12 @@ public final class QuickAccessController {
         edgeHideTask = nil
     }
 
+    private func cancelEdgeAnimation() {
+        edgeAnimationGeneration += 1
+        edgeAnimationTask?.cancel()
+        edgeAnimationTask = nil
+    }
+
     private func scheduleEdgeTuckIfEligible(delay: Duration) {
         cancelEdgeTuck()
         guard canTuckAtEdge else { return }
@@ -1157,8 +1196,7 @@ public final class QuickAccessController {
     func handleEdgeHoverChange(_ hovering: Bool) {
         isPointerInStack = hovering
         if hovering {
-            cancelEdgeTuck()
-            if isTuckedAtEdge { untuckFromEdge(animated: true) }
+            untuckFromEdge(animated: true)
         } else {
             scheduleEdgeTuckIfEligible(delay: edgeHideLeaveDelay)
         }
@@ -1166,7 +1204,6 @@ public final class QuickAccessController {
 
     private func handleEdgeRevealClick() {
         isPointerInStack = true
-        cancelEdgeTuck()
         untuckFromEdge(animated: true)
     }
 
@@ -1176,10 +1213,8 @@ public final class QuickAccessController {
               let panel, let stack, let layout = currentEdgeTuckLayout() else { return }
         isTuckedAtEdge = true
         stack.isTuckedAtEdge = true
-        edgeAnimationGeneration += 1
+        cancelEdgeAnimation()
         let generation = edgeAnimationGeneration
-        edgeAnimationTask?.cancel()
-        edgeAnimationTask = nil
         let duration = (animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) ? edgeSlideDuration : 0
         if duration > 0 {
             panel.setFrame(layout.animatedPanelFrame, display: true)
@@ -1189,6 +1224,7 @@ public final class QuickAccessController {
                 try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled, let self, let panel, let stack,
                       self.edgeAnimationGeneration == generation, self.isTuckedAtEdge else { return }
+                self.edgeAnimationTask = nil
                 panel.setFrame(layout.tuckedPanelFrame, display: true)
                 stack.setEdgeTuckOffset(layout.tuckedStackOriginXInTuckedPanel, clipped: true, animated: false)
             }
@@ -1200,12 +1236,10 @@ public final class QuickAccessController {
 
     func untuckFromEdge(animated: Bool) {
         cancelEdgeTuck()
-        guard isTuckedAtEdge else { return }
+        guard isTuckedAtEdge || (!animated && edgeAnimationTask != nil) else { return }
         isTuckedAtEdge = false
-        edgeAnimationGeneration += 1
+        cancelEdgeAnimation()
         let generation = edgeAnimationGeneration
-        edgeAnimationTask?.cancel()
-        edgeAnimationTask = nil
         guard let panel, let stack else { return }
         stack.isTuckedAtEdge = false
         guard let resting = restingPanelFrame, let layout = currentEdgeTuckLayout() else {
@@ -1221,6 +1255,7 @@ public final class QuickAccessController {
                 try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled, let self, let panel, let stack,
                       self.edgeAnimationGeneration == generation, !self.isTuckedAtEdge else { return }
+                self.edgeAnimationTask = nil
                 panel.setFrame(resting, display: true)
                 stack.setEdgeTuckOffset(0, clipped: false, animated: false)
                 stack.updatePointerHover()
@@ -1237,7 +1272,7 @@ public final class QuickAccessController {
     private func updateCountdowns() {
         let interval = actions.preferences().closeInterval
         lastCloseInterval = interval
-        schedule.sync(cards: liveItems.map(\.id), interval: interval, at: now)
+        schedule.sync(cards: liveItems.compactMap { recoveryCompletions[$0.id] == nil ? $0.id : nil }, interval: interval, at: now)
         scheduleCloser()
     }
 
@@ -1267,10 +1302,10 @@ public final class QuickAccessController {
                 stack?.setCountdownDisplay(nil, for: item.id)
                 continue
             }
+            let existing = countdownVisuals[item.id]
             if let state = schedule.countdownState(for: item.id, at: now) {
-                let safeInterval = max(state.interval, 0.1)
-                let naturalFraction = CGFloat(min(max(state.remaining / safeInterval, 0), 1))
-                if let existing = countdownVisuals[item.id] {
+                var fraction = CGFloat(min(max(state.remaining / max(state.interval, 0.1), 0), 1))
+                if let existing {
                     switch existing.mode {
                     case .running(let startedAt, let duration, _):
                         // Already gliding toward the same deadline: leave Core Animation undisturbed.
@@ -1278,39 +1313,22 @@ public final class QuickAccessController {
                            abs((startedAt + duration) - (now + state.remaining)) < 0.05 {
                             continue
                         }
-                        countdownVisuals[item.id] = CountdownVisual(
-                            interval: state.interval,
-                            mode: .running(startedAt: now, duration: state.remaining, startFraction: naturalFraction)
-                        )
-                        stack?.setCountdownDisplay(.running(remaining: state.remaining, interval: state.interval, startFraction: naturalFraction), for: item.id)
                     case .paused(let pausedFraction):
-                        // Resume from the frozen progress (never jumping backwards even when grace extends time).
-                        let resumeFraction = min(pausedFraction, naturalFraction)
-                        countdownVisuals[item.id] = CountdownVisual(
-                            interval: state.interval,
-                            mode: .running(startedAt: now, duration: state.remaining, startFraction: resumeFraction)
-                        )
-                        stack?.setCountdownDisplay(.running(remaining: state.remaining, interval: state.interval, startFraction: resumeFraction), for: item.id)
+                        // Extending the deadline for hover grace must not refill the ring.
+                        fraction = min(pausedFraction, fraction)
                     }
-                } else {
-                    countdownVisuals[item.id] = CountdownVisual(
-                        interval: state.interval,
-                        mode: .running(startedAt: now, duration: state.remaining, startFraction: naturalFraction)
-                    )
-                    stack?.setCountdownDisplay(.running(remaining: state.remaining, interval: state.interval, startFraction: naturalFraction), for: item.id)
                 }
+                countdownVisuals[item.id] = CountdownVisual(
+                    interval: state.interval,
+                    mode: .running(startedAt: now, duration: state.remaining, startFraction: fraction)
+                )
+                stack?.setCountdownDisplay(.running(remaining: state.remaining, interval: state.interval, startFraction: fraction), for: item.id)
             } else if !schedule.holds(on: item.id).isEmpty {
-                // Card is counting down but currently held (pointer hover, menu, drag, keyboard, etc.): freeze in place.
-                let interval = countdownVisuals[item.id]?.interval ?? lastCloseInterval ?? 10
-                if let existing = countdownVisuals[item.id] {
-                    if case .paused = existing.mode { continue }
-                    let frozen = existing.currentFraction(at: now)
-                    countdownVisuals[item.id] = CountdownVisual(interval: interval, mode: .paused(fraction: frozen))
-                    stack?.setCountdownDisplay(.paused(fraction: frozen, interval: interval), for: item.id)
-                } else {
-                    countdownVisuals[item.id] = CountdownVisual(interval: interval, mode: .paused(fraction: 1))
-                    stack?.setCountdownDisplay(.paused(fraction: 1, interval: interval), for: item.id)
-                }
+                if case .paused = existing?.mode { continue }
+                let interval = existing?.interval ?? lastCloseInterval ?? 10
+                let fraction = existing?.currentFraction(at: now) ?? 1
+                countdownVisuals[item.id] = CountdownVisual(interval: interval, mode: .paused(fraction: fraction))
+                stack?.setCountdownDisplay(.paused(fraction: fraction, interval: interval), for: item.id)
             } else {
                 countdownVisuals[item.id] = nil
                 stack?.setCountdownDisplay(nil, for: item.id)
@@ -1337,19 +1355,19 @@ public final class QuickAccessController {
                 // The card goes once its copy is saved, which never asks for a name: nobody is waiting for it. A copy that
                 // could not be saved leaves the card, which may be the capture's only holder; it is not tried again. A
                 // copy being saved already (by hand) is the one waited for.
-                hold(.action, for: id, if: true)
+                guard let activity = beginAction(.automatic, for: id) else { continue }
                 Task { [weak self] in
-                    guard let self else { return }
+                    guard let self, activeActions[id] === activity else { return }
                     let saved = await save(item, .quiet)
-                    guard self.item(id) != nil, !isTrashing(id) else { return }
-                    hold(.action, for: id, if: false)
+                    guard activeActions[id] === activity else { return }
+                    endAction(.automatic, for: id, activity: activity)
                     guard saved.url != nil else {
                         schedule.keepOpen(id)
                         scheduleCloser()
                         return
                     }
                     // If the user hovered, focused, or started interacting while saving, keep the card open.
-                    guard schedule.holds(on: id).isEmpty else {
+                    guard schedule.holds(on: id).isEmpty, recoveryCompletions[id] == nil else {
                         schedule.restart(id)
                         updateCountdowns()
                         return
@@ -1389,11 +1407,11 @@ public final class QuickAccessController {
 
     /// Rings a card, holds it from closing, and lets the one before go; nil takes the ring away.
     func select(_ id: UUID?) {
+        if let previous = selectedID { hold(.keyboard, for: previous, if: false) }
+        selectedID = id
         if let id, items.contains(where: { $0.id == id }), !visibleItems.contains(where: { $0.id == id }) {
             _ = selectOverflowItem(id)
         }
-        if let previous = selectedID { hold(.keyboard, for: previous, if: false) }
-        selectedID = id
         if let id { hold(.keyboard, for: id, if: true) }
         stack?.select(id)
     }
@@ -1485,11 +1503,11 @@ public final class QuickAccessController {
 
     /// Moves the keyboard `offset` cards on (-1 is the card above, an older one); the card it lands on, if any.
     @discardableResult
-    func move(by offset: Int) -> QuickAccessItem? {
+    func move(by offset: Int, previewing: Bool = false) -> QuickAccessItem? {
         let items = liveItems
         guard let selectedID, let index = items.firstIndex(where: { $0.id == selectedID }) else { return nil }
         let target = index + offset
-        guard items.indices.contains(target) else { return nil }
+        guard items.indices.contains(target), !previewing || actions.canPreview(items[target]) else { return nil }
         select(items[target].id)
         return items[target]
     }
@@ -1510,34 +1528,65 @@ public final class QuickAccessController {
         return false
     }
 
-    /// Keep the source alive while an action consumes it. Failure or cancellation leaves the card available.
-    private var completing: [UUID: UUID] = [:]
+    /// The schedule has a single action hold. A timed save and an explicit command can
+    /// overlap, so only the last one to finish on this card and picture releases it.
+    private final class ActiveActions {
+        enum Kind { case manual, automatic }
+        let saveKey = UUID()
+        var running: Set<Kind> = []
+    }
+    private var activeActions: [UUID: ActiveActions] = [:]
+
+    private func beginAction(_ kind: ActiveActions.Kind, for id: UUID) -> ActiveActions? {
+        guard item(id) != nil, !isTrashing(id) else { return nil }
+        let activity = activeActions[id] ?? ActiveActions()
+        guard activity.running.insert(kind).inserted else { return nil }
+        activeActions[id] = activity
+        hold(.action, for: id, if: true)
+        return activity
+    }
+
+    private func endAction(_ kind: ActiveActions.Kind, for id: UUID, activity: ActiveActions) {
+        activity.running.remove(kind)
+        guard activity.running.isEmpty else { return }
+        activeActions[id] = nil
+        hold(.action, for: id, if: false)
+    }
+
+    func invalidateActions(for id: UUID) {
+        guard let activity = activeActions.removeValue(forKey: id) else { return }
+        hold(.action, for: id, if: false)
+        if activity.running.contains(.automatic) {
+            schedule.restart(id)
+            updateCountdowns()
+        }
+    }
 
     /// `keepsCard`: the card stays once the action succeeds, as it does after a copy made with Option.
     private func complete(
         _ item: QuickAccessItem, showsCopyConfirmation: Bool = false, keepsCard: Bool = false, action: @escaping () async -> Bool
     ) {
-        Task { await finish(item, showsCopyConfirmation: showsCopyConfirmation, keepsCard: keepsCard, action: action) }
+        guard let activity = beginAction(.manual, for: item.id) else { return }
+        Task { await finish(item, activity: activity, showsCopyConfirmation: showsCopyConfirmation, keepsCard: keepsCard, action: action) }
     }
 
-    private func finish(_ item: QuickAccessItem, showsCopyConfirmation: Bool = false, keepsCard: Bool = false, action: () async -> Bool) async {
-        guard self.item(item.id) != nil, !isTrashing(item.id), completing[item.id] == nil else { return }
-        let completion = UUID()
-        completing[item.id] = completion
-        hold(.action, for: item.id, if: true)
+    private func finish(
+        _ item: QuickAccessItem, activity: ActiveActions, showsCopyConfirmation: Bool = false,
+        keepsCard: Bool = false, action: () async -> Bool
+    ) async {
+        guard activeActions[item.id] === activity else { return }
         let succeeded = await action()
-        guard completing[item.id] == completion else { return }
+        guard activeActions[item.id] === activity else { return }
         let shouldClose = actions.preferences().closesAfterAction && !keepsCard
         if succeeded, showsCopyConfirmation {
             stack?.showCopied(item.id)
             if shouldClose {
                 try? await Task.sleep(for: .milliseconds(900))
-                guard completing[item.id] == completion else { return }
+                guard activeActions[item.id] === activity else { return }
             }
         }
-        completing[item.id] = nil
-        hold(.action, for: item.id, if: false)
-        if succeeded, shouldClose { dismiss(item.id) }
+        endAction(.manual, for: item.id, activity: activity)
+        if succeeded, shouldClose, activity.running.isEmpty, recoveryCompletions[item.id] == nil { dismiss(item.id) }
     }
 
     // MARK: Commands
@@ -1598,7 +1647,7 @@ public final class QuickAccessController {
             complete(item) { [self] in await actions.pin(item) }
         case .upload:
             // Asked again: a key arrives without a menu having been read.
-            if !actions.sharing.menu().isHidden { actions.sharing.upload(item, nil) }
+            if actions.sharing.menu().hasDefault { actions.sharing.upload(item, nil) }
         case .uploadTo(let destination):
             actions.sharing.upload(item, destination)
         case .cancelUpload:
@@ -1608,7 +1657,7 @@ public final class QuickAccessController {
         case .copyLink:
             guard actions.sharing.hasLink(item) else { return }
             actions.sharing.copyLink(item)
-            if actions.preferences().closesAfterAction { dismiss(item.id) }
+            if actions.preferences().closesAfterAction, recoveryCompletions[item.id] == nil { dismiss(item.id) }
             if keyed { endKeyboard() }
         case .deleteFromStorage:
             actions.sharing.deleteFromStorage(item)
@@ -1634,12 +1683,11 @@ public final class QuickAccessController {
         case .closeAll:
             dismissAll()
             endKeyboard()
-        case .selectOlder:
-            move(by: -1)
-            refreshPreview()
-        case .selectNewer:
-            move(by: 1)
-            refreshPreview()
+        case .selectOlder, .selectNewer:
+            let previewing = stack?.quickLook.isShowing == true
+            if let next = move(by: command == .selectOlder ? -1 : 1, previewing: previewing), previewing {
+                stack?.quickLook.replace(with: next.fileURL)
+            }
         }
     }
 
@@ -1691,7 +1739,7 @@ public final class QuickAccessController {
 
 extension CardUpload {
     /// Whether a card shows this upload and is kept from closing: one going, or one that failed and offers Retry.
-    fileprivate var holdsCard: Bool {
+    public var holdsCard: Bool {
         switch self {
         case .uploading, .failed: true
         case .finished: false
@@ -1717,17 +1765,12 @@ final class QuickAccessPanel: NSPanel {
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = false
         // A step above pins, which share the floating level: a card that comes and goes stays on top.
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         isMovable = false
-        isReleasedWhenClosed = false
-        animationBehavior = .none
         // The buttons' names show while the app in front is another's, as it nearly always is.
         allowsToolTipsWhenApplicationIsInactive = true
     }

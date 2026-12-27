@@ -10,11 +10,7 @@ extension QuickAccessWindowTests {
     @Suite(.serialized)
     struct QuickAccessOverflowCountdownTests {
         private func controller() -> QuickAccessController {
-            var actions = QuickAccessController.Actions(
-                copy: { _ in false }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-                open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-                pin: { _ in false }, moveToTrash: { _ in }, closed: { _ in }
-            )
+            var actions = QuickAccessWindowTests.inertActions(succeeds: false)
             actions.preferences = { QuickAccessPreferences(closeAfter: 10) }
             let cards = QuickAccessController(actions: actions)
             cards.maximumCards = 1
@@ -23,14 +19,7 @@ extension QuickAccessWindowTests {
         }
 
         private func item() throws -> QuickAccessItem {
-            let context = try #require(CGContext(
-                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            return QuickAccessItem(
-                id: UUID(), fileURL: URL.temporaryDirectory.appending(path: "\(UUID()).png"),
-                thumbnail: try #require(context.makeImage()), pixelWidth: 1, pixelHeight: 1, displayID: 0
-            )
+            try QuickAccessWindowTests.inMemoryItem(fileURL: URL.temporaryDirectory.appending(path: "\(UUID()).png"))
         }
 
         @Test func departingHoveredCardResumesCountdownAndIgnoresLateHover() throws {
@@ -40,7 +29,7 @@ extension QuickAccessWindowTests {
             cards.clock = { now }
             let older = try item(), newer = try item()
             cards.add(older)
-            let view = try #require(cards.stack?.subviews.compactMap { $0 as? CaptureCardView }.first)
+            let view = try card(in: cards)
             view.setHovering(true)
             now = 20
             cards.closeDueCards(at: now)

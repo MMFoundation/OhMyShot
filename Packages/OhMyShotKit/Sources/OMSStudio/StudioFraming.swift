@@ -110,9 +110,8 @@ nonisolated enum StudioFraming {
         }
     }
 
-    /// Smoothly centers the camera on the pointer across the entire recording when `followMouse` is enabled,
-    /// using a critically-damped camera spring that eliminates hand jitter while staying strictly inside `cropRect`.
-    /// Any fixed-spot aimed zoom (`zoom.target != nil`) still holds its aimed spot cleanly during its interval.
+    /// Follow the pointer with a critically damped spring inside the crop. Ease onto each fixed
+    /// target with its zoom so even a short zoom reaches the spot when fully in.
     private static func placeFollowingMouse(
         _ frames: inout [StudioTrack.Frame], zooms: [StudioProject.Zoom], width: Double, height: Double,
         cropRect: CGRect, rate: Double, checkCancellation: () throws -> Void
@@ -121,34 +120,40 @@ nonisolated enum StudioFraming {
         let minX = Double(cropRect.minX), maxX = Double(cropRect.maxX), cropW = Double(cropRect.width)
         let minY = Double(cropRect.minY), maxY = Double(cropRect.maxY), cropH = Double(cropRect.height)
         let step = 1.0 / max(rate, 1)
-        // Smooth camera spring (~0.18 s time constant) gives cinematic glides without nausea or lag.
         let cameraOmega = 1.0 / 0.18
         let aimed = zooms.filter { $0.target != nil }.sorted { $0.start < $1.start }
-
-        func targetPoint(at index: Int) -> Point {
-            let time = Double(index) / rate
-            if let fixed = aimed.last(where: { time >= $0.start && time <= $0.end }), let spot = fixed.target {
-                return (spot.x * width, spot.y * height)
-            }
-            return (frames[index].cursorX, frames[index].cursorY)
-        }
-
-        let initial = targetPoint(at: 0)
-        var camX = initial.x, camY = initial.y
+        var next = 0
+        var active: [StudioProject.Zoom] = []
+        var camX = frames[0].cursorX, camY = frames[0].cursorY
         var velX = 0.0, velY = 0.0
 
         for index in frames.indices {
             if index.isMultiple(of: 512) { try checkCancellation() }
-            let target = targetPoint(at: index)
             if index > 0 {
-                StudioTrack.spring(&camX, &velX, toward: target.x, omega: cameraOmega, step: step)
-                StudioTrack.spring(&camY, &velY, toward: target.y, omega: cameraOmega, step: step)
+                StudioTrack.spring(&camX, &velX, toward: frames[index].cursorX, omega: cameraOmega, step: step)
+                StudioTrack.spring(&camY, &velY, toward: frames[index].cursorY, omega: cameraOmega, step: step)
             }
             let zoom = max(1.0, frames[index].zoom)
             let halfX = cropW / zoom / 2
             let halfY = cropH / zoom / 2
-            frames[index].centerX = min(max(camX, minX + halfX), maxX - halfX)
-            frames[index].centerY = min(max(camY, minY + halfY), maxY - halfY)
+            var x = min(max(camX, minX + halfX), maxX - halfX)
+            var y = min(max(camY, minY + halfY), maxY - halfY)
+            let time = Double(index) / rate
+            while next < aimed.count, aimed[next].start <= time {
+                active.append(aimed[next])
+                next += 1
+            }
+            active.removeAll { $0.end < time }
+            for fixed in active {
+                guard let spot = fixed.target else { continue }
+                let elapsed = min(time - fixed.start, fixed.end - time)
+                // Adjacent zooms can hand over at full scale without a transition.
+                let weight = zoom >= fixed.scale - 1e-9 ? 1 : StudioTrack.easeInOut(min(1, elapsed / StudioTrack.transitionLength(fixed)))
+                x += (min(max(spot.x * width, minX + halfX), maxX - halfX) - x) * weight
+                y += (min(max(spot.y * height, minY + halfY), maxY - halfY) - y) * weight
+            }
+            frames[index].centerX = x
+            frames[index].centerY = y
         }
     }
 

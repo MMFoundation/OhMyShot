@@ -43,7 +43,6 @@ nonisolated public struct ViewCorners: Sendable, Equatable {
             return true
         }
         guard drawn else { return nil }
-        let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
         let reach = min(most, width / 4, height / 4)
         // Rows from the top of the buffer are the image's rows from its top.
         func measure(top: Bool, left: Bool) -> [Int] {
@@ -51,7 +50,7 @@ nonisolated public struct ViewCorners: Sendable, Equatable {
             for index in 0..<reach {
                 let row = top ? index : height - 1 - index
                 var count = 0
-                while count < reach, alpha[row * width + (left ? count : width - 1 - count)] < 255 { count += 1 }
+                while count < reach, pixels[4 * (row * width + (left ? count : width - 1 - count)) + 3] < 255 { count += 1 }
                 guard count < reach else { return [] }
                 guard count > 0 else { return insets }
                 if let last = insets.last, count > last { return [] }

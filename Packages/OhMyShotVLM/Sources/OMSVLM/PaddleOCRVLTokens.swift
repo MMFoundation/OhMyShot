@@ -15,8 +15,7 @@ public struct PaddleOCRVLTokens: Sendable {
 
     public init(vocabulary: [String]) {
         pieces = vocabulary.map { token in
-            let scalars = Array(token.utf8)
-            if scalars.count == 6, token.hasPrefix("<0x"), token.hasSuffix(">"), let byte = UInt8(token.dropFirst(3).prefix(2), radix: 16) {
+            if token.utf8.count == 6, token.hasPrefix("<0x"), token.hasSuffix(">"), let byte = UInt8(token.dropFirst(3).prefix(2), radix: 16) {
                 return .byte(byte)
             }
             return .text(token.replacingOccurrences(of: "\u{2581}", with: " "))

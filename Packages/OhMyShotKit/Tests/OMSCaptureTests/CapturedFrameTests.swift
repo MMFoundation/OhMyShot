@@ -227,7 +227,6 @@ struct CapturedFrameTests {
 
         let hdrLive = CapturedFrame(image: live.image, hdrImage: live.image, displayID: live.displayID, frame: display)
         let hdrFallback = try #require(hdrLive.restoringTransientContent(from: [snapshot]))
-        #expect(hdrFallback.hdrImage != nil)
         #expect(pixel(hdrFallback.image, x: 60, y: 136) == [0, 0, 255, 255])
         #expect(pixel(try #require(hdrFallback.hdrImage), x: 60, y: 136) == [0, 0, 255, 255])
     }

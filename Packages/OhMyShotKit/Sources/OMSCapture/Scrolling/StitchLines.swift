@@ -116,7 +116,6 @@ nonisolated final class Lines {
 
     /// Interior rows bracketed by distinctive, uniquely placed content, not by a bar or a control.
     func stationaryInterior(by reference: Lines, bands movable: [Int], within rows: Range<Int>, canAnchor: (Int, Range<Int>) -> Bool) -> Range<Int>? {
-        guard !movable.isEmpty else { return nil }
         let anchors = rows.filter { row in
             guard movable.allSatisfy({ hashes[$0 * count + row] == reference.hashes[$0 * count + row] }) else { return false }
             return movable.contains { band in
@@ -695,34 +694,7 @@ nonisolated final class Lines {
             if top - max(lower, content.lowerBound) >= limit || min(upper, content.upperBound) - bottom >= limit { return .behind("tiles left behind") }
         }
         func agrees(_ index: Int) -> Bool { agreement[index] == 1 || agreement[index] == 2 }
-        func agreesOrAlike(_ index: Int) -> Bool { agreement[index] == 1 || agreement[index] == 2 || agreement[index] == 3 }
-        // A run begins where a window of lines mostly agrees, some of them saying something.
-        let window = min(8, max(2, (upper - lower) / 8))
-        func solid(_ start: Int) -> Bool {
-            var agreeing = 0
-            var telling = 0
-            for index in start..<start + window {
-                if agreesOrAlike(index) { agreeing += 1 }
-                if agreement[index] == 2 { telling += 1 }
-            }
-            return agreeing * 4 >= window * 3 && telling >= min(2, window)
-        }
-        var first: Int?
-        var start = lower
-        while start + window <= upper {
-            if solid(start) { first = start; break }
-            start += 1
-        }
-        guard var begin = first else { return .failed("no run lines up") }
-        while agreement[begin] != 2 { begin += 1 }
-        var last: Int?
-        var end = upper - window
-        while end >= begin {
-            if solid(end) { last = end + window; break }
-            end -= 1
-        }
-        guard var finish = last else { return .failed("no run lines up") }
-        while finish > begin, agreement[finish - 1] != 2 { finish -= 1 }
+        guard let (begin, finish, window) = solidRun(in: agreement, from: lower, to: upper) else { return .failed("no run lines up") }
         var agreeing = 0
         var silent = 0
         var changedLines = 0
@@ -754,17 +726,15 @@ nonisolated final class Lines {
                 interiorAlikeHashes = sets
             }
             guard let sets = interiorAlikeHashes else { return false }
-            var checked = 0
             for band in moving {
                 if !new.plain[band * count + index] {
-                    checked += 1
                     if !sets[band].contains(new.hashes[band * count + index]) { return false }
                 } else if !sets[band].isEmpty {
                     // A band that carried gridlines inside the content went blank here: stop extending.
                     return false
                 }
             }
-            return checked > 0
+            return true
         }
         var from = begin
         while from > lower, agrees(from - 1) || isInteriorContentAlike(from - 1) { from -= 1 }
@@ -777,6 +747,29 @@ nonisolated final class Lines {
             Match(offset: offset, first: begin, end: finish, from: from, to: to, movingBands: moving, changedLines: changedLines),
             score: telling * moving.count * moving.count
         )
+    }
+
+    /// Find the outermost windows with at least two telling lines. A changed-in-place line (4)
+    /// can lie between windows but cannot help establish either boundary.
+    private static func solidRun(in agreement: [UInt8], from lower: Int, to upper: Int) -> (begin: Int, finish: Int, window: Int)? {
+        let window = min(8, max(2, (upper - lower) / 8))
+        func solid(_ start: Int) -> Bool {
+            var agreeing = 0, telling = 0
+            for index in start..<start + window {
+                if (1...3).contains(agreement[index]) { agreeing += 1 }
+                if agreement[index] == 2 { telling += 1 }
+            }
+            return agreeing * 4 >= window * 3 && telling >= 2
+        }
+        var begin = lower
+        while begin + window <= upper, !solid(begin) { begin += 1 }
+        guard begin + window <= upper else { return nil }
+        while agreement[begin] != 2 { begin += 1 }
+        var finish = upper
+        while finish - window >= begin, !solid(finish - window) { finish -= 1 }
+        guard finish - window >= begin else { return nil }
+        while finish > begin, agreement[finish - 1] != 2 { finish -= 1 }
+        return (begin, finish, window)
     }
 
     // MARK: - Fuzzy Pixel-Level Matcher (Horizontal Subpixel & Repeating-Layout Fallback)
@@ -793,7 +786,6 @@ nonisolated final class Lines {
         let bandCount = new.bands.count
         let minOverlap = minimumOverlap(count)
         let reach = count - minOverlap
-        guard reach > 0, bandCount > 0 else { return nil }
 
         // 4 coarse luminance buckets per band per column: insensitive to subpixel AA jitter, fast to compare.
         let bucketsPerBand = 4
@@ -861,24 +853,24 @@ nonisolated final class Lines {
                 guard !activeBands.isEmpty else { return nil }
                 let activeBucketOffsets = activeBands.map { $0 * bucketsPerBand }
 
-                // Exclude leading/trailing frozen columns (e.g. frozen spreadsheet row-header column) from SAD scoring.
-                func colZeroDiff(_ i: Int) -> Int {
-                    var d = 0
-                    let base = i * strideSig
+                func columnDifference(_ i: Int, offset: Int = 0) -> Int {
+                    let nCol = nSigPtr + i * strideSig
+                    let oCol = oSigPtr + (i + offset) * strideSig
+                    var sum = 0
                     for bo in activeBucketOffsets {
-                        let bOff = base + bo
-                        d += abs(Int(nSigPtr[bOff]) - Int(oSigPtr[bOff]))
-                            + abs(Int(nSigPtr[bOff + 1]) - Int(oSigPtr[bOff + 1]))
-                            + abs(Int(nSigPtr[bOff + 2]) - Int(oSigPtr[bOff + 2]))
-                            + abs(Int(nSigPtr[bOff + 3]) - Int(oSigPtr[bOff + 3]))
+                        sum += abs(Int(nCol[bo]) - Int(oCol[bo]))
+                            + abs(Int(nCol[bo + 1]) - Int(oCol[bo + 1]))
+                            + abs(Int(nCol[bo + 2]) - Int(oCol[bo + 2]))
+                            + abs(Int(nCol[bo + 3]) - Int(oCol[bo + 3]))
                     }
-                    return d
+                    return sum
                 }
+                // Exclude leading/trailing frozen columns (e.g. frozen spreadsheet row-header column) from SAD scoring.
                 let stillThreshold = activeBands.count * 2
                 var activeStart = 0
-                while activeStart < count - minOverlap, colZeroDiff(activeStart) <= stillThreshold { activeStart += 1 }
+                while activeStart < count - minOverlap, columnDifference(activeStart) <= stillThreshold { activeStart += 1 }
                 var activeEnd = count
-                while activeEnd > activeStart + minOverlap, colZeroDiff(activeEnd - 1) <= stillThreshold { activeEnd -= 1 }
+                while activeEnd > activeStart + minOverlap, columnDifference(activeEnd - 1) <= stillThreshold { activeEnd -= 1 }
                 if activeEnd - activeStart < minOverlap * 2 {
                     activeStart = 0
                     activeEnd = count
@@ -897,14 +889,7 @@ nonisolated final class Lines {
                     var samples = 0
                     var i = lo
                     while i < hi {
-                        let nCol = nSigPtr + i * strideSig
-                        let oCol = oSigPtr + (i + offset) * strideSig
-                        for bo in activeBucketOffsets {
-                            sum += abs(Int(nCol[bo]) - Int(oCol[bo]))
-                                + abs(Int(nCol[bo + 1]) - Int(oCol[bo + 1]))
-                                + abs(Int(nCol[bo + 2]) - Int(oCol[bo + 2]))
-                                + abs(Int(nCol[bo + 3]) - Int(oCol[bo + 3]))
-                        }
+                        sum += columnDifference(i, offset: offset)
                         samples += 1
                         i += colStep
                     }
@@ -912,41 +897,25 @@ nonisolated final class Lines {
                 }
 
                 let maxSearchOffset = min(reach, max(minOverlap, searchSpan - minOverlap))
-                guard maxSearchOffset >= 1 else { return nil }
                 let coarseStep = max(2, min(8, maxSearchOffset / 220))
 
                 var scored: [(offset: Int, err: Double)] = []
                 scored.reserveCapacity((2 * maxSearchOffset) / coarseStep + 24)
-                var d = -maxSearchOffset
-                while d <= maxSearchOffset {
-                    if d != 0 {
-                        let e = sigMAD(offset: d)
-                        if e.isFinite { scored.append((d, e)) }
+                func score(from start: Int, through end: Int, by step: Int) {
+                    for offset in stride(from: start, through: end, by: step) where offset != 0 {
+                        let error = sigMAD(offset: offset)
+                        if error.isFinite { scored.append((offset, error)) }
                     }
-                    d += coarseStep
                 }
+                score(from: -maxSearchOffset, through: maxSearchOffset, by: coarseStep)
                 // Always probe small offsets (-16...16) at fine stride so slow trackpad scrolling on wide Retina
                 // viewports never falls between coarse samples when `expected == nil`.
                 let smallBound = min(16, maxSearchOffset)
-                var small = -smallBound
-                while small <= smallBound {
-                    if small != 0 {
-                        let e = sigMAD(offset: small)
-                        if e.isFinite { scored.append((small, e)) }
-                    }
-                    small += 2
-                }
+                score(from: -smallBound, through: smallBound, by: 2)
                 if let expected, expected != 0, abs(expected) <= maxSearchOffset {
                     let nearLo = max(-maxSearchOffset, expected - 16)
                     let nearHi = min(maxSearchOffset, expected + 16)
-                    var near = nearLo
-                    while near <= nearHi {
-                        if near != 0 {
-                            let e = sigMAD(offset: near)
-                            if e.isFinite { scored.append((near, e)) }
-                        }
-                        near += 2
-                    }
+                    score(from: nearLo, through: nearHi, by: 2)
                 }
                 scored.sort { $0.err < $1.err }
 
@@ -960,63 +929,12 @@ nonisolated final class Lines {
                 }
                 guard !coarseTop.isEmpty else { return nil }
 
-                // Direct pixel-level MAD across active bands for fine 1px + quarter-pixel refinement.
-                let newBase = new.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
-                let oldBase = old.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
-                let rowBytes = new.lineBytes
-
-                func pixelMAD(offset: Int, subpixel: Double = 0, bands subset: [Int], range: Range<Int>, maxCols: Int) -> (mad: Double, weighted: Double) {
-                    let neighborDelta = subpixel > 0 ? 1 : (subpixel < 0 ? -1 : 0)
-                    let w1 = Int((abs(subpixel) * 256).rounded())
-                    let w0 = 256 - w1
-                    let lo = max(range.lowerBound, range.lowerBound - offset, range.lowerBound - offset - neighborDelta)
-                    let hi = min(range.upperBound, range.upperBound - offset, range.upperBound - offset - neighborDelta)
-                    let overlap = hi - lo
-                    guard overlap >= minOverlap, !subset.isEmpty else { return (.infinity, .infinity) }
-                    let colStep = max(1, overlap / maxCols)
-                    var totalDiff = 0
-                    var weightedDiff = 0
-                    var totalPixels = 0
-                    var i = lo
-                    while i < hi {
-                        let nRow = newBase + i * rowBytes
-                        let oRow0 = oldBase + (i + offset) * rowBytes
-                        let oRow1 = neighborDelta != 0 ? oldBase + (i + offset + neighborDelta) * rowBytes : oRow0
-                        for b in subset {
-                            let br = new.bands[b]
-                            let stepY = max(1, br.count / 12)
-                            var y = br.lowerBound
-                            while y < br.upperBound {
-                                let off = y * 4
-                                let pxDiff: Int
-                                if w1 == 0 {
-                                    pxDiff = abs(Int(nRow[off]) - Int(oRow0[off]))
-                                        + abs(Int(nRow[off + 1]) - Int(oRow0[off + 1]))
-                                        + abs(Int(nRow[off + 2]) - Int(oRow0[off + 2]))
-                                } else {
-                                    let bInterp = (Int(oRow0[off]) * w0 + Int(oRow1[off]) * w1 + 128) >> 8
-                                    let gInterp = (Int(oRow0[off + 1]) * w0 + Int(oRow1[off + 1]) * w1 + 128) >> 8
-                                    let rInterp = (Int(oRow0[off + 2]) * w0 + Int(oRow1[off + 2]) * w1 + 128) >> 8
-                                    pxDiff = abs(Int(nRow[off]) - bInterp)
-                                        + abs(Int(nRow[off + 1]) - gInterp)
-                                        + abs(Int(nRow[off + 2]) - rInterp)
-                                }
-                                totalDiff += pxDiff
-                                // Penalize true hard stroke/color mismatches (> 50/channel) without inflating normal
-                                // subpixel AA residuals, so differing digits inside repeating cards stand out clearly.
-                                weightedDiff += pxDiff > 150 ? pxDiff * 4 : pxDiff
-                                totalPixels += 1
-                                y += stepY
-                            }
-                        }
-                        i += colStep
-                    }
-                    let denom = Double(max(1, totalPixels * 3))
-                    return (Double(totalDiff) / denom, Double(weightedDiff) / denom)
-                }
-
                 let searchRange = activeStart..<activeEnd
-                let zero = pixelMAD(offset: 0, bands: activeBands, range: searchRange, maxCols: 160)
+                func searchError(offset: Int, subpixel: Double = 0, maxCols: Int) -> (mad: Double, weighted: Double) {
+                    pixelMAD(new, old, offset: offset, subpixel: subpixel, bands: activeBands, range: searchRange,
+                             reference: searchRange, minOverlap: minOverlap, maxCols: maxCols)
+                }
+                let zero = searchError(offset: 0, maxCols: 160)
                 guard zero.mad >= 1.5 else { return nil }
 
                 // Refine each coarse peak over ±refineRadius using integer MAD first (fast), then resolve quarter-pixel
@@ -1030,7 +948,7 @@ nonisolated final class Lines {
                     let lo = max(-maxSearchOffset, seed - refineRadius)
                     let hi = min(maxSearchOffset, seed + refineRadius)
                     for cand in lo...hi where cand != 0 {
-                        let score = pixelMAD(offset: cand, subpixel: 0, bands: activeBands, range: searchRange, maxCols: 120)
+                        let score = searchError(offset: cand, maxCols: 120)
                         if score.weighted < bestErr {
                             bestErr = score.weighted
                             bestOff = cand
@@ -1047,7 +965,7 @@ nonisolated final class Lines {
                         for probe in probes {
                             let o = bestOff + probe.delta
                             guard o != 0, abs(o) <= maxSearchOffset else { continue }
-                            let score = pixelMAD(offset: o, subpixel: probe.phase, bands: activeBands, range: searchRange, maxCols: 240)
+                            let score = searchError(offset: o, subpixel: probe.phase, maxCols: 240)
                             if score.weighted < bestFull.weighted {
                                 bestFull = score
                                 finalOff = o
@@ -1058,12 +976,10 @@ nonisolated final class Lines {
                     }
                 }
                 refined.sort { $0.weighted < $1.weighted }
-                guard !refined.isEmpty else { return nil }
 
                 // Verify candidates in order of lowest subpixel-compensated weighted pixel error.
-                var verified: [(match: Match, err: Double)] = []
-                for idx in refined.indices {
-                    let cand = refined[idx]
+                var verified: [Match] = []
+                for cand in refined {
                     let secondWeighted = refined.first { abs($0.offset - cand.offset) > 8 }?.weighted ?? zero.weighted
                     // Strict rejection of ambiguous / stationary / wrong-period offsets:
                     // 1. Plain unweighted subpixel-interpolated MAD must be tight (typical subpixel AA is 0.5–6/255).
@@ -1078,16 +994,67 @@ nonisolated final class Lines {
                         new, old, offset: cand.offset, residual: cand.residual,
                         previouslyMoving: previouslyMoving, content: content, searchRange: searchRange
                     ) {
-                        verified.append((match, cand.weighted))
+                        verified.append(match)
                     }
                 }
-                guard !verified.isEmpty else { return nil }
-                if let avoiding, let preferred = verified.first(where: { !avoiding($0.match) }) {
-                    return preferred.match
-                }
-                return verified[0].match
+                return verified.first(where: { avoiding?($0) != true }) ?? verified.first
             }
         }
+    }
+
+    /// Sum absolute BGR differences, interpolating the reference pixel in 1/256 steps.
+    @inline(__always)
+    private static func pixelDifference(
+        _ shown: UnsafePointer<UInt8>, _ reference: UnsafePointer<UInt8>, neighbor: UnsafePointer<UInt8>, weight: Int
+    ) -> Int {
+        if weight == 0 {
+            return abs(Int(shown[0]) - Int(reference[0])) + abs(Int(shown[1]) - Int(reference[1])) + abs(Int(shown[2]) - Int(reference[2]))
+        }
+        let base = 256 - weight
+        let blue = (Int(reference[0]) * base + Int(neighbor[0]) * weight + 128) >> 8
+        let green = (Int(reference[1]) * base + Int(neighbor[1]) * weight + 128) >> 8
+        let red = (Int(reference[2]) * base + Int(neighbor[2]) * weight + 128) >> 8
+        return abs(Int(shown[0]) - blue) + abs(Int(shown[1]) - green) + abs(Int(shown[2]) - red)
+    }
+
+    /// Score columns in `range` for which both reference samples are inside `reference`.
+    private static func pixelMAD(
+        _ new: Lines, _ old: Lines, offset: Int, subpixel: Double, bands: [Int], range: Range<Int>,
+        reference: Range<Int>, minOverlap: Int, maxCols: Int
+    ) -> (mad: Double, weighted: Double) {
+        let delta = subpixel > 0 ? 1 : (subpixel < 0 ? -1 : 0)
+        let weight = Int((abs(subpixel) * 256).rounded())
+        let lo = max(range.lowerBound, reference.lowerBound - offset, reference.lowerBound - offset - delta)
+        let hi = min(range.upperBound, reference.upperBound - offset, reference.upperBound - offset - delta)
+        guard hi - lo >= minOverlap, !bands.isEmpty else { return (.infinity, .infinity) }
+        let newBase = new.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
+        let oldBase = old.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
+        let rowBytes = new.lineBytes
+        let colStep = max(1, (hi - lo) / maxCols)
+        var totalDiff = 0, weightedDiff = 0, totalPixels = 0
+        var i = lo
+        while i < hi {
+            let shown = newBase + i * rowBytes
+            let moved = oldBase + (i + offset) * rowBytes
+            let neighbor = oldBase + (i + offset + delta) * rowBytes
+            for b in bands {
+                let band = new.bands[b]
+                let stepY = max(1, band.count / 12)
+                var y = band.lowerBound
+                while y < band.upperBound {
+                    let off = y * 4
+                    let diff = pixelDifference(shown + off, moved + off, neighbor: neighbor + off, weight: weight)
+                    totalDiff += diff
+                    // Penalize hard stroke/color mismatches without inflating normal subpixel residuals.
+                    weightedDiff += diff > 150 ? diff * 4 : diff
+                    totalPixels += 1
+                    y += stepY
+                }
+            }
+            i += colStep
+        }
+        let denom = Double(max(1, totalPixels * 3))
+        return (Double(totalDiff) / denom, Double(weightedDiff) / denom)
     }
 
     /// Pixel-level per-band and per-line verification for a fuzzy horizontal match, determining exact
@@ -1098,8 +1065,7 @@ nonisolated final class Lines {
     ) -> Match? {
         let count = new.count
         let neighborDelta = residual > 0 ? 1 : (residual < 0 ? -1 : 0)
-        let w1 = Int((abs(residual) * 256).rounded())
-        let w0 = 256 - w1
+        let weight = Int((abs(residual) * 256).rounded())
         let lower = max(0, -offset)
         let upper = min(count, count - offset)
         let minOverlap = minimumOverlap(count)
@@ -1108,6 +1074,25 @@ nonisolated final class Lines {
         let newBase = new.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
         let oldBase = old.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
         let rowBytes = new.lineBytes
+
+        // Verification includes the very last overlapping column, clamping its neighbor at the view boundary.
+        func sample(_ i: Int, band: Range<Int>) -> (moved: Int, kept: Int, samples: Int) {
+            let shown = newBase + i * rowBytes
+            let moved = oldBase + (i + offset) * rowBytes
+            let neighbor = oldBase + min(count - 1, max(0, i + offset + neighborDelta)) * rowBytes
+            let kept = oldBase + i * rowBytes
+            let stepY = max(1, band.count / 12)
+            var movedDiff = 0, keptDiff = 0, samples = 0
+            var y = band.lowerBound
+            while y < band.upperBound {
+                let off = y * 4
+                movedDiff += pixelDifference(shown + off, moved + off, neighbor: neighbor + off, weight: weight)
+                keptDiff += pixelDifference(shown + off, kept + off, neighbor: kept + off, weight: 0)
+                samples += 1
+                y += stepY
+            }
+            return (movedDiff, keptDiff, samples)
+        }
 
         // Select bands that truly moved by `offset + residual` (excluding fixed top/bottom chrome).
         var moving: [Int] = []
@@ -1119,37 +1104,15 @@ nonisolated final class Lines {
         let bandColStep = max(2, (bandHi - bandLo) / 160)
         for b in 0..<new.bands.count {
             let br = new.bands[b]
-            let stepY = max(1, br.count / 12)
             var movedDiff = 0
             var keptDiff = 0
             var samples = 0
             var i = bandLo
             while i < bandHi {
-                let nRow = newBase + i * rowBytes
-                let oIdx0 = i + offset
-                let oIdx1 = min(count - 1, max(0, oIdx0 + neighborDelta))
-                let oMoved0 = oldBase + oIdx0 * rowBytes
-                let oMoved1 = oldBase + oIdx1 * rowBytes
-                let oKept = oldBase + i * rowBytes
-                var y = br.lowerBound
-                while y < br.upperBound {
-                    let off = y * 4
-                    if w1 == 0 {
-                        movedDiff += abs(Int(nRow[off]) - Int(oMoved0[off]))
-                            + abs(Int(nRow[off + 1]) - Int(oMoved0[off + 1]))
-                            + abs(Int(nRow[off + 2]) - Int(oMoved0[off + 2]))
-                    } else {
-                        let bI = (Int(oMoved0[off]) * w0 + Int(oMoved1[off]) * w1 + 128) >> 8
-                        let gI = (Int(oMoved0[off + 1]) * w0 + Int(oMoved1[off + 1]) * w1 + 128) >> 8
-                        let rI = (Int(oMoved0[off + 2]) * w0 + Int(oMoved1[off + 2]) * w1 + 128) >> 8
-                        movedDiff += abs(Int(nRow[off]) - bI) + abs(Int(nRow[off + 1]) - gI) + abs(Int(nRow[off + 2]) - rI)
-                    }
-                    keptDiff += abs(Int(nRow[off]) - Int(oKept[off]))
-                        + abs(Int(nRow[off + 1]) - Int(oKept[off + 1]))
-                        + abs(Int(nRow[off + 2]) - Int(oKept[off + 2]))
-                    samples += 1
-                    y += stepY
-                }
+                let errors = sample(i, band: br)
+                movedDiff += errors.moved
+                keptDiff += errors.kept
+                samples += errors.samples
                 i += bandColStep
             }
             let denom = Double(max(1, samples * 3))
@@ -1169,40 +1132,15 @@ nonisolated final class Lines {
         var agreement = [UInt8](repeating: 0, count: count)
         var tellingCount = 0
         for i in lower..<upper {
-            let nRow = newBase + i * rowBytes
-            let oIdx0 = i + offset
-            let oIdx1 = min(count - 1, max(0, oIdx0 + neighborDelta))
-            let oMoved0 = oldBase + oIdx0 * rowBytes
-            let oMoved1 = oldBase + oIdx1 * rowBytes
-            let oKept = oldBase + i * rowBytes
             var mDiff = 0, kDiff = 0, samples = 0
             var bandAgree = 0
             var bandKept = 0
             var bandTelling = 0
             for b in moving {
-                let br = new.bands[b]
-                let stepY = max(1, br.count / 12)
-                var bm = 0, bk = 0, bs = 0
-                var y = br.lowerBound
-                while y < br.upperBound {
-                    let off = y * 4
-                    if w1 == 0 {
-                        bm += abs(Int(nRow[off]) - Int(oMoved0[off]))
-                            + abs(Int(nRow[off + 1]) - Int(oMoved0[off + 1]))
-                            + abs(Int(nRow[off + 2]) - Int(oMoved0[off + 2]))
-                    } else {
-                        let bI = (Int(oMoved0[off]) * w0 + Int(oMoved1[off]) * w1 + 128) >> 8
-                        let gI = (Int(oMoved0[off + 1]) * w0 + Int(oMoved1[off + 1]) * w1 + 128) >> 8
-                        let rI = (Int(oMoved0[off + 2]) * w0 + Int(oMoved1[off + 2]) * w1 + 128) >> 8
-                        bm += abs(Int(nRow[off]) - bI) + abs(Int(nRow[off + 1]) - gI) + abs(Int(nRow[off + 2]) - rI)
-                    }
-                    bk += abs(Int(nRow[off]) - Int(oKept[off]))
-                        + abs(Int(nRow[off + 1]) - Int(oKept[off + 1]))
-                        + abs(Int(nRow[off + 2]) - Int(oKept[off + 2]))
-                    bs += 1
-                    y += stepY
-                }
-                mDiff += bm; kDiff += bk; samples += bs
+                let (bm, bk, bs) = sample(i, band: new.bands[b])
+                mDiff += bm
+                kDiff += bk
+                samples += bs
                 let bd = Double(max(1, bs * 3))
                 let bmErr = Double(bm) / bd
                 let bkErr = Double(bk) / bd
@@ -1229,31 +1167,7 @@ nonisolated final class Lines {
         }
 
         guard tellingCount >= max(8, minOverlap / 2) else { return nil }
-        let window = min(8, max(2, (upper - lower) / 8))
-        func solid(_ start: Int) -> Bool {
-            var ag = 0, tel = 0
-            for idx in start..<start + window {
-                if agreement[idx] > 0 { ag += 1 }
-                if agreement[idx] == 2 { tel += 1 }
-            }
-            return ag * 4 >= window * 3 && tel >= min(2, window)
-        }
-        var first: Int?
-        var s = lower
-        while s + window <= upper {
-            if solid(s) { first = s; break }
-            s += 1
-        }
-        guard var begin = first else { return nil }
-        while agreement[begin] != 2 { begin += 1 }
-        var last: Int?
-        var e = upper - window
-        while e >= begin {
-            if solid(e) { last = e + window; break }
-            e -= 1
-        }
-        guard var finish = last else { return nil }
-        while finish > begin, agreement[finish - 1] != 2 { finish -= 1 }
+        guard let (begin, finish, window) = solidRun(in: agreement, from: lower, to: upper) else { return nil }
         guard finish - begin >= window else { return nil }
         let spanAgree = (begin..<finish).count { agreement[$0] > 0 }
         // Strict continuity: at least 75% of the matched span must agree at pixel level.
@@ -1276,49 +1190,8 @@ nonisolated final class Lines {
     private static func fuzzySpanError(
         _ new: Lines, _ old: Lines, offset: Int, subpixel: Double, bands subset: [Int], range: Range<Int>
     ) -> Double {
-        let count = new.count
-        let neighborDelta = subpixel > 0 ? 1 : (subpixel < 0 ? -1 : 0)
-        let w1 = Int((abs(subpixel) * 256).rounded())
-        let w0 = 256 - w1
-        let lo = max(range.lowerBound, -offset, -offset - neighborDelta)
-        let hi = min(range.upperBound, count - offset, count - offset - neighborDelta)
-        guard hi > lo, !subset.isEmpty else { return .infinity }
-        let newBase = new.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
-        let oldBase = old.pixels.baseAddress.assumingMemoryBound(to: UInt8.self)
-        let rowBytes = new.lineBytes
-        let colStep = max(1, (hi - lo) / 200)
-        var totalDiff = 0
-        var totalPixels = 0
-        var i = lo
-        while i < hi {
-            let nRow = newBase + i * rowBytes
-            let oRow0 = oldBase + (i + offset) * rowBytes
-            let oRow1 = neighborDelta != 0 ? oldBase + (i + offset + neighborDelta) * rowBytes : oRow0
-            for b in subset {
-                let br = new.bands[b]
-                let stepY = max(1, br.count / 12)
-                var y = br.lowerBound
-                while y < br.upperBound {
-                    let off = y * 4
-                    let pxDiff: Int
-                    if w1 == 0 {
-                        pxDiff = abs(Int(nRow[off]) - Int(oRow0[off]))
-                            + abs(Int(nRow[off + 1]) - Int(oRow0[off + 1]))
-                            + abs(Int(nRow[off + 2]) - Int(oRow0[off + 2]))
-                    } else {
-                        let bI = (Int(oRow0[off]) * w0 + Int(oRow1[off]) * w1 + 128) >> 8
-                        let gI = (Int(oRow0[off + 1]) * w0 + Int(oRow1[off + 1]) * w1 + 128) >> 8
-                        let rI = (Int(oRow0[off + 2]) * w0 + Int(oRow1[off + 2]) * w1 + 128) >> 8
-                        pxDiff = abs(Int(nRow[off]) - bI) + abs(Int(nRow[off + 1]) - gI) + abs(Int(nRow[off + 2]) - rI)
-                    }
-                    totalDiff += pxDiff > 150 ? pxDiff * 4 : pxDiff
-                    totalPixels += 1
-                    y += stepY
-                }
-            }
-            i += colStep
-        }
-        return Double(totalDiff) / Double(max(1, totalPixels * 3))
+        pixelMAD(new, old, offset: offset, subpixel: subpixel, bands: subset, range: range,
+                 reference: 0..<new.count, minOverlap: 1, maxCols: 200).weighted
     }
 }
 
@@ -1348,22 +1221,22 @@ nonisolated struct LineIndex {
         }
     }
 
-    func line(of hash: UInt32) -> Int? {
+    private func lookup(_ hash: UInt32) -> Int32 {
         var slot = Int(hash) & mask
         while lines[slot] != -1 {
-            if keys[slot] == hash { return lines[slot] >= 0 ? Int(lines[slot]) : nil }
+            if keys[slot] == hash { return lines[slot] }
             slot = (slot + 1) & mask
         }
-        return nil
+        return -1
+    }
+
+    func line(of hash: UInt32) -> Int? {
+        let line = lookup(hash)
+        return line >= 0 ? Int(line) : nil
     }
 
     /// Whether any line has `hash`, one or several.
     func holds(_ hash: UInt32) -> Bool {
-        var slot = Int(hash) & mask
-        while lines[slot] != -1 {
-            if keys[slot] == hash { return true }
-            slot = (slot + 1) & mask
-        }
-        return false
+        lookup(hash) != -1
     }
 }

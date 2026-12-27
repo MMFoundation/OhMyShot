@@ -159,10 +159,20 @@ final class OnboardingModel {
         return main + clashes.filter { $0.takenByMacOS && !main.contains($0.shortcut) }.map(\.shortcut)
     }
     var index: Int { Step.allCases.firstIndex(of: step) ?? 0 }
-    /// The top of the status menu as it is, with the current keys: what the welcome page shows under the icon.
+
+    func assignment(for shortcut: CaptureShortcut) -> AssignedShortcut? {
+        shortcuts.first { $0.shortcut == shortcut }?.assignment
+    }
+
+    var practiceShortcut: AssignedShortcut? {
+        guard !clashes.contains(where: { $0.shortcut == .captureArea && $0.takenByMacOS }) else { return nil }
+        return assignment(for: .captureArea)
+    }
+
+    /// The launcher's first tiles, including modifier gestures.
     var menuEntries: [MenuBarPreview.Entry] {
         [CaptureShortcut.captureArea, .captureWindow, .captureFullscreen].map { shortcut in
-            MenuBarPreview.Entry(title: shortcut.title, keys: shortcuts.first { $0.shortcut == shortcut }?.keys)
+            MenuBarPreview.Entry(title: shortcut.title, keys: assignment(for: shortcut)?.displayString)
         }
     }
 
@@ -449,8 +459,8 @@ private struct OnboardingView: View {
                             .foregroundStyle(.orange)
                             .lineLimit(1)
                     }
-                    if let binding = model.shortcuts.first(where: { $0.shortcut == shortcut }) {
-                        KeyCaps(keys: binding.keys).opacity(taken ? 0.55 : 1)
+                    if let assignment = model.assignment(for: shortcut) {
+                        KeyCaps(shortcut: assignment).opacity(taken ? 0.55 : 1)
                     } else {
                         Text("Not set", bundle: .module).foregroundStyle(.secondary)
                     }
@@ -472,11 +482,10 @@ private struct OnboardingView: View {
                 .padding(.bottom, 20)
             footnote(practiceFootnote)
                 .padding(.bottom, 16)
-            if let keys = model.shortcuts.first(where: { $0.shortcut == .captureArea })?.keys,
-               !model.clashes.contains(where: { $0.shortcut == .captureArea && $0.takenByMacOS }) {
+            if let shortcut = model.practiceShortcut {
                 HStack(spacing: 8) {
                     Text("Or from any app:", bundle: .module).font(.callout).foregroundStyle(.secondary)
-                    KeyCaps(keys: keys)
+                    KeyCaps(shortcut: shortcut)
                 }
                 .accessibilityElement(children: .combine)
                 .padding(.bottom, 16)

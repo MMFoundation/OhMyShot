@@ -7,18 +7,20 @@ extension OverlayController {
         return framed.window
     }
 
-    static func displayForSetup(targets: [WindowTarget], in layout: DisplayLayout) -> DisplayInfo? {
-        layout.displays.max { first, second in
-            func coveredArea(on display: DisplayInfo) -> CGFloat {
-                targets.reduce(0) { total, target in
-                    let part = target.frame.intersection(display.frame)
-                    return total + (part.isNull ? 0 : part.width * part.height)
-                }
+    static func mostCoveredDisplay(by frames: [CGRect], in layout: DisplayLayout) -> (DisplayInfo, CGFloat)? {
+        layout.displays.map { display in
+            let area = frames.reduce(CGFloat.zero) { total, frame in
+                let part = frame.intersection(display.frame)
+                return total + (part.isNull ? 0 : part.width * part.height)
             }
-            return coveredArea(on: first) < coveredArea(on: second)
-        }.flatMap { display in
-            targets.contains { $0.frame.intersects(display.frame) } ? display : nil
-        }
+            return (display, area)
+        }.max { $0.1 < $1.1 }
+    }
+
+    static func displayForSetup(targets: [WindowTarget], in layout: DisplayLayout) -> DisplayInfo? {
+        guard let (display, _) = mostCoveredDisplay(by: targets.map(\.frame), in: layout),
+              targets.contains(where: { $0.frame.intersects(display.frame) }) else { return nil }
+        return display
     }
 
     static func toggledWindow(_ target: WindowTarget, in selected: [WindowTarget]) -> [WindowTarget] {
@@ -74,20 +76,7 @@ extension OverlayController {
         guard validateLiveTargets([target]) else { return }
         let targetDisplay = target.display(in: currentLayout) ?? view.display
         if isAllInOne, let mode = allInOneMode {
-            switch mode {
-            case .record:
-                guard !target.isOnScreenPopup else { return }
-                setUpRecording(on: targetDisplay, target: .window(target))
-            case .markUp:
-                guard let area = visibleArea(of: target.frame, on: targetDisplay) else { return }
-                startAllInOneAnnotation(on: targetDisplay, area: area, windows: [target])
-            case .color:
-                turnToColor()
-            case .selfTimer(let seconds):
-                finishVisibleWindows(.selfTimer(currentSelfTimerDelay ?? seconds), in: target.frame, on: targetDisplay, targets: [target], windowID: target.id)
-            case .scroll, .text, .translate, .screenshot, .copyAndClose, .copyWithoutHistory:
-                finishVisibleWindows(mode, in: target.frame, on: targetDisplay, targets: [target], windowID: target.id)
-            }
+            selectWindows([target], mode: mode, in: target.frame, on: targetDisplay, from: view.display)
             return
         }
         switch purpose {
@@ -118,18 +107,7 @@ extension OverlayController {
         }
         if isAllInOne, let mode = allInOneMode {
             let targetDisplay = Self.displayForSetup(targets: targets, in: currentLayout) ?? view.display
-            switch mode {
-            case .record: recordWindows(in: unionFrame, from: view.display, fallback: targetDisplay)
-            case .markUp:
-                guard let area = visibleArea(of: unionFrame, on: targetDisplay) else { return }
-                startAllInOneAnnotation(on: targetDisplay, area: area, windows: targets)
-            case .color:
-                turnToColor()
-            case .selfTimer(let seconds):
-                finishVisibleWindows(.selfTimer(currentSelfTimerDelay ?? seconds), in: unionFrame, on: targetDisplay, targets: targets)
-            case .scroll, .text, .translate, .screenshot, .copyAndClose, .copyWithoutHistory:
-                finishVisibleWindows(mode, in: unionFrame, on: targetDisplay, targets: targets)
-            }
+            selectWindows(targets, mode: mode, in: unionFrame, on: targetDisplay, from: view.display)
             return
         }
         if purpose == .annotate {
@@ -156,10 +134,26 @@ extension OverlayController {
         }
     }
 
-    private func finishVisibleWindows(_ mode: AllInOneChoice, in rect: CGRect, on display: DisplayInfo,
-                                      targets: [WindowTarget], windowID: CGWindowID? = nil) {
-        guard let area = visibleArea(of: rect, on: display) else { return }
-        endAllInOne(mode, area, on: display, windowID: windowID, targets: mode == .text ? targets : nil)
+    private func selectWindows(
+        _ targets: [WindowTarget], mode: AllInOneChoice, in rect: CGRect, on display: DisplayInfo, from source: DisplayInfo
+    ) {
+        let single = targets.count == 1 ? targets.first : nil
+        switch mode {
+        case .record:
+            if let single {
+                guard !single.isOnScreenPopup else { return }
+                setUpRecording(on: display, target: .window(single))
+            } else {
+                recordWindows(in: rect, from: source, fallback: display)
+            }
+        case .color: turnToColor()
+        case .markUp, .selfTimer, .text, .translate:
+            guard let area = visibleArea(of: rect, on: display) else { return }
+            selectAllInOne(area, on: display, targets: targets, scrollingWindowID: nil)
+        case .scroll, .screenshot, .copyAndClose, .copyWithoutHistory:
+            guard let area = visibleArea(of: rect, on: display) else { return }
+            endAllInOne(mode, area, on: display, windowID: single?.id, targets: [])
+        }
     }
 
     private func annotateVisibleWindow(_ rect: CGRect, on display: DisplayInfo, windows: [WindowTarget]) {

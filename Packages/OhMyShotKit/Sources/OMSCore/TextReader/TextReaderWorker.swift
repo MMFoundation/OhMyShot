@@ -2,6 +2,19 @@ import Darwin
 import Foundation
 import Synchronization
 
+extension Process {
+    /// Ask a reader to stop, then force the same process to exit if it ignored the request.
+    func stopTextReader(priority: TaskPriority? = nil) {
+        guard isRunning else { return }
+        let pid = processIdentifier
+        terminate()
+        Task.detached(priority: priority) {
+            try? await Task.sleep(for: .milliseconds(250))
+            if self.isRunning { _ = kill(pid, SIGKILL) }
+        }
+    }
+}
+
 /// A running `OhMyShot Text Reader` helper process that can serve one job or stay resident between consecutive jobs
 /// with its Core ML / MLX models already loaded in memory.
 final class TextReaderWorker: Sendable {
@@ -49,7 +62,6 @@ final class TextReaderWorker: Sendable {
         }
     }
 
-    let id = UUID()
     let helper: URL
     let priority: QualityOfService
     let process: Process
@@ -94,7 +106,8 @@ final class TextReaderWorker: Sendable {
         output.readabilityHandler = { [weak self] handle in
             self?.handleReadable(handle, descriptor: outputFD)
         }
-        process.terminationHandler = { [weak self] terminated in
+        process.terminationHandler = { [weak self, lease] terminated in
+            lease.end()
             self?.handleTerminated(status: terminated.terminationStatus)
         }
     }
@@ -117,11 +130,7 @@ final class TextReaderWorker: Sendable {
     }
 
     func launchFailed() {
-        state.withLock { state in
-            state.retired = true
-            state.idleTimer?.cancel()
-            state.idleTimer = nil
-        }
+        beginRetirement()
         closeOutput()
         closeInput()
         lease.end()
@@ -228,56 +237,41 @@ final class TextReaderWorker: Sendable {
         }
     }
 
-    /// Closes stdin so a healthy idle worker exits cleanly on EOF, with a short fallback kill guard.
-    func retireGracefully() {
-        let shouldGuard: Bool = state.withLock { state in
+    @discardableResult
+    private func beginRetirement() -> Bool {
+        state.withLock { state in
             state.retired = true
             state.idleTimer?.cancel()
             state.idleTimer = nil
             state.sink = nil
             return state.exitStatus == nil
         }
+    }
+
+    /// Closes stdin so a healthy idle worker exits cleanly on EOF, with a short fallback kill guard.
+    func retireGracefully() {
+        let shouldGuard = beginRetirement()
         closeOutput()
         closeInput()
         guard shouldGuard, process.isRunning else { return }
         let process = self.process
         Task.detached(priority: .utility) {
             try? await Task.sleep(for: .seconds(1))
-            guard process.isRunning else { return }
-            process.terminate()
-            try? await Task.sleep(for: .milliseconds(250))
-            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            process.stopTextReader(priority: .utility)
         }
     }
 
     /// Stops an active or hung worker immediately (SIGTERM, then SIGKILL after 250 ms).
     func stop() {
-        state.withLock { state in
-            state.retired = true
-            state.idleTimer?.cancel()
-            state.idleTimer = nil
-            state.sink = nil
-        }
+        beginRetirement()
         closeOutput()
-        if process.isRunning {
-            let process = self.process
-            process.terminate()
-            Task.detached(priority: .utility) {
-                try? await Task.sleep(for: .milliseconds(250))
-                if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
-            }
-        }
+        process.stopTextReader(priority: .utility)
         closeInput()
     }
 
     /// Force-kills the worker during application shutdown.
     func killImmediately() {
-        state.withLock { state in
-            state.retired = true
-            state.idleTimer?.cancel()
-            state.idleTimer = nil
-            state.sink = nil
-        }
+        beginRetirement()
         if process.isRunning {
             _ = kill(process.processIdentifier, SIGKILL)
         }
@@ -317,7 +311,6 @@ final class TextReaderWorker: Sendable {
     }
 
     private func handleTerminated(status: Int32) {
-        lease.end()
         let sink: AsyncStream<Event>.Continuation? = state.withLock { state in
             state.exitStatus = status
             state.retired = true

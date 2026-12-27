@@ -8,6 +8,11 @@ import OMSDesign
 final class SelfTimerDelayBar: CapsuleBar {
     static let defaultDelays = [2, 3, 5, 10, 15]
 
+    static func delays(including seconds: Int) -> [Int] {
+        guard seconds > 0, !defaultDelays.contains(seconds) else { return defaultDelays }
+        return (defaultDelays + [seconds]).sorted()
+    }
+
     var onSelect: ((Int) -> Void)?
 
     private(set) var selectedDelay: Int = 5
@@ -59,11 +64,7 @@ final class SelfTimerDelayBar: CapsuleBar {
     /// Inserts `selected` into the sorted preset list if it is a custom Settings value.
     func configure(selected: Int) {
         let target = max(selected, 1)
-        var delays = Self.defaultDelays
-        if !delays.contains(target) {
-            delays.append(target)
-            delays.sort()
-        }
+        let delays = Self.delays(including: target)
         availableDelays = delays
         selectedDelay = target
 
@@ -71,17 +72,12 @@ final class SelfTimerDelayBar: CapsuleBar {
             for (index, button) in self.slotButtons.enumerated() {
                 if index < delays.count {
                     let seconds = delays[index]
-                    let isSelected = seconds == target
-                    let shortLabel = String(localized: "\(seconds)s", bundle: .module)
-                    let accessibleLabel = String(localized: "\(seconds) seconds", bundle: .module)
                     let help = String(localized: "Capture after \(seconds) seconds (this capture only)", bundle: .module)
                     button.isHidden = false
                     button.tag = seconds
-                    self.setTitle(shortLabel, of: button, emphasized: isSelected)
-                    button.setAccessibilityLabel(accessibleLabel)
+                    self.updateChip(button, seconds: seconds)
                     button.toolTip = help
                     button.setAccessibilityHelp(help)
-                    self.setOn(isSelected, button)
                 } else {
                     self.setOn(false, button)
                     button.isHidden = true
@@ -106,22 +102,22 @@ final class SelfTimerDelayBar: CapsuleBar {
             return
         }
         selectedDelay = target
-        for (index, seconds) in availableDelays.enumerated() where index < slotButtons.count {
-            let button = slotButtons[index]
-            let isSelected = seconds == target
-            let shortLabel = String(localized: "\(seconds)s", bundle: .module)
-            let accessibleLabel = String(localized: "\(seconds) seconds", bundle: .module)
-            setTitle(shortLabel, of: button, emphasized: isSelected)
-            button.setAccessibilityLabel(accessibleLabel)
-            setOn(isSelected, button)
+        for (button, delay) in zip(slotButtons, availableDelays) {
+            updateChip(button, seconds: delay)
         }
+    }
+
+    private func updateChip(_ button: BarButton, seconds: Int) {
+        let selected = seconds == selectedDelay
+        setTitle(String(localized: "\(seconds)s", bundle: .module), of: button, emphasized: selected)
+        button.setAccessibilityLabel(String(localized: "\(seconds) seconds", bundle: .module))
+        setOn(selected, button)
     }
 
     /// Cycles to the next delay preset in ascending order (wrapping around), updates selection,
     /// and returns the newly selected delay in seconds.
     @discardableResult
     func cycleNext() -> Int {
-        guard !availableDelays.isEmpty else { return selectedDelay }
         let currentIndex = availableDelays.firstIndex(of: selectedDelay) ?? -1
         let next = availableDelays[(currentIndex + 1) % availableDelays.count]
         select(next)

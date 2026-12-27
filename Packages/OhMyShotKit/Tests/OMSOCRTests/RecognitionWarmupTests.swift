@@ -4,27 +4,7 @@ import Testing
 @testable import OMSOCR
 
 struct RecognitionWarmupTests {
-    private actor Gate {
-        private var open = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
-
-        func wait() async {
-            guard !open else { return }
-            await withCheckedContinuation { waiting.append($0) }
-        }
-
-        func release() {
-            open = true
-            let continuations = waiting
-            waiting = []
-            continuations.forEach { $0.resume() }
-        }
-    }
-
-    private func settle(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(condition())
-    }
+    private typealias Gate = OCRTimeoutTests.Gate
 
     @Test func successfulModelsAreWarmedOnlyOnce() async throws {
         let warmup = RecognitionWarmup()
@@ -63,7 +43,7 @@ struct RecognitionWarmupTests {
     @Test func concurrentWarmupsDoNotDuplicateWork() async throws {
         let warmup = RecognitionWarmup()
         let gate = Gate()
-        defer { Task { await gate.release() } }
+        defer { gate.open() }
         let starts = Mutex(0)
         let first = Task {
             try await warmup.run(for: ["zh-Hans", "en"]) {
@@ -72,13 +52,13 @@ struct RecognitionWarmupTests {
                 return true
             }
         }
-        try await settle { starts.withLock { $0 } == 1 }
+        try await OCRTimeoutTests.settle { starts.withLock { $0 } == 1 }
         #expect(try await warmup.run(for: ["zh-Hans", "en"]) {
             starts.withLock { $0 += 1 }
             return true
         } == false)
         #expect(starts.withLock { $0 } == 1)
-        await gate.release()
+        gate.open()
         #expect(try await first.value)
     }
 
@@ -104,7 +84,7 @@ struct RecognitionWarmupTests {
                 }) else { return }
             }
         }
-        try await settle { starts.withLock { $0 } == 1 }
+        try await OCRTimeoutTests.settle { starts.withLock { $0 } == 1 }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(starts.withLock { $0 } == 1)
@@ -114,7 +94,7 @@ struct RecognitionWarmupTests {
     @Test func warmupSkipsABusySlotInsteadOfQueueing() async throws {
         let slots = RecognitionSlots(count: 1)
         let gate = Gate()
-        defer { Task { await gate.release() } }
+        defer { gate.open() }
         let started = Mutex(false)
         let holder = Task {
             try await slots.run {
@@ -122,10 +102,10 @@ struct RecognitionWarmupTests {
                 await gate.wait()
             }
         }
-        try await settle { started.withLock { $0 } }
+        try await OCRTimeoutTests.settle { started.withLock { $0 } }
         let value = try await slots.runIfAvailable { 1 }
         #expect(value == nil)
-        await gate.release()
+        gate.open()
         try await holder.value
         #expect(try await slots.runIfAvailable { 2 } == 2)
     }
@@ -133,7 +113,7 @@ struct RecognitionWarmupTests {
     @Test func timedOutWarmupRetainsTheSlotUntilNativeWorkEnds() async throws {
         let slots = RecognitionSlots(count: 1)
         let gate = Gate()
-        defer { Task { await gate.release() } }
+        defer { gate.open() }
         let started = Mutex(false)
         let finished = Mutex(false)
         let task = Task {
@@ -146,11 +126,11 @@ struct RecognitionWarmupTests {
                 }
             }
         }
-        try await settle { started.withLock { $0 } }
+        try await OCRTimeoutTests.settle { started.withLock { $0 } }
         await #expect(throws: OCRError.timedOut) { try await task.value }
         #expect(try await slots.runIfAvailable { 2 } == nil)
-        await gate.release()
-        try await settle { finished.withLock { $0 } }
+        gate.open()
+        try await OCRTimeoutTests.settle { finished.withLock { $0 } }
         // Release follows the native operation's completion on the slot's actor.
         #expect(try await withTimeout(.seconds(1)) { try await slots.run { 3 } } == 3)
     }
@@ -158,7 +138,7 @@ struct RecognitionWarmupTests {
     @Test func completedNativeWarmupIsPreservedEvenIfCancelledBeforeReturning() async throws {
         let warmup = RecognitionWarmup()
         let gate = Gate()
-        defer { Task { await gate.release() } }
+        defer { gate.open() }
         let starts = Mutex(0)
         let task = Task {
             try await warmup.run(for: ["zh-Hans", "en"]) {
@@ -167,9 +147,9 @@ struct RecognitionWarmupTests {
                 return true
             }
         }
-        try await settle { starts.withLock { $0 } == 1 }
+        try await OCRTimeoutTests.settle { starts.withLock { $0 } == 1 }
         task.cancel()
-        await gate.release()
+        gate.open()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try await warmup.run(for: ["zh-Hans", "en"]) {
             starts.withLock { $0 += 1 }
@@ -218,7 +198,7 @@ struct RecognitionWarmupTests {
         let progress = RecognitionWarmup()
         let entered = Mutex(0)
         let gate = Gate()
-        defer { Task { await gate.release() } }
+        defer { gate.open() }
         let compile: @Sendable ([Locale.Language]) async -> Bool = { _ in
             entered.withLock { $0 += 1 }
             await gate.wait()
@@ -230,9 +210,9 @@ struct RecognitionWarmupTests {
         #expect(!skipped)
         #expect(entered.withLock { $0 } == 0)
         let job = Task { await pipeline.prewarm(using: compile, progress: progress) }
-        try await settle { entered.withLock { $0 } == 1 }
+        try await OCRTimeoutTests.settle { entered.withLock { $0 } == 1 }
         job.cancel()
-        await gate.release()
+        gate.open()
         #expect(await !job.value)
         #expect(entered.withLock { $0 } == 1)
         #expect(try await withTimeout(.seconds(1)) { try await slots.run { true } })

@@ -7,11 +7,18 @@ import OMSMedia
 @MainActor
 public final class KeyMonitor {
     public var onPress: ((Keystroke) -> Void)?
+    /// The event's host-clock time, even if the main run loop delivers several presses together.
+    package var onTimedPress: ((Keystroke, TimeInterval) -> Void)?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private var tapLease: ActiveResources.Lease?
 
     public init() {}
+
+    isolated deinit {
+        stop()
+    }
 
     /// Whether Input Monitoring lets the app see keys.
     public static var isAllowed: Bool {
@@ -39,11 +46,15 @@ public final class KeyMonitor {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return false }
-        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        guard let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+            CFMachPortInvalidate(tap)
+            return false
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         self.tap = tap
         self.source = source
+        tapLease = ActiveResources.shared.acquire(.eventTap)
         return true
     }
 
@@ -54,18 +65,21 @@ public final class KeyMonitor {
         CFMachPortInvalidate(tap)
         self.tap = nil
         source = nil
+        tapLease = nil
     }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) {
+    func handle(_ type: CGEventType, _ event: CGEvent) {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
             guard let key = NSEvent(cgEvent: event) else { return }
-            onPress?(Keystroke(
+            let press = Keystroke(
                 keyCode: key.keyCode, modifiers: key.modifierFlags, characters: key.characters ?? "",
                 keyCharacters: key.charactersIgnoringModifiers ?? "", isRepeat: key.isARepeat
-            ))
+            )
+            onPress?(press)
+            onTimedPress?(press, key.timestamp)
         default:
             break
         }

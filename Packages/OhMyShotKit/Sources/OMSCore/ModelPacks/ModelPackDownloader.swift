@@ -73,14 +73,8 @@ public final class ModelPackDownloader: Sendable {
 
     /// No cookies, no cache, no background session: a download is a few requests and leaves nothing behind.
     public static func defaultConfiguration() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
+        let configuration = URLSessionConfiguration.stateless(requestTimeout: 60, resourceTimeout: 24 * 3600)
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 24 * 3600
         return configuration
     }
 
@@ -97,6 +91,13 @@ public final class ModelPackDownloader: Sendable {
     /// - Throws: `ModelPackError`, or `CancellationError` when the calling task is cancelled; what came is kept.
     @concurrent
     public func download(_ pack: ModelPack, customMirror overrideMirror: String? = nil, progress: (@Sendable (Int64) -> Void)? = nil) async throws -> ModelPackStore.Receipt {
+        try await download(pack, customMirror: overrideMirror, pendingPreparation: false, progress: progress)
+    }
+
+    @concurrent
+    func download(
+        _ pack: ModelPack, customMirror overrideMirror: String?, pendingPreparation: Bool, progress: (@Sendable (Int64) -> Void)?
+    ) async throws -> ModelPackStore.Receipt {
         if let problem = pack.problem { throw ModelPackError.invalid(problem) }
         let lease = resources.acquire(.download)
         defer { lease.end() }
@@ -107,8 +108,9 @@ public final class ModelPackDownloader: Sendable {
             return staging
         }
         let already = store.downloaded(pack)
-        if let available = availableSpace(staging), available < pack.size - already + Self.spareSpace {
-            throw ModelPackError.notEnoughSpace(needed: pack.size - already, available: available)
+        let needed = pack.size - already + Self.spareSpace
+        if let available = availableSpace(staging), available < needed {
+            throw ModelPackError.notEnoughSpace(needed: needed, available: available)
         }
 
         let session = URLSession(configuration: makeConfiguration())
@@ -121,9 +123,10 @@ public final class ModelPackDownloader: Sendable {
                 try Task.checkCancellation()
                 try await fetch(file, of: pack, from: mirrors, into: staging, session: session, meter: meter)
             }
-            let receipt = try writePackFiles { try store.install(pack) }
+            try Task.checkCancellation()
+            let receipt = try writePackFiles { try store.install(pack, pendingPreparation: pendingPreparation) }
             meter.finish()
-            Log.modelPacks.notice("Installed model pack \(pack.id, privacy: .public) \(pack.version, privacy: .public)")
+            Log.modelPacks.notice("Verified model pack \(pack.id, privacy: .public) \(pack.version, privacy: .public)")
             return receipt
         } catch is CancellationError {
             Log.modelPacks.notice("Model pack \(pack.id, privacy: .public) download stopped, \(meter.done, privacy: .public) bytes kept")
@@ -158,21 +161,14 @@ public final class ModelPackDownloader: Sendable {
         defer { lease.end() }
         let staging = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: staging) }
-        do {
+        try writePackFiles {
             try FileManager.default.createDirectory(at: ModelPackStore.place(file.path, under: staging).deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
-            throw ModelPackError.unwritable(error.localizedDescription)
         }
         let session = URLSession(configuration: makeConfiguration())
         defer { session.invalidateAndCancel() }
         let mirrors = pack.resolvedMirrors(customMirror: overrideMirror ?? customMirror())
         try await fetch(file, of: pack, from: mirrors, into: staging, session: session, meter: Meter(total: file.size, done: 0, report: nil))
-        let data: Data
-        do {
-            data = try Data(contentsOf: ModelPackStore.place(file.path, under: staging))
-        } catch {
-            throw ModelPackError.unwritable(error.localizedDescription)
-        }
+        let data = try writePackFiles { try Data(contentsOf: ModelPackStore.place(file.path, under: staging)) }
         try Task.checkCancellation()
         verifiedLicense.withLock { $0 = (file.sha256, data) }
         return String(decoding: data, as: UTF8.self)
@@ -182,9 +178,11 @@ public final class ModelPackDownloader: Sendable {
 
     private func fetch(_ file: ModelPack.File, of pack: ModelPack, from mirrors: [URL], into staging: URL, session: URLSession, meter: Meter) async throws {
         let target = ModelPackStore.place(file.path, under: staging)
-        guard ModelPackStore.contains(staging, target) else { throw ModelPackError.invalid("file path \(file.path) leaves the pack") }
-        if try useExistingFile(file, at: target, meter: meter) { return }
         let partial = ModelPackStore.partial(of: target)
+        guard ModelPackStore.contains(staging, target), ModelPackStore.contains(staging, partial) else {
+            throw ModelPackError.invalid("file path \(file.path) leaves the pack")
+        }
+        if try useExistingFile(file, at: target, meter: meter) { return }
 
         var attempts = 0
         var damaged = 0
@@ -199,8 +197,6 @@ public final class ModelPackDownloader: Sendable {
                 if try await transfer.fetchVerified(from: url, in: session, to: target) { return }
                 damaged += 1
                 guard damaged < 2 else { throw ModelPackError.damaged(file: file.path) }
-            } catch is CancellationError {
-                throw CancellationError()
             } catch let error as TransferError {
                 lastReason = error.reason
                 lastHost = url.host() ?? pack.host
@@ -237,13 +233,11 @@ final class Meter: Sendable {
         var reported: Int64
     }
 
-    private let total: Int64
     private let step: Int64
     private let count: Mutex<Count>
     private let report: (@Sendable (Int64) -> Void)?
 
     init(total: Int64, done: Int64, report: (@Sendable (Int64) -> Void)?) {
-        self.total = total
         self.step = max(total / 100, 1)
         self.count = Mutex(Count(done: done, reported: done))
         self.report = report
@@ -319,8 +313,6 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
                 }
                 length = Int64(size)
             }
-        } catch let error as ModelPackError {
-            throw error
         } catch {
             throw ModelPackError.unwritable(error.localizedDescription)
         }

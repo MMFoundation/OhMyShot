@@ -38,7 +38,13 @@ public final class SystemTranslationHost {
     private var window: NSWindow?
     private var windowLease: ActiveResources.Lease?
 
-    init() {}
+    /// Starts a request and returns the view that keeps the session alive, if any.
+    typealias SessionRequest = (TranslationSession.Configuration, @escaping (TranslationSession) -> Void, @escaping () -> Void) -> NSView?
+    private let requestSession: SessionRequest?
+
+    init(requestSession: SessionRequest? = nil) {
+        self.requestSession = requestSession
+    }
 
     /// What a translator is given to translate through the sessions held here.
     public nonisolated var sessionHost: Translator.SessionHost {
@@ -84,21 +90,30 @@ public final class SystemTranslationHost {
     private func open(_ key: String, from source: Locale.Language, to target: Locale.Language) -> Pair {
         let pair = Pair()
         let configuration = TranslationSession.Configuration(source: source, target: target)
-        let view = NSHostingView(rootView: SessionView(configuration: configuration) { [weak self, weak pair] session in
+        let request = requestSession ?? present
+        pair.view = request(configuration, { [weak self, weak pair] session in
             guard let self, let pair else { return }
             receive(session, for: pair)
+        }, { [weak self, weak pair] in
+            guard let self, let pair, pair.session == nil else { return }
+            giveUp(on: pair, key: key)
         })
+        pairs[key] = pair
+        return pair
+    }
+
+    private func present(
+        _ configuration: TranslationSession.Configuration, received: @escaping (TranslationSession) -> Void, timedOut: @escaping () -> Void
+    ) -> NSView? {
+        let view = NSHostingView(rootView: SessionView(configuration: configuration, received: received))
         view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         hiddenWindow().contentView?.addSubview(view)
         view.layoutSubtreeIfNeeded()
-        pair.view = view
-        pairs[key] = pair
-        Task { [weak self, weak pair] in
+        Task {
             try? await Task.sleep(for: Self.sessionWait)
-            guard let self, let pair, pair.session == nil else { return }
-            giveUp(on: pair, key: key)
+            timedOut()
         }
-        return pair
+        return view
     }
 
     private func receive(_ session: TranslationSession, for pair: Pair) {
@@ -111,6 +126,8 @@ public final class SystemTranslationHost {
     /// The system never handed the pair's view a session: what waits for it fails, and the view goes (nothing can be
     /// using a session it never had), so the next translation of the pair asks again.
     private func giveUp(on pair: Pair, key: String) {
+        // A retry can arrive before any of the failed waiters has run its defer.
+        if pairs[key] === pair { pairs[key] = nil }
         Log.capture.error("No translation session came for \(key, privacy: .public) in \(String(describing: Self.sessionWait), privacy: .public)")
         let waiting = pair.waiting
         pair.waiting = []

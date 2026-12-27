@@ -112,8 +112,7 @@ public enum TextReaderWire {
         public var task: String?
         /// How long the VLM may read, in seconds, before what is left stays as Vision read it.
         public var seconds: Double?
-        /// What to take the system's memory pressure to be, rather than ask the kernel: for checking what happens when
-        /// it is pressed.
+        /// Lower bound on system memory pressure supplied by the sender or a test.
         public var pressure: MemoryPressure?
         /// Explicit BCP-47 OCR recognition languages from Settings; nil or empty uses automatic preferred languages.
         public var languages: [String]?

@@ -46,10 +46,15 @@ extension OCRTable {
     }
 
     private static func markdownCell(_ cell: String) -> String {
-        cell.replacingOccurrences(of: "|", with: "\\|")
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+        var result = ""
+        var slashes = 0
+        for character in cell {
+            // Double only the backslashes immediately before a pipe, then escape the pipe itself.
+            if character == "|" { result += String(repeating: "\\", count: slashes + 1) }
+            result.append(character.isNewline ? " " : character)
+            slashes = character == "\\" ? slashes + 1 : 0
+        }
+        return result
     }
 
     private static func csvField(_ field: String) -> String {

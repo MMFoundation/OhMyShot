@@ -44,27 +44,21 @@ final class HistoryModel {
 
     /// Brief confirmation shown after copying from History.
     struct CopyFeedback: Equatable {
-        enum Kind: Equatable {
-            case capture
-            case text
-        }
-
         let id = UUID()
         let count: Int
         let itemIDs: Set<UUID>
-        let kind: Kind
-
-        init(count: Int, itemIDs: Set<UUID>, kind: Kind = .capture) {
-            self.count = count
-            self.itemIDs = itemIDs
-            self.kind = kind
-        }
     }
 
-    /// Single-item deletion deferred for 5 seconds so the user can Undo before the file moves to Trash.
+    /// The command determines the file disposition even if Settings changes during the Undo interval.
     struct PendingTrash: Equatable {
         let id = UUID()
         let item: HistoryItem
+        let immediately: Bool
+    }
+
+    struct TrashFailure {
+        let deletion: CaptureDeletionWording
+        let message: String
     }
 
     var items: [HistoryItem] = [] {
@@ -75,6 +69,7 @@ final class HistoryModel {
     private(set) var isIndexing = false
     private(set) var searchResultRevision: UInt64 = 0
     var thumbnails = HistoryThumbnailCache()
+    private(set) var failedThumbnails: Set<UUID> = []
     var filter: Filter = .all {
         didSet { if filter != oldValue { reconcileSelectionToVisible() } }
     }
@@ -103,17 +98,27 @@ final class HistoryModel {
     @ObservationIgnored private let trashDelay: Duration
     /// Captures waiting for the user to confirm they go to the Trash.
     var trashRequest: TrashRequest?
-    var trashFailure: String?
+    var trashFailure: TrashFailure?
+    var favoriteFailure: String?
     /// What is typed in the search field.
     var query = "" {
-        didSet { if query != oldValue { search() } }
+        didSet {
+            if query != oldValue {
+                queryRevision &+= 1
+                search()
+            }
+        }
     }
     /// Where the search found each capture it found; nil while nothing is searched for.
     private(set) var matches: [UUID: HistorySearch.Match]?
     /// Captures whose text is still being read.
-    var reading = 0
+    private(set) var reading = 0
     /// Screenshots whose background OCR indexing failed on the latest pass, surfaced with a Retry button.
-    var failedIndexingCount = 0
+    private var failedIndexingIDs: Set<UUID> = []
+    var failedIndexingCount: Int {
+        guard settings.historyRetention != .never else { return 0 }
+        return failedIndexingIDs.count - pendingTrashes.count { failedIndexingIDs.contains($0.item.id) }
+    }
     /// Total disk usage across all active History captures in bytes, computed asynchronously off-main-actor.
     private(set) var totalDiskBytes: Int64?
     /// Optional direct hook to open a screenshot in Translated Recognized Text (overrides `HistoryActions.translate`).
@@ -131,7 +136,7 @@ final class HistoryModel {
     @ObservationIgnored private var searchRevision: UInt64 = 0
     @ObservationIgnored private var searchTerms: [String] = []
     @ObservationIgnored private var excerptLoaded: Set<UUID> = []
-    @ObservationIgnored private var excerptLoading: Set<UUID> = []
+    @ObservationIgnored private var queryRevision: UInt64 = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadRevision: UInt64 = 0
     @ObservationIgnored private let itemsLoader: ItemsLoader
@@ -230,7 +235,6 @@ final class HistoryModel {
 
     @concurrent
     static func computeDiskUsage(directory: URL, items: [HistoryItem]) async -> Int64 {
-        guard !items.isEmpty else { return 0 }
         let fm = FileManager.default
         let resourceKeys: Set<URLResourceKey> = [.fileSizeKey, .fileAllocatedSizeKey, .totalFileAllocatedSizeKey, .isDirectoryKey]
         var total: Int64 = 0
@@ -270,37 +274,65 @@ final class HistoryModel {
         return total
     }
 
-    /// Checks off-main-actor how many active screenshots remain unindexed after a background OCR pass finishes.
+    func updateReading(_ count: Int) {
+        guard !isReleased, count != reading else { return }
+        let wasIdle = reading == 0
+        reading = count
+        if wasIdle {
+            clearFailedIndexing()
+        } else if count == 0 {
+            recomputeDiskUsage()
+            refreshFailedIndexingCount()
+        }
+    }
+
+    private func clearFailedIndexing() {
+        failedIndexingTask?.cancel()
+        failedIndexingTask = nil
+        failedIndexingIDs = []
+    }
+
+    /// Keep the IDs of staged captures until commit so Undo can restore the count without another scan.
     func refreshFailedIndexingCount() {
         guard !isReleased, reading == 0 else { return }
-        failedIndexingTask?.cancel()
-        let snapshot = activeItems
+        clearFailedIndexing()
+        guard settings.historyRetention != .never else { return }
         let store = store
+        let snapshot = isReloading ? nil : items
         failedIndexingTask = Task { [weak self] in
-            let unread = await Self.countUnreadScreenshots(in: snapshot, store: store)
+            if snapshot == nil { await self?.waitForReload() }
+            guard !Task.isCancelled, let targets = snapshot ?? self?.items else { return }
+            let unread = await Self.unreadScreenshots(in: targets, store: store)
             guard let self, !Task.isCancelled, !isReleased, reading == 0 else { return }
-            failedIndexingCount = unread
             failedIndexingTask = nil
+            failedIndexingIDs = Set(items.compactMap { item in
+                guard let previous = unread[item.id], previous.fileName == item.fileName,
+                      previous.effectiveContentRevision == item.effectiveContentRevision else { return nil }
+                return item.id
+            })
         }
     }
 
     @concurrent
-    private static func countUnreadScreenshots(in items: [HistoryItem], store: HistoryStore) async -> Int {
-        store.needingText(items).count
+    private static func unreadScreenshots(in items: [HistoryItem], store: HistoryStore) async -> [UUID: HistoryItem] {
+        Dictionary(store.needingText(items).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Retries background OCR indexing for any screenshots that failed indexing.
     func retryIndexing() {
-        failedIndexingCount = 0
+        guard !isReleased, failedIndexingCount > 0 else { return }
+        clearFailedIndexing()
         onRetryIndexing?()
+    }
+
+    private static func filterName(of item: HistoryItem) -> String? {
+        guard let name = item.appName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return name
     }
 
     /// Distinct non-empty source app names present in loaded history, sorted for the toolbar filter menu.
     var availableApps: [String] {
-        let names = Set(activeItems.compactMap { item -> String? in
-            guard let name = item.appName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
-            return name
-        })
+        let names = Set(activeItems.compactMap { Self.filterName(of: $0) })
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
@@ -335,7 +367,7 @@ final class HistoryModel {
             case .recordings: if item.kind != .recording { return false }
             case .favorites: if !item.isFavorite { return false }
             }
-            if let appFilter, item.appName != appFilter { return false }
+            if let appFilter, Self.filterName(of: item) != appFilter { return false }
             if !dateFilter.matches(item.createdAt, now: now) { return false }
             return true
         }
@@ -356,6 +388,7 @@ final class HistoryModel {
     }
 
     private func reconcileSelectionToVisible() {
+        guard !selection.isEmpty || focus != nil || selectionAnchor != nil else { return }
         let visible = Set(visibleItems.map(\.id))
         selection.formIntersection(visible)
         if let focus, !visible.contains(focus) { self.focus = nil }
@@ -419,7 +452,13 @@ final class HistoryModel {
         return fileToHandOver(item)
     }
 
-    /// The selected capture the keys act on alone (Space, Print): the one clicked or reached last, else the first.
+    /// macOS 15 accepts just one provider per card. Always export the card under the pointer.
+    func singleDragProvider(for id: UUID) -> NSItemProvider {
+        guard let item = items.first(where: { $0.id == id }), let url = fileToHandOver(item) else { return NSItemProvider() }
+        return NSItemProvider(object: url as NSURL)
+    }
+
+    /// The selected capture Space opens: the one clicked or reached last, else the first.
     var focusedItem: HistoryItem? {
         let selected = selectedItems
         return selected.first { $0.id == focus } ?? selected.first
@@ -431,22 +470,25 @@ final class HistoryModel {
     }
 
     /// A click on a capture, with the keys held then.
-    func click(_ id: UUID, modifiers: NSEvent.ModifierFlags) {
+    func click(_ id: UUID, modifiers: NSEvent.ModifierFlags, now: Date = .now) {
         if modifiers.contains(.command) {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
             focus = id
             selectionAnchor = id
-        } else if modifiers.contains(.shift), let anchor = selectionAnchor ?? focus,
-                  let from = visibleItems.firstIndex(where: { $0.id == anchor }), let to = visibleItems.firstIndex(where: { $0.id == id }) {
-            // The run from the capture clicked last, which stays the anchor for the next ⇧-click or ⇧-arrow.
-            selectionAnchor = anchor
-            selection = Set(visibleItems[min(from, to)...max(from, to)].map(\.id))
-            focus = id
-        } else {
-            selection = [id]
-            focus = id
-            selectionAnchor = id
+            return
         }
+        if modifiers.contains(.shift), let anchor = selectionAnchor ?? focus {
+            let visible = visibleItems(now: now)
+            if let from = visible.firstIndex(where: { $0.id == anchor }), let to = visible.firstIndex(where: { $0.id == id }) {
+                selectionAnchor = anchor
+                selection = Set(visible[min(from, to)...max(from, to)].map(\.id))
+                focus = id
+                return
+            }
+        }
+        selection = [id]
+        focus = id
+        selectionAnchor = id
     }
 
     func selectAll() {
@@ -489,28 +531,34 @@ final class HistoryModel {
                 startReload()
                 return
             }
-            items = loaded
+            var seen: Set<UUID> = []
+            items = loaded.filter { seen.insert($0.id).inserted }
             isReloading = false
-            let refresh = pendingThumbnails.intersection(items.map(\.id))
+            let refresh = pendingThumbnails.intersection(seen)
             pendingThumbnails = []
             refreshThumbnails(for: refresh)
             search()
-            loadText(of: Set(items.map(\.id)).subtracting(indexedIDs))
+            loadText(of: seen.subtracting(indexedIDs))
         }
     }
 
     private func reconcileItems(from old: [HistoryItem]) {
         let ids = Set(items.map(\.id))
-        let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-        // Added to Favorites or taken out, a capture's picture and text are as they were.
-        let changed = Set(items.filter { item in previous[item.id].map { $0.favoriting(item.isFavorite) != item } ?? false }.map(\.id))
+        let previous = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Starring a freshly created capture also round-trips its date through the sidecar.
+        // Neither the star nor the date's precision changes the picture or its search text.
+        let changed = Set(items.compactMap { item -> UUID? in
+            guard let prior = previous[item.id] else { return nil }
+            if prior.effectiveContentRevision != item.effectiveContentRevision || prior.fileName != item.fileName
+                || prior.kind != item.kind || prior.pixelWidth != item.pixelWidth || prior.pixelHeight != item.pixelHeight
+                || prior.appName != item.appName || prior.windowTitle != item.windowTitle { return item.id }
+            return nil
+        })
         let removed = Set(old.map(\.id)).subtracting(ids)
         thumbnails.retain(ids)
         pendingText.formIntersection(ids)
-        selection.formIntersection(ids)
-        if let focus, !ids.contains(focus) { self.focus = nil }
-        if let selectionAnchor, !ids.contains(selectionAnchor) { self.selectionAnchor = nil }
-        if let appFilter, !items.contains(where: { $0.appName == appFilter }) { self.appFilter = nil }
+        failedIndexingIDs.subtract(removed.union(changed))
+        if let appFilter, !items.contains(where: { Self.filterName(of: $0) == appFilter }) { self.appFilter = nil }
         if !pendingTrashes.isEmpty {
             let stale = pendingTrashes.filter { !ids.contains($0.item.id) }
             for entry in stale {
@@ -518,15 +566,23 @@ final class HistoryModel {
             }
             if !stale.isEmpty {
                 pendingTrashes.removeAll { !ids.contains($0.item.id) }
+                if pendingTrashes.isEmpty { isPendingTrashHovered = false }
             }
         }
         if !removed.isEmpty { forgetText(of: removed) }
         invalidateThumbnails(removed.union(changed))
         if !changed.isEmpty {
             forgetText(of: changed)
-            pendingThumbnails.formUnion(changed)
+            if isReloading {
+                pendingThumbnails.formUnion(changed)
+            } else {
+                // A favorite write can be the first operation to observe a newer picture.
+                refreshThumbnails(for: changed)
+                loadText(of: changed)
+            }
         }
         if let matches { self.matches = matches.filter { ids.contains($0.key) } }
+        reconcileSelectionToVisible()
         recomputeDiskUsage()
     }
 
@@ -541,11 +597,14 @@ final class HistoryModel {
     }
 
     func waitForCurrentResults() async -> Bool {
-        let requested = query
-        if isSearching { await waitForTextLoads() }
-        guard query == requested else { return false }
-        let ready = await waitForSearch()
-        return ready && query == requested
+        let requested = queryRevision
+        while !isReleased, !Task.isCancelled, requested == queryRevision {
+            // A completed directory scan can start text loads, each of which may replace the search.
+            let text = isSearching ? textLoads.values.first : nil
+            guard let task = reloadTask ?? text ?? searchTask else { return !isSearchPending }
+            await task.value
+        }
+        return false
     }
 
     func waitForTextLoads() async {
@@ -557,12 +616,11 @@ final class HistoryModel {
 
     /// Captures the current operations before cancellation, for deterministic teardown verification.
     func pendingWork() -> Task<Void, Never> {
-        let tasks = [reloadTask, searchTask].compactMap { $0 } + Array(textLoads.values) + Array(thumbnailLoads.values)
+        let tasks = [reloadTask, searchTask, failedIndexingTask].compactMap { $0 } + Array(textLoads.values) + Array(thumbnailLoads.values)
         return Task { for task in tasks { await task.value } }
     }
 
-    /// Reads the kept text of these captures and makes it ready for searching, off the main actor: a long
-    /// history holds megabytes of text. Captures not read yet are skipped; they come with `textRead`.
+    /// Prepare the search index off the main actor because a long history can hold megabytes of OCR text.
     func loadText(of ids: Set<UUID>) {
         guard !isReleased else { return }
         let requested = ids.intersection(items.map(\.id))
@@ -579,7 +637,7 @@ final class HistoryModel {
         let wanted = items.filter { ids.contains($0.id) && !loading.contains($0.id) }
         guard !wanted.isEmpty else { return }
         let wantedIDs = Set(wanted.map(\.id))
-        let generations = Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, textGenerations[$0.id, default: 0]) })
+        let generations = Dictionary(uniqueKeysWithValues: wantedIDs.map { ($0, textGenerations[$0, default: 0]) })
         loading.formUnion(wantedIDs)
         isIndexing = true
         let store = store
@@ -648,7 +706,6 @@ final class HistoryModel {
         searchTask?.cancel()
         searchTask = nil
         excerptLoaded = []
-        excerptLoading = []
         searchResultRevision &+= 1
         let query = query
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -686,39 +743,33 @@ final class HistoryModel {
     /// Only visible grid cards ask for excerpts. Membership matching and excerpt construction both stay
     /// on the index actor; stale cards cannot publish text for a different query or picture.
     func loadExcerpt(for id: UUID) async {
-        guard !isReleased, !isSearchPending, matches?[id] != nil, !excerptLoaded.contains(id),
-              !excerptLoading.contains(id), let generation = textGenerations[id] else { return }
+        // A reappearing card can overlap the cancelled task of its previous appearance.
+        guard !Task.isCancelled, !isReleased, !isSearchPending, matches?[id] != nil, !excerptLoaded.contains(id),
+              let generation = textGenerations[id] else { return }
         let mine = searchRevision
-        excerptLoading.insert(id)
-        defer { if mine == searchRevision { excerptLoading.remove(id) } }
         guard let match = try? await searchIndex.excerpt(for: id, terms: searchTerms, generation: generation),
               !Task.isCancelled, !isReleased, mine == searchRevision, generation == textGenerations[id], matches?[id] != nil else { return }
         matches?[id] = match
         excerptLoaded.insert(id)
     }
 
-    /// Loads the thumbnails of captures whose picture changed, keeping the old ones until then.
-    func refreshThumbnails(for ids: Set<UUID>) {
+    /// Read a changed picture only after the new listing has supplied its current filename.
+    private func refreshThumbnails(for ids: Set<UUID>) {
         guard !isReleased else { return }
         for item in items where ids.contains(item.id) {
-            let generation = thumbnailGenerations[item.id, default: 0]
-            let loader = thumbnailLoader, url = store.fileURL(for: item)
-            let slots = decodeSlots
             thumbnailLoads[item.id]?.cancel()
             thumbnailLoads[item.id] = Task { [weak self] in
-                await slots.acquire()
-                let shouldRead = !Task.isCancelled && self?.isReleased == false && self?.thumbnailGenerations[item.id, default: 0] == generation
-                let image = shouldRead ? await loader(url) : nil
-                await slots.release()
-                guard let self, !isReleased, !Task.isCancelled, thumbnailGenerations[item.id, default: 0] == generation else { return }
-                thumbnailLoads[item.id] = nil
-                if items.contains(where: { $0.id == item.id }), let image { thumbnails[item.id] = image }
+                await self?.decodeThumbnail(for: item)
+                if !Task.isCancelled { self?.thumbnailLoads[item.id] = nil }
             }
         }
     }
 
     private func invalidateThumbnails(_ ids: Set<UUID>) {
+        failedThumbnails.subtract(ids)
         for id in ids {
+            // A superseded thumbnail can still contain pixels removed by a redaction.
+            if thumbnails[id] != nil { thumbnails[id] = nil }
             thumbnailGenerations[id, default: 0] &+= 1
             thumbnailLoads[id]?.cancel()
             thumbnailLoads[id] = nil
@@ -726,15 +777,27 @@ final class HistoryModel {
     }
 
     func loadThumbnail(for item: HistoryItem) async {
-        guard thumbnails[item.id] == nil, !isReleased else { return }
+        guard thumbnails[item.id] == nil, !isReleased, !pendingThumbnails.contains(item.id),
+              thumbnailLoads[item.id] == nil,
+              let current = items.first(where: { $0.id == item.id }) else { return }
+        await decodeThumbnail(for: current)
+    }
+
+    private func decodeThumbnail(for item: HistoryItem) async {
         let generation = thumbnailGenerations[item.id, default: 0]
         // A few at a time, and not for a card scrolled away while it waited.
         await decodeSlots.acquire()
         let image = Task.isCancelled || isReleased || thumbnailGenerations[item.id, default: 0] != generation
             ? nil : await thumbnailLoader(store.fileURL(for: item))
         await decodeSlots.release()
-        if let image, !Task.isCancelled, !isReleased, thumbnailGenerations[item.id, default: 0] == generation,
-           items.contains(where: { $0.id == item.id }) { thumbnails[item.id] = image }
+        guard !Task.isCancelled, !isReleased, thumbnailGenerations[item.id, default: 0] == generation,
+              items.contains(where: { $0.id == item.id }) else { return }
+        if let image {
+            failedThumbnails.remove(item.id)
+            thumbnails[item.id] = image
+        } else if thumbnails[item.id] == nil {
+            failedThumbnails.insert(item.id)
+        }
     }
 
     /// The window has closed: commit any deferred single-item trash, release its pictures and search text, and cancel pending reads.
@@ -759,8 +822,8 @@ final class HistoryModel {
         reloadTask = nil
         diskUsageTask?.cancel()
         diskUsageTask = nil
-        failedIndexingTask?.cancel()
-        failedIndexingTask = nil
+        clearFailedIndexing()
+        failedThumbnails = []
         copyFeedbackReset?.cancel()
         copyFeedbackReset = nil
         copyFeedback = nil
@@ -770,7 +833,6 @@ final class HistoryModel {
         isSearchPending = false
         searchTerms = []
         excerptLoaded = []
-        excerptLoading = []
         matches = nil
         thumbnails = HistoryThumbnailCache()
         let index = searchIndex
@@ -786,7 +848,9 @@ final class HistoryModel {
     var canFavorite: Bool { settings.historyRetention != .never }
 
     /// Whether captures go to the Trash or are erased at once (Settings › General › Deleting), as the window names it.
-    var deletion: CaptureDeletionWording { CaptureDeletionWording(immediately: settings.deletesCapturesImmediately) }
+    var deletion: CaptureDeletionWording {
+        CaptureDeletionWording(immediately: actions.deleteImmediately != nil && settings.deletesCapturesImmediately)
+    }
 
     /// Why captures can't be added to Favorites while History is off.
     static var favoritesNeedHistory: String {
@@ -796,7 +860,7 @@ final class HistoryModel {
     /// Adds the captures to Favorites, or takes them out when every one is in already, as Photos does. With History
     /// off it beeps and says why.
     func toggleFavorite(_ chosen: [HistoryItem]) {
-        guard !chosen.isEmpty else { return }
+        guard !isReleased, !chosen.isEmpty else { return }
         guard canFavorite else {
             NSSound.beep()
             AccessibilityNotification.Announcement(Self.favoritesNeedHistory).post()
@@ -804,58 +868,95 @@ final class HistoryModel {
         }
         let favorite = !chosen.allSatisfy(\.isFavorite)
         var written: [UUID: HistoryItem] = [:]
+        var failures = 0
+        var needsReload = false
         for item in chosen {
-            // One that left the history meanwhile goes from the window with the next reload.
-            if let updated = try? store.setFavorite(favorite, of: item) { written[item.id] = updated }
+            do {
+                written[item.id] = try store.setFavorite(favorite, of: item)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                let missing = !FileManager.default.fileExists(atPath: store.fileURL(for: item).path(percentEncoded: false))
+                let replaced = store.item(fileName: item.fileName).map { $0.id != item.id } ?? false
+                if missing || replaced { needsReload = true } else { failures += 1 }
+            } catch {
+                failures += 1
+            }
         }
-        items = items.map { written[$0.id] ?? $0 }
+        if !written.isEmpty {
+            items = items.map { written[$0.id] ?? $0 }
+            // The in-flight listing may already have read the old star.
+            if isReloading { needsReload = true }
+        }
+        if needsReload { reload() }
+        if failures > 0 {
+            let message = failures == 1
+                ? String(localized: "Couldn’t update Favorites for this capture.", bundle: .module)
+                : String(localized: "Couldn’t update Favorites for \(failures) captures.", bundle: .module)
+            favoriteFailure = message
+            VoiceOver.announce(message, from: window)
+        }
     }
 
-    /// Moves captures to the Trash immediately (used after multi-item confirmation or direct calls), one at a time
-    /// through the actions, so cards showing them close too. When the selection goes with them it moves on to the
-    /// capture after them, as in Finder.
-    func moveToTrash(_ gone: [HistoryItem]) {
+    private func attemptRemoval(_ item: HistoryItem, immediately: Bool) -> TrashFailure? {
+        let wording = CaptureDeletionWording(immediately: immediately)
+        guard !actions.isBeingEdited(item) else {
+            return TrashFailure(deletion: wording, message: String(localized: "Close the capture’s editor first.", bundle: .module))
+        }
+        do {
+            let remove = immediately ? actions.deleteImmediately ?? actions.moveToTrash : actions.moveToTrash
+            try remove(item)
+            return nil
+        } catch {
+            return TrashFailure(deletion: wording, message: error.localizedDescription)
+        }
+    }
+
+    /// Confirmed batches use the request's disposition. A direct call takes one snapshot for the whole batch.
+    func moveToTrash(_ gone: [HistoryItem], immediately: Bool? = nil) {
+        guard !isReleased else { return }
+        let immediately = immediately ?? deletion.immediately
         let requestedIDs = Set(gone.map(\.id))
+        var staged: [UUID: PendingTrash] = [:]
         if !pendingTrashes.isEmpty {
             for pending in pendingTrashes where requestedIDs.contains(pending.item.id) {
+                staged[pending.item.id] = pending
                 pendingTrashTasks.removeValue(forKey: pending.id)?.cancel()
             }
             pendingTrashes.removeAll { requestedIDs.contains($0.item.id) }
+            if pendingTrashes.isEmpty { isPendingTrashHovered = false }
         }
         var ids: Set<UUID> = []
         for item in gone {
-            guard !actions.isBeingEdited(item) else {
-                trashFailure = String(localized: "Close the capture’s editor first.", bundle: .module)
-                continue
-            }
-            do {
-                try actions.moveToTrash(item)
+            let pending = staged[item.id]
+            if let failure = attemptRemoval(pending?.item ?? item, immediately: pending?.immediately ?? immediately) {
+                trashFailure = failure
+                if let pending { restorePendingTrash(pending.item) }
+            } else {
                 ids.insert(item.id)
-            } catch {
-                trashFailure = error.localizedDescription
             }
         }
         guard !ids.isEmpty else { return }
         advanceSelection(removing: ids)
+        items.removeAll { ids.contains($0.id) }
         reload()
     }
 
     /// Hides a single capture immediately and defers moving it to Trash for `trashDelay` (5 s) on a LIFO Undo stack.
     func stageTrash(_ item: HistoryItem) {
+        guard !isReleased, !pendingTrashes.contains(where: { $0.item.id == item.id }) else { return }
+        let wording = deletion
         guard !actions.isBeingEdited(item) else {
-            trashFailure = String(localized: "Close the capture’s editor first.", bundle: .module)
+            trashFailure = TrashFailure(deletion: wording, message: String(localized: "Close the capture’s editor first.", bundle: .module))
             return
         }
-        guard !pendingTrashes.contains(where: { $0.item.id == item.id }) else { return }
         actions.sharing.cancel(item)
         advanceSelection(removing: [item.id])
         if previewURL == store.fileURL(for: item) {
             previewURL = nil
         }
-        let pending = PendingTrash(item: item)
+        let pending = PendingTrash(item: item, immediately: wording.immediately)
         pendingTrashes.append(pending)
         recomputeDiskUsage()
-        VoiceOver.announce(deletion.done, from: window)
+        VoiceOver.announce(wording.done, from: window)
         if !isPendingTrashHovered {
             schedulePendingTrashCommit(for: pending)
         }
@@ -896,12 +997,7 @@ final class HistoryModel {
                 items.removeAll { $0.id == pending.item.id }
                 continue
             }
-            if items.contains(where: { $0.id == pending.item.id }) {
-                selection = [pending.item.id]
-                focus = pending.item.id
-                selectionAnchor = pending.item.id
-            }
-            recomputeDiskUsage()
+            restorePendingTrash(pending.item)
             VoiceOver.announce(String(localized: "Restored", bundle: .module), from: window)
             return true
         }
@@ -916,27 +1012,33 @@ final class HistoryModel {
         pendingTrashTasks.removeAll()
         pendingTrashes.removeAll()
         isPendingTrashHovered = false
+        commit(staged)
+    }
+
+    private func commitPendingTrash(id: UUID) {
+        pendingTrashTasks.removeValue(forKey: id)?.cancel()
+        guard let index = pendingTrashes.firstIndex(where: { $0.id == id }) else { return }
+        let pending = pendingTrashes.remove(at: index)
+        if pendingTrashes.isEmpty { isPendingTrashHovered = false }
+        commit([pending])
+    }
+
+    private func commit(_ staged: [PendingTrash]) {
         var removedIDs: Set<UUID> = []
-        var failureMessage: String?
+        var lastFailure: TrashFailure?
         for pending in staged {
-            if actions.isBeingEdited(pending.item) {
-                failureMessage = String(localized: "Close the capture’s editor first.", bundle: .module)
-                restoreFailedPendingTrash(pending.item)
-                continue
-            }
-            do {
-                try actions.moveToTrash(pending.item)
+            if let failure = attemptRemoval(pending.item, immediately: pending.immediately) {
+                lastFailure = failure
+                restorePendingTrash(pending.item)
+            } else {
                 removedIDs.insert(pending.item.id)
-            } catch {
-                failureMessage = error.localizedDescription
-                restoreFailedPendingTrash(pending.item)
             }
         }
-        if let failureMessage {
+        if let lastFailure {
             if isReleased {
-                copiedReading.show(failureMessage, near: NSEvent.mouseLocation)
+                copiedReading.show(lastFailure.message, near: NSEvent.mouseLocation)
             } else {
-                trashFailure = failureMessage
+                trashFailure = lastFailure
             }
         }
         if !isReleased, !removedIDs.isEmpty {
@@ -945,32 +1047,9 @@ final class HistoryModel {
         }
     }
 
-    private func commitPendingTrash(id: UUID) {
-        pendingTrashTasks.removeValue(forKey: id)?.cancel()
-        guard let index = pendingTrashes.firstIndex(where: { $0.id == id }) else { return }
-        let pending = pendingTrashes.remove(at: index)
-        if pendingTrashes.isEmpty { isPendingTrashHovered = false }
-        if actions.isBeingEdited(pending.item) {
-            trashFailure = String(localized: "Close the capture’s editor first.", bundle: .module)
-            restoreFailedPendingTrash(pending.item)
-            return
-        }
-        do {
-            try actions.moveToTrash(pending.item)
-        } catch {
-            trashFailure = error.localizedDescription
-            restoreFailedPendingTrash(pending.item)
-            return
-        }
-        if !isReleased {
-            items.removeAll { $0.id == pending.item.id }
-            reload()
-        }
-    }
-
-    private func restoreFailedPendingTrash(_ item: HistoryItem) {
+    private func restorePendingTrash(_ item: HistoryItem) {
         guard !isReleased else { return }
-        if items.contains(where: { $0.id == item.id }) {
+        if visibleItems.contains(where: { $0.id == item.id }) {
             selection = [item.id]
             focus = item.id
             selectionAnchor = item.id
@@ -999,7 +1078,7 @@ final class HistoryModel {
         if targets.count == 1 {
             stageTrash(targets[0])
         } else {
-            trashRequest = TrashRequest(items: targets, isEverything: targets.count == activeItems.count)
+            trashRequest = TrashRequest(items: targets, isEverything: targets.count == activeItems.count, immediately: deletion.immediately)
         }
     }
 
@@ -1012,7 +1091,7 @@ final class HistoryModel {
     func trashShown() {
         let shown = visibleItems
         guard !shown.isEmpty else { return }
-        trashRequest = TrashRequest(items: shown, isEverything: showsEverything)
+        trashRequest = TrashRequest(items: shown, isEverything: shown.count == activeItems.count, immediately: deletion.immediately)
     }
 
     /// Copies one capture as Copy always has; several as their files, as Finder's Copy does.
@@ -1023,25 +1102,25 @@ final class HistoryModel {
                 let target = items[0]
                 Task { [weak self] in
                     guard await copyAsync(target), let self, !self.isReleased else { return }
-                    self.showCopyFeedback(for: items, kind: .capture)
+                    self.showCopyFeedback(for: items)
                 }
             } else {
                 actions.copy(items[0])
-                showCopyFeedback(for: items, kind: .capture)
+                showCopyFeedback(for: items)
             }
         } else if let copyFilesAsync = actions.copyFilesAsync {
             Task { [weak self] in
                 guard await copyFilesAsync(items), let self, !self.isReleased else { return }
-                self.showCopyFeedback(for: items, kind: .capture)
+                self.showCopyFeedback(for: items)
             }
         } else {
             actions.copyFiles(items)
-            showCopyFeedback(for: items, kind: .capture)
+            showCopyFeedback(for: items)
         }
     }
 
-    private func showCopyFeedback(for items: [HistoryItem], kind: CopyFeedback.Kind) {
-        let feedback = CopyFeedback(count: items.count, itemIDs: Set(items.map(\.id)), kind: kind)
+    private func showCopyFeedback(for items: [HistoryItem]) {
+        let feedback = CopyFeedback(count: items.count, itemIDs: Set(items.map(\.id)))
         copyFeedback = feedback
         copyFeedbackReset?.cancel()
         copyFeedbackReset = Task { [weak self] in
@@ -1049,14 +1128,9 @@ final class HistoryModel {
             guard !Task.isCancelled, let self, self.copyFeedback?.id == feedback.id else { return }
             self.copyFeedback = nil
         }
-        let announcement = switch kind {
-        case .text:
-            String(localized: "Copied text", bundle: .module)
-        case .capture:
-            items.count == 1
-                ? String(localized: "Copied", bundle: .module)
-                : String(localized: "Copied \(items.count) captures", bundle: .module)
-        }
+        let announcement = items.count == 1
+            ? String(localized: "Copied", bundle: .module)
+            : String(localized: "Copied \(items.count) captures", bundle: .module)
         VoiceOver.announce(announcement, from: window)
     }
 
@@ -1073,6 +1147,15 @@ final class HistoryModel {
             guard let message = await actions.copyText(item).message else { return }
             copiedReading.show(message, near: NSEvent.mouseLocation)
         }
+    }
+
+    var singleSelectedScreenshot: HistoryItem? { imageSelection(from: nil, maximum: 1).first }
+
+    @discardableResult
+    func printSelection() -> Bool {
+        guard let item = singleSelectedScreenshot else { return false }
+        print(item)
+        return true
     }
 
     /// Prints a screenshot; a recording has nothing to print.
@@ -1097,9 +1180,8 @@ final class HistoryModel {
         let next = visible[nextIndex].id
         focus = next
         if extending {
-            let anchorID = selectionAnchor.flatMap { id in visible.contains(where: { $0.id == id }) ? id : nil } ?? visible[current].id
-            selectionAnchor = anchorID
-            let anchorIndex = visible.firstIndex(where: { $0.id == anchorID }) ?? current
+            let anchorIndex = selectionAnchor.flatMap { id in visible.firstIndex { $0.id == id } } ?? current
+            selectionAnchor = visible[anchorIndex].id
             selection = Set(visible[min(anchorIndex, nextIndex)...max(anchorIndex, nextIndex)].map(\.id))
         } else {
             selectionAnchor = next

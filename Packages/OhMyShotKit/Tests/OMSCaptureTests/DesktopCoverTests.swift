@@ -4,6 +4,72 @@ import Testing
 
 @MainActor
 struct DesktopCoverTests {
+    /// A wallpaper read that completes on demand, even after its refresh was replaced.
+    private func suspendRead(
+        _ refresh: WallpaperRefresh, onReturn: @escaping @MainActor () -> Void
+    ) async -> CheckedContinuation<Void, Never> {
+        await withCheckedContinuation { started in
+            refresh.start {
+                await withCheckedContinuation { started.resume(returning: $0) }
+                onReturn()
+            }
+        }
+    }
+
+    private func beginWaiting(_ refresh: WallpaperRefresh, onReturn: @escaping @MainActor () -> Void) async -> Task<Void, Never> {
+        let (ready, started) = AsyncStream<Void>.makeStream()
+        let waiter = Task {
+            started.finish()
+            await refresh.wait()
+            onReturn()
+        }
+        for await _ in ready {}
+        return waiter
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func replacementWallpaperMustBeReadyForCapture(oldFinishesFirst: Bool) async {
+        let refresh = WallpaperRefresh()
+        let (returned, oldFinished) = AsyncStream<Void>.makeStream()
+        let old = await suspendRead(refresh) {
+            #expect(Task.isCancelled)
+            oldFinished.finish()
+        }
+        var visible = false
+        let capture = await beginWaiting(refresh) { #expect(visible) }
+        let latest = await suspendRead(refresh) { visible = !Task.isCancelled }
+        if oldFinishesFirst {
+            old.resume()
+            for await _ in returned {}
+        }
+        latest.resume()
+        await capture.value
+        if !oldFinishesFirst {
+            old.resume()
+            for await _ in returned {}
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingOneCaptureKeepsOtherWaitersUntilTheCoverIsHidden() async {
+        let refresh = WallpaperRefresh()
+        let (returned, finished) = AsyncStream<Void>.makeStream()
+        let read = await suspendRead(refresh) {
+            #expect(Task.isCancelled)
+            finished.finish()
+        }
+        var hidden = false
+        let cancelled = await beginWaiting(refresh) { #expect(Task.isCancelled && !hidden) }
+        let remaining = await beginWaiting(refresh) { #expect(!Task.isCancelled && hidden) }
+        cancelled.cancel()
+        await cancelled.value
+        hidden = true
+        refresh.cancel()
+        await remaining.value
+        read.resume()
+        for await _ in returned {}
+    }
+
     private func makeCover() -> DesktopCover {
         let cover = DesktopCover(topology: DisplayTopology(), capturer: ScreenCapturer(content: ShareableContentCache()))
         cover.canReadScreen = { false }

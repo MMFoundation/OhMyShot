@@ -145,14 +145,38 @@ public final class UploadRecordStore {
     private var sourceChanges = 0
 
     @ObservationIgnored private let fileURL: URL?
+    private enum LoadState {
+        case ready
+        case preserve(Data)
+        case retryRead
+    }
+    @ObservationIgnored private var loadState: LoadState = .ready
     /// The most records kept; older ones are dropped as new ones arrive.
     public static let limit = 300
 
     /// - Parameter fileURL: nil keeps records in memory only, for tests.
     public init(fileURL: URL?) {
         self.fileURL = fileURL
-        records = fileURL.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder.records.decode([UploadRecord].self, from: $0) } ?? []
-        records.sort { $0.date > $1.date }
+        records = []
+        load()
+    }
+
+    private func load() {
+        guard let fileURL else { return }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let list = UploadList<UploadRecord>(data, decoder: .records)
+            loadState = list.needsBackup ? .preserve(data) : .ready
+            // A transient read failure can leave newer uploads waiting in memory.
+            let pending = Set(records.map(\.id))
+            records += list.items.filter { !pending.contains($0.id) }
+            records.sort { $0.date > $1.date }
+        } catch CocoaError.fileReadNoSuchFile {
+            loadState = .ready
+        } catch {
+            loadState = .retryRead
+            Log.upload.error("Reading the upload records failed: \(Log.kind(of: error), privacy: .public)")
+        }
     }
 
     /// The standard location: Application Support, under this build's bundle identifier, beside the history.
@@ -161,6 +185,7 @@ public final class UploadRecordStore {
     }
 
     public func add(_ record: UploadRecord) {
+        if case .retryRead = loadState { load() }
         records.removeAll { $0.id == record.id }
         records.insert(record, at: 0)
         // Newest first by when the upload happened, whatever order they are added in.
@@ -229,8 +254,14 @@ public final class UploadRecordStore {
 
     private func save() {
         guard let fileURL else { return }
+        if case .retryRead = loadState { return }
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if case .preserve(let original) = loadState {
+                let backup = fileURL.deletingPathExtension().appendingPathExtension("recovery-\(UUID()).json")
+                try original.write(to: backup, options: .withoutOverwriting)
+                loadState = .ready
+            }
             try JSONEncoder.records.encode(records).write(to: fileURL, options: .atomic)
         } catch {
             Log.upload.error("Saving the upload records failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")

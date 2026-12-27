@@ -17,15 +17,24 @@ struct DebugUpdateHooks {
     let showMenu: () -> Void
     /// The launcher's view in a window behind the wallpaper (dark or light, after these key codes), and closing it again.
     let renderMenu: (Bool, [UInt16]) -> NSWindow?
-    let closeMenuRender: () -> Void
+    let closeMenuRender: (NSWindow) -> Void
     /// Settings' Customize Tiles… in a window behind the wallpaper (dark or light), and closing it again.
     let renderTilesSheet: (Bool) -> NSWindow?
-    let closeTilesSheetRender: () -> Void
+    let closeTilesSheetRender: (NSWindow) -> Void
     /// A Settings window of the hooks' own, not the one the user may have open.
     let makeSettings: () -> SettingsWindowController
     let capture: (NSWindow, String) async -> Void
 
     private static var settings: SettingsWindowController?
+
+    private func snapshot(_ window: NSWindow, name: String, close: @escaping (NSWindow) -> Void) {
+        Task {
+            defer { close(window) }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, window.isVisible else { return }
+            await capture(window, name)
+        }
+    }
 
     /// Returns true when `url` was one of these.
     func handle(_ url: URL) -> Bool {
@@ -45,11 +54,7 @@ struct DebugUpdateHooks {
             if value("render") == "1" {
                 let dark = value("mode") == "dark"
                 guard let controller, let window = controller.renderReleaseNotes(dark: dark) else { return true }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    await capture(window, value("name") ?? "release-notes-\(dark ? "dark" : "light")")
-                    controller.closeReleaseNotes()
-                }
+                snapshot(window, name: value("name") ?? "release-notes-\(dark ? "dark" : "light")", close: controller.closeReleaseNotes)
                 return true
             }
             controller?.status.waiting = "0.2.0"
@@ -62,34 +67,30 @@ struct DebugUpdateHooks {
             if value("render") == "1", value("sheet") == "1" {
                 let dark = value("mode") == "dark"
                 guard let window = renderTilesSheet(dark) else { return true }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    await capture(window, value("name") ?? "tiles-sheet-\(dark ? "dark" : "light")")
-                    closeTilesSheetRender()
-                }
+                snapshot(window, name: value("name") ?? "tiles-sheet-\(dark ? "dark" : "light")", close: closeTilesSheetRender)
                 return true
             }
             if value("render") == "1" {
                 let dark = value("mode") == "dark"
                 let keys = (value("keys") ?? "").split(separator: ",").compactMap { UInt16($0) }
                 guard let window = renderMenu(dark, keys) else { return true }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    await capture(window, value("name") ?? "capture-launcher-\(dark ? "dark" : "light")")
-                    closeMenuRender()
-                }
+                snapshot(window, name: value("name") ?? "capture-launcher-\(dark ? "dark" : "light")", close: closeMenuRender)
                 return true
             }
             showMenu()
         case "updates-reminder-preview":
             current()?.presentReminderIfNeeded(preview: true)
         case "updates-check":
-            // As the daily background activity does, without skipping a recent look.
+            // Bypass the background check's recent-check guard.
             current()?.checkInBackground(skippingRecent: false)
         case "updates-schedule":
-            // on=1|0: the daily background activity, as the setting turns it on and off.
-            current()?.setChecksAutomatically(value("on") != "0")
-            Log.updates.notice("debug.updates-schedule \(value("on") != "0" ? "on" : "off", privacy: .public)")
+            guard let updates = current() else {
+                Log.updates.notice("debug.updates-schedule no updater")
+                return true
+            }
+            let on = value("on") != "0"
+            updates.setChecksAutomatically(on)
+            Log.updates.notice("debug.updates-schedule requested \(on ? "on" : "off", privacy: .public)")
         case "updates-state":
             guard let updates = current() else {
                 Log.updates.notice("debug.updates-state no updater")
@@ -121,7 +122,7 @@ struct DebugUpdateHooks {
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(600))
-                guard let window = controller.window else { return }
+                guard Self.settings === controller, let window = controller.window, window.isVisible else { return }
                 await capture(window, value("name") ?? (tab == .general ? "updates-general" : "settings-\(tab.rawValue)"))
             }
         default:

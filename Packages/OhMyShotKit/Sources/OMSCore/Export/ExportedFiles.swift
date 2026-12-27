@@ -1,6 +1,9 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
+import Synchronization
+import UniformTypeIdentifiers
 
 /// The files screenshots are handed over as where nothing is saved: dragged out of a card or History, uploaded,
 /// returned to a Shortcut. A capture in the history is a PNG as it was taken; when Settings ask for another
@@ -15,9 +18,111 @@ public enum ExportedFiles {
     /// How long a converted copy stays: an upload can be retried, and a drag's target may take the file later.
     public static let lifetime: TimeInterval = 3 * 24 * 3600
 
+    /// Consumers can edit a file they received. Only reuse a copy we published and can still identify.
+    /// Eviction or relaunch costs a fresh copy, without keeping a growing index of old exports.
+    private struct Cache {
+        var writers: [UUID: [String]] = [:]
+        var copies: [URL: RegularFileStamp] = [:]
+
+        mutating func remember(_ copy: URL) throws {
+            guard let stamp = RegularFileStamp(copy) else { throw CocoaError(.fileReadUnknown) }
+            if copies.count >= 2_048, copies[copy] == nil { copies.remove(at: copies.startIndex) }
+            copies[copy] = stamp
+        }
+
+        mutating func reuse(_ copy: URL) -> Bool {
+            guard let stamp = copies[copy], RegularFileStamp(copy) == stamp else {
+                copies[copy] = nil
+                return false
+            }
+            // A deferred drag should still have days before the next sweep can remove its file.
+            guard Date.now.timeIntervalSinceReferenceDate - stamp.modified > lifetime / 2 else { return true }
+            do {
+                try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: copy.path(percentEncoded: false))
+                try remember(copy)
+                return true
+            } catch { return false }
+        }
+    }
+
+    /// A sweep may run while a copy still has its source's timestamp or before its first write.
+    private static let cache = Mutex(Cache())
+
+    private static func beginWriting(in directory: URL) throws -> UUID {
+        let id = UUID()
+        try cache.withLock { state in
+            // Resolve only after mkdir. The enumerator may use a different spelling
+            // of the cache root, e.g. /private/var for /var.
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            state.writers[id] = directory.resolvingSymlinksInPath().pathComponents
+        }
+        return id
+    }
+
+    private static func endWriting(_ id: UUID) {
+        cache.withLock { $0.writers[id] = nil }
+    }
+
+    private static func write(_ data: Data, to destination: URL) throws {
+        _ = try publish(to: destination) { temporary in
+            try data.write(to: temporary, options: .withoutOverwriting)
+            return true
+        }
+    }
+
+    /// Keep large writes outside the lock. Publish and record their identity together, or use a
+    /// concurrent writer's verified copy. A stale cache entry is replaced atomically.
+    private static func publish(to destination: URL, prepare: (URL) throws -> Bool) throws -> Bool {
+        let directory = destination.deletingLastPathComponent()
+        let id = try beginWriting(in: directory)
+        defer { endWriting(id) }
+        let temporary = directory.appending(path: ".\(UUID().uuidString).tmp")
+        var moved = false
+        defer { if !moved { try? FileManager.default.removeItem(at: temporary) } }
+        guard try prepare(temporary) else { return false }
+        moved = try cache.withLock { state in
+            if state.reuse(destination) { return false }
+            guard rename(temporary.path(percentEncoded: false), destination.path(percentEncoded: false)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            try state.remember(destination)
+            return true
+        }
+        return true
+    }
+
     /// Whether a file is a picture that `ScreenshotOutput` applies to: recordings, movies and GIFs alike, are not.
     public static func isPicture(_ url: URL) -> Bool {
-        ImageLoader.canLoad(url) && !HistoryStore.isRecording(url)
+        guard url.isFileURL, !HistoryStore.isRecording(url) else { return false }
+        if ImageLoader.canLoad(url) { return true }
+        // Older URL imports could keep an arbitrary suffix, including no suffix at all.
+        guard let ext = detectedImageExtension(of: url) else { return false }
+        return ext.lowercased() != "gif"
+    }
+
+    static func imageFileExtension(for source: CGImageSource, preserving ext: String) -> String? {
+        guard let identifier = CGImageSourceGetType(source), let type = UTType(identifier as String), type.conforms(to: .image) else { return nil }
+        if !ext.isEmpty, UTType(filenameExtension: ext) == type { return ext }
+        return type.preferredFilenameExtension
+    }
+
+    private static func detectedImageExtension(of url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return imageFileExtension(for: source, preserving: url.pathExtension)
+    }
+
+    /// The editor writes a lossless PNG at the capture's stable path. Keep an imported JPEG or HEIC's
+    /// extension only while the file still contains that format, including after Revert.
+    public static func unchangedFileExtension(of source: URL) -> String {
+        let ext = source.pathExtension
+        guard source.isFileURL, !HistoryStore.isRecording(source), ext.lowercased() != "png" else { return ext }
+        return detectedImageExtension(of: source) ?? ext
+    }
+
+    private static func unchangedFileName(of source: URL) -> String {
+        let ext = unchangedFileExtension(of: source)
+        guard ext != source.pathExtension else { return source.lastPathComponent }
+        return source.deletingPathExtension().appendingPathExtension(ext).lastPathComponent
     }
 
     /// The file to hand over for the capture at `source`: the capture itself when Settings leave it as it is (or
@@ -41,7 +146,10 @@ public enum ExportedFiles {
     static func file(
         for source: URL, pixelsPerPoint: Double?, output: ScreenshotOutput, name: String?, in folder: URL, afterReading: () -> Void
     ) throws -> URL {
-        guard !output.isUnchanged, isPicture(source) else { return source }
+        guard !output.isUnchanged, isPicture(source) else {
+            if unchangedFileExtension(of: source) != source.pathExtension { return try stagedCopy(of: source, in: folder) }
+            return source
+        }
         let directory = folder
             .appending(path: "\(output.cacheKey)-\(pixelsPerPoint.map { String($0) } ?? "unknown")", directoryHint: .isDirectory)
             .appending(path: Self.tag(of: source), directoryHint: .isDirectory)
@@ -54,8 +162,7 @@ public enum ExportedFiles {
             let encoded = try PictureExport.encode(fileAt: source, pixelsPerPoint: pixelsPerPoint, output: output)
             afterReading()
             guard try self.revision(of: source) == revision else { continue }
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoded.data.write(to: destination, options: .atomic)
+            try write(encoded.data, to: destination)
             return destination
         }
         throw CocoaError(.fileReadUnknown)
@@ -75,9 +182,10 @@ public enum ExportedFiles {
     public static func disposableCopy(of source: URL, in folder: URL = standardFolder) throws -> URL {
         let manager = FileManager.default, original = try regularFile(at: source)
         let directory = folder.appending(path: "Handoffs", directoryHint: .isDirectory).appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let id = try beginWriting(in: directory)
+        defer { endWriting(id) }
         do {
-            let copy = directory.appending(path: source.lastPathComponent)
+            let copy = directory.appending(path: unchangedFileName(of: source))
             try manager.copyItem(at: original, to: copy)
             try manager.setAttributes([.modificationDate: Date.now], ofItemAtPath: copy.path(percentEncoded: false))
             return copy
@@ -96,7 +204,7 @@ public enum ExportedFiles {
             .appending(path: Self.tag(of: original), directoryHint: .isDirectory)
         for _ in 0..<3 {
             let rev = try revision(of: original)
-            let destination = directory.appending(path: rev, directoryHint: .isDirectory).appending(path: source.lastPathComponent)
+            let destination = directory.appending(path: rev, directoryHint: .isDirectory).appending(path: unchangedFileName(of: source))
             if reused(destination) { return destination }
             if try publishStagedCopy(from: original, to: destination, expectedRevision: rev) { return destination }
         }
@@ -117,34 +225,11 @@ public enum ExportedFiles {
     }
 
     private static func publishStagedCopy(from original: URL, to destination: URL, expectedRevision: String) throws -> Bool {
-        let manager = FileManager.default
-        let parent = destination.deletingLastPathComponent()
-        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
-        let temp = parent.appending(path: ".\(UUID().uuidString).tmp")
-        do {
-            try manager.copyItem(at: original, to: temp)
-            guard try revision(of: original) == expectedRevision else {
-                try? manager.removeItem(at: temp)
-                return false
-            }
-            return try commitStagedCopy(temp, to: destination)
-        } catch {
-            try? manager.removeItem(at: temp)
-            throw error
-        }
-    }
-
-    private static func commitStagedCopy(_ temp: URL, to destination: URL) throws -> Bool {
-        let manager = FileManager.default
-        let destinationPath = destination.path(percentEncoded: false)
-        do {
-            try manager.moveItem(at: temp, to: destination)
-            try? manager.setAttributes([.modificationDate: Date.now], ofItemAtPath: destinationPath)
+        try publish(to: destination) { temp in
+            try FileManager.default.copyItem(at: original, to: temp)
+            guard try revision(of: original) == expectedRevision else { return false }
+            try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: temp.path(percentEncoded: false))
             return true
-        } catch {
-            try? manager.removeItem(at: temp)
-            if manager.fileExists(atPath: destinationPath) { return true }
-            throw error
         }
     }
 
@@ -195,17 +280,15 @@ public enum ExportedFiles {
         let directory = folder
             .appending(path: "\(output.cacheKey)-picture", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: "\(name).\(encoded.fileExtension)")
-        try encoded.data.write(to: destination, options: .atomic)
+        try write(encoded.data, to: destination)
         return destination
     }
 
     /// The file a capture's pin hands over when its capture's file no longer holds its picture (the capture gone from the
     /// history, or changed since it was pinned): the pin's own picture, as `picture` draws it to leave the app, written as
-    /// `output` says and named `name`. A pin's picture never changes, so its copy is kept in a folder of the pin's own for
-    /// each way of writing it, and a second drag hands over the same file at once; `picture` is drawn only when there is
-    /// none, and throws when it can't be, so nothing is written in its place.
+    /// `output` says and named `name`. Drags reuse the same copy for a given pin revision and output profile.
+    /// Only a missing or unverifiable copy calls `picture`. If drawing throws, nothing is written in its place.
     public static func file(
         forPin id: UUID, revision: UInt64 = 0, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput, in folder: URL = standardFolder,
         picture: () throws -> CGImage
@@ -214,14 +297,14 @@ public enum ExportedFiles {
         let directory = folder
             .appending(path: "\(output.cacheKey)-pin", directoryHint: .isDirectory)
             .appending(path: pinFolder, directoryHint: .isDirectory)
-        let kept = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))?
-            .first { ($0 as NSString).pathExtension == output.format.fileExtension }
-            .map { directory.appending(path: $0) }
-        if let kept, reused(kept) { return kept }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        for file in files where (file as NSString).pathExtension == output.format.fileExtension {
+            let kept = directory.appending(path: file)
+            if reused(kept) { return kept }
+        }
         let encoded = try PictureExport.encode(try picture(), pixelsPerPoint: pixelsPerPoint, output: output)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: "\(name).\(encoded.fileExtension)")
-        try encoded.data.write(to: destination, options: .atomic)
+        try write(encoded.data, to: destination)
         return destination
     }
 
@@ -230,12 +313,32 @@ public enum ExportedFiles {
     /// caches.
     public static let clipboardFilesKept = 5
 
+    /// Sequence numbers are local to the clipboard folder and survive clock changes and relaunches.
+    private static let deliveryLock = Mutex(())
+
     /// A picture in memory made into a file named `name`, for the clipboard's file. Each is in a folder of its own
     /// under `Clipboard`, which holds only the last few, so uploads (see `file(forPicture:…)`) never lose theirs to it.
     public static func file(
         forClipboard image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput,
         png: Data? = nil, in folder: URL = standardFolder
     ) throws -> URL {
+        try clipboardFile(image, hdr: hdr, named: name, pixelsPerPoint: pixelsPerPoint, output: output, png: png, in: folder).keep()
+    }
+
+    /// Keep the previous pasteboard's files until the replacement is actually accepted.
+    @concurrent
+    public static func withClipboardFile(
+        _ image: CGImage, hdr: CGImage? = nil, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput,
+        png: Data? = nil, in folder: URL = standardFolder, publish: @MainActor @Sendable (URL) throws -> Bool
+    ) async throws -> Bool {
+        let batch = try clipboardFile(image, hdr: hdr, named: name, pixelsPerPoint: pixelsPerPoint, output: output, png: png, in: folder)
+        return try await batch.deliver(publish)
+    }
+
+    private static func clipboardFile(
+        _ image: CGImage, hdr: CGImage?, named name: String, pixelsPerPoint: Double?, output: ScreenshotOutput,
+        png: Data?, in folder: URL
+    ) throws -> ClipboardBatch<URL> {
         try clipboardBatch(in: folder) { directory in
             // Use the exact bytes offered as public.png, including the original DPI, when no conversion is needed.
             if output.isUnchanged, let png {
@@ -255,6 +358,22 @@ public enum ExportedFiles {
     public static func filesForClipboard(
         _ captures: [(URL, Double?, ScreenshotOutput)], in folder: URL = standardFolder
     ) throws -> [URL] {
+        try clipboardFiles(captures, in: folder).keep()
+    }
+
+    /// Revalidate the selection and offer the whole batch together on the main actor.
+    @concurrent
+    public static func withClipboardFiles(
+        _ captures: [(URL, Double?, ScreenshotOutput)], in folder: URL = standardFolder,
+        publish: @MainActor @Sendable ([URL]) throws -> Bool
+    ) async throws -> Bool {
+        let batch = try clipboardFiles(captures, in: folder)
+        return try await batch.deliver(publish)
+    }
+
+    private static func clipboardFiles(
+        _ captures: [(URL, Double?, ScreenshotOutput)], in folder: URL
+    ) throws -> ClipboardBatch<[URL]> {
         try clipboardBatch(in: folder) { directory in
             try captures.enumerated().map { index, capture in
                 try Task.checkCancellation()
@@ -262,7 +381,7 @@ public enum ExportedFiles {
                 let target = directory.appending(path: String(index), directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
                 if output.isUnchanged || !isPicture(url) {
-                    let file = target.appending(path: url.lastPathComponent)
+                    let file = target.appending(path: unchangedFileName(of: url))
                     try FileManager.default.copyItem(at: regularFile(at: url), to: file)
                     try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path(percentEncoded: false))
                     return file
@@ -275,16 +394,61 @@ public enum ExportedFiles {
         }
     }
 
-    private static func clipboardBatch<Value>(in folder: URL, write: (URL) throws -> Value) throws -> Value {
+    private struct ClipboardBatch<Value: Sendable> {
+        let id: UUID
+        let directory: URL
+        let value: Value
+
+        func keep() -> Value {
+            markDelivered()
+            finish(delivered: true)
+            return value
+        }
+
+        func deliver(_ publish: @MainActor @Sendable (Value) throws -> Bool) async throws -> Bool {
+            var delivered = false
+            defer { finish(delivered: delivered) }
+            delivered = try await MainActor.run {
+                try Task.checkCancellation()
+                guard try publish(value) else { return false }
+                // Record the order on the pasteboard's actor. Background cleanups may finish out of order.
+                markDelivered()
+                return true
+            }
+            return delivered
+        }
+
+        private func markDelivered() {
+            // A missing marker excludes this batch from pruning, even in another app instance.
+            deliveryLock.withLock { _ in
+                guard let previous = deliveries(in: directory.deletingLastPathComponent()) else { return }
+                let last = previous.map(\.order).max() ?? 0
+                guard last < UInt64.max else { return }
+                try? Data(String(last + 1).utf8).write(to: directory.appending(path: ".delivered"), options: .atomic)
+            }
+        }
+
+        private func finish(delivered: Bool) {
+            defer { endWriting(id) }
+            guard delivered else {
+                try? FileManager.default.removeItem(at: directory)
+                return
+            }
+            removeOlderBatches(in: directory.deletingLastPathComponent())
+        }
+    }
+
+    private static func clipboardBatch<Value: Sendable>(
+        in folder: URL, write: (URL) throws -> Value
+    ) throws -> ClipboardBatch<Value> {
         let clipboard = folder.appending(path: "Clipboard", directoryHint: .isDirectory)
         let directory = clipboard.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let id = try beginWriting(in: directory)
         do {
-            let result = try write(directory)
-            removeAllButNewest(in: clipboard, keeping: clipboardFilesKept)
-            return result
+            return try ClipboardBatch(id: id, directory: directory, value: write(directory))
         } catch {
             try? FileManager.default.removeItem(at: directory)
+            endWriting(id)
             throw error
         }
     }
@@ -308,57 +472,80 @@ public enum ExportedFiles {
                 continue
             }
             if let date = values.contentModificationDate, now.timeIntervalSince(date) > lifetime {
-                try? FileManager.default.removeItem(at: url)
+                let components = url.resolvingSymlinksInPath().pathComponents
+                let path = url.path(percentEncoded: false)
+                cache.withLock { state in
+                    // Enumeration may have seen the old date just before a reuse refreshed it.
+                    guard !state.writers.values.contains(where: { components.starts(with: $0) }),
+                          let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                          attributes[.type] as? FileAttributeType == .typeRegular,
+                          let written = attributes[.modificationDate] as? Date, now.timeIntervalSince(written) > lifetime else { return }
+                    if unlink(path) == 0 { state.copies[url] = nil }
+                }
             }
         }
-        // The deepest first, so a folder whose only content was an empty folder goes too.
+        // Remove only empty folders, deepest first. rmdir checks emptiness and removes in one operation.
         for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
-            if (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))?.isEmpty == true {
-                try? FileManager.default.removeItem(at: directory)
+            let components = directory.resolvingSymlinksInPath().pathComponents
+            cache.withLock { state in
+                guard !state.writers.values.contains(where: { components.starts(with: $0) || $0.starts(with: components) }) else { return }
+                _ = rmdir(directory.path(percentEncoded: false))
             }
         }
     }
 
-    /// Removes all but the `count` newest folders in `folder`.
-    private static func removeAllButNewest(in folder: URL, keeping count: Int) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let folders = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { return }
-        let newestFirst = folders.sorted {
-            let first = (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-            let second = (try? $1.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-            return first > second
-        }
-        for old in newestFirst.dropFirst(count) {
-            try? FileManager.default.removeItem(at: old)
+    private static func deliveries(in folder: URL) -> [(url: URL, order: UInt64, modified: TimeInterval)]? {
+        guard let folders = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
+        return folders.compactMap { directory in
+            let marker = directory.appending(path: ".delivered")
+            guard UUID(uuidString: directory.lastPathComponent) != nil,
+                  let stamp = RegularFileStamp(marker), stamp.size <= 20,
+                  let data = try? Data(contentsOf: marker) else { return nil }
+            // Legacy markers were empty and have only the filesystem date to order them by.
+            guard let order = data.isEmpty ? 0 : UInt64(String(decoding: data, as: UTF8.self)) else { return nil }
+            return (directory, order, stamp.modified)
         }
     }
 
-    /// Hands a copy made before over again while it is there, made as new to `removeOld` once half its `lifetime` is gone:
-    /// a drag or an upload begun now has days before the sweep may take it, and a copy dragged again and again is left
-    /// as it was in between. False when it is gone, and must be made again.
+    /// Keep the most recently delivered batches, regardless of preparation or cleanup order.
+    private static func removeOlderBatches(in folder: URL) {
+        guard let delivered = deliveries(in: folder) else { return }
+        let sorted = delivered.sorted { first, second in
+            first.order == second.order ? first.modified > second.modified : first.order > second.order
+        }
+        for old in sorted.dropFirst(clipboardFilesKept) {
+            try? FileManager.default.removeItem(at: old.url)
+        }
+    }
+
     private static func reused(_ copy: URL) -> Bool {
-        let path = copy.path(percentEncoded: false)
-        guard let written = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return false }
-        guard Date.now.timeIntervalSince(written) > lifetime / 2 else { return true }
-        return (try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: path)) != nil
+        cache.withLock { $0.reuse(copy) }
     }
 
-    /// Which version of a file this is: its file number, which a file written over atomically (as the history writes)
-    /// changes, its size, and when it was last written. Not through the URL, which remembers what it was first asked.
+    /// Read fresh metadata in one call. An in-place edit can preserve both byte count and mtime.
     static func revision(of url: URL) throws -> String {
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
-        let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
-        let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
-        let written = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate.bitPattern ?? 0
-        return [number, size, written].map { String($0, radix: 16) }.joined(separator: "-")
+        var info = stat()
+        let path = url.path(percentEncoded: false)
+        guard stat(path, &info) == 0 else {
+            let code = errno
+            // ExportFailure distinguishes a missing capture from an unavailable output folder.
+            if code == ENOENT { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: path]) }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        let modified = info.st_mtimespec, changed = info.st_ctimespec
+        return [UInt64(info.st_ino), UInt64(bitPattern: info.st_size),
+                UInt64(truncatingIfNeeded: modified.tv_sec), UInt64(modified.tv_nsec),
+                UInt64(truncatingIfNeeded: changed.tv_sec), UInt64(changed.tv_nsec)]
+            .map { String($0, radix: 16) }.joined(separator: "-")
     }
 
-    /// A short name for a source file's place, so two captures with one name do not share a copy (FNV-1a).
+    /// A short name for a source file's place, so two captures with one name do not share a copy.
     private static func tag(of url: URL) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in url.standardizedFileURL.path(percentEncoded: false).utf8 {
-            hash = (hash ^ UInt64(byte)) &* 0x100000001b3
-        }
-        return String(hash, radix: 16)
+        String(cacheHash(url.standardizedFileURL.path(percentEncoded: false)), radix: 16)
+    }
+
+    /// FNV-1a over the original UTF-8 bytes keeps cache names stable across launches.
+    static func cacheHash(_ text: String) -> UInt64 {
+        text.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
     }
 }

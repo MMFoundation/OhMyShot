@@ -29,17 +29,32 @@ enum UploadAddress {
         return parts.url.flatMap(base)
     }
 
-    /// Keep the original template text in the path; URLComponents would percent-encode its braces.
-    static func splitQuery(_ text: String) -> (address: String, parameters: [String: String]) {
-        guard let question = text.firstIndex(of: "?") else { return (text, [:]) }
+    struct Query {
+        let address: String
+        var names: [String] = []
+        /// Only unambiguous values can move to a single secret per name.
         var parameters: [String: String] = [:]
+        var hasDuplicates: Bool { names.count != parameters.count }
+    }
+
+    /// Preserve template braces in the path. Explicit rows take precedence over all inline values of that name.
+    static func splitQuery(_ text: String, excluding explicit: Set<String>) -> Query {
+        guard let question = text.firstIndex(of: "?") else { return Query(address: text) }
+        var query = Query(address: String(text[..<question]))
+        var seen = Set<String>()
         for pair in text[text.index(after: question)...].prefix(while: { $0 != "#" }).split(separator: "&") {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             let name = String(parts[0]).removingPercentEncoding ?? String(parts[0])
+            guard !name.isEmpty, !explicit.contains(name) else { continue }
+            query.names.append(name)
+            guard seen.insert(name).inserted else {
+                query.parameters[name] = nil
+                continue
+            }
             let value = parts.count > 1 ? String(parts[1]) : ""
-            if !name.isEmpty, parameters[name] == nil { parameters[name] = value.removingPercentEncoding ?? value }
+            query.parameters[name] = value.removingPercentEncoding ?? value
         }
-        return (String(text[..<question]), parameters)
+        return query
     }
 }
 

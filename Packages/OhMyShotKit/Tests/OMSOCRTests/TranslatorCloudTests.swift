@@ -82,6 +82,34 @@ struct TranslatorCloudTests {
         #expect(chinese.inTarget == [0])
     }
 
+    @Test func theCloudModelCanIdentifyScriptsOutsideTheLocalLanguageList() async throws {
+        let text = "שלום עולם\n12:30\nΚαλημέρα κόσμε"
+        let units = TranslationUnits.lines(of: text)
+        let english = Locale.Language(identifier: "en")
+        let outcome = try await Translator().translate(units, to: english, preferred: preferred) { texts, source, _ in
+            #expect(source == nil)
+            #expect(texts == [0: "שלום עולם", 2: "Καλημέρα κόσμε"])
+            return [0: "Hello world", 2: "Good morning world"]
+        }
+        #expect(Translator.text(of: text, lines: units, outcome) == "Hello world\n12:30\nGood morning world")
+
+        let explicit = try await Translator().translate(units, to: english, from: english, preferred: preferred) { _, _, _ in
+            Issue.record("An explicit source equal to the target should skip translation")
+            return [:]
+        }
+        #expect(explicit.inTarget == [0, 2])
+    }
+
+    @Test func aParagraphOfNumbersWithoutALanguageStaysLocal() async throws {
+        // Edited text in the OCR panel comes as paragraphs without the line reader's skip reasons.
+        let units = [TranslationUnit(lines: [0], text: "1234 5678 9012", box: .zero)]
+        let outcome = try await Translator().translate(units, to: hans, preferred: preferred) { _, _, _ in
+            Issue.record("No text to translate")
+            return [:]
+        }
+        #expect(outcome.translations.isEmpty)
+    }
+
     @Test func theAutomaticTargetIsChosenAsOnThisMac() async throws {
         let units = [TranslationUnit(lines: [0], text: "Quick Access keeps every capture one click away.", box: .zero)]
         let asked = Asked()

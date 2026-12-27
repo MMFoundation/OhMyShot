@@ -13,6 +13,14 @@ torchvision's antialiased uint8 resize gives the same within 1 on about 0.01% of
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).parent))
+    from l3_corpus import formula_images
+
+    corpus = Path(sys.argv[1])
+    pattern = sys.argv[2] if len(sys.argv) > 2 else "f*_*.png"
+    pictures = formula_images(corpus, pattern)
+
 import numpy as np
 
 SIZE, MEAN, STD, CROP_GRAY, DARK_BORDER = 768, 0.7931, 0.1738, 200, 128
@@ -117,21 +125,18 @@ def prepare(img, *, bounded=False):
 if __name__ == "__main__":
     from PIL import Image
 
-    corpus = Path(sys.argv[1])
-    pattern = sys.argv[2] if len(sys.argv) > 2 else "f*_*.png"
     dump = Path(sys.argv[sys.argv.index("--dump") + 1]) if "--dump" in sys.argv else None
     if dump:
         dump.mkdir(parents=True, exist_ok=True)
-        for png in sorted(corpus.glob(pattern)):
+        for png in pictures:
             prepare(np.array(Image.open(png).convert("RGB")), bounded=True).astype("<f4").tofile(dump / f"{png.stem}.f32")
         raise SystemExit
     from transformers import AutoProcessor
 
-    sys.path.insert(0, str(Path(__file__).parent))
     from darkfix import light
     processor = AutoProcessor.from_pretrained(sys.argv[3] if len(sys.argv) > 3 else "PaddlePaddle/PP-FormulaNet_plus-L_safetensors")
     worst, differing, values = 0.0, 0, 0
-    for png in sorted(corpus.glob(pattern)):
+    for png in pictures:
         image = Image.open(png)
         theirs = processor(images=light(image), return_tensors="np")["pixel_values"][0]
         mine = prepare(np.array(image.convert("RGB")))

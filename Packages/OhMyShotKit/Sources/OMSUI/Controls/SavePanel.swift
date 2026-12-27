@@ -11,7 +11,7 @@ public enum SavePanel {
     ///   - directory: where the panel opens.
     /// - Returns: the place chosen, or nil when the person cancelled.
     public static func ask(name: String, types: [UTType], directory: URL) async -> URL? {
-        await onRunLoop { run(name: name, types: types, directory: directory) }
+        await onRunLoop { run(makePanel(name: name, types: types, directory: directory)) }
     }
 
     /// Asks where to save a screenshot and how: the panel holds the format, the quality, and what is done to the
@@ -34,7 +34,7 @@ public enum SavePanel {
 
     /// From the run loop, as a menu's action would run it: inside a task a modal panel would hold every other task on
     /// the main actor until it closed.
-    private static func onRunLoop<T: Sendable>(_ body: @escaping @MainActor () -> T) async -> T {
+    static func onRunLoop<T: Sendable>(_ body: @escaping @MainActor () -> T) async -> T {
         await withCheckedContinuation { continuation in
             RunLoop.main.perform {
                 MainActor.assumeIsolated { continuation.resume(returning: body()) }
@@ -42,26 +42,29 @@ public enum SavePanel {
         }
     }
 
-    private static func run(name: String, types: [UTType], directory: URL) -> URL? {
+    private static func makePanel(name: String, types: [UTType], directory: URL) -> NSSavePanel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = types
         panel.nameFieldStringValue = defaultFileName(name: name, type: types.first)
         panel.directoryURL = directory
         panel.canCreateDirectories = true
+        return panel
+    }
+
+    private static func run(_ panel: NSSavePanel, accessory: NSView? = nil) -> URL? {
+        if let accessory {
+            accessory.setFrameSize(accessory.fittingSize)
+            panel.accessoryView = accessory
+        }
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     private static func runForPicture(
         name: String, output: ScreenshotOutput, directory: URL, availableWatermark: Watermark? = nil
     ) -> (url: URL, output: ScreenshotOutput)? {
-        let panel = NSSavePanel()
+        let panel = makePanel(name: name, types: pictureTypes(preferring: output.format), directory: directory)
         let options = PictureSaveOptions(output: output, availableWatermark: availableWatermark)
-        panel.allowedContentTypes = pictureTypes(preferring: output.format)
-        panel.nameFieldStringValue = defaultFileName(name: name, type: output.format.type)
-        panel.directoryURL = directory
-        panel.canCreateDirectories = true
         // A format picked in the panel renames the file to match, and is the type the panel adds when none is typed.
         options.formatChanged = { [weak panel] format in
             guard let panel else { return }
@@ -69,26 +72,16 @@ public enum SavePanel {
             panel.nameFieldStringValue = renamed(panel.nameFieldStringValue, to: format)
         }
         let accessory = PictureSaveOptionsView(options: options)
-        accessory.setFrameSize(accessory.fittingSize)
-        panel.accessoryView = accessory
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard let url = run(panel, accessory: accessory) else { return nil }
         return (url, chosenOutput(for: url, options: options.output))
     }
 
     private static func runForPDF(
         name: String, pageSize: PDFExport.PageSize, directory: URL
     ) -> (url: URL, pageSize: PDFExport.PageSize, searchable: Bool)? {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = defaultFileName(name: name, type: .pdf)
-        panel.directoryURL = directory
-        panel.canCreateDirectories = true
+        let panel = makePanel(name: name, types: [.pdf], directory: directory)
         let accessory = PDFPageSizeView(pageSize: pageSize)
-        accessory.setFrameSize(accessory.fittingSize)
-        panel.accessoryView = accessory
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard let url = run(panel, accessory: accessory) else { return nil }
         return (url, accessory.pageSize, accessory.searchable)
     }
 
@@ -117,6 +110,19 @@ public enum SavePanel {
     /// The types a screenshot may be saved as, the format Settings choose first.
     public static func pictureTypes(preferring format: ImageExporter.Format) -> [UTType] {
         [format.type] + ImageExporter.Format.allCases.filter { $0 != format }.map(\.type)
+    }
+}
+
+private extension NSView {
+    func installSaveOptions(_ grid: NSGridView) {
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            grid.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+        ])
     }
 }
 
@@ -214,14 +220,7 @@ final class PictureSaveOptionsView: NSView {
         grid.row(at: 1).yPlacement = .top
         grid.columnSpacing = 8
         grid.rowSpacing = 10
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            grid.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-        ])
+        installSaveOptions(grid)
         show()
     }
 
@@ -308,14 +307,7 @@ final class PDFPageSizeView: NSView {
         grid.rowAlignment = .firstBaseline
         grid.columnSpacing = 8
         grid.rowSpacing = 6
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            grid.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-        ])
+        installSaveOptions(grid)
     }
 
     @available(*, unavailable)

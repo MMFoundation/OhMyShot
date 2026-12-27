@@ -9,6 +9,8 @@ nonisolated private let line = TextLine(rect: CGRect(x: 100, y: 100, width: 300,
 @MainActor
 @Suite(.serialized)
 struct CaptureReadingTests {
+    private let scratch = ScratchDefaults()
+
     /// A session over a blank capture of `width` × `height` pixels whose readings note which tool asks
     /// which of them, and how large a picture each reads.
     private func makeSession(asks: ReadingAsks, width: Int = 600, height: Int = 300) -> AnnotationSession {
@@ -16,7 +18,7 @@ struct CaptureReadingTests {
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        let session = AnnotationSession(image: context.makeImage()!, scale: 1, tool: .arrow)
+        let session = AnnotationSession(image: context.makeImage()!, scale: 1, tool: .arrow, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
         session.textReader = { image in
             let reading = UUID()
@@ -35,12 +37,19 @@ struct CaptureReadingTests {
         return session
     }
 
-    /// Waits, briefly, for the tool in hand to have what it reads.
-    private func waitForReading(_ session: AnnotationSession) async {
-        for _ in 0..<100 where session.isReadingForTool
-            || (session.tool == .redact && session.redactionSuggestions.isEmpty)
-            || (session.tool == .highlighter && session.textLines.isEmpty) {
-            try? await Task.sleep(for: .milliseconds(10))
+    private func waitWhileReading(_ session: AnnotationSession, for tool: AnnotationTool) async throws {
+        for _ in 0..<100 where session.readingStatus(for: tool) == .finding { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(session.readingStatus(for: tool) != .finding, "Timed out reading for \(tool)")
+    }
+
+    private func waitForReading(_ session: AnnotationSession, for requested: AnnotationTool? = nil) async throws {
+        let tool = requested ?? session.tool
+        try await waitWhileReading(session, for: tool)
+        try #require(session.readingStatus(for: tool) == .resting)
+        if tool == .redact {
+            try #require(!session.redactionSuggestions.isEmpty)
+        } else {
+            try #require(tool == .highlighter && !session.textLines.isEmpty)
         }
     }
 
@@ -52,62 +61,67 @@ struct CaptureReadingTests {
         session.undoManager.endUndoGrouping()
     }
 
-    @Test func theRedactionToolAndTheHighlighterShareOneReading() async {
+    @Test func theRedactionToolAndTheHighlighterShareOneReading() async throws {
         let asks = ReadingAsks()
         let session = makeSession(asks: asks)
         session.tool = .redact
-        await waitForReading(session)
+        try await waitForReading(session)
         session.tool = .highlighter
-        await waitForReading(session)
+        try await waitForReading(session)
         #expect(session.redactionSuggestions == [suggestion])
         #expect(session.textLines == [line])
         #expect(await asks.tools == [.redactionSuggestions, .textLines])
         #expect(await asks.readings == 1)
     }
 
-    @Test func toolsPickedBeforeTheReadingIsInShareItToo() async {
+    @Test func toolsPickedBeforeTheReadingIsInShareItToo() async throws {
         let asks = ReadingAsks()
         let session = makeSession(asks: asks)
         session.tool = .highlighter
         session.tool = .redact
-        await waitForReading(session)
-        for _ in 0..<100 where session.isFindingTextLines { try? await Task.sleep(for: .milliseconds(10)) }
+        try await waitForReading(session)
+        try await waitForReading(session, for: .highlighter)
+        #expect(session.textLines == [line])
+        #expect(session.redactionSuggestions == [suggestion])
         #expect(Set(await asks.tools) == [.redactionSuggestions, .textLines])
         #expect(await asks.readings == 1)
     }
 
-    @Test func aCropWithinWhatWasReadKeepsTheReading() async {
+    @Test func aCropWithinWhatWasReadKeepsTheReading() async throws {
         let asks = ReadingAsks()
         let session = makeSession(asks: asks)
         session.tool = .redact
-        await waitForReading(session)
+        try await waitForReading(session)
+        #expect(session.redactionSuggestions == [suggestion])
         change(session, "Crop") { $0.canvas = CGRect(x: 0, y: 60, width: 400, height: 140) }
         session.tool = .highlighter
-        await waitForReading(session)
+        try await waitForReading(session)
+        #expect(session.textLines == [line])
+        #expect(await asks.tools == [.redactionSuggestions, .textLines])
         #expect(await asks.readings == 1)
     }
 
-    @Test func aCanvasMovedPastWhatWasReadIsReadAnew() async {
+    @Test func aCanvasMovedPastWhatWasReadIsReadAnew() async throws {
         // As in place: a 200 × 100 area of a 2000 × 1000 screen, read with 160 px around it.
         let asks = ReadingAsks()
         let session = makeSession(asks: asks, width: 2000, height: 1000)
         change(session, "Crop") { $0.canvas = CGRect(x: 1000, y: 500, width: 200, height: 100) }
         session.tool = .redact
-        await waitForReading(session)
+        try await waitForReading(session)
         change(session, "Move") { $0.canvas = CGRect(x: 100, y: 100, width: 200, height: 100) }
         session.tool = .highlighter
-        await waitForReading(session)
+        try await waitForReading(session)
         #expect(await asks.readings == 2)
         #expect(await asks.sizes == [CGSize(width: 520, height: 420), CGSize(width: 460, height: 360)])
         // Found where it is in the new reading, which starts at the picture's corner.
         #expect(session.textLines == [line])
     }
 
-    @Test func aPictureCombinedAfterwardsIsReadAnewForBoth() async {
+    @Test func aPictureCombinedAfterwardsIsReadAnewForBoth() async throws {
         let asks = ReadingAsks()
         let session = makeSession(asks: asks)
         session.tool = .redact
-        await waitForReading(session)
+        try await waitForReading(session)
         change(session, "Add Image") {
             $0.items.append(Annotation(
                 shape: .image(PlacedImage(rect: CGRect(x: 100, y: 100, width: 50, height: 50), name: "absent.png")),
@@ -115,9 +129,11 @@ struct CaptureReadingTests {
             ))
         }
         // Read again for the tool in hand, and the highlighter's lines come from that reading.
-        await waitForReading(session)
+        try await waitForReading(session)
         session.tool = .highlighter
-        await waitForReading(session)
+        try await waitForReading(session)
+        #expect(session.redactionSuggestions == [suggestion])
+        #expect(session.textLines == [line])
         #expect(await asks.tools == [.redactionSuggestions, .redactionSuggestions, .textLines])
         #expect(await asks.readings == 2)
         #expect(await asks.readingOfLast == asks.readingAt(1))
@@ -147,37 +163,33 @@ extension CaptureReadingTests {
         return session
     }
 
-    private func waitWhileReading(_ session: AnnotationSession) async {
-        for _ in 0..<100 where session.isReadingForTool { try? await Task.sleep(for: .milliseconds(10)) }
-    }
-
-    @Test func aReadingThatFailedIsOfferedAgainAndReadOnRequest() async {
+    @Test func aReadingThatFailedIsOfferedAgainAndReadOnRequest() async throws {
         let attempts = ReadCounter()
         let session = makeFailingSession(attempts: attempts)
         session.tool = .highlighter
-        await waitWhileReading(session)
+        try await waitWhileReading(session, for: session.tool)
         #expect(session.couldNotFindTextLines)
         #expect(session.readingFailedForTool)
         #expect(session.textLines.isEmpty)
         session.retryReadingForTool()
         #expect(session.isReadingForTool)
         #expect(!session.readingFailedForTool)
-        await waitForReading(session)
+        try await waitForReading(session)
         #expect(session.textLines == [line])
         #expect(!session.couldNotFindTextLines)
         #expect(await attempts.value == 2)
     }
 
-    @Test func aReadingThatFailedIsReadAgainTheNextTimeItsToolIsInHand() async {
+    @Test func aReadingThatFailedIsReadAgainTheNextTimeItsToolIsInHand() async throws {
         let attempts = ReadCounter()
         let session = makeFailingSession(attempts: attempts)
         session.tool = .redact
-        await waitWhileReading(session)
+        try await waitWhileReading(session, for: session.tool)
         #expect(session.couldNotFindRedactions)
         session.tool = .arrow
         #expect(!session.readingFailedForTool)
         session.tool = .redact
-        await waitForReading(session)
+        try await waitForReading(session)
         #expect(session.redactionSuggestions == [suggestion])
         #expect(!session.couldNotFindRedactions)
         #expect(await attempts.value == 2)

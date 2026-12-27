@@ -11,6 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import render
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ocr_metrics import edit
+
 SPACING = {r"\,", r"\;", r"\:", r"\!", r"\quad", r"\qquad", "~", r"\ ", r"\displaystyle", r"\textstyle",
            r"\left", r"\right", r"\bigl", r"\bigr", r"\Bigl", r"\Bigr", r"\big", r"\Big", r"\biggl", r"\biggr"}
 ALIASES = {r"\dfrac": r"\frac", r"\tfrac": r"\frac", r"\le": r"\leq", r"\ge": r"\geq", r"\ne": r"\neq",
@@ -33,21 +36,25 @@ def tokens(tex: str) -> list[str]:
     changed = True
     while changed:
         changed = False
-        for i in range(len(out) - 2):
-            if out[i] == "{" and out[i + 2] == "}" and i > 0 and out[i - 1] in ("^", "_"):
+        for i in range(len(out) - 1):
+            if out[i] == "{" and i + 2 < len(out) and out[i + 2] == "}" and i > 0 and out[i - 1] in ("^", "_"):
                 del out[i + 2]; del out[i]; changed = True; break
             if out[i] == "{" and out[i + 1] == "}":
                 del out[i:i + 2]; changed = True; break
     return out
 
-def edit(a, b) -> int:
-    prev = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        cur = [i]
-        for j, y in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
-        prev = cur
-    return prev[-1]
+def same_render(truth, prediction, cache):
+    """Compare valid renders. A failed prediction counts as a miss and is reported separately."""
+    def key(tex):
+        if tex not in cache:
+            cache[tex] = render.render_key(tex)
+        return cache[tex]
+
+    reference = key(truth)
+    if reference is None:
+        raise ValueError(f"Cannot render reference formula {truth!r}")
+    candidate = key(prediction) if prediction else None
+    return candidate == reference if candidate is not None else None
 
 def main():
     corpus, pred_path = Path(sys.argv[1]), Path(sys.argv[2])
@@ -61,11 +68,7 @@ def main():
         t = tokens(truth[fid]); q = tokens(p or "")
         ter = edit(t, q) / max(1, len(t))
         exact = t == q
-        same = None
-        if do_render:
-            if fid not in keys:
-                keys[fid] = render.render_key(truth[fid])
-            same = exact or (render.render_key(p) == keys[fid] if p else False)
+        same = same_render(truth[fid], p, keys) if do_render else None
         rows.append((key, variant, ter, exact, same))
     by = {}
     for key, v, ter, exact, same in rows:
@@ -76,6 +79,7 @@ def main():
         line = f"{v:4} n={n:3} TER {100*sum(x[0] for x in xs)/n:5.1f}%  exact {100*sum(x[1] for x in xs)/n:5.1f}%"
         if do_render:
             line += f"  same render {100*sum(bool(x[2]) for x in xs)/n:5.1f}%"
+            line += f"  failed renders {sum(x[2] is None for x in xs)}"
         print(line)
     if "--worst" in sys.argv:
         for key, v, ter, exact, same in sorted(rows, key=lambda r: -r[2])[:10]:

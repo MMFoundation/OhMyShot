@@ -156,8 +156,6 @@ struct ReplayBufferTests {
         #expect(outcome.audioTracks == [.systemAudio])
     }
 
-    // MARK: - Synthetic Test Media Builders
-
     @MainActor @Test func quickSaveKeepsTheLastThirtySecondsAndLeavesTheFullBufferAvailable() async throws {
         let suite = "ReplayExport-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -216,25 +214,7 @@ struct ReplayBufferTests {
     }
 
     private func makeTestPixelBuffer(width: Int, height: Int, luma: UInt8) throws -> CVPixelBuffer {
-        var buffer: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
-        ]
-        let status = CVPixelBufferCreate(
-            nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attrs as CFDictionary, &buffer
-        )
-        let pixelBuffer = try #require(status == kCVReturnSuccess ? buffer : nil)
-        CVPixelBufferLockBaseAddress(pixelBuffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
-        if let yBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) {
-            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
-            memset(yBase, Int32(luma), bytesPerRow * height)
-        }
-        if let uvBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) {
-            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
-            memset(uvBase, 128, bytesPerRow * (height / 2))
-        }
-        return pixelBuffer
+        try TestMedia.pixelBuffer(width: width, height: height, gray: luma)
     }
 
     private func makeFloat32NonInterleavedAudio(pts: CMTime, frames: Int, channels: Int, amplitude: Float) -> CMSampleBuffer? {

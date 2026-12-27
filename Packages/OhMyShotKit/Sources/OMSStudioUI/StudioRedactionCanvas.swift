@@ -38,20 +38,22 @@ struct StudioRedactionCanvas: View {
 
     var body: some View {
         if let id = document.selectedRedaction, let span = document.redactionSpan(for: id),
-           let renderer = document.composition?.renderer, !document.isPlaying, span.contains(document.shownTime),
+           let composition = document.composition, !document.isPlaying, span.contains(document.shownTime),
            let bounds = document.redactionBounds(for: span.segment, at: document.shownTime),
-           span.source.mediaAsset != nil || renderer.showsRecording(
-               atMovie: CGPoint(x: renderer.layout.frame.midX, y: renderer.layout.frame.midY),
+           span.source.mediaAsset != nil || composition.renderer.showsRecording(
+               atMovie: CGPoint(x: composition.renderer.layout.frame.midX, y: composition.renderer.layout.frame.midY),
                at: span.segment?.sourceTime(at: document.shownTime) ?? document.shownTime
            ) {
             GeometryReader { proxy in
                 let mask = span.source
+                let displayed = composition.displayedRedactionRect(mask)
+                let renderer = composition.renderer
                 let canvas = renderer.layout.canvas
                 let movie = StudioZoomAim.movieRect(canvas: canvas, in: proxy.size)
                 let frame = StudioZoomAim.viewRect(renderer.layout.frame, canvas: canvas, movie: movie)
                 let full = StudioZoomAim.viewRect(bounds, canvas: canvas, movie: movie)
-                let rect = CGRect(x: full.minX + full.width * mask.rect.minX, y: full.minY + full.height * mask.rect.minY,
-                                  width: full.width * mask.rect.width, height: full.height * mask.rect.height)
+                let rect = CGRect(x: full.minX + full.width * displayed.minX, y: full.minY + full.height * displayed.minY,
+                                  width: full.width * displayed.width, height: full.height * displayed.height)
                 let size = full.size
                 let visible = rect.intersection(frame)
                 if !visible.isEmpty {
@@ -122,8 +124,12 @@ struct StudioRedactionCanvas: View {
     }
 
     private func change(_ mask: StudioProject.RedactionMask, _ handle: Handle, dx: Double, dy: Double) {
+        guard let composition = document.composition else { return }
+        let displayed = composition.displayedRedactionRect(mask)
+        let edited = Self.edited(displayed, handle: handle, dx: dx, dy: dy)
+        guard edited != displayed else { return }
         var changed = mask
-        changed.rect = Self.edited(mask.rect, handle: handle, dx: dx, dy: dy)
+        changed.rect = composition.sourceRedactionRect(edited, mediaAsset: mask.mediaAsset)
         document.updateRedaction(changed)
     }
 

@@ -5,6 +5,12 @@ import Testing
 @testable import OMSUI
 
 @MainActor
+func replayShortcutField(in view: NSView) -> ShortcutRecorderField? {
+    if let recorder = view as? ShortcutRecorderField { return recorder }
+    return view.subviews.lazy.compactMap { replayShortcutField(in: $0) }.first
+}
+
+@MainActor
 struct ReplayShortcutCapsuleTests {
     @Test func theCapsuleEdgesFocusAndKeepTheNativeRecorderActive() async throws {
         _ = NSApplication.shared
@@ -19,11 +25,7 @@ struct ReplayShortcutCapsuleTests {
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(60))
-        func field(in view: NSView) -> ShortcutRecorderField? {
-            if let recorder = view as? ShortcutRecorderField { return recorder }
-            return view.subviews.lazy.compactMap { field(in: $0) }.first
-        }
-        let recorder = try #require(field(in: host))
+        let recorder = try #require(replayShortcutField(in: host))
         let capsule = try #require(recorder.superview)
         #expect(recorder.frame.midY == capsule.bounds.midY)
         let edge = CGPoint(x: capsule.bounds.midX, y: capsule.bounds.minY + 0.5)

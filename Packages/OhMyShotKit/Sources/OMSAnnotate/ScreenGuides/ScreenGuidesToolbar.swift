@@ -1,7 +1,6 @@
 import AppKit
 import OMSCore
 import OMSDesign
-import QuartzCore
 import SwiftUI
 
 enum GuidesLayoutPopoverPlacement {
@@ -87,13 +86,11 @@ enum GuidesLayoutPopoverPlacement {
 /// The floating toolbar panel for Guides & Layout: borderless, clear, over the canvases, on every Space and
 /// over full-screen apps, never key so the canvas keeps the keyboard, and draggable by its background.
 @MainActor
-final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
+final class GuidesToolbar: ScreenCanvasToolbarPanel {
     private let bar: GuidesToolbarView
     private var popover: NSPopover?
     private var popoverModel: LayoutPopoverModel?
     private weak var popoverAnchor: NSView?
-    /// Under the capsule while Click Through is on: where clicks and keys go, and how to edit again.
-    let note = ScreenCanvasToolbarNote()
 
     init(
         controller: ScreenGuidesController,
@@ -102,72 +99,14 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
         }
     ) {
         bar = GuidesToolbarView(controller: controller)
-        let size = bar.fittingSize
-        let room = GuidesToolbarView.shadowRoom
-        super.init(
-            contentRect: CGRect(x: 0, y: 0, width: size.width + room * 2, height: size.height + room * 2),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        isMovableByWindowBackground = true
-        animationBehavior = .none
-        bar.frame = CGRect(origin: .zero, size: frame.size)
+        super.init(bar: bar)
         bar.onOpenLayoutPopover = { [weak self, weak controller] anchor in
             guard let self, let controller else { return }
             self.toggleLayoutPopover(relativeTo: anchor, controller: controller, makeContent: makePopoverContent)
         }
-        contentView = bar
     }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 
     var isPopoverShown: Bool { popover?.isShown == true }
-
-    var capsuleFrame: CGRect {
-        frame.insetBy(dx: GuidesToolbarView.shadowRoom, dy: GuidesToolbarView.shadowRoom)
-    }
-
-    func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
-        let currentCapsuleFrame = ScreenCanvasToolbarFrame(from: self)
-        let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: currentCapsuleFrame, occupied: otherCapsuleFrame
-        )
-        guard target.rect.origin != currentCapsuleFrame.rect.origin else { return }
-        setFrameOrigin(CGPoint(
-            x: frame.minX + target.rect.minX - currentCapsuleFrame.rect.minX,
-            y: frame.minY + target.rect.minY - currentCapsuleFrame.rect.minY
-        ))
-    }
-
-    /// Centered 12 pt below the menu bar on `screen`.
-    func place(on screen: NSScreen) {
-        let area = screen.visibleFrame
-        let room = GuidesToolbarView.shadowRoom
-        setFrameOrigin(CGPoint(
-            x: (area.midX - frame.width / 2).rounded(),
-            y: (area.maxY - 12 + room - frame.height).rounded()
-        ))
-    }
-
-    func show(on screen: NSScreen) {
-        place(on: screen)
-        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        alphaValue = fades ? 0 : 1
-        orderFrontRegardless()
-        guard fades else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Theme.Motion.fade
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            animator().alphaValue = 1
-        }
-    }
 
     func refresh() {
         bar.refresh()
@@ -184,18 +123,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
 
     func refreshAndResize() {
         refresh()
-        let room = GuidesToolbarView.shadowRoom
-        let target = CGSize(width: bar.fittingSize.width + room * 2, height: bar.fittingSize.height + room * 2)
-        guard frame.size != target else { return }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        setFrame(CGRect(
-            x: (center.x - target.width / 2).rounded(),
-            y: (center.y - target.height / 2).rounded(),
-            width: target.width,
-            height: target.height
-        ), display: true)
-        bar.frame = CGRect(origin: .zero, size: frame.size)
-        bar.needsLayout = true
+        resize(toFit: bar)
     }
 
     func dismissPopover() {
@@ -211,17 +139,7 @@ final class GuidesToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
     /// With Click Through on, the note says where clicks and keys go and how to edit again, unless the Layout popover
     /// stands where it would; the chips' hover tags stand clear of it.
     private func syncNote() {
-        if bar.controller?.clicksThrough == true, !isPopoverShown {
-            note.show(ScreenGuidesController.clickThroughNote, beside: self) { [weak self] in self?.capsuleFrame ?? .zero }
-        } else {
-            note.hide()
-        }
-        bar.hoverTagGap = note.hoverTagGap
-    }
-
-    override func orderOut(_ sender: Any?) {
-        note.hide()
-        super.orderOut(sender)
+        showNote(bar.controller?.clicksThrough == true && !isPopoverShown ? ScreenGuidesController.clickThroughNote : nil, for: bar)
     }
 
     private func scheduleLayoutPopoverResize() {
@@ -287,80 +205,45 @@ extension GuidesToolbar: NSPopoverDelegate {
 /// The glass capsule toolbar for Guides & Layout: placement tools, guide colors, dash & line width,
 /// layout grid toggle & configurator, labels, snap, guide sets, undo/redo/clear, click-through, capture, and Done.
 @MainActor
-final class GuidesToolbarView: NSView {
+final class GuidesToolbarView: ScreenCanvasToolbarView, NSMenuItemValidation {
     enum Action {
         case dashed, lineWidth, layoutToggle, layoutOptions, labels, snap, sets, undo, redo, clear, clickThrough, capture, done
     }
-
-    static let shadowRoom: CGFloat = 24
-    private static let height: CGFloat = 42
-    private static let inset: CGFloat = 6
-    private static let chip: CGFloat = 30
-    private static let inkChip: CGFloat = 24
 
     weak var controller: ScreenGuidesController?
     var onOpenLayoutPopover: ((NSView) -> Void)?
     var isLayoutPopoverShown = false
 
-    private var container = NSView()
-    private let backing = NSView()
-    private let rim = CAShapeLayer()
-    private let stack = NSStackView()
-    private var displayOptions: (any NSObjectProtocol)?
     private var toolChips: [ScreenGuidesController.Tool: RailChip] = [:]
-    private var inkChips: [RailChip] = []
     private var actionChips: [Action: RailChip] = [:]
-
-    /// How far off their chips the hover tags stand: past the toolbar's note while it is up.
-    var hoverTagGap: CGFloat = 12 {
-        didSet {
-            guard hoverTagGap != oldValue else { return }
-            for chip in Array(toolChips.values) + inkChips + Array(actionChips.values) { chip.hoverTagGap = hoverTagGap }
-        }
-    }
 
     init(controller: ScreenGuidesController) {
         self.controller = controller
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2
-        stack.detachesHiddenViews = true
-        stack.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
-
         for (index, tool) in ScreenGuidesController.Tool.allCases.enumerated() {
             let chip = makeToolChip(tool, key: "\(index + 1)")
             chip.setButtonType(.onOff)
             toolChips[tool] = chip
             stack.addArrangedSubview(chip)
         }
-        addDivider()
-        for color in ScreenGuidesController.colors {
-            let chip = makeInkChip(color)
-            inkChips.append(chip)
-            stack.addArrangedSubview(chip)
-        }
-        addDivider()
-        let dashedChip = makeCustomChip(
+        stack.addCapsuleDivider()
+        addInks(ScreenGuidesController.colors, action: #selector(clicked(_:)))
+        stack.addCapsuleDivider()
+        let dashedChip = makeChip(
             image: Self.dashIcon(dashed: controller.dashed),
             name: String(localized: "Line Style", bundle: .module),
-            help: String(localized: "Solid or Dashed (D)", bundle: .module)
+            help: String(localized: "Solid or Dashed (D)", bundle: .module), action: #selector(clicked(_:))
         )
         dashedChip.setButtonType(.onOff)
         actionChips[.dashed] = dashedChip
         stack.addArrangedSubview(dashedChip)
 
-        let widthChip = makeLineWidthChip(controller.lineWidth)
+        let widthChip = makeLineWidthChip(
+            name: controller.lineWidth.name, diameter: controller.lineWidth.dotDiameter, action: #selector(clicked(_:))
+        )
         actionChips[.lineWidth] = widthChip
         stack.addArrangedSubview(widthChip)
-        addDivider()
+        stack.addCapsuleDivider()
 
         let layoutName = String(localized: "Layout Overlay", bundle: .module)
         add(.layoutToggle, symbol: "grid", name: layoutName, help: "\(layoutName) (G)", toggle: true)
@@ -370,13 +253,13 @@ final class GuidesToolbarView: NSView {
         let snapName = String(localized: "Snap to Grid", bundle: .module)
         add(.snap, symbol: "scope", name: snapName, help: "\(snapName) (S)", toggle: true)
         add(.sets, symbol: "bookmark", name: String(localized: "Guide Sets", bundle: .module), help: String(localized: "Guide Sets, Presets & Units", bundle: .module))
-        addDivider()
+        stack.addCapsuleDivider()
 
         add(.undo, symbol: "arrow.uturn.backward", name: String(localized: "Undo", bundle: .module), help: String(localized: "Undo (⌘Z)", bundle: .module))
         add(.redo, symbol: "arrow.uturn.forward", name: String(localized: "Redo", bundle: .module), help: String(localized: "Redo (⇧⌘Z)", bundle: .module))
         let clear = String(localized: "Clear Guides", bundle: .module)
         add(.clear, symbol: "trash", name: clear, help: "\(clear) (⌘⌫)")
-        addDivider()
+        stack.addCapsuleDivider()
 
         add(.clickThrough, symbol: "cursorarrow.click.2", name: String(localized: "Click Through", bundle: .module), help: ScreenCanvasToolbarNote.clickThroughHelp, toggle: true)
         add(.capture, symbol: "camera", name: String(localized: "Capture", bundle: .module), help: String(localized: "Capture screen with guides", bundle: .module))
@@ -384,115 +267,15 @@ final class GuidesToolbarView: NSView {
         let done = String(localized: "Done", bundle: .module)
         add(.done, symbol: "xmark", name: done, help: "\(done) (Esc)")
 
-        stack.frame.size = CGSize(width: stack.fittingSize.width, height: Self.height)
-        backing.wantsLayer = true
-        backing.addSubview(stack)
-        rim.fillColor = nil
-        backing.layer?.addSublayer(rim)
-        installContainer()
-        setAccessibilityElement(true)
-        setAccessibilityRole(.toolbar)
-        setAccessibilityLabel(String(localized: "Guides & Layout", bundle: .module))
-        refresh()
+        finishSetup(label: String(localized: "Guides & Layout", bundle: .module))
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-    }
-
-    override var fittingSize: NSSize {
-        NSSize(width: stack.fittingSize.width, height: Self.height)
-    }
-
-    private var capsuleRect: CGRect {
-        let size = fittingSize
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    }
-
-    override func layout() {
-        super.layout()
-        let capsule = capsuleRect
-        let radius = capsule.height / 2
-        container.frame = capsule
-        GlassSurface.layout(container: container, cornerRadius: radius)
-        backing.frame = container.bounds
-        backing.layer?.cornerRadius = radius
-        stack.frame = backing.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rim.frame = backing.bounds
-        let inset = rim.lineWidth / 2
-        rim.path = CGPath(roundedRect: backing.bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil)
-        CATransaction.commit()
-        layer?.shadowPath = CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refresh()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        rim.contentsScale = window?.backingScaleFactor ?? 2
-    }
-
-    private func installContainer() {
-        let wantsSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let isSolid = !GlassSurface.isGlass(container) && container.superview != nil
-        guard container.superview == nil || wantsSolid != isSolid else { return }
-        container.removeFromSuperview()
-        backing.removeFromSuperview()
-        container = GlassSurface.makeContainer(reduceTransparency: wantsSolid)
-        GlassSurface.attach(backing: backing, to: container)
-        addSubview(container, positioned: .below, relativeTo: nil)
-        needsLayout = true
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.installContainer()
-                self?.refresh()
-            }
-        }
-    }
-
-    func refresh() {
+    override func refreshChips(fills: Palette) {
         guard let controller else { return }
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let dark = effectiveAppearance.isDark
-        var accent = NSColor.controlAccentColor.cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            backing.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            rim.lineWidth = contrast ? 1 : 0.5
-            rim.strokeColor = contrast
-                ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
-                : NSColor.separatorColor.cgColor
-            accent = NSColor.controlAccentColor.cgColor
-        }
-        let fills = (on: Theme.ChipFill.selectedColor(dark: dark, contrast: contrast), hover: Theme.ChipFill.hoverColor(dark: dark, contrast: contrast))
-
         for (tool, chip) in toolChips {
             paint(chip, fills: fills, on: tool == controller.tool && !controller.clicksThrough)
         }
-        for (index, chip) in inkChips.enumerated() {
-            let ink = ScreenGuidesController.colors[index]
-            let chosen = ink == controller.color
-            chip.image = StyleCapsule.dot(ink, selected: chosen)
-            chip.setAccessibilityValue(chosen ? String(localized: "Selected", bundle: .module) : nil)
-        }
+        paintInks(ScreenGuidesController.colors, selected: controller.color)
         if let dashedChip = actionChips[.dashed] {
             dashedChip.image = Self.dashIcon(dashed: controller.dashed)
             let stateName = controller.dashed ? String(localized: "Dashed", bundle: .module) : String(localized: "Solid", bundle: .module)
@@ -501,10 +284,13 @@ final class GuidesToolbarView: NSView {
             paint(dashedChip, fills: fills, on: controller.dashed)
         }
         if let widthChip = actionChips[.lineWidth] {
-            widthChip.image = Self.lineWidthDot(diameter: controller.lineWidth.dotDiameter)
+            widthChip.image = StyleCapsule.sizeDot(diameter: controller.lineWidth.dotDiameter)
             widthChip.toolTip = "\(controller.lineWidth.name) ([ / ])"
             widthChip.setAccessibilityValue(controller.lineWidth.name)
-            widthChip.menu = makeLineWidthMenu(selected: controller.lineWidth)
+            widthChip.menu = makeLineWidthMenu(
+                choices: GuideLineWidth.allCases.map { ($0.name, $0.rawValue) },
+                selected: controller.lineWidth.rawValue, action: #selector(lineWidthChosen(_:))
+            )
             paint(widthChip, fills: fills)
         }
         paint(actionChips[.layoutToggle], fills: fills, on: controller.layout.isEnabled)
@@ -519,15 +305,10 @@ final class GuidesToolbarView: NSView {
         paint(actionChips[.redo], fills: fills, enabled: controller.canRedo)
         paint(actionChips[.clear], fills: fills, enabled: controller.hasGuides)
 
-        if let throughChip = actionChips[.clickThrough] {
-            paint(throughChip, fills: fills, on: controller.clicksThrough)
-            throughChip.layer?.borderWidth = controller.clicksThrough ? (contrast ? 2 : 1.5) : 0
-            throughChip.layer?.borderColor = controller.clicksThrough ? accent : nil
-            throughChip.toolTip = controller.clicksThrough
-                ? String(localized: "Click here to resume editing guides", bundle: .module)
-                : ScreenCanvasToolbarNote.clickThroughHelp
-            throughChip.setAccessibilityValue(controller.clicksThrough ? String(localized: "On", bundle: .module) : String(localized: "Off", bundle: .module))
-        }
+        paintClickThrough(
+            actionChips[.clickThrough], fills: fills, on: controller.clicksThrough,
+            resumeHelp: String(localized: "Click here to resume editing guides", bundle: .module)
+        )
         if let captureChip = actionChips[.capture] {
             captureChip.isHidden = controller.onCapture == nil
             paint(captureChip, fills: fills)
@@ -535,30 +316,9 @@ final class GuidesToolbarView: NSView {
         paint(actionChips[.done], fills: fills)
     }
 
-    private func paint(_ chip: RailChip?, fills: (on: CGColor, hover: CGColor), on: Bool = false, enabled: Bool = true) {
-        guard let chip else { return }
-        chip.isEnabled = enabled
-        chip.state = on ? .on : .off
-        chip.contentTintColor = !enabled ? .tertiaryLabelColor : on ? .controlAccentColor : .labelColor
-        chip.layer?.backgroundColor = on ? fills.on : enabled && chip.isHovered ? fills.hover : .clear
-    }
-
-    private func addDivider() {
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(6, after: last) }
-        stack.addArrangedSubview(divider)
-        stack.setCustomSpacing(6, after: divider)
-    }
-
     private func add(_ action: Action, symbol: String, name: String, help: String, toggle: Bool = false) {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        let chip = RailChip(image: image ?? NSImage(), target: self, action: #selector(clicked(_:)))
+        let chip = makeChip(symbol: symbol, name: name, help: help, action: #selector(clicked(_:)))
         chip.setButtonType(toggle ? .onOff : .momentaryChange)
-        configure(chip, side: Self.chip, name: name, help: help)
         actionChips[action] = chip
         stack.addArrangedSubview(chip)
     }
@@ -569,57 +329,22 @@ final class GuidesToolbarView: NSView {
             NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: tool.name)?
                 .withSymbolConfiguration(.init(pointSize: 14, weight: .medium)) ?? NSImage()
         case .horizontal:
-            Self.horizontalGuideIcon()
+            Self.guideIcon(vertical: false)
         case .vertical:
-            Self.verticalGuideIcon()
+            Self.guideIcon(vertical: true)
         case .crosshair:
             Self.crosshairGuideIcon()
         }
-        let chip = RailChip(image: image, target: self, action: #selector(clicked(_:)))
-        configure(chip, side: Self.chip, name: tool.name, help: "\(tool.name) (\(key))")
-        return chip
+        return makeChip(image: image, name: tool.name, help: "\(tool.name) (\(key))", action: #selector(clicked(_:)))
     }
 
-    private func makeCustomChip(image: NSImage, name: String, help: String) -> RailChip {
-        let chip = RailChip(image: image, target: self, action: #selector(clicked(_:)))
-        configure(chip, side: Self.chip, name: name, help: help)
-        return chip
-    }
-
-    private func makeInkChip(_ color: RGBA) -> RailChip {
-        let chip = RailChip(image: StyleCapsule.dot(color, selected: false), target: self, action: #selector(clicked(_:)))
-        let name = StyleCapsule.colorName(color)
-        configure(chip, side: Self.inkChip, name: name, help: name)
-        return chip
-    }
-
-    private func makeLineWidthChip(_ lineWidth: GuideLineWidth) -> RailChip {
-        let chip = RailChip(image: Self.lineWidthDot(diameter: lineWidth.dotDiameter), target: self, action: #selector(clicked(_:)))
-        chip.setButtonType(.momentaryChange)
-        configure(chip, side: Self.chip, name: String(localized: "Line Width", bundle: .module), help: "\(lineWidth.name) ([ / ])")
-        chip.menu = makeLineWidthMenu(selected: lineWidth)
-        return chip
-    }
-
-    private func makeLineWidthMenu(selected: GuideLineWidth) -> NSMenu {
-        let menu = NSMenu()
-        for width in GuideLineWidth.allCases {
-            let item = NSMenuItem(title: width.name, action: #selector(lineWidthChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = width.rawValue
-            item.state = width == selected ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    private func showSetsMenu(under anchor: NSView) {
-        guard let controller else { return }
+    func makeSetsMenu() -> NSMenu? {
+        guard let controller else { return nil }
         let menu = NSMenu()
 
         let saveItem = NSMenuItem(title: String(localized: "Save Current Set…", bundle: .module), action: #selector(saveSetClicked), keyEquivalent: "")
         saveItem.target = self
-        saveItem.isEnabled = controller.hasGuides || controller.layout.isEnabled
+        saveItem.isEnabled = canSaveCurrentSet
         menu.addItem(saveItem)
 
         if !controller.sets.isEmpty {
@@ -631,23 +356,17 @@ final class GuidesToolbarView: NSView {
                 item.target = self
                 item.representedObject = set.id
                 let sub = NSMenu()
-                let apply = NSMenuItem(title: String(localized: "Apply Set", bundle: .module), action: #selector(loadSetClicked(_:)), keyEquivalent: "")
-                apply.target = self
-                apply.representedObject = set.id
-                let update = NSMenuItem(title: String(localized: "Overwrite with Current", bundle: .module), action: #selector(updateSetClicked(_:)), keyEquivalent: "")
-                update.target = self
-                update.representedObject = set.id
-                let rename = NSMenuItem(title: String(localized: "Rename…", bundle: .module), action: #selector(renameSetClicked(_:)), keyEquivalent: "")
-                rename.target = self
-                rename.representedObject = set.id
-                let delete = NSMenuItem(title: String(localized: "Delete Set", bundle: .module), action: #selector(deleteSetClicked(_:)), keyEquivalent: "")
-                delete.target = self
-                delete.representedObject = set.id
-                sub.addItem(apply)
-                sub.addItem(update)
-                sub.addItem(rename)
+                func addSetAction(_ title: String, _ action: Selector) {
+                    let actionItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                    actionItem.target = self
+                    actionItem.representedObject = set.id
+                    sub.addItem(actionItem)
+                }
+                addSetAction(String(localized: "Apply Set", bundle: .module), #selector(loadSetClicked(_:)))
+                addSetAction(String(localized: "Overwrite with Current", bundle: .module), #selector(updateSetClicked(_:)))
+                addSetAction(String(localized: "Rename…", bundle: .module), #selector(renameSetClicked(_:)))
                 sub.addItem(.separator())
-                sub.addItem(delete)
+                addSetAction(String(localized: "Delete Set", bundle: .module), #selector(deleteSetClicked(_:)))
                 item.submenu = sub
                 menu.addItem(item)
             }
@@ -675,7 +394,7 @@ final class GuidesToolbarView: NSView {
         pixelsItem.state = controller.unit == .pixels ? .on : .off
         menu.addItem(pixelsItem)
 
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.minY - 6), in: anchor)
+        return menu
     }
 
     @objc private func lineWidthChosen(_ sender: NSMenuItem) {
@@ -683,7 +402,17 @@ final class GuidesToolbarView: NSView {
         controller?.choose(width)
     }
 
+    private var canSaveCurrentSet: Bool {
+        guard let controller else { return false }
+        return controller.hasGuides || controller.layout.isEnabled
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(saveSetClicked) || canSaveCurrentSet
+    }
+
     @objc private func saveSetClicked() {
+        guard canSaveCurrentSet else { return }
         controller?.promptSaveCurrentSet()
     }
 
@@ -723,21 +452,6 @@ final class GuidesToolbarView: NSView {
         controller?.setUnit(.pixels)
     }
 
-    private func configure(_ chip: RailChip, side: CGFloat, name: String, help: String) {
-        chip.answersInInactiveWindow = true
-        chip.onHover = { [weak self] _ in self?.refresh() }
-        chip.isBordered = false
-        chip.imagePosition = .imageOnly
-        chip.contentTintColor = .labelColor
-        chip.wantsLayer = true
-        chip.layer?.cornerRadius = side / 2
-        chip.toolTip = help
-        chip.setAccessibilityLabel(name)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.widthAnchor.constraint(equalToConstant: side).isActive = true
-        chip.heightAnchor.constraint(equalToConstant: side).isActive = true
-    }
-
     @objc private func clicked(_ sender: NSButton) {
         guard let controller else { return }
         if let tool = toolChips.first(where: { $0.value === sender })?.key {
@@ -752,7 +466,8 @@ final class GuidesToolbarView: NSView {
             case .layoutOptions: onOpenLayoutPopover?(sender)
             case .labels: controller.toggleLabels()
             case .snap: controller.toggleSnapToGrid()
-            case .sets: showSetsMenu(under: sender)
+            case .sets:
+                makeSetsMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY - 6), in: sender)
             case .undo: controller.undo()
             case .redo: controller.redo()
             case .clear: controller.clearGuides()
@@ -766,38 +481,22 @@ final class GuidesToolbarView: NSView {
 
     // MARK: Custom Crisp Template Icons
 
-    private static func horizontalGuideIcon() -> NSImage {
+    private static func guideIcon(vertical: Bool) -> NSImage {
         let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { _ in
             NSColor.black.setStroke()
             let line = NSBezierPath()
             line.lineWidth = 1.6
             line.lineCapStyle = .round
-            line.move(to: CGPoint(x: 2, y: 9))
-            line.line(to: CGPoint(x: 16, y: 9))
-            // Small vertical end ticks so it reads immediately as an alignment guide.
-            line.move(to: CGPoint(x: 2.5, y: 6.5))
-            line.line(to: CGPoint(x: 2.5, y: 11.5))
-            line.move(to: CGPoint(x: 15.5, y: 6.5))
-            line.line(to: CGPoint(x: 15.5, y: 11.5))
-            line.stroke()
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
-    private static func verticalGuideIcon() -> NSImage {
-        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { _ in
-            NSColor.black.setStroke()
-            let line = NSBezierPath()
-            line.lineWidth = 1.6
-            line.lineCapStyle = .round
-            line.move(to: CGPoint(x: 9, y: 2))
-            line.line(to: CGPoint(x: 9, y: 16))
-            line.move(to: CGPoint(x: 6.5, y: 2.5))
-            line.line(to: CGPoint(x: 11.5, y: 2.5))
-            line.move(to: CGPoint(x: 6.5, y: 15.5))
-            line.line(to: CGPoint(x: 11.5, y: 15.5))
+            func point(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
+                vertical ? CGPoint(x: across, y: along) : CGPoint(x: along, y: across)
+            }
+            line.move(to: point(2, 9))
+            line.line(to: point(16, 9))
+            // Small end ticks so it reads immediately as an alignment guide.
+            for end: CGFloat in [2.5, 15.5] {
+                line.move(to: point(end, 6.5))
+                line.line(to: point(end, 11.5))
+            }
             line.stroke()
             return true
         }
@@ -837,16 +536,6 @@ final class GuidesToolbarView: NSView {
             path.move(to: CGPoint(x: 2.5, y: 9))
             path.line(to: CGPoint(x: 15.5, y: 9))
             path.stroke()
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
-    private static func lineWidthDot(diameter: CGFloat) -> NSImage {
-        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: CGRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2, width: diameter, height: diameter)).fill()
             return true
         }
         image.isTemplate = true

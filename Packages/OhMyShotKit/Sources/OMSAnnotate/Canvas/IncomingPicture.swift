@@ -31,11 +31,11 @@ struct IncomingPicture {
     /// app took away again since), the picture beside them comes in instead, unless it is a copied file's icon.
     static func keep(from pasteboard: NSPasteboard, in store: PictureStore = .shared) -> [IncomingPicture] {
         let contents = PasteboardImage.readAll(pasteboard)
-        var names = contents.compactMap { keep($0, in: store) }
-        if names.isEmpty, case .file? = contents.first, let data = PasteboardImage.dataBeside(pasteboard) {
-            names = keep(data, in: store).map { [$0] } ?? []
-        }
-        return describe(names, in: store)
+        let pictures = describe(contents.compactMap { keep($0, in: store) }, in: store)
+        // A readable file can still have no usable image. Only fall back when every file failed.
+        guard pictures.isEmpty, case .file? = contents.first, let data = PasteboardImage.dataBeside(pasteboard),
+              let name = keep(data, in: store) else { return pictures }
+        return describe([name], in: store)
     }
 
     /// A picture file kept as it is, but for one without an extension, kept as the picture it holds is; or image data.
@@ -55,8 +55,10 @@ struct IncomingPicture {
         guard type.conforms(to: .tiff) else {
             return try? store.add(data, fileExtension: type.preferredFilenameExtension ?? "png", prefix: PictureStore.importedPrefix)
         }
-        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        return try? store.add(image, prefix: PictureStore.importedPrefix)
+        guard let image = ImageLoader.orientedImage(from: source),
+              let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: ImageLoader.pixelsPerPoint(of: source))
+        else { return nil }
+        return try? store.add(png, fileExtension: "png", prefix: PictureStore.importedPrefix)
     }
 
     /// Picture files, kept in the picture store.
@@ -66,17 +68,8 @@ struct IncomingPicture {
 
     private static func describe(_ names: [String], in store: PictureStore) -> [IncomingPicture] {
         names.compactMap { name in
-            guard let size = store.pixelSize(named: name) else { return nil }
-            return IncomingPicture(name: name, pixelSize: size, scale: resolution(of: store.url(named: name)) ?? 0)
+            guard let metadata = store.metadata(named: name) else { return nil }
+            return IncomingPicture(name: name, pixelSize: metadata.pixelSize, scale: metadata.scale ?? 0)
         }
-    }
-
-    /// Pixels per point a picture records, or nil when it records none (72 dpi).
-    private static func resolution(of url: URL) -> CGFloat? {
-        guard
-            let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-            let pixelsPerPoint = ImageLoader.pixelsPerPoint(of: source)
-        else { return nil }
-        return CGFloat(pixelsPerPoint)
     }
 }

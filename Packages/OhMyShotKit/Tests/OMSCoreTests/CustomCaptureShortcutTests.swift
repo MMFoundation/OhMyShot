@@ -5,10 +5,49 @@ import Testing
 
 @MainActor
 struct CustomCaptureShortcutTests {
-    private func makeDefaults() throws -> (defaults: UserDefaults, suite: String) {
-        let suite = "OMSCoreTests-CustomShortcuts-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        return (defaults, suite)
+    @Test func areaControlsAndExplicitOverridesSurviveOnlyWhereApplicable() {
+        for mode in CustomCaptureShortcut.Mode.allCases {
+            let supportsAreaControls = [.area, .allInOne, .selfTimer].contains(mode)
+            #expect(mode.supportsFreeze == supportsAreaControls)
+            #expect(mode.supportsLoupe == supportsAreaControls)
+            #expect(mode.supportsTextSnap == supportsAreaControls)
+            var shortcut = CustomCaptureShortcut(mode: mode)
+            shortcut.afterCapture.copy = false
+            shortcut.capture.selection = .fixedSize(width: 200, height: 120)
+            shortcut.output.background = .some(.none)
+            #expect(shortcut.afterCapture.hasOverrides && shortcut.capture.hasOverrides && shortcut.output.hasOverrides)
+            shortcut.resetOverrides()
+            #expect(!shortcut.hasOverrides)
+            shortcut.afterCapture.annotate = .inPlace
+            shortcut.capture.freezeScreen = true
+            shortcut.capture.loupeStyle = .magnified
+            shortcut.capture.loupeSize = .large
+            shortcut.pruneInapplicableOverrides()
+            #expect(shortcut.capture.freezeScreen == (supportsAreaControls && mode != .area ? true : nil))
+            #expect(shortcut.capture.loupeSize == nil)
+        }
+    }
+
+    @Test func inheritedAndOverriddenExportShareWatermarkAndQualityRules() throws {
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.watermarkText = "Draft"
+        settings.addsWatermark = true
+        var shortcut = CustomCaptureShortcut()
+        #expect(shortcut.resolved(with: settings).output == settings.screenshotOutput)
+        shortcut.output.addsWatermark = false
+        #expect(shortcut.resolved(with: settings).output.watermark == nil)
+        settings.addsWatermark = false
+        shortcut.output.addsWatermark = true
+        shortcut.output.format = .heic
+        shortcut.output.quality = 1.2
+        let output = shortcut.resolved(with: settings).output
+        #expect(output.format == .heic && output.quality == 1)
+        #expect(output.watermark?.text == "Draft")
+        #expect(settings.screenshotOutput.watermark == nil)
+        settings.watermarkText = "   "
+        #expect(shortcut.resolved(with: settings).output.watermark == nil)
     }
 
     @Test func codableRoundTripPreservesAllOverrides() throws {
@@ -46,7 +85,7 @@ struct CustomCaptureShortcutTests {
     }
 
     @Test func defaultOverridesInheritGlobalSettings() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.copyAfterCapture = true
@@ -85,7 +124,7 @@ struct CustomCaptureShortcutTests {
     }
 
     @Test func perShortcutPointerAndCaptureOverridesTakePrecedenceOverGlobals() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.screenshotShowsCursor = false
@@ -118,7 +157,7 @@ struct CustomCaptureShortcutTests {
     }
 
     @Test func pinAndAnnotateSuppressUnsetDefaultsWhileAllowingExplicitCombinations() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.copyAfterCapture = true
@@ -149,7 +188,7 @@ struct CustomCaptureShortcutTests {
     }
 
     @Test func scrollingAndNonAreaModesPruneUnsupportedOverrides() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
 
@@ -171,8 +210,25 @@ struct CustomCaptureShortcutTests {
         #expect(scrolling.output.background == nil)
     }
 
+    @Test func nonfiniteDimensionsNeverReplaceAnExistingShortcutList() throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CustomCaptureShortcutStore(defaults: defaults)
+        let original = CustomCaptureShortcut(name: "Existing", mode: .area)
+        #expect(store.save(original) == original)
+        for dimension in [Double.nan, .infinity, -.infinity] {
+            var edited = original
+            edited.capture.selection = .aspectRatio(width: dimension, height: 9)
+            #expect(store.save(edited) == nil)
+            edited.id = UUID()
+            #expect(store.save(edited) == nil)
+            #expect(store.shortcuts == [original])
+            #expect(CustomCaptureShortcutStore(defaults: defaults).shortcuts == [original])
+        }
+    }
+
     @Test func storePersistsOrdersDuplicatesAndRemovesShortcuts() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "OMSCoreTests-CustomShortcuts-")
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = CustomCaptureShortcutStore(defaults: defaults)
@@ -196,7 +252,6 @@ struct CustomCaptureShortcutTests {
         #expect(store.move(id: second.id, direction: .up))
         #expect(store.shortcuts[1].id == second.id)
 
-        // Reload from persisted defaults.
         let reloaded = CustomCaptureShortcutStore(defaults: defaults)
         #expect(reloaded.shortcuts == store.shortcuts)
 

@@ -61,6 +61,18 @@ struct LatinReadingTests {
         VisionPipeline.adopt([line("Quick", 40, 100)], at: 0, in: &lines)
         #expect(lines[0].text == "Quick Access Keeps every capture")
     }
+
+    @Test func aLatinPageMustRetainAtLeastFourFifthsOfTheNonspaceCharacters() {
+        let pipeline = VisionPipeline()
+        func prefers(_ latin: String, over primary: String) -> Bool {
+            pipeline.prefersLatinPage([line(latin, 0, 24)], over: [line(primary, 0, 24)])
+        }
+        #expect(!prefers("AB", over: "ABC"))
+        #expect(!prefers("A B C", over: "ABCD"))
+        #expect(prefers("ABCD", over: "AB CDE"))
+        #expect(!prefers("ABCDE", over: "ABC中文"))
+        #expect(!prefers("", over: ""))
+    }
 }
 
 struct LineStripTests {

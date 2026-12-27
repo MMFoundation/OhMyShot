@@ -2,12 +2,21 @@ import AppKit
 import Foundation
 import OMSCore
 
+extension OCRPasteboard {
+    func writeOCRText(_ text: String) -> Bool {
+        let item = NSPasteboardItem()
+        return item.setString(text, forType: .string) && writeOCRItem(item)
+    }
+}
+
 /// What a Copy Text came to.
 public enum TextCopy: Equatable, Sendable {
     /// The text is on the clipboard: this many characters, spaces and line breaks included.
     case copied(characters: Int)
     /// The picture holds no text to copy.
     case noText
+    /// The text was read, but the clipboard did not accept it.
+    case writeFailed
     /// Something else was copied while the picture was read, which a reading that ends later never replaces; nothing
     /// is said.
     case superseded
@@ -17,6 +26,7 @@ public enum TextCopy: Equatable, Sendable {
         switch self {
         case .copied(let characters): String(localized: "Copied \(characters) characters", bundle: .module)
         case .noText: String(localized: "No text found", bundle: .module)
+        case .writeFailed: String(localized: "Couldn’t copy", bundle: .module)
         case .superseded: nil
         }
     }
@@ -48,9 +58,11 @@ public final class TextCopier {
         let text = await read(url)
         guard latest == reading, pasteboard.changeCount == changeCount, !Task.isCancelled else { return .superseded }
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .noText }
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        return .copied(characters: text.count)
+        return Self.publish(text, to: pasteboard)
+    }
+
+    static func publish(_ text: String, to pasteboard: any OCRPasteboard) -> TextCopy {
+        pasteboard.writeOCRText(text) ? .copied(characters: text.count) : .writeFailed
     }
 
     /// Start synchronously so an earlier reader and the new batch agree which copy was requested last.

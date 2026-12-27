@@ -4,6 +4,9 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
+// The synthetic scans share the executor with CPU-heavy stitching. Bound a missing
+// callback independently of how long that work keeps the pool occupied.
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct WindowPointerHitTesterTests {
     private enum Failure: Error { case captureUnavailable }
@@ -19,6 +22,18 @@ struct WindowPointerHitTesterTests {
         )!
     }
 
+    private func snapshot(
+        session: UUID, target: WindowTarget, image: CGImage, displayID: CGDirectDisplayID = 1,
+        contentFrame: CGRect? = nil, pictureFrame: CGRect? = nil
+    ) -> WindowSnapshot {
+        let frame = contentFrame ?? target.frame
+        return WindowSnapshot(
+            sessionID: session, target: target,
+            frame: CapturedFrame(image: image, hdrImage: nil, displayID: displayID, frame: frame),
+            pictureFrame: pictureFrame ?? frame, pixelsPerPoint: 1, capturedAt: Date()
+        )
+    }
+
     @Test func retinaMaskMapsTopLeftRowsInGlobalCoordinatesAndRejectsShadowPadding() throws {
         let frame = CGRect(x: -1440, y: 900, width: 8, height: 6)
         let source = image(width: 16, height: 12) { $0 == 3 && $1 == 2 ? 12 : 0 }
@@ -31,7 +46,8 @@ struct WindowPointerHitTesterTests {
         #expect(WindowAlphaMask(image: padded, frame: frame, scale: 2) == nil)
     }
 
-    @Test func overlayPassesThroughClearPixelsAndKeepsItsSmallVisibleContent() async {
+    @Test
+    func overlayPassesThroughClearPixelsAndKeepsItsSmallVisibleContent() async throws {
         let frame = CGRect(x: 2560, y: -378, width: 100, height: 80)
         var overlay = WindowTarget(id: 1, frame: frame, ownerName: "Overlay fixture", title: nil)
         overlay.isElevatedDisplayCovering = true
@@ -44,11 +60,7 @@ struct WindowPointerHitTesterTests {
         var captured: [CGWindowID] = []
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
             captured.append(target.id)
-            return WindowSnapshot(
-                sessionID: session, target: target,
-                frame: CapturedFrame(image: target.id == 1 ? fixture : opaque, hdrImage: nil, displayID: 1, frame: frame),
-                pictureFrame: frame, pixelsPerPoint: 1, capturedAt: Date()
-            )
+            return snapshot(session: session, target: target, image: target.id == 1 ? fixture : opaque)
         }
         let tester = WindowPointerHitTester(store: store) { resolved.yield(()) }
         defer { tester.close() }
@@ -61,10 +73,10 @@ struct WindowPointerHitTesterTests {
         #expect(target(at: content) == behind)
         #expect(target(at: clear) == behind)
         #expect(captured.isEmpty)
-        await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(target(at: content) == overlay)
         #expect(target(at: clear) == behind)
-        await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(target(at: clear) == behind)
         #expect(captured == [1, 2])
     }
@@ -86,16 +98,12 @@ struct WindowPointerHitTesterTests {
         return WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
             captured(target.id)
             guard target.ownerName == "NotchNook" else { throw Failure.captureUnavailable }
-            return WindowSnapshot(
-                sessionID: session, target: target,
-                frame: CapturedFrame(image: notch, hdrImage: nil, displayID: 1, frame: target.frame),
-                pictureFrame: target.frame, pixelsPerPoint: 1, capturedAt: Date()
-            )
+            return snapshot(session: session, target: target, image: notch)
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func helperStripWaitsForItsPixelsAndThenTakesOnlyWhatItDraws() async {
+    @Test
+    func helperStripWaitsForItsPixelsAndThenTakesOnlyWhatItDraws() async throws {
         let display = DisplayInfo(
             id: 1, name: "Display", frame: CGRect(x: 0, y: 0, width: 400, height: 300),
             pixelSize: CGSize(width: 400, height: 300), backingScale: 1, maximumPotentialEDR: 1
@@ -119,15 +127,15 @@ struct WindowPointerHitTesterTests {
         #expect(highlighted(at: overFinder) == finder)
         #expect(highlighted(at: overDesktop) == nil)
         #expect(highlighted(at: onNotch) == nil)
-        await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(captured.first == strip.id)
         #expect(highlighted(at: onNotch) == strip)
         #expect(highlighted(at: overFinder) == finder)
         #expect(highlighted(at: overDesktop) == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func prefetchReadsTheWindowsThatWaitNearestThePointerFirst() async {
+    @Test
+    func prefetchReadsTheWindowsThatWaitNearestThePointerFirst() async throws {
         let near = notchStrip(id: 1, at: CGRect(x: 0, y: 260, width: 400, height: 40))
         let far = notchStrip(id: 2, at: CGRect(x: 400, y: 260, width: 400, height: 40))
         let finder = WindowTarget(id: 3, frame: CGRect(x: 20, y: 40, width: 200, height: 200), ownerName: "Finder", title: nil, pid: 11)
@@ -138,8 +146,8 @@ struct WindowPointerHitTesterTests {
         defer { tester.close() }
 
         tester.prefetch([finder, far, near], near: CGPoint(x: 100, y: 100))
-        await iterator.next()
-        await iterator.next()
+        try #require(await iterator.next() != nil)
+        try #require(await iterator.next() != nil)
         // Only the strips are read, the nearer one first; a window that takes the pointer at once waits for the pointer.
         #expect(captured == [near.id, far.id])
         #expect(tester.hits(near, at: CGPoint(x: 200, y: 294)))
@@ -147,8 +155,8 @@ struct WindowPointerHitTesterTests {
         #expect(!tester.hits(far, at: CGPoint(x: 500, y: 270)))
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func theWindowUnderThePointerIsReadBeforeTheNextOneQueued() async {
+    @Test
+    func theWindowUnderThePointerIsReadBeforeTheNextOneQueued() async throws {
         let near = notchStrip(id: 1, at: CGRect(x: 0, y: 260, width: 400, height: 40))
         let far = notchStrip(id: 2, at: CGRect(x: 400, y: 260, width: 400, height: 40))
         let finder = WindowTarget(id: 3, frame: CGRect(x: 20, y: 40, width: 200, height: 200), ownerName: "Finder", title: nil, pid: 11)
@@ -166,12 +174,12 @@ struct WindowPointerHitTesterTests {
         refreshHover = { [weak tester] in _ = tester?.hits(finder, at: pointer) }
 
         tester.prefetch([far, near], near: pointer)
-        for _ in 0..<3 { await iterator.next() }
+        for _ in 0..<3 { try #require(await iterator.next() != nil) }
         #expect(captured == [near.id, finder.id, far.id])
     }
 
     @Test(arguments: [UInt8(0), 64, 255])
-    func ordinaryOverlappingWindowsAndMenuBarPopoverRespectAlpha(_ alpha: UInt8) async {
+    func ordinaryOverlappingWindowsAndMenuBarPopoverRespectAlpha(_ alpha: UInt8) async throws {
         let frame = CGRect(x: 20, y: 500, width: 64, height: 32)
         let front = WindowTarget(id: 1, frame: frame, ownerName: "Menu bar popover fixture", title: nil)
         let behind = WindowTarget(id: 2, frame: frame, ownerName: "Ordinary window fixture", title: nil)
@@ -181,27 +189,23 @@ struct WindowPointerHitTesterTests {
         let fixture = image(width: 64, height: 32) { _, _ in alpha }
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
             guard target == front else { throw Failure.captureUnavailable }
-            return WindowSnapshot(
-                sessionID: session, target: target,
-                frame: CapturedFrame(image: fixture, hdrImage: nil, displayID: 1, frame: frame),
-                pictureFrame: frame, pixelsPerPoint: 1, capturedAt: Date()
-            )
+            return snapshot(session: session, target: target, image: fixture)
         }
         let tester = WindowPointerHitTester(store: store) { resolved.yield(()) }
         defer { tester.close() }
         let point = CGPoint(x: frame.midX, y: frame.midY)
         let windows = [front, behind]
         #expect(windows.first { tester.hits($0, at: point) } == front)
-        await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(windows.first { tester.hits($0, at: point) } == (alpha == 0 ? behind : front))
         if alpha == 0 {
-            await iterator.next()
+            try #require(await iterator.next() != nil)
             #expect(windows.first { tester.hits($0, at: point) } == behind)
         }
     }
 
     @Test(arguments: [false, true])
-    func paddedMenusResolveTheirVisibleBodyWithoutAPregrab(isTrimmed: Bool) async {
+    func paddedMenusResolveTheirVisibleBodyWithoutAPregrab(isTrimmed: Bool) async throws {
         let frame = CGRect(x: 20, y: 500, width: 64, height: 32)
         var menu = WindowTarget(id: 1, frame: frame, ownerName: "Menu fixture", title: nil)
         menu.isPopupMenu = true
@@ -213,11 +217,7 @@ struct WindowPointerHitTesterTests {
         let (updates, resolved) = AsyncStream<Void>.makeStream()
         var iterator = updates.makeAsyncIterator()
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
-            WindowSnapshot(
-                sessionID: session, target: target,
-                frame: CapturedFrame(image: fixture, hdrImage: nil, displayID: 1, frame: body),
-                pictureFrame: body, pixelsPerPoint: 1, capturedAt: Date()
-            )
+            snapshot(session: session, target: target, image: fixture, contentFrame: body, pictureFrame: body)
         }
         let tester = WindowPointerHitTester(store: store) { resolved.yield(()) }
         defer { tester.close() }
@@ -225,13 +225,13 @@ struct WindowPointerHitTesterTests {
         let edge = CGPoint(x: frame.minX + 1, y: frame.midY)
 
         #expect(!tester.hits(menu, at: center))
-        await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(tester.hits(menu, at: center))
         #expect(tester.hits(menu, at: edge) == !isTrimmed)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func displaySizedBitmapUsesTheSameFullscreenOriginForPreviewAndHitTesting() async {
+    @Test
+    func displaySizedBitmapUsesTheSameFullscreenOriginForPreviewAndHitTesting() async throws {
         let displayBounds = CGRect(x: 2560, y: -378, width: 100, height: 100)
         let display = DisplayInfo(id: 5, name: "Fullscreen", frame: displayBounds,
                                   pixelSize: displayBounds.size, backingScale: 1, maximumPotentialEDR: 1)
@@ -241,10 +241,9 @@ struct WindowPointerHitTesterTests {
         let fixture = image(width: 100, height: 100) { x, y in x == 3 && y == 23 ? 255 : 0 }
         let session = UUID()
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) { target in
-            WindowSnapshot(
-                sessionID: session, target: target,
-                frame: CapturedFrame(image: fixture, hdrImage: nil, displayID: display.id, frame: frame),
-                pictureFrame: displayBounds.offsetBy(dx: 0, dy: -10), pixelsPerPoint: 1, capturedAt: Date()
+            snapshot(
+                session: session, target: target, image: fixture, displayID: display.id,
+                contentFrame: frame, pictureFrame: displayBounds.offsetBy(dx: 0, dy: -10)
             )
         }
         let (updates, resolved) = AsyncStream<Void>.makeStream()
@@ -255,7 +254,7 @@ struct WindowPointerHitTesterTests {
         let transparent = CGPoint(x: visible.x, y: visible.y - 20)
         #expect(!tester.hits(target, at: visible))
         var iterator = updates.makeAsyncIterator()
-        _ = await iterator.next()
+        try #require(await iterator.next() != nil)
         #expect(tester.hits(target, at: visible))
         #expect(!tester.hits(target, at: transparent))
     }

@@ -51,13 +51,13 @@ struct PictureExportTests {
         // Redrawn into a bitmap of the image's own space, so no color conversion happens.
         let space = try #require(image.colorSpace)
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        let context = try #require(bytes.withUnsafeMutableBytes { buffer in
-            CGContext(
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try #require(CGContext(
                 data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        })
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
         let offset = (y * image.width + x) * 4
         let alpha = Int(bytes[offset + 3])
         guard alpha > 0 else { return [0, 0, 0, 0] }
@@ -398,6 +398,12 @@ struct PictureExportTests {
         #expect(CGImageDestinationFinalize(destination))
     }
 
+    private func writeShot(in folder: URL, width: Int = 10, height: Int = 10) throws -> (cache: URL, file: URL) {
+        let file = folder.appending(path: "Shot.png")
+        try writePNG(try picture(width, height), to: file)
+        return (folder.appending(path: "Exports", directoryHint: .isDirectory), file)
+    }
+
     @Test func aCaptureFileIsReadAndConverted() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -487,12 +493,35 @@ struct PictureExportTests {
         }
     }
 
+    @Test func anEditedDragCannotReplaceTheNextUploadOrPinExport() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (cache, file) = try writeShot(in: folder, width: 60, height: 40)
+        let output = ScreenshotOutput(format: .jpeg)
+        let pin = UUID()
+        var draws = 0
+        func exportPin(_ name: String) throws -> URL {
+            try ExportedFiles.file(forPin: pin, named: name, pixelsPerPoint: 1, output: output, in: cache) {
+                draws += 1
+                return try picture(20, 10)
+            }
+        }
+        let drag = try ExportedFiles.file(for: file, pixelsPerPoint: 1, output: output, in: cache)
+        let pinned = try exportPin("Pin")
+        let other = try ImageExporter.encoded(picture(7, 5), as: .jpeg)
+        for url in [drag, pinned] { try other.write(to: url, options: .atomic) }
+        let upload = try ExportedFiles.file(for: file, pixelsPerPoint: 1, output: output, in: cache)
+        #expect(try decode(Data(contentsOf: upload)).image.width == 60)
+        let restored = try exportPin("Restored")
+        #expect(try decode(Data(contentsOf: restored)).image.width == 20)
+        #expect(try exportPin("Next") == restored)
+        #expect(draws == 2)
+    }
+
     @Test func aChangedCaptureIsExportedAgain() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = folder.appending(path: "Exports", directoryHint: .isDirectory)
-        let file = folder.appending(path: "Shot.png")
-        try writePNG(try picture(60, 40), to: file)
+        let (cache, file) = try writeShot(in: folder, width: 60, height: 40)
         let output = ScreenshotOutput(format: .jpeg)
         let first = try ExportedFiles.file(for: file, pixelsPerPoint: 1, output: output, in: cache)
         #expect(try decode(Data(contentsOf: first)).image.width == 60)
@@ -593,9 +622,7 @@ struct PictureExportTests {
     @Test func aCaptureLeftAsItIsAndARecordingAreHandedOverUnconverted() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = folder.appending(path: "Exports", directoryHint: .isDirectory)
-        let file = folder.appending(path: "Shot.png")
-        try writePNG(try picture(10, 10), to: file)
+        let (cache, file) = try writeShot(in: folder)
         #expect(try ExportedFiles.file(for: file, pixelsPerPoint: 2, output: .standard, in: cache) == file)
         let clip = folder.appending(path: "Clip.gif")
         try Data("GIF89a".utf8).write(to: clip)
@@ -609,9 +636,7 @@ struct PictureExportTests {
     @Test func oldCopiesAreSweptAway() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = folder.appending(path: "Exports", directoryHint: .isDirectory)
-        let file = folder.appending(path: "Shot.png")
-        try writePNG(try picture(10, 10), to: file)
+        let (cache, file) = try writeShot(in: folder)
         let copy = try ExportedFiles.file(for: file, pixelsPerPoint: 1, output: ScreenshotOutput(format: .jpeg), in: cache)
         ExportedFiles.removeOld(in: cache)
         #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
@@ -622,9 +647,7 @@ struct PictureExportTests {
     @Test func aCopyHandedOverAgainStaysAsLongAsOneJustMade() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = folder.appending(path: "Exports", directoryHint: .isDirectory)
-        let file = folder.appending(path: "Shot.png")
-        try writePNG(try picture(10, 10), to: file)
+        let (cache, file) = try writeShot(in: folder)
         let output = ScreenshotOutput(format: .jpeg)
         let pin = UUID()
         let draw = { () throws -> CGImage in try self.picture(10, 10) }
@@ -648,9 +671,7 @@ struct PictureExportTests {
     @Test func theFoldersOldCopiesLeaveEmptyGoToo() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = folder.appending(path: "Exports", directoryHint: .isDirectory)
-        let file = folder.appending(path: "Shot.png")
-        try writePNG(try picture(10, 10), to: file)
+        let (cache, file) = try writeShot(in: folder)
         let old = try ExportedFiles.file(for: file, pixelsPerPoint: 1, output: ScreenshotOutput(format: .jpeg), in: cache)
         // A folder that was empty to begin with, and one only another empty folder is in.
         let empty = cache.appending(path: "gone/deeper", directoryHint: .isDirectory)

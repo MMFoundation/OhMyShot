@@ -19,10 +19,6 @@ struct StudioPointerTests {
         CGPoint(x: 100 + x, y: 800 - y)
     }
 
-    private func times(_ samples: [StudioTelemetry.Sample]) -> [Double] {
-        samples.map(\.time)
-    }
-
     @Test func aClickTakesItsEventsTimeAndPlaceAndItsRelease() {
         let recorder = recorder()
         recorder.click(.primary, number: 0, at: 5.25, location: screen(200, 100))
@@ -30,10 +26,10 @@ struct StudioPointerTests {
         let clicks = recorder.stop().clicks
         #expect(clicks == [.init(time: 5.25, x: 200, y: 100, button: .primary, releaseTime: 5.4, releaseX: 201, releaseY: 101)])
         // Released a point or two from where it was pressed: a click, not a drag.
-        #expect(!clicks[0].isDrag)
+        #expect(clicks.first?.isDrag == false)
     }
 
-    @Test func eachReleaseEndsItsOwnButtonsPress() {
+    @Test func eachReleaseEndsItsOwnButtonsPress() throws {
         let recorder = recorder()
         recorder.click(.primary, number: 0, at: 1, location: screen(100, 100))
         recorder.click(.secondary, number: 1, at: 1.1, location: screen(300, 300))
@@ -44,7 +40,7 @@ struct StudioPointerTests {
         // Still held when recording stops: no release.
         recorder.click(.other, number: 2, at: 3, location: screen(50, 50))
         let clicks = recorder.stop().clicks
-        #expect(clicks.count == 3)
+        try #require(clicks.count == 3)
         #expect(clicks[0].releaseTime == 2 && clicks[0].releaseX == 400 && clicks[0].releaseY == 100 && clicks[0].isDrag)
         #expect(clicks[1].releaseTime == 1.2 && !clicks[1].isDrag)
         #expect(clicks[2].button == .other && clicks[2].releaseTime == nil && clicks[2].releaseX == nil)
@@ -63,7 +59,7 @@ struct StudioPointerTests {
         let samples = recorder.stop().samples
         // In time order, each the pointer's place when it was there: the timer's late reading of the last
         // place is left out.
-        #expect(times(samples) == [1.0, 1.1, 1.2, 1.29], "\(samples)")
+        #expect(samples.map(\.time) == [1.0, 1.1, 1.2, 1.29], "\(samples)")
         #expect(samples.map(\.x) == [10, 20, 30, 40])
     }
 
@@ -78,7 +74,7 @@ struct StudioPointerTests {
         recorder.sample(at: 0.033, location: screen(14, 10), cursor: 1)
         recorder.move(at: 0.04, location: screen(16, 10))
         let samples = recorder.stop().samples
-        #expect(times(samples) == [0, 0.01, 0.02, 0.033, 0.04], "\(samples)")
+        #expect(samples.map(\.time) == [0, 0.01, 0.02, 0.033, 0.04], "\(samples)")
         #expect(samples.map(\.cursor) == [0, 0, 0, 1, 1])
     }
 
@@ -119,7 +115,7 @@ struct StudioPointerTests {
             recorder.sample(at: Double(tick) / 60, location: screen(10, 10), cursor: 0)
         }
         recorder.move(at: 1, location: screen(11, 10))
-        #expect(times(recorder.stop().samples) == [0, 1])
+        #expect(recorder.stop().samples.map(\.time) == [0, 1])
     }
 
     @Test func readingsAreOrderedAndThoseAtRestLeftOut() {
@@ -158,13 +154,13 @@ struct StudioPointerTests {
         // The timer's tick after them leaves the place to them.
         recorder.sample(at: 1.3, location: screen(90, 14), cursor: 0)
         let telemetry = recorder.stop()
-        #expect(times(telemetry.samples) == [1.0, 1.05, 1.1, 1.15, 1.2], "\(telemetry.samples)")
+        #expect(telemetry.samples.map(\.time) == [1.0, 1.05, 1.1, 1.15, 1.2], "\(telemetry.samples)")
         #expect(telemetry.samples.map(\.x) == [10, 20, 30, 60, 90])
         #expect(telemetry.clicks == [
             .init(time: 1.1, x: 30, y: 10, button: .primary, releaseTime: 1.2, releaseX: 90, releaseY: 14),
             .init(time: 1.25, x: 90, y: 14, button: .other, releaseTime: 1.28, releaseX: 90, releaseY: 14),
         ])
-        #expect(telemetry.clicks[0].isDrag && !telemetry.clicks[1].isDrag)
+        #expect(telemetry.clicks.map(\.isDrag) == [true, false])
     }
 
     @Test func pressesOnOhMyShotsOwnWindowsAreNoClicks() {
@@ -186,14 +182,14 @@ struct StudioPointerTests {
         #expect(telemetry.samples.last.map { ($0.time, $0.x) } ?? (0, 0) == (2.0, 400))
     }
 
-    @Test func clicksAreHandedOverInTimeOrder() {
+    @Test func clicksAreHandedOverInTimeOrder() throws {
         // The two monitors can deliver out of turn.
         let recorder = recorder()
         recorder.click(.primary, number: 0, at: 2, location: screen(10, 10))
         recorder.click(.secondary, number: 1, at: 1, location: screen(20, 20))
         recorder.release(number: 0, at: 2.1, location: screen(10, 10))
         let clicks = recorder.stop().clicks
-        #expect(clicks.map(\.time) == [1, 2])
+        try #require(clicks.map(\.time) == [1, 2])
         // The release still found its own press.
         #expect(clicks[1].releaseTime == 2.1 && clicks[0].releaseTime == nil)
     }
@@ -250,15 +246,15 @@ struct StudioPointerTests {
         }
     }
 
-    @Test func aLoneDragPlacesAZoomFramingAllOfIt() {
+    @Test func aLoneDragPlacesAZoomFramingAllOfIt() throws {
         // A lone click places none, but a drag is two places at least: its press and its release.
         let short = AutoZoom.zooms(for: moving(for: 8, clicks: [drag(from: 3, to: 3.3)]), duration: 8)
-        #expect(short.count == 1, "\(short)")
+        try #require(short.count == 1, "\(short)")
         #expect(abs(short[0].start - (3 - AutoZoom.leadIn)) < 1e-9 && abs(short[0].end - (3.3 + AutoZoom.hold)) < 1e-9)
         #expect(short[0].scale == AutoZoom.lightScale)
         // One held a second has enough places in it to count as busy, and zooms in as far as typing does.
         let long = AutoZoom.zooms(for: moving(for: 8, clicks: [drag(from: 3, to: 4)]), duration: 8)
-        #expect(long.count == 1, "\(long)")
+        try #require(long.count == 1, "\(long)")
         #expect(abs(long[0].start - (3 - AutoZoom.leadIn)) < 1e-9 && abs(long[0].end - (4 + AutoZoom.hold)) < 1e-9)
         #expect(long[0].scale == AutoZoom.standardScale)
     }

@@ -26,6 +26,9 @@ struct HistoryCard: View {
                             Image(decorative: thumbnail, scale: 2)
                                 .resizable()
                                 .scaledToFill()
+                        } else if model.failedThumbnails.contains(item.id) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 if item.kind == .recording {
@@ -59,8 +62,7 @@ struct HistoryCard: View {
             .onHover { inside in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: Theme.Motion.fade)) { hovering = inside }
             }
-            // Dragged out as the file, as from a Quick Access card: copied wherever it lands, never moved out
-            // of the history. A card in the selection takes the whole selection with it (the grid's drag container).
+            // The grid's drag container carries the full selection on macOS 26. Older systems take this card alone.
             .modifier(HistoryCardDraggableModifier(itemID: item.id, model: model))
             // Opens the capture in the annotation editor, a recording in the recording window, as in CleanShot;
             // Return and the hover button restore it to Quick Access.
@@ -114,6 +116,9 @@ struct HistoryCard: View {
         .accessibilityAction(named: Text("Quick Look", bundle: .module)) { model.quickLook(item) }
         .accessibilityAction(named: favoriteTitle) { model.toggleFavorite([item]) }
         .accessibilityActions {
+            if model.failedThumbnails.contains(item.id) {
+                Button(action: retryThumbnail) { Text("Retry", bundle: .module) }
+            }
             if item.kind == .screenshot {
                 Button { model.actions.annotate(item) } label: { Text("Annotate", bundle: .module) }
                 Button { model.actions.recognizeText(item) } label: { Text("Recognize Text", bundle: .module) }
@@ -345,7 +350,10 @@ struct HistoryCard: View {
             .help(Text("Show as a Quick Access card again (Return)", bundle: .module))
 
             HStack(spacing: 6) {
-                let justCopied = model.copyFeedback?.itemIDs.contains(item.id) == true && model.copyFeedback?.kind == .capture
+                let justCopied = model.copyFeedback?.itemIDs.contains(item.id) == true
+                if model.failedThumbnails.contains(item.id) {
+                    iconButton("arrow.clockwise", Text("Retry", bundle: .module), action: retryThumbnail)
+                }
                 iconButton(
                     justCopied ? "checkmark" : "doc.on.doc",
                     justCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module),
@@ -356,6 +364,10 @@ struct HistoryCard: View {
                 iconButton(model.deletion.symbol, Text(verbatim: model.deletion.action)) { model.requestTrash([item]) }
             }
         }
+    }
+
+    private func retryThumbnail() {
+        Task { await model.loadThumbnail(for: item) }
     }
 
     private func iconButton(_ symbol: String, _ label: Text, tint: Color? = nil, action: @escaping () -> Void) -> some View {
@@ -522,10 +534,7 @@ private struct HistoryCardDraggableModifier: ViewModifier {
                 .draggable(containerItemID: itemID)
                 .dragConfiguration(DragConfiguration(operationsOutsideApp: .init(allowCopy: true, allowMove: false, allowDelete: false)))
         } else {
-            content.onDrag {
-                guard let url = model.filesToHandOver(from: itemID).first?.url else { return NSItemProvider() }
-                return NSItemProvider(object: url as NSURL)
-            }
+            content.onDrag { model.singleDragProvider(for: itemID) }
         }
     }
 }

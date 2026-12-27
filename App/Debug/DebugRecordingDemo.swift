@@ -133,6 +133,28 @@ enum DebugRecordingDemo {
         }
     }
 
+    private static func windowFilter(_ window: NSWindow) async throws -> (SCContentFilter, CGFloat)? {
+        guard let id = CGWindowID(exactly: window.windowNumber), id != 0 else { return nil }
+        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try Task.checkCancellation()
+        guard window.windowNumber == Int(id), let target = shareable.windows.first(where: { $0.windowID == id }) else { return nil }
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        return (filter, CGFloat(filter.pointPixelScale))
+    }
+
+    /// A throwaway probe cannot overwrite a kept fixture or another probe's work in progress.
+    private static func outputDirectory(keeping: Bool) throws -> URL {
+        let folder = keeping ? directory : FileManager.default.temporaryDirectory.appending(path: "OhMyShot-demo-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: keeping)
+        return folder
+    }
+
+    static func removeOutput(_ url: URL) {
+        do { try FileManager.default.removeItem(at: url) }
+        catch CocoaError.fileNoSuchFile { }
+        catch { Log.app.error("debug: could not remove \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)") }
+    }
+
     /// Records `seconds` of the scrolling page in a window of `size` points, then finishes it as the app
     /// would. `speed` is points per second; 0 keeps the page still.
     static func run(seconds: Int, size: CGSize, framesPerSecond: Int, speed: Double, prefersHEVC: Bool, keeps: Bool, systemAudio: Bool = false) async {
@@ -140,21 +162,19 @@ enum DebugRecordingDemo {
         window.orderFront(nil)
         defer { window.close() }
         // Long enough for the window server to have the window's first frame.
-        try? await Task.sleep(for: .milliseconds(300))
         do {
-            let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            try await Task.sleep(for: .milliseconds(300))
+            guard let (filter, scale) = try await windowFilter(window) else {
                 Log.app.error("debug.record-demo no window \(window.windowNumber, privacy: .public)")
                 return
             }
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
             let format = RecordingFormat.choose(
                 width: Int((filter.contentRect.width * scale).rounded()), height: Int((filter.contentRect.height * scale).rounded()),
                 framesPerSecond: framesPerSecond, prefersHEVC: prefersHEVC
             )
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let movie = directory.appending(path: "record-demo.mov")
+            let folder = try outputDirectory(keeping: keeps)
+            defer { if !keeps { removeOutput(folder) } }
+            let movie = folder.appending(path: "record-demo.mov")
             let recorder = try ScreenRecorder(ScreenRecorder.Request(
                 filter: filter, sourceRect: nil, format: format, audio: RecordingAudio(system: systemAudio, microphone: nil),
                 showsCursor: false, showsClicks: false, movieURL: movie
@@ -162,7 +182,11 @@ enum DebugRecordingDemo {
             let before = CPUTimes.now()
             let started = ContinuousClock.now
             try await recorder.start()
-            try await Task.sleep(for: .seconds(seconds))
+            do { try await Task.sleep(for: .seconds(seconds)) }
+            catch {
+                await recorder.cancel()
+                throw error
+            }
             let counts = recorder.frameCounts
             let statistics = try await recorder.stop()
             let wall = (ContinuousClock.now - started) / .seconds(1)
@@ -180,13 +204,10 @@ enum DebugRecordingDemo {
                 WindowServer \(used.windowServer.map { String(format: "%.1f%%", $0 / wall * 100) } ?? "n/a", privacy: .public)
                 """)
             let finishing = LatencyProbe("recording.finish")
-            let finished = try await RecordingFinisher.finish(movie, to: directory.appending(path: "record-demo.mp4"))
+            defer { finishing.discard() }
+            let finished = try await RecordingFinisher.finish(movie, to: folder.appending(path: "record-demo.mp4"))
             finishing.end()
             Log.app.notice("debug.record-demo finished \(finished.url.path(percentEncoded: false), privacy: .public): \(finished.pixelWidth, privacy: .public)x\(finished.pixelHeight, privacy: .public), \(finished.duration, format: .fixed(precision: 2), privacy: .public) s, \(finished.byteCount, privacy: .public) bytes, audio \(finished.hasAudio, privacy: .public)")
-            if !keeps {
-                try? FileManager.default.removeItem(at: movie)
-                try? FileManager.default.removeItem(at: finished.url)
-            }
         } catch {
             Log.app.error("debug.record-demo failed: \(String(describing: error), privacy: .public)")
         }
@@ -203,12 +224,9 @@ extension DebugRecordingDemo {
         let window = DemoScrollWindow(size: size, speed: 240)
         window.orderFront(nil)
         defer { window.close() }
-        try? await Task.sleep(for: .milliseconds(300))
         do {
-            let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
+            try await Task.sleep(for: .milliseconds(300))
+            guard let (filter, scale) = try await windowFilter(window) else { return }
             let format = RecordingFormat.choose(
                 width: Int((filter.contentRect.width * scale).rounded()), height: Int((filter.contentRect.height * scale).rounded()),
                 framesPerSecond: 60
@@ -220,15 +238,21 @@ extension DebugRecordingDemo {
             ))
             let telemetry = TelemetryRecorder()
             telemetry.start(area: window.frame, pixelsPerPoint: Double(scale), keys: nil)
-            try await recorder.start()
-            try await Task.sleep(for: .seconds(Double(seconds) / 2))
-            // A pause in the middle, cut out of the movie and of the telemetry alike.
-            recorder.pause()
-            telemetry.debugClick(at: CGPoint(x: window.frame.midX, y: window.frame.midY))
-            try await Task.sleep(for: .milliseconds(700))
-            recorder.resume()
-            telemetry.debugClick(at: CGPoint(x: window.frame.midX + 40, y: window.frame.midY - 20))
-            try await Task.sleep(for: .seconds(Double(seconds) / 2))
+            do {
+                try await recorder.start()
+                try await Task.sleep(for: .seconds(Double(seconds) / 2))
+                // A pause in the middle, cut out of the movie and of the telemetry alike.
+                recorder.pause()
+                telemetry.debugClick(at: CGPoint(x: window.frame.midX, y: window.frame.midY))
+                try await Task.sleep(for: .milliseconds(700))
+                recorder.resume()
+                telemetry.debugClick(at: CGPoint(x: window.frame.midX + 40, y: window.frame.midY - 20))
+                try await Task.sleep(for: .seconds(Double(seconds) / 2))
+            } catch {
+                telemetry.stop()
+                await recorder.cancel()
+                throw error
+            }
             let raw = telemetry.stop()
             let statistics = try await recorder.stop()
             let moved = raw.retimed(start: statistics.start?.seconds ?? 0, pauses: statistics.pauses.map { $0.start.seconds...$0.end.seconds })
@@ -251,7 +275,8 @@ extension DebugRecordingDemo {
         let asset = AVURLAsset(url: source)
         do {
             let duration = try await asset.load(.duration).seconds
-            guard let track = try await asset.loadTracks(withMediaType: .video).first else { return }
+            guard duration.isFinite, duration > 0,
+                  let track = try await asset.loadTracks(withMediaType: .video).first else { throw StudioError.noVideo }
             let size = try await track.load(.naturalSize)
             var telemetry = syntheticTelemetry(size: CGSize(width: size.width / 2, height: size.height / 2), duration: duration)
             var project = StudioProject()
@@ -259,7 +284,11 @@ extension DebugRecordingDemo {
             project.motionBlur = motionBlur
             // camera=1: a made-up camera beside it, never a real one.
             let cameraMovie = camera ? await syntheticCamera(seconds: duration) : nil
-            defer { if let cameraMovie { try? FileManager.default.removeItem(at: cameraMovie) } }
+            guard !camera || cameraMovie != nil else {
+                Log.app.error("debug.studio-render could not generate the requested camera movie")
+                return
+            }
+            defer { if let cameraMovie { removeOutput(cameraMovie) } }
             if cameraMovie != nil { telemetry.camera = StudioTelemetry.Camera(start: 0, bubble: project.camera) }
             let layout = StudioRenderer.layout(recordingSize: size, project: project, hasCamera: telemetry.camera != nil)
             let background = BackdropGradient.sky.image(width: Int(layout.canvas.width), height: Int(layout.canvas.height))
@@ -268,14 +297,8 @@ extension DebugRecordingDemo {
             let composition = try await StudioComposition.make(
                 source: asset, renderer: renderer, cuts: [], camera: cameraMovie.map { .init(asset: AVURLAsset(url: $0), start: 0) }
             )
-            let sampler = Task {
-                var peak = Memory.footprint()
-                while !Task.isCancelled {
-                    peak = max(peak, Memory.footprint())
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                return peak
-            }
+            let sampler = footprintSampler()
+            defer { sampler.cancel() }
             let movie = try await StudioExporter.export(composition, to: output)
             let wall = (ContinuousClock.now - started) / .seconds(1)
             sampler.cancel()
@@ -290,10 +313,14 @@ extension DebugRecordingDemo {
     /// outline on a soft backdrop, swaying a little, with the second in the corner. Written to a new file in
     /// the temporary folder.
     static func syntheticCamera(seconds: Double) async -> URL? {
+        guard let frames = Int(exactly: (seconds * 30).rounded(.down)), frames > 0 else { return nil }
         let url = FileManager.default.temporaryDirectory.appending(path: "studio-camera-\(UUID().uuidString).mov")
+        var completed = false
+        defer { if !completed { removeOutput(url) } }
         let width = 640, height = 480
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+            defer { if writer.status == .writing { writer.cancelWriting() } }
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
             ])
@@ -301,16 +328,21 @@ extension DebugRecordingDemo {
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
             ])
+            guard writer.canAdd(input) else { return nil }
             writer.add(input)
             guard writer.startWriting() else { return nil }
             writer.startSession(atSourceTime: .zero)
-            for frame in 0..<Int(seconds * 30) {
-                while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+            for frame in 0..<frames {
+                try Task.checkCancellation()
+                while !input.isReadyForMoreMediaData {
+                    guard writer.status == .writing else { return nil }
+                    try await Task.sleep(for: .milliseconds(1))
+                }
                 guard let pool = adaptor.pixelBufferPool else { return nil }
                 var buffer: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
                 guard let pixels = buffer else { return nil }
-                CVPixelBufferLockBaseAddress(pixels, [])
+                guard CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess else { return nil }
                 if let context = CGContext(
                     data: CVPixelBufferGetBaseAddress(pixels), width: width, height: height, bitsPerComponent: 8,
                     bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -331,13 +363,17 @@ extension DebugRecordingDemo {
                     ]))
                     context.textPosition = CGPoint(x: 24, y: 24)
                     CTLineDraw(label, context)
+                } else {
+                    CVPixelBufferUnlockBaseAddress(pixels, [])
+                    return nil
                 }
                 CVPixelBufferUnlockBaseAddress(pixels, [])
-                adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+                guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30)) else { return nil }
             }
             input.markAsFinished()
             await writer.finishWriting()
-            return writer.status == .completed ? url : nil
+            completed = writer.status == .completed && !Task.isCancelled
+            return completed ? url : nil
         } catch {
             Log.app.error("debug: the made-up camera couldn't be written: \(String(describing: error), privacy: .public)")
             return nil
@@ -382,37 +418,61 @@ extension DebugRecordingDemo {
         return telemetry
     }
 
+    /// The admitted plan keeps its own source window through finishing, including a manual restart.
+    final class FlowWindow {
+        let target: WindowTarget
+        private let close: () -> Void
+        var countdownID: UUID?
+
+        init(target: WindowTarget, close: @escaping () -> Void) {
+            self.target = target
+            self.close = close
+        }
+
+        isolated deinit { close() }
+    }
+
     /// The whole recording flow on the scrolling window behind the desktop picture: the countdown (as
     /// Settings has it), recording with the control bar and the menu bar's time, Stop after `seconds`, and
     /// the recording kept in the history with a card. The countdown and the bar show on screen.
     static func runFlow(
         recordings: RecordingCoordinator, displays: DisplayTopology, seconds: Int, countdown: Int, size: CGSize, output: RecordingOutput = .video
     ) async {
-        let window = DemoScrollWindow(size: size, speed: 240)
-        window.orderFront(nil)
-        defer { window.close() }
-        try? await Task.sleep(for: .milliseconds(300))
-        guard let display = displays.layout.primary else { return }
-        let target = WindowTarget(id: CGWindowID(window.windowNumber), frame: window.frame, ownerName: "Demo", title: nil)
-        recordings.debugLeavesClipboard = true
-        recordings.record(.window(target), on: display, choices: RecordingChoices(output: output), appName: "Demo")
-        // The countdown, the stream's start, then the recording itself.
-        try? await Task.sleep(for: .seconds(countdown) + .milliseconds(600) + .seconds(seconds))
-        guard recordings.isRecording else {
-            recordings.debugLeavesClipboard = false
-            Log.app.error("debug.record-flow the recording did not start")
+        guard case .idle = recordings.phase else {
+            Log.app.error("debug.record-flow a recording is already under way")
             return
         }
-        recordings.stop()
-        // Finishing and keeping take a moment (a GIF longer); the window stays until then, and the clipboard
-        // is left alone until the recording is kept, however long that takes.
-        let started = ContinuousClock.now
-        repeat {
-            try? await Task.sleep(for: .milliseconds(100))
-        } while recordings.debugIsKeeping && ContinuousClock.now - started < .seconds(120)
-        // Recordings the user makes afterwards go to the clipboard again.
-        recordings.debugLeavesClipboard = false
+        let window = DemoScrollWindow(size: size, speed: 240)
+        window.orderFront(nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, let display = displays.layout.primary,
+              let number = CGWindowID(exactly: window.windowNumber), number != 0 else {
+            window.close()
+            return
+        }
+        let target = WindowTarget(id: number, frame: window.frame, ownerName: "Demo", title: nil)
+        guard let id = recordings.debugRecord(FlowWindow(target: target) { window.close() }, on: display, output: output) else {
+            Log.app.error("debug.record-flow the demo was not admitted")
+            return
+        }
+        // Cancellation may shorten the wait, but teardown is still limited to this attempt.
+        try? await Task.sleep(for: .seconds(countdown) + .milliseconds(600) + .seconds(seconds))
+        guard recordings.debugStopFlow(id) else {
+            Log.app.notice("debug.record-flow the original recording is no longer running")
+            return
+        }
         Log.app.notice("debug.record-flow stopped after \(seconds, privacy: .public) s")
+    }
+
+    private static func footprintSampler(seed: UInt64? = nil) -> Task<UInt64, Never> {
+        Task {
+            var peak = seed ?? Memory.footprint()
+            while !Task.isCancelled {
+                peak = max(peak, Memory.footprint())
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
+            }
+            return peak
+        }
     }
 
     /// Makes a GIF of the demo movie record-demo.mov, as a GIF recording would be made, and logs what it
@@ -421,14 +481,8 @@ extension DebugRecordingDemo {
         let movie = directory.appending(path: "record-demo.mov")
         let destination = directory.appending(path: "record-demo.gif")
         let before = Memory.footprint()
-        let sampler = Task {
-            var peak = before
-            while !Task.isCancelled {
-                peak = max(peak, Memory.footprint())
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            return peak
-        }
+        let sampler = footprintSampler(seed: before)
+        defer { sampler.cancel() }
         let started = ContinuousClock.now
         do {
             let gif = try await GIFMaker.make(from: movie, to: destination, options: .init(framesPerSecond: framesPerSecond, scale: scale))
@@ -437,7 +491,6 @@ extension DebugRecordingDemo {
             let peak = await sampler.value
             Log.app.notice("debug.gif-demo \(gif.pixelWidth, privacy: .public)x\(gif.pixelHeight, privacy: .public) \(framesPerSecond, privacy: .public) fps: \(gif.frameCount, privacy: .public) frames, \(gif.duration, format: .fixed(precision: 2), privacy: .public) s, \(gif.byteCount, privacy: .public) bytes in \(wall, format: .fixed(precision: 2), privacy: .public) s; footprint \(before / 1_048_576, privacy: .public) MB before, at most \(peak / 1_048_576, privacy: .public) MB while making")
         } catch {
-            sampler.cancel()
             Log.app.error("debug.gif-demo failed: \(String(describing: error), privacy: .public)")
         }
         MemoryRelief.returnFreedPages()
@@ -467,34 +520,35 @@ extension DebugRecordingDemo {
         seconds: Int, size: CGSize, framesPerSecond: Int, speed: Double, clip: Double, keeps: Bool, takesFrames: Bool = true, audio: Bool = false,
         takesAudio: Bool = true, microphone: Bool = false, playsSilence: Bool = true
     ) async {
+        let (samples, overflow) = seconds.multipliedReportingOverflow(by: 4)
+        guard !overflow, samples > 0, let rate = CMTimeScale(exactly: framesPerSecond), rate > 0 else {
+            Log.app.error("debug.replay-demo invalid duration or frame rate")
+            return
+        }
         let window = DemoScrollWindow(size: size, speed: speed)
         window.orderFront(nil)
         defer { window.close() }
-        try? await Task.sleep(for: .milliseconds(300))
         do {
-            let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            try await Task.sleep(for: .milliseconds(300))
+            guard let (filter, scale) = try await windowFilter(window) else {
                 Log.app.error("debug.replay-demo no window \(window.windowNumber, privacy: .public)")
                 return
             }
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
             let configuration = SCStreamConfiguration()
             configuration.width = Int((filter.contentRect.width * scale).rounded()) & ~1
             configuration.height = Int((filter.contentRect.height * scale).rounded()) & ~1
-            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(framesPerSecond))
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: rate)
             configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             configuration.colorSpaceName = CGColorSpace.sRGB
             configuration.showsCursor = false
             configuration.queueDepth = 5
             // audio: this app's own sound (silence it plays meanwhile), the only sound a window's stream takes.
             var silence: AVAudioEngine?
-            if audio, !playsSilence {
+            if audio {
                 configuration.capturesAudio = true
                 configuration.excludesCurrentProcessAudio = false
-            } else if audio {
-                configuration.capturesAudio = true
-                configuration.excludesCurrentProcessAudio = false
+            }
+            if audio && playsSilence {
                 configuration.sampleRate = 48_000
                 configuration.channelCount = 2
                 let engine = AVAudioEngine()
@@ -524,35 +578,54 @@ extension DebugRecordingDemo {
             if takesFrames { try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: queue) }
             // takesAudio: false buffers sound with no audio output of the app's own.
             if audio, takesAudio { try stream.addStreamOutput(observer, type: .audio, sampleHandlerQueue: queue) }
-            try await stream.startCapture()
+            // SCClipBufferingOutput requires a new path. Publish only an explicitly kept, non-mic clip.
+            let folder = try outputDirectory(keeping: false)
+            defer { removeOutput(folder) }
+            let movie = folder.appending(path: "replay-demo.mov")
             let buffering = SCClipBufferingOutput(delegate: observer)
-            try stream.addClipBufferingOutput(buffering)
-            let before = CPUTimes.now()
-            let started = ContinuousClock.now
-            let footprintBefore = Memory.footprint()
-            var peak = footprintBefore
-            for _ in 0..<(seconds * 4) {
-                try await Task.sleep(for: .milliseconds(250))
-                peak = max(peak, Memory.footprint())
+            let wall: Double, used: CPUTimes, footprintBefore: UInt64, exportTime: Double
+            var peak: UInt64
+            var attached = false
+            do {
+                try await stream.startCapture()
+                try stream.addClipBufferingOutput(buffering)
+                attached = true
+                let before = CPUTimes.now()
+                let started = ContinuousClock.now
+                footprintBefore = Memory.footprint()
+                peak = footprintBefore
+                for _ in 0..<samples {
+                    try await Task.sleep(for: .milliseconds(250))
+                    peak = max(peak, Memory.footprint())
+                }
+                wall = (ContinuousClock.now - started) / .seconds(1)
+                used = CPUTimes.now() - before
+                Log.app.notice("""
+                    debug.replay-demo buffering \(configuration.width, privacy: .public)x\(configuration.height, privacy: .public) \(framesPerSecond, privacy: .public) fps, \
+                    \(speed, privacy: .public) pt/s, \(observer.frames, privacy: .public) frames came; CPU over \(wall, format: .fixed(precision: 1), privacy: .public) s: \
+                    app \(used.app / wall * 100, format: .fixed(precision: 1), privacy: .public)%, encoder service \(used.encoder / wall * 100, format: .fixed(precision: 1), privacy: .public)%, \
+                    replayd \(used.replayd.map { String(format: "%.1f%%", $0 / wall * 100) } ?? "n/a", privacy: .public), \
+                    WindowServer \(used.windowServer.map { String(format: "%.1f%%", $0 / wall * 100) } ?? "n/a", privacy: .public)
+                    """)
+                let exporting = ContinuousClock.now
+                try await buffering.exportClip(to: movie, duration: clip)
+                exportTime = (ContinuousClock.now - exporting) / .seconds(1)
+                try stream.removeClipBufferingOutput(buffering)
+                attached = false
+                try await stream.stopCapture()
+            } catch {
+                if attached {
+                    do { try stream.removeClipBufferingOutput(buffering) }
+                    catch { Log.app.error("debug.replay-demo couldn't detach the buffer: \(String(describing: error), privacy: .public)") }
+                }
+                do { try await stream.stopCapture() }
+                catch { Log.app.error("debug.replay-demo couldn't stop capture: \(String(describing: error), privacy: .public)") }
+                throw error
             }
-            let wall = (ContinuousClock.now - started) / .seconds(1)
-            let used = CPUTimes.now() - before
-            Log.app.notice("""
-                debug.replay-demo buffering \(configuration.width, privacy: .public)x\(configuration.height, privacy: .public) \(framesPerSecond, privacy: .public) fps, \
-                \(speed, privacy: .public) pt/s, \(observer.frames, privacy: .public) frames came; CPU over \(wall, format: .fixed(precision: 1), privacy: .public) s: \
-                app \(used.app / wall * 100, format: .fixed(precision: 1), privacy: .public)%, encoder service \(used.encoder / wall * 100, format: .fixed(precision: 1), privacy: .public)%, \
-                replayd \(used.replayd.map { String(format: "%.1f%%", $0 / wall * 100) } ?? "n/a", privacy: .public), \
-                WindowServer \(used.windowServer.map { String(format: "%.1f%%", $0 / wall * 100) } ?? "n/a", privacy: .public)
-                """)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let movie = directory.appending(path: "replay-demo.mov")
-            // The export refuses a file that is there already (AVFoundation's -11823), whatever its header says.
-            try? FileManager.default.removeItem(at: movie)
-            let exporting = ContinuousClock.now
-            try await buffering.exportClip(to: movie, duration: clip)
-            let exportTime = (ContinuousClock.now - exporting) / .seconds(1)
-            try stream.removeClipBufferingOutput(buffering)
-            try await stream.stopCapture()
+            if keeps && !microphone {
+                let kept = try outputDirectory(keeping: true).appending(path: "replay-demo.mov")
+                try await AtomicFileCopy.copy(from: movie, to: kept)
+            }
             let asset = AVURLAsset(url: movie)
             let duration = try await asset.load(.duration).seconds
             let videoTracks = try await asset.loadTracks(withMediaType: .video)
@@ -596,7 +669,6 @@ extension DebugRecordingDemo {
                 \(duration, format: .fixed(precision: 2), privacy: .public) s, \(Int(natural.width), privacy: .public)x\(Int(natural.height), privacy: .public) \(fourCC, privacy: .public), \
                 \(bytes, privacy: .public) bytes, \(Double(bytes) * 8 / max(duration, 0.001) / 1e6, format: .fixed(precision: 1), privacy: .public) Mb/s\(observer.failure.map { ", failed: \($0)" } ?? "", privacy: .public)
                 """)
-            if !keeps { try? FileManager.default.removeItem(at: movie) }
         } catch {
             Log.app.error("debug.replay-demo failed: \(String(describing: error), privacy: .public)")
         }
@@ -608,26 +680,39 @@ extension DebugRecordingDemo {
     /// The scrolling window behind the desktop picture for the replay's checks, while one is open.
     private static var replayWindow: NSWindow?
 
-    /// Opens the scrolling window behind the desktop picture and returns a filter of it and its size in
-    /// pixels, for keeping it in the replay as if it were a display.
-    static func openReplayWindow(size: CGSize) async -> (filter: SCContentFilter, width: Int, height: Int)? {
-        closeReplayWindow()
+    static func startReplay(_ replay: ReplayCoordinator, size: CGSize) async {
+        guard replayWindow == nil else { return }
         let window = DemoScrollWindow(size: size, speed: 240)
-        window.orderFront(nil)
         replayWindow = window
-        try? await Task.sleep(for: .milliseconds(300))
-        guard
-            let shareable = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
-            let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
-        else { return nil }
-        let filter = SCContentFilter(desktopIndependentWindow: target)
-        let scale = CGFloat(filter.pointPixelScale)
-        return (filter, Int((filter.contentRect.width * scale).rounded()), Int((filter.contentRect.height * scale).rounded()))
+        window.orderFront(nil)
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            guard replayWindow === window, let (filter, scale) = try await windowFilter(window),
+                  replayWindow === window, !Task.isCancelled else { throw CancellationError() }
+            try await replay.debugKeep(
+                filter: filter, width: Int((filter.contentRect.width * scale).rounded()),
+                height: Int((filter.contentRect.height * scale).rounded())
+            ) { [weak window] in
+                if let window { closeReplayWindow(window) }
+            }
+        } catch {
+            closeReplayWindow(window)
+            Log.app.error("debug.replay couldn't start: \(String(describing: error), privacy: .public)")
+        }
     }
 
-    static func closeReplayWindow() {
-        replayWindow?.close()
+    private static func closeReplayWindow(_ window: NSWindow) {
+        guard replayWindow === window else { return }
         replayWindow = nil
+        window.close()
+    }
+
+    static func stopReplay(_ replay: ReplayCoordinator) async {
+        // Invalidate any discovery still in flight before yielding to the coordinator.
+        let window = replayWindow
+        replayWindow = nil
+        await replay.debugStop()
+        window?.close()
     }
 }
 
@@ -644,6 +729,7 @@ nonisolated private final class ReplayObserver: NSObject, SCStreamOutput, SCStre
     var failure: String? { lock.withLock { failed } }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen else { return }
         lock.withLock { counted += 1 }
     }
 

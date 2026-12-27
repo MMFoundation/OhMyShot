@@ -53,31 +53,17 @@ public enum TranslationOverlay {
         let drawn = units.indices.compactMap { index -> Drawn? in
             let unit = units[index]
             guard let text = translations[index], text != unit.text, !unit.lines.isEmpty else { return nil }
-            let colors = unit.lines.map { LineColors(pixels: pixels, box: lines[$0].box) }
-            let members = Set(unit.lines)
-            let others = lines.indices.filter { !members.contains($0) }.map { lines[$0].box }
-            // Centered or right-aligned lines keep their place: only text set flush left runs on to the right.
-            let alignment = rightToLeft ? Alignment.right : unit.lines.allSatisfy({ aligns[$0] == .center }) ? .center : aligns[unit.lines[0]]
-            var room = unit.box.width
-            // A line on its own may run on into the room beside it; a paragraph keeps its column unless its language
-            // is one of words, which reads better wider than smaller.
-            if alignment == .left, unit.lines.count == 1 || widens {
-                room = clear(Self.room(for: unit.box, beside: others, imageWidth: CGFloat(width)), beside: unit.box, of: colors[0].paper, in: pixels)
-            }
-            let lastLine = lines[unit.lines[unit.lines.count - 1]].box.height
-            let below = widens ? Self.blankBelow(unit.box, lineHeight: lastLine, width: room, beside: others, of: colors[colors.count - 1].paper, in: pixels) : 0
+            let (colors, alignment, room, below) = measure(
+                unit, lines: lines, alignments: aligns, rightToLeft: rightToLeft, widens: widens, in: pixels
+            )
             let wordLines = unit.lines.filter { lines[$0].math == nil }
             let size = median((wordLines.isEmpty ? unit.lines : wordLines).map { sizes[$0] }) ?? unit.box.height
             // A heading: a third larger than the body or more. Its weight cannot be read from its pixels
             // reliably (bold Latin is wider, so it reads as a larger size instead), but headings are set
             // bold far more often than not.
             let isHeading = unit.lines.count <= 2 && size >= bodySize * 1.3
-            // A formula drawn as its LaTeX would read as code: drawn readable instead (the text copied keeps the LaTeX).
-            var drawnText = unit.hasMath ? MathText.readable(in: text) : text
-            // A bullet read as text was painted over with the line: it comes back in front of the translation.
-            if unit.bulleted { drawnText = Bullets.drawnMark + drawnText }
             return Drawn(
-                index: index, text: drawnText, colors: colors, room: room, below: below, size: size, bold: isHeading,
+                index: index, text: unit.drawnText(text), colors: colors, room: room, below: below, size: size, bold: isHeading,
                 alignment: alignment, minimumScale: floor.map { max(Self.minimumScale, min(1, $0 / size)) } ?? Self.minimumScale
             )
         }
@@ -96,43 +82,13 @@ public enum TranslationOverlay {
         var truncated = Set<Int>()
         for unit in drawn {
             let members = units[unit.index].lines.map { lines[$0] }
-            // Placed where the text's ink was, which a box too tall for its text would put too low.
-            var box = units[unit.index].box
-            let inked = unit.colors.compactMap(\.inkRows)
-            if let top = inked.map(\.lowerBound).min(), let bottom = inked.map(\.upperBound).max(), bottom > top {
-                box = CGRect(x: box.minX, y: top, width: box.width, height: bottom - top)
-            }
-            // On its column's left edge: Vision's boxes start a few pixels apart on lines that align.
-            if unit.alignment == .left {
-                let left = lefts[units[unit.index].lines[0]]
-                box = CGRect(x: left, y: box.minY, width: box.maxX - left, height: box.height)
-            }
+            let box = inkBox(of: units[unit.index], colors: unit.colors, alignment: unit.alignment, lefts: lefts)
             let layout = Self.layout(
                 unit.text, box: box, room: unit.room, members: members, size: unit.size, bold: unit.bold,
                 language: language, color: unit.colors[0].ink, minimumScale: unit.minimumScale, widens: widens, below: unit.below
             )
             if layout.truncated { truncated.insert(unit.index) }
-            context.saveGState()
-            context.textMatrix = .identity
-            for (line, origin) in zip(layout.lines, layout.origins) {
-                // The ink on the edge, not the pen: a glyph's side bearing would set it in a little. Right
-                // to left, the line ends at the box's right edge. (Measured from the glyphs' outlines, not
-                // with `CTLineGetImageBounds`, which counts in the context's text position, by then at the
-                // end of the line before.)
-                let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-                let x: CGFloat = if ink.isNull || ink.isEmpty {
-                    origin.x
-                } else {
-                    switch unit.alignment {
-                    case .left: box.minX - ink.minX
-                    case .center: box.midX - ink.midX
-                    case .right: box.maxX - ink.maxX
-                    }
-                }
-                context.textPosition = CGPoint(x: x, y: CGFloat(height) - origin.y)
-                CTLineDraw(line, context)
-            }
-            context.restoreGState()
+            drawLines(layout.lines, origins: layout.origins, box: box, alignment: unit.alignment, height: height, in: context)
         }
         guard let rendered = context.makeImage() else { return nil }
         return Rendering(image: rendered, truncated: truncated)
@@ -153,6 +109,40 @@ public enum TranslationOverlay {
 
     enum Alignment: Equatable {
         case left, center, right
+    }
+
+    /// Measure horizontal text on the original pixels, before painting over any source lines.
+    static func measure(
+        _ unit: TranslationUnit, lines: [OCRLine], alignments: [Alignment], rightToLeft: Bool, widens: Bool, in pixels: Pixels
+    ) -> (colors: [LineColors], alignment: Alignment, room: CGFloat, below: CGFloat) {
+        let colors = unit.lines.map { LineColors(pixels: pixels, box: lines[$0].box) }
+        let members = Set(unit.lines)
+        let others = lines.indices.filter { !members.contains($0) }.map { lines[$0].box }
+        let alignment = rightToLeft ? Alignment.right : alignments[unit.lines[0]]
+        var room = unit.box.width
+        // Only flush-left text can run on to the right. A paragraph keeps its column unless its language widens.
+        if alignment == .left, unit.lines.count == 1 || widens {
+            let available = Self.room(for: unit.box, beside: others, imageWidth: CGFloat(pixels.width))
+            room = clear(available, beside: unit.box, of: colors[0].paper, in: pixels)
+        }
+        let lastLine = lines[unit.lines[unit.lines.count - 1]].box.height
+        let below = widens ? blankBelow(unit.box, lineHeight: lastLine, width: room, beside: others, of: colors[colors.count - 1].paper, in: pixels) : 0
+        return (colors, alignment, room, below)
+    }
+
+    static func inkBox(of unit: TranslationUnit, colors: [LineColors], alignment: Alignment, lefts: [CGFloat]) -> CGRect {
+        // Placed where the text's ink was, which a box too tall for its text would put too low.
+        var box = unit.box
+        let inked = colors.compactMap(\.inkRows)
+        if let top = inked.map(\.lowerBound).min(), let bottom = inked.map(\.upperBound).max(), bottom > top {
+            box = CGRect(x: box.minX, y: top, width: box.width, height: bottom - top)
+        }
+        // Vision's boxes start a few pixels apart even on lines that align.
+        if alignment == .left {
+            let left = lefts[unit.lines[0]]
+            box = CGRect(x: left, y: box.minY, width: box.maxX - left, height: box.height)
+        }
+        return box
     }
 
     /// Whether `language` is written in Chinese, Japanese or Korean, which shrink in place rather than run on.
@@ -254,14 +244,18 @@ public enum TranslationOverlay {
 
     /// What is painted over to hide a line: its box and a little more, for the descenders and accents
     /// Vision's box leaves out, but never into a line that stays.
-    static func erasure(of box: CGRect, keeping kept: [CGRect]) -> CGRect {
-        var top = box.minY - box.height * 0.12
-        var bottom = box.maxY + box.height * 0.12
-        for other in kept where other.minX < box.maxX && other.maxX > box.minX {
-            if other.maxY <= box.minY + 1 { top = max(top, other.maxY) }
-            if other.minY >= box.maxY - 1 { bottom = min(bottom, other.minY) }
+    static func erasure(of box: CGRect, keeping kept: [CGRect], padding: CGSize? = nil) -> CGRect {
+        let expanded = box.insetBy(dx: -(padding?.width ?? 2), dy: -(padding?.height ?? box.height * 0.12))
+        var left = expanded.minX, right = expanded.maxX
+        var top = expanded.minY, bottom = expanded.maxY
+        // Include the corners of the padding when checking both axes.
+        for other in kept where expanded.intersects(other) {
+            if other.maxX <= box.minX + 1 { left = max(left, min(box.minX, other.maxX)) }
+            if other.minX >= box.maxX - 1 { right = min(right, max(box.maxX, other.minX)) }
+            if other.maxY <= box.minY + 1 { top = max(top, min(box.minY, other.maxY)) }
+            if other.minY >= box.maxY - 1 { bottom = min(bottom, max(box.maxY, other.minY)) }
         }
-        return CGRect(x: box.minX - 2, y: min(top, box.minY), width: box.width + 4, height: max(bottom, box.maxY) - min(top, box.minY))
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
     /// Each line's column's left edge: lines one under the next whose left edges are within a third of a
@@ -289,14 +283,7 @@ public enum TranslationOverlay {
     /// The first column of ink in `box`, looked for within a line's height of its left edge: the first
     /// one with a pixel clearly unlike the box's surroundings.
     static func inkLeft(of box: CGRect, in pixels: Pixels) -> CGFloat? {
-        let outer = box.insetBy(dx: -2, dy: -2).integral.intersection(CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
-        guard !outer.isNull, outer.width >= 3, outer.height >= 3 else { return nil }
-        let left = Int(outer.minX), right = Int(outer.maxX) - 1, top = Int(outer.minY), bottom = Int(outer.maxY) - 1
-        var border: [(Int, Int, Int)] = []
-        for x in left...right { border.append(pixels.rgb(x, top)); border.append(pixels.rgb(x, bottom)) }
-        for y in top...bottom { border.append(pixels.rgb(left, y)); border.append(pixels.rgb(right, y)) }
-        func channel(_ pick: ((Int, Int, Int)) -> Int) -> Int { border.map(pick).sorted()[border.count / 2] }
-        let paper = (channel { $0.0 }, channel { $0.1 }, channel { $0.2 })
+        guard let (left, right, top, bottom, paper) = LineColors.border(of: box, in: pixels) else { return nil }
         let end = min(right, left + 1 + Int(box.height * 1.5))
         guard left + 1 < end else { return nil }
         for x in (left + 1)..<end {
@@ -363,7 +350,7 @@ public enum TranslationOverlay {
         return result
     }
 
-    private static func median(_ values: [CGFloat]) -> CGFloat? {
+    static func median(_ values: [CGFloat]) -> CGFloat? {
         guard !values.isEmpty else { return nil }
         return values.sorted()[values.count / 2]
     }
@@ -441,19 +428,28 @@ public enum TranslationOverlay {
                 return place(lines, in: box, pitch: pitch * step.scale, scale: step.scale, truncated: false, fromTop: grows)
             }
         }
-        // Cut short: as many lines as the box (and the room below) holds, the last one ending in an ellipsis.
+        // The exact readable floor can fall between the scale steps and still fit in full.
         let small = font(size: size * minimumScale, bold: bold, language: language)
         let linePitch = pitch * minimumScale
-        var lines = typeset(text, font: small, width: width, color: color)
+        let lines = typeset(text, font: small, width: width, color: color)
         let fitting = max(1, Int((capacity + (widens ? below : 0)) / linePitch))
-        if lines.count > fitting {
-            let lastRange = CTLineGetStringRange(lines[fitting - 1])
-            let rest = (text as NSString).substring(from: lastRange.location)
-            let full = CTLineCreateWithAttributedString(attributedString(rest, font: small, color: color))
-            let ellipsis = CTLineCreateWithAttributedString(attributedString("…", font: small, color: color))
-            lines = Array(lines.prefix(fitting - 1)) + [CTLineCreateTruncatedLine(full, Double(width), .end, ellipsis) ?? full]
-        }
-        return place(lines, in: box, pitch: linePitch, scale: minimumScale, truncated: true, fromTop: CGFloat(lines.count) * linePitch > capacity)
+        let visible = fittingLines(lines, count: fitting, text: text, font: small, width: width, color: color)
+        return place(
+            visible, in: box, pitch: linePitch, scale: minimumScale, truncated: lines.count > fitting,
+            fromTop: CGFloat(visible.count) * linePitch > capacity
+        )
+    }
+
+    /// Keep the visible prefix, ending its last line with an ellipsis when more lines follow.
+    static func fittingLines(_ lines: [CTLine], count: Int, text: String, font: CTFont, width: CGFloat, color: CGColor) -> [CTLine] {
+        guard count > 0 else { return [] }
+        guard lines.count > count else { return lines }
+        let range = CTLineGetStringRange(lines[count - 1])
+        let rest = (text as NSString).substring(from: range.location)
+        let full = CTLineCreateWithAttributedString(attributedString(rest, font: font, color: color))
+        let ellipsis = CTLineCreateWithAttributedString(attributedString("…", font: font, color: color))
+        let last = CTLineCreateTruncatedLine(full, Double(width), .end, ellipsis) ?? ellipsis
+        return Array(lines.prefix(count - 1)) + [last]
     }
 
     /// The system font for the target language (Chinese in PingFang, Japanese in Hiragino), semibold for
@@ -463,7 +459,7 @@ public enum TranslationOverlay {
             ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
     }
 
-    private static func typeset(_ text: String, font: CTFont, width: CGFloat, color: CGColor) -> [CTLine] {
+    static func typeset(_ text: String, font: CTFont, width: CGFloat, color: CGColor) -> [CTLine] {
         let framesetter = CTFramesetterCreateWithAttributedString(attributedString(text, font: font, color: color))
         let path = CGPath(rect: CGRect(x: 0, y: 0, width: max(width, CTFontGetSize(font)), height: 100_000), transform: nil)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
@@ -480,18 +476,45 @@ public enum TranslationOverlay {
     /// Lines stacked at `pitch` from the box's left edge, the block centered in the box's height, or, grown into the
     /// room below (`fromTop`), from the box's top.
     private static func place(_ lines: [CTLine], in box: CGRect, pitch: CGFloat, scale: CGFloat, truncated: Bool, fromTop: Bool = false) -> Layout {
+        let origins = baselineOrigins(for: lines, in: box, pitch: pitch, fromTop: fromTop)
+        return Layout(lines: lines, origins: origins, scale: scale, truncated: truncated)
+    }
+
+    static func baselineOrigins(for lines: [CTLine], in box: CGRect, pitch: CGFloat, fromTop: Bool = false) -> [CGPoint] {
         let height = CGFloat(lines.count) * pitch
         let top = fromTop ? box.minY : box.midY - height / 2
-        let origins = lines.indices.map { index -> CGPoint in
+        return lines.indices.map { index -> CGPoint in
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            CTLineGetTypographicBounds(lines[index], &ascent, &descent, &leading)
+            CTLineGetTypographicBounds(lines[index], &ascent, &descent, nil)
             // The baseline sits where the line's type is centered in its slot.
             let slotMiddle = top + pitch * (CGFloat(index) + 0.5)
             return CGPoint(x: box.minX, y: slotMiddle + (ascent - descent) / 2)
         }
-        return Layout(lines: lines, origins: origins, scale: scale, truncated: truncated)
+    }
+
+    static func drawLines(
+        _ lines: [CTLine], origins: [CGPoint], box: CGRect, alignment: Alignment, height: Int, in context: CGContext
+    ) {
+        context.saveGState()
+        context.textMatrix = .identity
+        for (line, origin) in zip(lines, origins) {
+            // Align the ink to the edge. Glyph side bearings inset the pen, and CTLineGetImageBounds
+            // includes the context's current text position at the end of the previous line.
+            let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            let x: CGFloat = if ink.isNull || ink.isEmpty {
+                origin.x
+            } else {
+                switch alignment {
+                case .left: box.minX - ink.minX
+                case .center: box.midX - ink.midX
+                case .right: box.maxX - ink.maxX
+                }
+            }
+            context.textPosition = CGPoint(x: x, y: CGFloat(height) - origin.y)
+            CTLineDraw(line, context)
+        }
+        context.restoreGState()
     }
 }
 
@@ -509,7 +532,9 @@ struct Pixels {
             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ), let data = context.data else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return body(Pixels(base: data.assumingMemoryBound(to: UInt8.self), width: image.width, height: image.height, bytesPerRow: context.bytesPerRow))
+        return withExtendedLifetime(context) {
+            body(Pixels(base: data.assumingMemoryBound(to: UInt8.self), width: image.width, height: image.height, bytesPerRow: context.bytesPerRow))
+        }
     }
 
     /// The color at `x`, `y` (top-left origin), as red, green, blue from 0 to 255.
@@ -539,20 +564,24 @@ struct LineColors {
         abs(pixel.0 - other.0) + abs(pixel.1 - other.1) + abs(pixel.2 - other.2)
     }
 
-    init(pixels: Pixels, box: CGRect) {
+    fileprivate static func border(of box: CGRect, in pixels: Pixels) -> (Int, Int, Int, Int, (Int, Int, Int))? {
         let outer = box.insetBy(dx: -2, dy: -2).integral.intersection(CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
-        guard !outer.isNull, outer.width >= 3, outer.height >= 3 else {
+        guard !outer.isNull, outer.width >= 3, outer.height >= 3 else { return nil }
+        let left = Int(outer.minX), right = Int(outer.maxX) - 1, top = Int(outer.minY), bottom = Int(outer.maxY) - 1
+        var border: [(Int, Int, Int)] = []
+        for x in left...right { border.append(pixels.rgb(x, top)); border.append(pixels.rgb(x, bottom)) }
+        for y in top...bottom { border.append(pixels.rgb(left, y)); border.append(pixels.rgb(right, y)) }
+        return (left, right, top, bottom, median(border))
+    }
+
+    init(pixels: Pixels, box: CGRect) {
+        guard let (left, right, top, bottom, paper) = Self.border(of: box, in: pixels) else {
             background = CGColor(gray: 1, alpha: 1)
             ink = CGColor(gray: 0, alpha: 1)
             paper = (255, 255, 255)
             inkRows = nil
             return
         }
-        let left = Int(outer.minX), right = Int(outer.maxX) - 1, top = Int(outer.minY), bottom = Int(outer.maxY) - 1
-        var border: [(Int, Int, Int)] = []
-        for x in left...right { border.append(pixels.rgb(x, top)); border.append(pixels.rgb(x, bottom)) }
-        for y in top...bottom { border.append(pixels.rgb(left, y)); border.append(pixels.rgb(right, y)) }
-        let paper = Self.median(border)
         self.paper = paper
         var inked: [(pixel: (Int, Int, Int), distance: Int)] = []
         var firstRow: Int?

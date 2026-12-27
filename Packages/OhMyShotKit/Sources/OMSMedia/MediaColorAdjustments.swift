@@ -189,11 +189,13 @@ nonisolated public struct MediaColorAdjustments: Codable, Hashable, Sendable {
 
     /// Generates small preview thumbnails for every filter from `source` in one pass.
     public static func filterThumbnails(from source: CGImage, maxSide: Int = 96) -> [MediaImageFilter: CGImage] {
+        guard !Task.isCancelled else { return [:] }
         let base = downscale(source, maxSide: maxSide) ?? source
         let baseCI = CIImage(cgImage: base)
         let colorSpace = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         var result: [MediaImageFilter: CGImage] = [.none: base]
         for filter in MediaImageFilter.allCases where filter != .none {
+            guard !Task.isCancelled else { return [:] }
             let filtered = applyFilter(filter, to: baseCI).cropped(to: baseCI.extent)
             if let rendered = sharedContext.createCGImage(filtered, from: baseCI.extent, format: .RGBA8, colorSpace: colorSpace) {
                 result[filter] = rendered
@@ -219,6 +221,19 @@ nonisolated public struct MediaColorAdjustments: Codable, Hashable, Sendable {
     }
 
     private static func applyFilter(_ filter: MediaImageFilter, to input: CIImage) -> CIImage {
+        func photoEffect(_ effect: CIFilter & CIPhotoEffect) -> CIImage {
+            effect.inputImage = input
+            return effect.outputImage ?? input
+        }
+
+        func temperature(_ target: CGFloat, tint: CGFloat) -> CIImage {
+            let temp = CIFilter.temperatureAndTint()
+            temp.inputImage = input
+            temp.neutral = CIVector(x: 6500, y: 0)
+            temp.targetNeutral = CIVector(x: target, y: tint)
+            return temp.outputImage ?? input
+        }
+
         switch filter {
         case .none:
             return input
@@ -231,62 +246,24 @@ nonisolated public struct MediaColorAdjustments: Codable, Hashable, Sendable {
             controls.contrast = 1.12
             controls.saturation = 1.18
             return controls.outputImage ?? input
-        case .warm:
-            let temp = CIFilter.temperatureAndTint()
-            temp.inputImage = input
-            temp.neutral = CIVector(x: 6500, y: 0)
-            temp.targetNeutral = CIVector(x: 5000, y: 12)
-            return temp.outputImage ?? input
-        case .cool:
-            let temp = CIFilter.temperatureAndTint()
-            temp.inputImage = input
-            temp.neutral = CIVector(x: 6500, y: 0)
-            temp.targetNeutral = CIVector(x: 8400, y: -8)
-            return temp.outputImage ?? input
-        case .chrome:
-            let f = CIFilter.photoEffectChrome()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .fade:
-            let f = CIFilter.photoEffectFade()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .instant:
-            let f = CIFilter.photoEffectInstant()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .process:
-            let f = CIFilter.photoEffectProcess()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .transfer:
-            let f = CIFilter.photoEffectTransfer()
-            f.inputImage = input
-            return f.outputImage ?? input
+        case .warm: return temperature(5000, tint: 12)
+        case .cool: return temperature(8400, tint: -8)
+        case .chrome: return photoEffect(CIFilter.photoEffectChrome())
+        case .fade: return photoEffect(CIFilter.photoEffectFade())
+        case .instant: return photoEffect(CIFilter.photoEffectInstant())
+        case .process: return photoEffect(CIFilter.photoEffectProcess())
+        case .transfer: return photoEffect(CIFilter.photoEffectTransfer())
         case .sepia:
             let f = CIFilter.sepiaTone()
             f.inputImage = input
             f.intensity = 0.85
             return f.outputImage ?? input
-        case .mono:
-            let f = CIFilter.photoEffectMono()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .tonal:
-            let f = CIFilter.photoEffectTonal()
-            f.inputImage = input
-            return f.outputImage ?? input
-        case .noir:
-            let f = CIFilter.photoEffectNoir()
-            f.inputImage = input
-            return f.outputImage ?? input
+        case .mono: return photoEffect(CIFilter.photoEffectMono())
+        case .tonal: return photoEffect(CIFilter.photoEffectTonal())
+        case .noir: return photoEffect(CIFilter.photoEffectNoir())
         case .cinematic:
-            let temp = CIFilter.temperatureAndTint()
-            temp.inputImage = input
-            temp.neutral = CIVector(x: 6500, y: 0)
-            temp.targetNeutral = CIVector(x: 5800, y: 6)
             let controls = CIFilter.colorControls()
-            controls.inputImage = temp.outputImage ?? input
+            controls.inputImage = temperature(5800, tint: 6)
             controls.contrast = 1.16
             controls.saturation = 0.92
             controls.brightness = -0.02

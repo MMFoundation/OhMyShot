@@ -40,31 +40,31 @@ struct CaptureLauncherModel {
         .recordScreen, .allInOne, .selfTimer, .pinArea,
     ]
 
-    private var commands: [Entry] { visible(captureEntries + toolEntries + pinEntries + historyEntries) }
+    /// Settings reorders the full set of commands, including temporarily hidden and promoted shortcuts.
+    private var commands: [Entry] { captureEntries + toolEntries + pinEntries + historyEntries }
 
-    var captureTiles: [Entry] { arranged(allCaptureTiles) }
+    var captureTiles: [Entry] { arranged(allCaptureTiles.filter { !Self.isStatus($0) }) }
 
-    var toolTiles: [Entry] { arranged(allToolTiles) }
+    var toolTiles: [Entry] { arranged(allToolTiles.filter { !Self.isStatus($0) }) }
 
-    /// The ways to capture as tiles, in their own order, those left out in Settings too.
     var allCaptureTiles: [Entry] {
-        Self.captureShortcuts.compactMap { shortcut in commands.first { $0.shortcut == shortcut && !Self.isStatus($0) } }
+        let candidates = commands
+        return Self.captureShortcuts.compactMap { shortcut in candidates.first { $0.shortcut == shortcut } }
     }
 
-    /// Every other command with a shortcut as a tile, in the status menu's order, those left out in Settings too.
     var allToolTiles: [Entry] {
-        commands.filter { entry in !Self.isStatus(entry) && (entry.shortcut.map { !Self.captureShortcuts.contains($0) } ?? false) }
+        commands.filter { $0.shortcut.map { !Self.captureShortcuts.contains($0) } ?? false }
     }
 
     /// Commands that exist only while something runs (a waiting update, cancelling a scrolling capture,
     /// self-timer, drawing on screen, live translation, or a Studio export): they lead the launcher, so they are one click away.
     var activeEntries: [Entry] {
-        visible(priorityEntries) + commands.filter(Self.isStatus)
+        visible(priorityEntries) + visible(commands).filter(Self.isStatus)
     }
 
     /// All commands without a shortcut in More, in their default order, including hidden ones.
     var allMoreRows: [Entry] {
-        commands.filter { $0.shortcut == nil && !Self.isStatus($0) }
+        commands.filter { $0.kind == .item && $0.shortcut == nil && !Self.isStatus($0) }
     }
 
     /// Visible commands without a shortcut in More, in the user's chosen order.
@@ -74,7 +74,7 @@ struct CaptureLauncherModel {
 
     /// All Images & Pins rows in their default order, including hidden ones.
     var allImageRows: [Entry] {
-        visible(imageEntries)
+        imageEntries.filter { $0.kind == .item }
     }
 
     /// Visible Images & Pins rows in the user's chosen order.
@@ -84,7 +84,7 @@ struct CaptureLauncherModel {
 
     /// All customizable App & Help rows in their default order (excluding Debug and Quit, which stay reachable).
     var allCustomizableAppRows: [Entry] {
-        visible(appEntries) + [
+        appEntries.filter { $0.kind == .item } + [
             // Every shortcut, those without a tile too (Capture Previous Area, Copy Latest Capture, and the rest).
             .init(id: "keyboardShortcuts", title: String(localized: "Keyboard Shortcuts…", bundle: .module), systemImage: "command") { editShortcut(nil) },
         ]
@@ -132,7 +132,7 @@ struct CaptureLauncherModel {
     }
 
     private func arranged(_ entries: [Entry]) -> [Entry] {
-        tileLayout.arranged(entries) { $0.customizationID }
+        tileLayout.arranged(visible(entries)) { $0.customizationID }
     }
 
     // MARK: The arrow keys' path
@@ -160,42 +160,46 @@ struct CaptureLauncherModel {
         let isTileGrid: Bool
         let columns: Int
         let firstRow: Int
-        let rowCount: Int
     }
 
     static let tileColumns = 4
     static let rowColumns = 2
 
-    /// Ordered visual slices corresponding 1:1 with `rows` so keyboard navigation always matches what is on screen.
-    var sectionSlices: [SectionSlice] {
+    /// Rendering and keyboard focus must agree even when active commands change while the launcher is open.
+    struct Layout {
+        let active: [Entry]
+        let slices: [SectionSlice]
+
+        var rows: [Row] {
+            active.map { Row(entries: [$0], columns: 1) }
+                + slices.flatMap { slice in
+                    slice.entries.chunked(slice.columns).map { Row(entries: Array($0), columns: slice.columns) }
+                }
+        }
+    }
+
+    var layout: Layout {
         let compact = style == .compactList
+        let active = activeEntries
         var slices: [SectionSlice] = []
-        var nextRow = activeEntries.count
+        var nextRow = active.count
         for section in orderedSections {
             let items = entries(for: section)
             guard !items.isEmpty else { continue }
             let isTiles = !compact && (section == .capture || section == .tools)
             let cols = compact ? 1 : (isTiles ? Self.tileColumns : Self.rowColumns)
-            let count = items.chunked(cols).count
-            slices.append(SectionSlice(section: section, entries: items, isTileGrid: isTiles, columns: cols, firstRow: nextRow, rowCount: count))
-            nextRow += count
+            slices.append(SectionSlice(section: section, entries: items, isTileGrid: isTiles, columns: cols, firstRow: nextRow))
+            nextRow += (items.count + cols - 1) / cols
         }
         // If the user hid the App section completely, keep Debug/Quit reachable at the bottom.
-        if !showsAppSection, !footerRows.isEmpty {
+        if !showsAppSection {
             let cols = compact ? 1 : Self.rowColumns
-            let count = footerRows.chunked(cols).count
-            slices.append(SectionSlice(section: nil, entries: footerRows, isTileGrid: false, columns: cols, firstRow: nextRow, rowCount: count))
+            slices.append(SectionSlice(section: nil, entries: footerRows, isTileGrid: false, columns: cols, firstRow: nextRow))
         }
-        return slices
+        return Layout(active: active, slices: slices)
     }
 
-    /// Every command in the order the launcher lays them out.
-    var rows: [Row] {
-        activeEntries.map { Row(entries: [$0], columns: 1) }
-            + sectionSlices.flatMap { slice in
-                slice.entries.chunked(slice.columns).map { Row(entries: Array($0), columns: slice.columns) }
-            }
-    }
+    var rows: [Row] { layout.rows }
 
     /// Where an arrow key takes the highlight from `cell`, in rows of `counts` commands laid out `columns` wide,
     /// passing over what is dimmed. From nothing, Down and Right start at the first command and Up and Left in the
@@ -254,15 +258,77 @@ struct CaptureLauncherModel {
 /// a menu has it.
 @Observable
 final class LauncherHighlight {
-    var cell: CaptureLauncherModel.Cell?
-    /// Whether the arrow keys put the highlight there. Return and Space then press it, and it is ringed in the accent.
+    typealias Cell = CaptureLauncherModel.Cell
+    typealias Row = CaptureLauncherModel.Row
+
+    /// The same shortcut can switch from starting a timer to cancelling it while the launcher is open.
+    private struct Command: Equatable {
+        let id: String
+        let title: String
+        let active: Bool
+
+        init(_ entry: StatusItemController.Entry) {
+            id = entry.customizationID
+            title = entry.currentTitle?() ?? entry.title
+            active = entry.isActiveStatus?() == true
+        }
+    }
+
+    var cell: Cell?
     var fromKeys = false
-    /// Counts Return and Space on the highlighted command; the command's own button answers each.
-    var presses = 0
+    private var selected: Command?
+    private var pressed: Command?
+    private(set) var presses = 0
     /// Where the pointer was when the arrow keys last moved the highlight.
     var keysPointer: CGPoint?
 
-    func hover(_ cell: CaptureLauncherModel.Cell, inside: Bool, pointer: CGPoint) {
+    func clear() {
+        cell = nil
+        selected = nil
+        pressed = nil
+        fromKeys = false
+        keysPointer = nil
+    }
+
+    /// A live refresh may insert a priority row or remove a tool under a stationary pointer.
+    func currentCell(in rows: @autoclosure () -> [Row]) -> Cell? {
+        guard fromKeys, let selected else { return cell }
+        for (row, group) in rows().enumerated() {
+            if let column = group.entries.firstIndex(where: { $0.customizationID == selected.id && Command($0) == selected }) {
+                return group.entries[column].isEnabled?() == false ? nil : Cell(row: row, column: column)
+            }
+        }
+        return nil
+    }
+
+    func move(_ direction: CaptureLauncherModel.Direction, in rows: [Row], pointer: CGPoint) {
+        cell = CaptureLauncherModel.move(from: currentCell(in: rows), direction,
+                                        rows: rows.map { ($0.entries.count, $0.columns) }) { cell in
+            rows[cell.row].entries[cell.column].isEnabled?() != false
+        }
+        selected = cell.map { Command(rows[$0.row].entries[$0.column]) }
+        fromKeys = selected != nil
+        keysPointer = pointer
+    }
+
+    func press(in rows: @autoclosure () -> [Row]) -> Bool {
+        guard fromKeys else { return false }
+        guard let current = currentCell(in: rows()), let selected else {
+            // Consume the key instead of letting the newly focused button act on a stale selection.
+            clear()
+            return true
+        }
+        cell = current
+        pressed = selected
+        presses += 1
+        return true
+    }
+
+    func didPress(_ entry: StatusItemController.Entry) -> Bool {
+        pressed == Command(entry) && entry.isHidden?() != true && entry.isEnabled?() != false
+    }
+
+    func hover(_ cell: Cell, inside: Bool, pointer: CGPoint) {
         if inside {
             guard !fromKeys || pointer != keysPointer else { return }
             self.cell = cell
@@ -300,8 +366,8 @@ struct CaptureLauncherView: View {
         let _ = shortcutSession.revision
         // Only alive while the popover is open. Re-read countdowns, cancellations, and menu availability.
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let active = model.activeEntries
-            let slices = model.sectionSlices
+            let layout = model.layout
+            let selected = highlight.currentCell(in: layout.rows)
             let content = VStack(alignment: .leading, spacing: 0) {
                 header
                 if let banner = inlineShortcutBanner {
@@ -315,16 +381,16 @@ struct CaptureLauncherView: View {
                         .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .padding(.bottom, 6)
                 }
-                if !active.isEmpty {
+                if !layout.active.isEmpty {
                     VStack(spacing: model.style == .compactList ? 2 : 4) {
-                        ForEach(Array(active.enumerated()), id: \.offset) { index, entry in
-                            row(entry, at: Cell(row: index, column: 0), emphasized: true)
+                        ForEach(Array(layout.active.enumerated()), id: \.offset) { index, entry in
+                            row(entry, at: Cell(row: index, column: 0), selected: selected, emphasized: true)
                         }
                     }
                     Divider().padding(.horizontal, 8).padding(.vertical, model.style == .compactList ? 6 : 8)
                 }
-                ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-                    sectionView(slice, isFirst: index == 0)
+                ForEach(Array(layout.slices.enumerated()), id: \.offset) { index, slice in
+                    sectionView(slice, isFirst: index == 0, selected: selected)
                 }
             }
             .padding(model.style == .compactList ? 6 : 8)
@@ -335,7 +401,7 @@ struct CaptureLauncherView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(width: launcherWidth)
                     .frame(maxHeight: maxHeight)
-                    .onChange(of: highlight.fromKeys ? highlight.cell : nil) { _, cell in
+                    .onChange(of: highlight.fromKeys ? selected : nil) { _, cell in
                         if let cell { proxy.scrollTo(cell) }
                     }
             }
@@ -361,7 +427,7 @@ struct CaptureLauncherView: View {
     }
 
     @ViewBuilder
-    private func sectionView(_ slice: CaptureLauncherModel.SectionSlice, isFirst: Bool) -> some View {
+    private func sectionView(_ slice: CaptureLauncherModel.SectionSlice, isFirst: Bool, selected: Cell?) -> some View {
         if model.style == .compactList {
             if !isFirst {
                 Divider().padding(.horizontal, 8).padding(.vertical, 5)
@@ -373,7 +439,7 @@ struct CaptureLauncherView: View {
             }
             VStack(spacing: 1) {
                 ForEach(Array(slice.entries.enumerated()), id: \.offset) { rowIndex, entry in
-                    compactRow(entry, at: Cell(row: slice.firstRow + rowIndex, column: 0))
+                    compactRow(entry, at: Cell(row: slice.firstRow + rowIndex, column: 0), selected: selected)
                 }
             }
         } else if slice.isTileGrid {
@@ -382,7 +448,7 @@ struct CaptureLauncherView: View {
             } else if !isFirst {
                 Divider().padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 6)
             }
-            tiles(slice.entries, firstRow: slice.firstRow)
+            tiles(slice.entries, firstRow: slice.firstRow, selected: selected)
         } else {
             let title = sectionHeader(for: slice.section, isFirst: isFirst)
             if !isFirst {
@@ -397,7 +463,8 @@ struct CaptureLauncherView: View {
                 ForEach(Array(slice.entries.chunked(CaptureLauncherModel.rowColumns).enumerated()), id: \.offset) { rowIndex, pair in
                     HStack(alignment: .top, spacing: 4) {
                         ForEach(Array(pair.enumerated()), id: \.offset) { column, entry in
-                            row(entry, at: Cell(row: slice.firstRow + rowIndex, column: column)).frame(maxWidth: .infinity)
+                            row(entry, at: Cell(row: slice.firstRow + rowIndex, column: column), selected: selected)
+                                .frame(maxWidth: .infinity)
                         }
                         if pair.count == 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
                     }
@@ -416,22 +483,22 @@ struct CaptureLauncherView: View {
         }
     }
 
-    private func row(_ entry: Entry, at cell: Cell, emphasized: Bool = false) -> some View {
+    private func row(_ entry: Entry, at cell: Cell, selected: Cell?, emphasized: Bool = false) -> some View {
         LauncherRow(
-            entry: entry, emphasized: emphasized, isHighlighted: highlight.cell == cell,
-            isRinged: highlight.cell == cell && highlight.fromKeys, presses: highlight.presses,
+            entry: entry, emphasized: emphasized, isHighlighted: selected == cell,
+            isRinged: selected == cell && highlight.fromKeys, highlight: highlight,
             hover: { hover(cell, $0) }, perform: performAndStopRecording, showMenu: showMenu,
-            onHide: hideAction(for: entry), onCustomize: customizeAction
+            onHide: emphasized ? nil : hideAction(for: entry), onCustomize: customizeAction
         )
         .id(cell)
     }
 
-    private func compactRow(_ entry: Entry, at cell: Cell) -> some View {
+    private func compactRow(_ entry: Entry, at cell: Cell, selected: Cell?) -> some View {
         CompactLauncherRow(
             entry: entry,
-            isHighlighted: highlight.cell == cell,
-            isRinged: highlight.cell == cell && highlight.fromKeys,
-            presses: highlight.presses,
+            isHighlighted: selected == cell,
+            isRinged: selected == cell && highlight.fromKeys,
+            highlight: highlight,
             shortcutSession: shortcutSession,
             hover: { hover(cell, $0) },
             perform: performAndStopRecording,
@@ -454,6 +521,7 @@ struct CaptureLauncherView: View {
         guard let hideItem = model.hideItem, entry.isCustomizableInMenuBar else { return nil }
         let id = entry.customizationID
         return {
+            guard entry.isCustomizableInMenuBar else { return }
             shortcutSession.stop()
             hideItem(id)
         }
@@ -516,7 +584,7 @@ struct CaptureLauncherView: View {
         .padding(.bottom, model.style == .compactList ? 6 : 8)
     }
 
-    private func tiles(_ entries: [Entry], firstRow: Int) -> some View {
+    private func tiles(_ entries: [Entry], firstRow: Int, selected: Cell?) -> some View {
         let columns = CaptureLauncherModel.tileColumns
         return Grid(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(entries.chunked(columns).enumerated()), id: \.offset) { rowIndex, row in
@@ -525,9 +593,9 @@ struct CaptureLauncherView: View {
                         let cell = Cell(row: firstRow + rowIndex, column: column)
                         LauncherTile(
                             entry: entry,
-                            isHighlighted: highlight.cell == cell,
-                            isRinged: highlight.cell == cell && highlight.fromKeys,
-                            presses: highlight.presses,
+                            isHighlighted: selected == cell,
+                            isRinged: selected == cell && highlight.fromKeys,
+                            highlight: highlight,
                             shortcutSession: shortcutSession,
                             hover: { hover(cell, $0) },
                             perform: performAndStopRecording,

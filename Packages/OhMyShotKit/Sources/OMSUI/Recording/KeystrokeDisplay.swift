@@ -11,10 +11,11 @@ import QuartzCore
 /// take it in from the start; only the capsule comes and goes.
 public final class KeystrokeDisplay {
     private var panel: NSPanel?
-    private let capsule = CALayer()
-    private let label = CATextLayer()
+    let capsule = CALayer()
+    let label = CATextLayer()
     private var caption: KeystrokeCaption
     private var fade: Task<Void, Never>?
+    private var isPaused = false
 
     /// How far up from the bottom of what is recorded the capsule reaches: the control bar keeps above it.
     public static let reservedHeight: CGFloat = bottom + height
@@ -27,6 +28,8 @@ public final class KeystrokeDisplay {
     private static let height: CGFloat = 52
     /// Room around the capsule for its shadow: twice its blur (8) and its drop (2).
     private static let margin: CGFloat = 8 * 2 + 2
+    private static let padding: CGFloat = 22
+    private static let panelHeight = height + 2 * margin
 
     public init(mode: KeystrokeMode) {
         caption = KeystrokeCaption(mode: mode)
@@ -39,26 +42,61 @@ public final class KeystrokeDisplay {
 
     /// Puts the (empty) display at the bottom of `area`, in global points.
     public func show(in area: CGRect) {
-        let frame = CGRect(x: area.minX, y: area.minY + Self.bottom - Self.margin, width: area.width, height: Self.height + Self.margin * 2)
+        guard let frame = Self.panelFrame(in: area) else { return hide() }
         let panel = self.panel ?? makePanel()
         panel.setFrame(frame, display: false)
         panel.orderFrontRegardless()
         self.panel = panel
+        resume()
         layout()
     }
 
-    public func hide() {
+    static func panelFrame(in area: CGRect) -> CGRect? {
+        // Keep at least 13-point type and leave room for a glyph even for a narrow area.
+        guard scale(in: area.size) >= 0.5 else { return nil }
+        let height = min(panelHeight, area.height)
+        let y = min(area.minY + bottom - margin, area.maxY - height)
+        return CGRect(x: area.minX, y: y, width: area.width, height: height)
+    }
+
+    private static func scale(in size: CGSize) -> CGFloat {
+        min(1, size.width / (2 * (margin + padding) + 40), size.height / panelHeight)
+    }
+
+    /// Clear the layers immediately while retaining the window in the capture filter.
+    public func pause() {
+        isPaused = true
         fade?.cancel()
         fade = nil
         caption.clear()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        capsule.removeAllAnimations()
+        label.removeAllAnimations()
+        capsule.opacity = 0
+        label.string = nil
+        CATransaction.commit()
+    }
+
+    public func resume() {
+        isPaused = false
+    }
+
+    public func hide() {
+        pause()
         panel?.orderOut(nil)
         panel = nil
     }
 
+    func updateCaption(for key: Keystroke) -> Bool {
+        guard !isPaused, caption.add(key) else { return false }
+        label.string = caption.text
+        return true
+    }
+
     /// Takes a key pressed; shows it when the mode does.
     public func take(_ key: Keystroke) {
-        guard panel != nil, caption.add(key) else { return }
-        label.string = caption.text
+        guard panel != nil, updateCaption(for: key) else { return }
         applyAppearance()
         layout()
         setVisible(true)
@@ -77,13 +115,8 @@ public final class KeystrokeDisplay {
         capsule.opacity = 0
         capsule.shadowColor = .black
         capsule.shadowOpacity = 0.18
-        capsule.shadowRadius = 8
-        capsule.shadowOffset = CGSize(width: 0, height: -2)
-        label.font = Theme.Typeface.reading(size: Self.fontSize, weight: .semibold)
-        label.fontSize = Self.fontSize
         label.alignmentMode = .center
         label.truncationMode = .start
-        label.contentsScale = panel.backingScaleFactor
         capsule.addSublayer(label)
         host.addSublayer(capsule)
         return panel
@@ -105,19 +138,31 @@ public final class KeystrokeDisplay {
 
     /// The capsule around the caption, centered at the bottom of the panel.
     private func layout() {
-        guard let view = panel?.contentView else { return }
-        let font = Theme.Typeface.reading(size: Self.fontSize, weight: .semibold)
+        guard let panel, let view = panel.contentView else { return }
+        layout(in: view.bounds.size, backingScale: panel.backingScaleFactor)
+    }
+
+    func layout(in size: CGSize, backingScale: CGFloat) {
+        let scale = Self.scale(in: size)
+        guard scale >= 0.5 else { return }
+        let height = Self.height * scale
+        let padding = Self.padding * scale
+        let font = Theme.Typeface.reading(size: Self.fontSize * scale, weight: .semibold)
         let text = (label.string as? String) ?? ""
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        let width = min(max(textWidth + 44, Self.height), view.bounds.width - Self.margin * 2)
+        let width = min(max(textWidth + 2 * padding, height), size.width - Self.margin * 2 * scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        capsule.frame = CGRect(x: (view.bounds.width - width) / 2, y: Self.margin, width: width, height: Self.height)
-        capsule.cornerRadius = Self.height / 2
-        capsule.shadowPath = CGPath(roundedRect: capsule.bounds, cornerWidth: Self.height / 2, cornerHeight: Self.height / 2, transform: nil)
+        capsule.frame = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        capsule.cornerRadius = height / 2
+        capsule.shadowRadius = 8 * scale
+        capsule.shadowOffset = CGSize(width: 0, height: -2 * scale)
+        capsule.shadowPath = CGPath(roundedRect: capsule.bounds, cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
         let lineHeight = ceil(font.ascender - font.descender)
-        label.frame = CGRect(x: 22, y: (Self.height - lineHeight) / 2, width: width - 44, height: lineHeight)
-        label.contentsScale = panel?.backingScaleFactor ?? 2
+        label.font = font
+        label.fontSize = font.pointSize
+        label.frame = CGRect(x: padding, y: (height - lineHeight) / 2, width: width - 2 * padding, height: lineHeight)
+        label.contentsScale = backingScale
         CATransaction.commit()
     }
 

@@ -18,6 +18,9 @@ enum PinAnnotationChecks {
         root.settings.pinsComeBack = false
         root.settings.pinsAppearInCaptures = true
         root.settings.historyRetention = .never
+        let board = NSPasteboard(name: .init("PinAnnotationChecks-\(UUID())"))
+        root.files.pasteboard = board
+        defer { board.releaseGlobally() }
         let context = CGContext(data: nil, width: 240, height: 144, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let image = context.makeImage()!
@@ -25,7 +28,17 @@ enum PinAnnotationChecks {
         let output: ScreenshotOutput? = source == "file" ? ScreenshotOutput(format: .jpeg, addsBorder: true) : nil
         var originalID: UUID?
         var pinID: UUID?
-        if source == "share" {
+        if source == "clipboard-data" || source == "clipboard-file" {
+            root.settings.fileNamePattern = "Clipboard-{counter}"
+            if source == "clipboard-data" {
+                precondition(board.setData(data, forType: .png))
+            } else {
+                let file = home.appending(path: "From Finder.png")
+                try data.write(to: file)
+                precondition(board.writeObjects([file as NSURL]))
+            }
+            root.handle(.openFromClipboard, from: .hotkey)
+        } else if source == "share" {
             let batch = try ShareInbox.standard().newBatch()
             try batch.store(data, named: "Shared.png", type: .png)
             root.receiveShared(ShareHandoff(batch: batch.id, action: .annotate))
@@ -65,6 +78,11 @@ enum PinAnnotationChecks {
         precondition(editor.session.base.width == image.width && editor.session.base.height == image.height)
         let items = root.history.items()
         precondition(items.count == 1 && items[0].pixelsPerPoint == 2 && items[0].output == output)
+        if source == "clipboard-data" {
+            precondition(items[0].fileName.hasPrefix("Clipboard-") && items[0].isTemplateNamed == true)
+        } else if source == "clipboard-file" {
+            precondition(items[0].fileName == "From Finder.png" && items[0].isTemplateNamed != true)
+        }
         if let originalID { precondition(items[0].id == originalID) }
         precondition(root.originatingPins[items[0].id] == (originalID == nil ? pinID : nil))
         print("Annotate opened the \(source) picture and preserved its history and scale.")

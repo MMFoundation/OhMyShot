@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 ///   --pack DIR         also run L2 ("l2") with the PP-OCR model pack in DIR (Tools/model-packs/ppocr_pack.py), and L1
 ///                      with L2 beside it ("l1+l2")
 ///   --json PATH        write every run, outputs included, as JSON
-///   --write-baseline   record this run as the baseline for this major macOS version
+///   --write-baseline   record a complete, unfiltered run for this major macOS version
 ///   --list             list engines and cases, then exit
 ///   --trace            print how long each step and Vision request of L1 took, on standard error
 ///
@@ -34,24 +34,20 @@ struct OCRBench {
     private static let ja = Locale.Language(identifier: "ja-JP")
     private static let ko = Locale.Language(identifier: "ko-KR")
 
-    static let engines: [any OCREngine] = [
-        VisionTextEngine(name: "text-zh-en", configuration: .init(languages: [zhHans, en]), timeout: timeout),
-        VisionTextEngine(name: "text-auto", configuration: .init(automaticallyDetectsLanguage: true), timeout: timeout),
-        VisionDocumentEngine(name: "documents", timeout: timeout),
-        l1,
-        PanelReading(pipeline: l1),
-    ]
-
-    private static let l1 = VisionPipeline(name: "l1", options: .init(
+    static let l1 = VisionPipeline(name: "l1", options: .init(
         primaryLanguages: [zhHans, en],
         fallbackLanguages: [[ko, en], [en]],
         timeout: timeout
     ))
 
-    /// Whether an engine's results carry tables. L1's quick reading (`recognize`) never does, so it is not
-    /// scored on them: a zero there would read as a table lost, when the app shows tables only in the panel.
-    private static func readsTables(_ engine: any OCREngine) -> Bool {
-        engine is PanelReading || engine is VisionDocumentEngine
+    static func engines(l1: VisionPipeline) -> [any OCREngine] {
+        [
+            VisionTextEngine(name: "text-zh-en", configuration: .init(languages: [zhHans, en]), timeout: timeout),
+            VisionTextEngine(name: "text-auto", configuration: .init(automaticallyDetectsLanguage: true), timeout: timeout),
+            VisionDocumentEngine(name: "documents", timeout: timeout),
+            l1,
+            PanelReading(pipeline: l1),
+        ]
     }
 
     /// Generous, so a model loading on first use reads as slow rather than as a hang.
@@ -75,44 +71,47 @@ struct OCRBench {
         ),
     ]
 
-    static func main() async throws {
-        let options = Options(CommandLine.arguments.dropFirst())
-        let real = try options.realDirectory.map(Corpus.real(in:)) ?? []
-        let corpus = (Corpus.all + real).filter { item in options.cases.isEmpty || options.cases.contains { item.id.hasPrefix($0) } }
-        // L2 from a model pack's folder (Docs/ocr.md › The L2 pack), named "l2", and L1 with L2 beside it, "l1+l2".
-        var packs: [any OCREngine] = []
-        if let folder = options.packDirectory {
-            let reader = try await PPOCRReader.load(from: folder)
-            packs.append(reader)
-            if let l1 = engines.first(where: { $0.name == "l1" }) as? VisionPipeline {
-                packs.append(PairedReading(first: l1, second: reader))
-            }
+    static func main() async {
+        do {
+            try await run(Options(CommandLine.arguments.dropFirst()))
+        } catch {
+            FileHandle.standardError.write(Data("ocr-bench: \(error.localizedDescription)\n".utf8))
+            exit(EXIT_FAILURE)
         }
-        var selected = options.engines.isEmpty ? engines + packs : (engines + probes + packs).filter { options.engines.contains($0.name) }
-        if options.trace {
-            // Each step and Vision request of L1, on standard error.
-            selected = selected.map { engine in
-                guard var pipeline = engine as? VisionPipeline else { return engine }
-                pipeline.options.trace = { FileHandle.standardError.write(Data("\($0)\n".utf8)) }
-                return pipeline
-            }
-        }
+    }
 
+    static func run(_ options: Options) async throws {
+        let real = try options.realDirectory.map(Corpus.real(in:)) ?? []
+        let pipeline = options.tracing(l1)
+        let builtins = engines(l1: pipeline)
+        let packNames = options.packDirectory == nil ? [] : ["l2", "l1+l2"]
+        let names = builtins.map(\.name) + packNames
+        let corpus = try options.select(from: Corpus.all + real, availableEngines: names + probes.map(\.name))
         if options.list {
-            print("Engines: " + engines.map(\.name).joined(separator: ", "))
+            print("Engines: " + names.joined(separator: ", "))
             print("Probes: " + probes.map(\.name).joined(separator: ", "))
-            print("Cases: " + Corpus.all.map { "\($0.id) (\($0.category.rawValue))" }.joined(separator: ", "))
+            print("Cases: " + corpus.map { "\($0.id) (\($0.category.rawValue))" }.joined(separator: ", "))
             return
-        }
-        guard !corpus.isEmpty, !selected.isEmpty else {
-            FileHandle.standardError.write(Data("No engines or cases match.\n".utf8))
-            exit(1)
         }
 
         let unsound = SelfCheck.failures(in: corpus)
         guard unsound.isEmpty else {
-            FileHandle.standardError.write(Data(("The scorer fails its own check:\n" + unsound.joined(separator: "\n") + "\n").utf8))
-            exit(1)
+            throw BenchError("The scorer fails its own check:\n" + unsound.joined(separator: "\n"))
+        }
+
+        let requested = options.engines.isEmpty ? names : options.engines
+        var selected = builtins.filter { requested.contains($0.name) }
+        for probe in probes where requested.contains(probe.name) {
+            if let probe = probe as? VisionPipeline {
+                selected.append(options.tracing(probe))
+            } else {
+                selected.append(probe)
+            }
+        }
+        if let folder = options.packDirectory, packNames.contains(where: requested.contains) {
+            let reader = try await PPOCRReader.load(from: folder)
+            if requested.contains(reader.name) { selected.append(reader) }
+            if requested.contains("l1+l2") { selected.append(PairedReading(first: pipeline, second: reader)) }
         }
 
         let environment = Environment.current
@@ -128,10 +127,12 @@ struct OCRBench {
         var runs: [EngineRun] = []
         for engine in selected {
             FileHandle.standardError.write(Data("Running \(engine.name)…\n".utf8))
+            let readsTables = environment.readsTables(engine)
             // The first call loads models; it is timed apart so it does not skew the per-image numbers.
             let warmupStart = ContinuousClock.now
-            _ = try? await engine.recognize(images[corpus[0].id]!)
-            let warmup = ContinuousClock.now - warmupStart
+            let warmup = (try? await engine.recognize(images[corpus[0].id]!)).map { _ in
+                (ContinuousClock.now - warmupStart).milliseconds
+            }
 
             var cases: [CaseRun] = []
             for item in corpus {
@@ -144,7 +145,7 @@ struct OCRBench {
                         let box = line.box.integral
                         return "\(line.direction.map { "\($0)" } ?? "-")\t\(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))×\(Int(box.height))\t\(String(format: "%.2f", line.confidence))\t\(line.wrapsToNextLine.map { $0 ? "wraps" : "ends" } ?? "-")\t\(line.text)"
                     }
-                    run.score = Metrics.score(result, against: item.truth, category: item.category, readsTables: readsTables(engine))
+                    run.score = Metrics.score(result, against: item.truth, category: item.category, readsTables: readsTables)
                     run.milliseconds = result.duration.milliseconds
                     run.output = result.text
                     run.tables = result.tables.isEmpty ? nil : result.tables.map(\.rows)
@@ -159,26 +160,41 @@ struct OCRBench {
                 }
                 cases.append(run)
             }
-            runs.append(EngineRun(engine: engine.name, readsTables: readsTables(engine), warmupMilliseconds: warmup.milliseconds, cases: cases))
+            runs.append(EngineRun(engine: engine.name, readsTables: readsTables, warmupMilliseconds: warmup, cases: cases))
         }
 
         var regressions: [String] = []
+        var skipped: [String] = []
+        var errors: [String] = []
         for run in runs {
             let url = baselineURL(engine: run.engine, major: environment.macOSMajor)
-            if options.writeBaseline {
-                let scores = Dictionary(uniqueKeysWithValues: run.cases.compactMap { item in item.score.map { (item.id, $0) } })
-                let baseline = Baseline(macOS: environment.macOS, engine: run.engine, cases: scores)
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try encoder.encode(baseline).write(to: url)
-            } else if let data = try? Data(contentsOf: url), let baseline = try? JSONDecoder().decode(Baseline.self, from: data) {
-                regressions += Report.regressions(run, baseline: baseline)
+            do {
+                let reference = try Baseline.read(from: url, engine: run.engine, major: environment.macOSMajor)
+                if options.writeBaseline {
+                    try Baseline.record(run, macOS: environment.macOS, replacing: reference, to: url, encoder: encoder)
+                } else if let reference {
+                    let missing = run.cases.filter { reference.cases[$0.id] == nil }.map(\.id)
+                    if !missing.isEmpty {
+                        skipped.append("\(run.engine) has no baseline for \(missing.joined(separator: ", ")).")
+                    }
+                    regressions += Report.regressions(run, baseline: reference)
+                } else {
+                    skipped.append("No baseline for \(run.engine) on macOS \(environment.macOSMajor).")
+                }
+            } catch {
+                errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
 
         if let path = options.jsonPath {
             try encoder.encode(runs).write(to: path)
         }
-        print(Report.markdown(runs: runs, corpus: corpus, environment: environment, regressions: regressions), terminator: "")
+        if !options.writeBaseline { skipped += errors }
+        print(Report.markdown(runs: runs, corpus: corpus, environment: environment, regressions: regressions, skipped: skipped), terminator: "")
+        guard errors.isEmpty else {
+            let operation = options.writeBaseline ? "write" : "comparison"
+            throw BenchError("Baseline \(operation) failed:\n" + errors.joined(separator: "\n"))
+        }
     }
 
     private static let encoder: JSONEncoder = {
@@ -205,6 +221,14 @@ struct OCRBench {
     }
 }
 
+struct BenchError: LocalizedError {
+    let errorDescription: String?
+
+    init(_ message: String) {
+        errorDescription = message
+    }
+}
+
 struct Options {
     var engines: [String] = []
     var cases: [String] = []
@@ -218,36 +242,71 @@ struct Options {
     /// Each step and Vision request of L1, on standard error.
     var trace = false
 
-    init(_ arguments: ArraySlice<String>) {
+    init(_ arguments: ArraySlice<String>) throws {
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
+            func operand() throws -> String {
+                guard let value = iterator.next(), !value.isEmpty, !value.hasPrefix("-") else {
+                    throw BenchError("Missing value for \(argument).")
+                }
+                return value
+            }
             switch argument {
-            case "--engine": iterator.next().map { engines.append($0) }
-            case "--case": iterator.next().map { cases.append($0) }
-            case "--save": saveDirectory = iterator.next().map { URL(filePath: $0) }
-            case "--json": jsonPath = iterator.next().map { URL(filePath: $0) }
-            case "--real": realDirectory = iterator.next().map { URL(filePath: $0, directoryHint: .isDirectory) }
-            case "--pack": packDirectory = iterator.next().map { URL(filePath: $0, directoryHint: .isDirectory) }
+            case "--engine": engines.append(try operand())
+            case "--case": cases.append(try operand())
+            case "--save": saveDirectory = URL(filePath: try operand())
+            case "--json": jsonPath = URL(filePath: try operand())
+            case "--real": realDirectory = URL(filePath: try operand(), directoryHint: .isDirectory)
+            case "--pack": packDirectory = URL(filePath: try operand(), directoryHint: .isDirectory)
             case "--write-baseline": writeBaseline = true
             case "--list": list = true
             case "--trace": trace = true
-            default: FileHandle.standardError.write(Data("Ignoring unknown option \(argument)\n".utf8))
+            default: throw BenchError("Unknown option \(argument).")
             }
         }
+        if writeBaseline && !cases.isEmpty {
+            throw BenchError("--write-baseline requires all cases. Use --json to save a filtered run.")
+        }
+    }
+
+    func select(from corpus: [BenchCase], availableEngines: [String]) throws -> [BenchCase] {
+        let missingEngines = engines.filter { !availableEngines.contains($0) }
+        let missingPrefixes = cases.filter { prefix in !corpus.contains { $0.id.hasPrefix(prefix) } }
+        let errors = missingEngines.map { "Unavailable engine: \($0)" } + missingPrefixes.map { "No cases match: \($0)" }
+        guard errors.isEmpty else { throw BenchError(errors.joined(separator: "\n")) }
+        return corpus.filter { item in cases.isEmpty || cases.contains { item.id.hasPrefix($0) } }
+    }
+
+    func tracing(_ pipeline: VisionPipeline) -> VisionPipeline {
+        guard trace else { return pipeline }
+        var pipeline = pipeline
+        pipeline.options.trace = { FileHandle.standardError.write(Data("\($0)\n".utf8)) }
+        return pipeline
     }
 }
 
 extension Environment {
+    /// The quick L1 reading never carries tables. Document detection is available only from macOS 26.
+    func readsTables(_ engine: any OCREngine) -> Bool {
+        documentLanguages != nil && (engine is PanelReading || engine is VisionDocumentEngine)
+    }
+
     static var current: Environment {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let documentLanguages: [String]?
+        if #available(macOS 26, *) {
+            documentLanguages = VisionDocumentEngine.supportedLanguages.map(\.minimalIdentifier)
+        } else {
+            documentLanguages = nil
+        }
         return Environment(
             date: formatter.string(from: .now),
             macOS: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
             macOSMajor: version.majorVersion,
             textLanguages: VisionTextEngine.supportedLanguages.map(\.minimalIdentifier),
-            documentLanguages: VisionDocumentEngine.supportedLanguages.map(\.minimalIdentifier)
+            documentLanguages: documentLanguages
         )
     }
 }

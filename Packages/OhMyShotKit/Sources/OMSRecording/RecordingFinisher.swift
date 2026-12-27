@@ -2,7 +2,6 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import OMSCore
-import OSLog
 import Synchronization
 
 /// Makes the file a recording is kept as from the movie written while recording: an MP4, which every player
@@ -98,20 +97,8 @@ public enum RecordingFinisher {
         videoOutput.alwaysCopiesSampleData = false
         reader.add(videoOutput)
 
-        var audioOutput: AVAssetReaderOutput?
-        var audioSettings: [String: Any]?
-        var audioHint: CMFormatDescription?
-        let mix = audioMix(for: audioTracks, volume: volume)
-        if audioTracks.count == 1, mix == nil {
-            let output = AVAssetReaderTrackOutput(track: audioTracks[0], outputSettings: nil)
-            output.alwaysCopiesSampleData = false
-            audioHint = try await audioTracks[0].load(.formatDescriptions).first
-            audioOutput = output
-        } else if !audioTracks.isEmpty {
-            audioOutput = mixedOutput(of: audioTracks, mix: mix)
-            audioSettings = RecordingAudio.settings(channels: 2)
-        }
-        if let audioOutput { reader.add(audioOutput) }
+        let sound = try await audioTrack(audioTracks, volume: volume)
+        if let sound { reader.add(sound.output) }
 
         try? FileManager.default.removeItem(at: destination)
         let writer = try AVAssetWriter(outputURL: destination, fileType: fileType(for: destination))
@@ -121,20 +108,13 @@ public enum RecordingFinisher {
         )
         videoInput.transform = try await videoTrack.load(.preferredTransform)
         try add(videoInput, to: writer)
-        let audioInput = audioOutput.map { _ in
-            AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings, sourceFormatHint: audioHint)
-        }
-        if let audioInput { try add(audioInput, to: writer) }
+        if let sound { try add(sound.input, to: writer) }
 
-        try Task.checkCancellation()
-        guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
-        guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: start)
         let videoPump = Pump(
             output: videoOutput, input: videoInput, label: "video",
             onSample: sampleProgress(totalSeconds: duration.seconds, report: progress)
         )
-        let audioPump = audioOutput.flatMap { output in audioInput.map { Pump(output: output, input: $0, label: "audio") } }
+        let audioPump = sound.map { Pump(output: $0.output, input: $0.input, label: "audio") }
         return try await write(
             video: videoPump, audio: audioPump, from: reader, with: writer, startingAt: start, endingAt: duration, to: destination,
             pixelWidth: Int(size.width.rounded()), pixelHeight: Int(size.height.rounded()), progress: progress
@@ -149,37 +129,35 @@ public enum RecordingFinisher {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard !tracks.isEmpty else { throw FinishError.noAudio }
+        guard let sound = try await audioTrack(tracks, volume: 1) else { throw FinishError.noAudio }
         let duration = try await asset.load(.duration)
         let reader = try AVAssetReader(asset: asset)
-        let output: AVAssetReaderOutput
-        var settings: [String: Any]?
-        var hint: CMFormatDescription?
-        if tracks.count == 1 {
-            let copy = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: nil)
-            copy.alwaysCopiesSampleData = false
-            hint = try await tracks[0].load(.formatDescriptions).first
-            output = copy
-        } else {
-            output = mixedOutput(of: tracks, mix: nil)
-            settings = RecordingAudio.settings(channels: 2)
-        }
-        reader.add(output)
+        reader.add(sound.output)
 
         try? FileManager.default.removeItem(at: destination)
         let writer = try AVAssetWriter(outputURL: destination, fileType: .m4a)
         writer.shouldOptimizeForNetworkUse = true
-        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings, sourceFormatHint: hint)
-        try add(input, to: writer)
-
-        try Task.checkCancellation()
-        guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
-        guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: .zero)
+        try add(sound.input, to: writer)
         return try await write(
-            video: nil, audio: Pump(output: output, input: input, label: "sound"), from: reader, with: writer, endingAt: duration,
+            video: nil, audio: Pump(output: sound.output, input: sound.input, label: "sound"), from: reader, with: writer, endingAt: duration,
             to: destination, pixelWidth: 0, pixelHeight: 0
         )
+    }
+
+    /// A single track at full volume can pass straight through. Anything else needs mixing to stereo AAC.
+    private static func audioTrack(
+        _ tracks: [AVAssetTrack], volume: Double
+    ) async throws -> (output: AVAssetReaderOutput, input: AVAssetWriterInput)? {
+        guard !tracks.isEmpty else { return nil }
+        let mix = audioMix(for: tracks, volume: volume)
+        if tracks.count == 1, mix == nil {
+            let copy = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: nil)
+            copy.alwaysCopiesSampleData = false
+            let hint = try await tracks[0].load(.formatDescriptions).first
+            return (copy, AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint))
+        }
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 2))
+        return (mixedOutput(of: tracks, mix: mix), input)
     }
 
     /// The container a movie written at `destination` takes: a QuickTime movie for .mov, which holds whatever a movie
@@ -199,15 +177,8 @@ public enum RecordingFinisher {
     /// A reader output mixing `tracks` into one, played with `mix`: stereo 32-bit float PCM at the recorder's sample
     /// rate, to be encoded again.
     static func mixedOutput(of tracks: [AVAssetTrack], mix: AVAudioMix?) -> AVAssetReaderAudioMixOutput {
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: RecordingAudio.sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsNonInterleaved: false,
-            AVLinearPCMIsBigEndianKey: false,
-        ])
+        let settings = RecordingAudio.pcmSettings(channels: 2, sampleRate: RecordingAudio.sampleRate)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
         output.audioMix = mix
         return output
     }
@@ -234,34 +205,28 @@ public enum RecordingFinisher {
 
     /// Runs the pumps, ends the movie `end` into it, and says what was written at `destination`, the writer's file.
     static func write(
-        video: (any MediaPump)?, audio: (any MediaPump)?, from reader: AVAssetReader, with writer: AVAssetWriter, startingAt start: CMTime = .zero, endingAt end: CMTime, to destination: URL,
+        video: Pump?, audio: Pump?, from reader: AVAssetReader, with writer: AVAssetWriter,
+        startingAt start: CMTime = .zero, endingAt end: CMTime, to destination: URL,
         pixelWidth: Int, pixelHeight: Int, progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Movie {
-        // Both at once: the writer interleaves the tracks and waits for whichever is behind.
-        await withTaskCancellationHandler {
-            async let videoPumped: Void = video?.run() ?? ()
-            async let audioPumped: Void = audio?.run() ?? ()
-            _ = await (videoPumped, audioPumped)
-        } onCancel: {
-            video?.cancel()
-            audio?.cancel()
-        }
+        do {
+            try Task.checkCancellation()
+            guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
+            guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
+            writer.startSession(atSourceTime: start)
 
-        if Task.isCancelled {
-            reader.cancelReading()
-            writer.cancelWriting()
+            try await Pump.run([video, audio].compactMap { $0 })
+            guard reader.status != .failed else { throw FinishError.readingFailed(String(describing: reader.error)) }
+            guard writer.status == .writing else { throw FinishError.writingFailed(String(describing: writer.error)) }
+            writer.endSession(atSourceTime: end)
+            await writer.finishWriting()
+            try Task.checkCancellation()
+            guard writer.status == .completed else { throw FinishError.writingFailed(String(describing: writer.error)) }
+        } catch {
+            if reader.status == .reading { reader.cancelReading() }
+            if writer.status == .writing { writer.cancelWriting() }
             try? FileManager.default.removeItem(at: destination)
-            throw CancellationError()
-        }
-        guard reader.status != .failed else {
-            writer.cancelWriting()
-            throw FinishError.readingFailed(String(describing: reader.error))
-        }
-        writer.endSession(atSourceTime: end)
-        await writer.finishWriting()
-        try Task.checkCancellation()
-        guard writer.status == .completed else {
-            throw FinishError.writingFailed(String(describing: writer.error))
+            throw error
         }
         progress?(1)
         let bytes = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -274,104 +239,97 @@ public enum RecordingFinisher {
     }
 }
 
-protocol MediaPump: Sendable {
-    func run() async
-    func cancel()
-}
-
-/// Copies one track's samples from a reader to a writer input whenever the input can take more.
-final class Pump: MediaPump, @unchecked Sendable {
+/// One writer input and its reader output. The callbacks and continuation belong to the serial queue.
+/// Cancellation also sets a synchronous flag so a continuously ready input can stop between samples.
+final class Pump: @unchecked Sendable {
     private let output: AVAssetReaderOutput
     private let input: AVAssetWriterInput
     private let queue: DispatchQueue
-    /// Changes each sample before it is written (its time); nil leaves it out.
-    private let transform: ((CMSampleBuffer) -> CMSampleBuffer?)?
-    /// Given the last sample written, one more to write before the track ends.
-    private let ending: ((CMSampleBuffer) -> CMSampleBuffer?)?
-    /// Called on `queue` with the presentation timestamp of each sample written.
-    private let onSample: (@Sendable (CMTime) -> Void)?
-    /// Set from any thread on task cancellation; checked synchronously inside the pump loop.
+    private let consume: (CMSampleBuffer) throws -> Void
+    private let end: () throws -> Void
     private let cancelled = Mutex(false)
-    /// Touched only on `queue`.
-    private var isDone = false
-    private var last: CMSampleBuffer?
-    private var continuation: CheckedContinuation<Void, Never>?
+    private var continuation: CheckedContinuation<Void, any Error>?
 
     init(
         output: AVAssetReaderOutput, input: AVAssetWriterInput, label: String,
-        transform: ((CMSampleBuffer) -> CMSampleBuffer?)? = nil,
-        ending: ((CMSampleBuffer) -> CMSampleBuffer?)? = nil,
-        onSample: (@Sendable (CMTime) -> Void)? = nil
+        consume: @escaping (CMSampleBuffer) throws -> Void, end: @escaping () throws -> Void
     ) {
         self.output = output
         self.input = input
-        self.transform = transform
-        self.ending = ending
-        self.onSample = onSample
+        self.consume = consume
+        self.end = end
         queue = DispatchQueue(label: "OhMyShot.finish.\(label)")
     }
 
-    private var isCancelled: Bool {
-        cancelled.withLock { $0 }
-    }
-
-    func cancel() {
-        cancelled.withLock { $0 = true }
-        queue.async { [self] in
-            finishIfNeeded(markInputFinished: false)
-        }
-    }
-
-    func run() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                guard !isDone, !isCancelled else {
-                    isDone = true
-                    continuation.resume()
-                    return
-                }
-                self.continuation = continuation
-                input.requestMediaDataWhenReady(on: queue) { [self] in
-                    guard !isDone else { return }
-                    if isCancelled {
-                        finishIfNeeded(markInputFinished: false)
-                        return
-                    }
-                    while input.isReadyForMoreMediaData {
-                        if isCancelled {
-                            finishIfNeeded(markInputFinished: false)
-                            return
-                        }
-                        guard let sample = output.copyNextSampleBuffer() else {
-                            if let last, let final = ending?(last) {
-                                input.append(final)
-                            }
-                            finishIfNeeded(markInputFinished: true)
-                            return
-                        }
-                        // The reader also hands out markers that hold no media.
-                        guard CMSampleBufferGetDataBuffer(sample) != nil || CMSampleBufferGetImageBuffer(sample) != nil else { continue }
-                        guard let changed = transform.map({ $0(sample) }) ?? sample else { continue }
-                        if !input.append(changed) {
-                            finishIfNeeded(markInputFinished: false)
-                            return
-                        }
-                        last = changed
-                        onSample?(changed.presentationTimeStamp)
-                    }
-                }
+    /// Copies samples directly, or transforms them first. A nil transformed sample is intentionally skipped.
+    convenience init(
+        output: AVAssetReaderOutput, input: AVAssetWriterInput, label: String,
+        transform: ((CMSampleBuffer) throws -> CMSampleBuffer?)? = nil,
+        ending: ((CMSampleBuffer) throws -> CMSampleBuffer?)? = nil,
+        onSample: (@Sendable (CMTime) -> Void)? = nil
+    ) {
+        var last: CMSampleBuffer?
+        func append(_ sample: CMSampleBuffer) throws {
+            guard input.append(sample) else {
+                throw RecordingFinisher.FinishError.writingFailed("Could not append a \(input.mediaType.rawValue) sample")
             }
         }
+        self.init(output: output, input: input, label: label) { sample in
+            guard let changed = try transform.map({ try $0(sample) }) ?? sample else { return }
+            try append(changed)
+            if ending != nil { last = changed }
+            onSample?(changed.presentationTimeStamp)
+        } end: {
+            if let last, let final = try ending?(last) { try append(final) }
+        }
     }
 
-    private func finishIfNeeded(markInputFinished: Bool) {
-        guard !isDone else { return }
-        if markInputFinished {
-            input.markAsFinished()
+    /// The writer interleaves the tracks. A failure must cancel every sibling, even one waiting for more room.
+    static func run(_ pumps: [Pump]) async throws {
+        try await withThrowingDiscardingTaskGroup { group in
+            for pump in pumps { group.addTask { try await pump.run() } }
         }
-        isDone = true
+        try Task.checkCancellation()
+    }
+
+    private func run() async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async { [self] in
+                    self.continuation = continuation
+                    guard !cancelled.withLock({ $0 }) else { return finish(.failure(CancellationError())) }
+                    input.requestMediaDataWhenReady(on: queue) { [weak self] in self?.drain() }
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+            queue.async { [self] in finish(.failure(CancellationError())) }
+        }
+    }
+
+    private func drain() {
+        guard continuation != nil else { return }
+        do {
+            while !cancelled.withLock({ $0 }) {
+                guard input.isReadyForMoreMediaData else { return }
+                guard let sample = output.copyNextSampleBuffer() else {
+                    try end()
+                    input.markAsFinished()
+                    return finish(.success(()))
+                }
+                // The reader also hands out markers that hold no media.
+                guard sample.dataBuffer != nil || sample.imageBuffer != nil else { continue }
+                try consume(sample)
+            }
+            throw CancellationError()
+        } catch {
+            finish(.failure(error))
+        }
+    }
+
+    private func finish(_ result: Result<Void, any Error>) {
         let active = continuation
         continuation = nil
-        active?.resume()
+        active?.resume(with: result)
     }
 }

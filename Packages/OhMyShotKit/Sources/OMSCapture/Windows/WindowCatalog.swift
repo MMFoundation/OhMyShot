@@ -355,6 +355,11 @@ public enum WindowCatalog {
         }
     }
 
+    nonisolated private static func onScreenWindowInfo() -> [[String: Any]] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        return CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    }
+
     /// One WindowServer list preserves the stacking of ordinary windows, panels, and menus.
     nonisolated public static func snapshot(layout: DisplayLayout, excludingPID: pid_t? = nil) -> [WindowTarget] {
         captureScene(layout: layout, excludingPID: excludingPID, collectsFallback: false).targets
@@ -364,10 +369,8 @@ public enum WindowCatalog {
         layout: DisplayLayout, excludingPID: pid_t? = nil, excludingOccluders: Set<CGWindowID> = [],
         collectsFallback: Bool = true
     ) -> CaptureScene {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-        return captureScene(
-            in: list, layout: layout, ownPID: getpid(), excludingPID: excludingPID,
+        captureScene(
+            in: onScreenWindowInfo(), layout: layout, ownPID: getpid(), excludingPID: excludingPID,
             excludingOccluders: excludingOccluders, collectsFallback: collectsFallback,
             bundleIdentifier: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
             activationPolicy: { NSRunningApplication(processIdentifier: $0)?.activationPolicy }
@@ -431,17 +434,19 @@ public enum WindowCatalog {
         layout: DisplayLayout, excludingPID: pid_t? = nil, area: CGRect? = nil,
         displayBounds: CGRect? = nil, windowID: CGWindowID? = nil
     ) -> [WindowTarget] {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return cornerDetectionTargets(
-            from: list, layout: layout, excludingPID: excludingPID, area: area,
+        cornerDetectionTargets(
+            from: onScreenWindowInfo(), layout: layout, excludingPID: excludingPID, area: area,
             displayBounds: displayBounds, windowID: windowID
         )
     }
 
     nonisolated static func cornerDetectionTargets(
         from list: [[String: Any]], layout: DisplayLayout, excludingPID: pid_t? = nil,
-        area: CGRect? = nil, displayBounds: CGRect? = nil, windowID: CGWindowID? = nil
+        area: CGRect? = nil, displayBounds: CGRect? = nil, windowID: CGWindowID? = nil, ownPID: pid_t = getpid(),
+        owner: (pid_t) -> (bundleIdentifier: String?, activationPolicy: NSApplication.ActivationPolicy?) = { pid in
+            let app = NSRunningApplication(processIdentifier: pid)
+            return (app?.bundleIdentifier, app?.activationPolicy)
+        }
     ) -> [WindowTarget] {
         list.compactMap { info in
             guard
@@ -451,10 +456,10 @@ public enum WindowCatalog {
                 let bounds = info[kCGWindowBounds as String] as? [String: CGFloat]
             else { return nil }
             let ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
-            let app = NSRunningApplication(processIdentifier: pid)
-            let isRegular = app?.activationPolicy == .regular
+            let app = owner(pid)
+            let isRegular = app.activationPolicy == .regular
             guard !isWindowManagerOwner(
-                bundleIdentifier: app?.bundleIdentifier, ownerName: ownerName, isRegularApplication: isRegular
+                bundleIdentifier: app.bundleIdentifier, ownerName: ownerName, isRegularApplication: isRegular
             ) else { return nil }
             let cgFrame = CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
             let frame = layout.flipped(cgFrame)
@@ -465,7 +470,7 @@ public enum WindowCatalog {
                     && isSelectableWindow(
                         info: info,
                         isRegularApplication: isRegular,
-                        isOwnApplication: pid == getpid(), allowsVisibleHelperWindows: true
+                        isOwnApplication: pid == ownPID, allowsVisibleHelperWindows: true
                     )
             ) else { return nil }
             return WindowTarget(
@@ -493,10 +498,8 @@ public enum WindowCatalog {
     nonisolated static func transientWindows(
         layout: DisplayLayout, frontmostPID: pid_t? = nil, includingOwnWindowID: CGWindowID? = nil
     ) -> [TransientWindow] {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-        return transientWindows(
-            in: list, layout: layout, ownPID: getpid(), frontmostPID: frontmostPID,
+        transientWindows(
+            in: onScreenWindowInfo(), layout: layout, ownPID: getpid(), frontmostPID: frontmostPID,
             includingOwnWindowID: includingOwnWindowID
         )
     }
@@ -534,9 +537,7 @@ public enum WindowCatalog {
     }
 
     nonisolated static func onScreenWindowOwners() -> [OnScreenWindowOwner] {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-        return onScreenWindowOwners(in: list)
+        onScreenWindowOwners(in: onScreenWindowInfo())
     }
 
     nonisolated static func onScreenWindowOwners(in list: [[String: Any]]) -> [OnScreenWindowOwner] {
@@ -563,8 +564,7 @@ public enum WindowCatalog {
     /// The title of the front window of the app with process `pid`, read from the window list now: what an area
     /// taken in that app is named after. Nil when it has none on screen, or no title.
     public static func frontWindowTitle(ofProcess pid: pid_t) -> String? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        return frontWindowTitle(ofProcess: pid, in: CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? [])
+        frontWindowTitle(ofProcess: pid, in: onScreenWindowInfo())
     }
 
     /// The same from a window list, front to back: the first standard window of the process that has a title.
@@ -619,19 +619,6 @@ public enum WindowCatalog {
         guard !isWindowManagerOwner(
             bundleIdentifier: nil, ownerName: ownerName, isRegularApplication: isRegularApplication
         ) else { return false }
-        return isSelectableApplicationWindow(
-            layer: layer, isOnScreen: isOnScreen, isRegularApplication: isRegularApplication,
-            ownerName: ownerName, fillsDisplay: fillsDisplay, isOwnApplication: isOwnApplication,
-            allowsVisibleHelperWindows: allowsVisibleHelperWindows,
-            pickerAllowsHighLayerFullscreenRegularApplication: pickerAllowsHighLayerFullscreenRegularApplication
-        )
-    }
-
-    nonisolated private static func isSelectableApplicationWindow(
-        layer: Int, isOnScreen: Bool, isRegularApplication: Bool, ownerName: String,
-        fillsDisplay: Bool, isOwnApplication: Bool, allowsVisibleHelperWindows: Bool,
-        pickerAllowsHighLayerFullscreenRegularApplication: Bool
-    ) -> Bool {
         let pickerFullscreen = pickerAllowsHighLayerFullscreenRegularApplication
             && fillsDisplay && isRegularApplication
         guard layer < Int(CGWindowLevelForKey(.screenSaverWindow)) || pickerFullscreen else { return false }

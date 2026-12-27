@@ -137,12 +137,7 @@ final class UpdateController: NSObject {
             return
         }
         releaseWindow?.close()
-        let controller = makeReleaseNotesWindow(preview: preview)
-        controller.onClose = MemoryRelief.releasingOnNextTurn { [weak self, weak controller] in
-            if self?.releaseWindow === controller { self?.releaseWindow = nil }
-        }
-        releaseWindow = controller
-        controller.present()
+        makeReleaseNotesWindow(preview: preview).present()
     }
 
     #if DEBUG
@@ -150,18 +145,15 @@ final class UpdateController: NSObject {
     func renderReleaseNotes(dark: Bool) -> NSWindow? {
         releaseWindow?.close()
         let controller = makeReleaseNotesWindow(preview: true)
-        controller.onClose = MemoryRelief.releasingOnNextTurn { [weak self, weak controller] in
-            if self?.releaseWindow === controller { self?.releaseWindow = nil }
-        }
-        releaseWindow = controller
         controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         controller.showBehindWallpaper()
         return controller.window
     }
 
-    func closeReleaseNotes() {
-        releaseWindow?.close()
+    func closeReleaseNotes(_ expected: NSWindow) {
+        guard let controller = releaseWindow, controller.window === expected else { return }
         releaseWindow = nil
+        controller.close()
     }
     #endif
 
@@ -174,7 +166,12 @@ final class UpdateController: NSObject {
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         let notes = ReleaseNotes.localizedSection(localized, fallback: changelog, version: preview ? "Unreleased" : version)
             ?? String(localized: "This update includes improvements and fixes.")
-        return ReleaseNotesWindowController(version: preview ? "0.2.0" : version, markdown: notes, banner: NSImage(named: "ReleaseBanner"))
+        let controller = ReleaseNotesWindowController(version: preview ? "0.2.0" : version, markdown: notes, banner: NSImage(named: "ReleaseBanner"))
+        controller.onClose = MemoryRelief.unlinkOnClose(controller) { [weak self] closing in
+            if self?.releaseWindow === closing { self?.releaseWindow = nil }
+        }
+        releaseWindow = controller
+        return controller
     }
 
     /// What's New, once for each newer build. The build is marked seen before the window opens, so a launch that ends

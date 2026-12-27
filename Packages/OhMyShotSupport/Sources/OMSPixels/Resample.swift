@@ -83,7 +83,6 @@ public enum Resample {
         return result
     }
 
-    /// `np.rot90`: turned a quarter counterclockwise, so the source's last column becomes the first row.
     /// PIL's resampling filters: a triangle, or a cubic with a = −0.5.
     public enum Filter: Sendable {
         case bilinear, bicubic

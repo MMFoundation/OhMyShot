@@ -33,12 +33,7 @@ struct TurnedOverLineTests {
 
     @Test func aLineUpsideDownInThePictureIsStillRead() async throws {
         let (width, height) = (1200, 400)
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try whiteOCRContext(width: width, height: height)
         let font = CTFontCreateWithName("Helvetica" as CFString, 22, nil)
         let draw = { (text: String) in
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
@@ -61,9 +56,8 @@ struct TurnedOverLineTests {
         context.textPosition = .zero
         draw(turned)
 
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let result = try await VisionPipeline(options: options).recognize(try #require(context.makeImage()))
+        let image = try #require(context.makeImage())
+        let result = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(image)
         #expect(result.lines.map(\.text) == upright + [turned])
     }
 }

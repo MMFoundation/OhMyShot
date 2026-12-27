@@ -1,4 +1,3 @@
-import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
@@ -89,7 +88,7 @@ struct StudioDocumentStateTests {
         #expect(abs(started.lowerBound - (3 - StudioProject.shortestZoom)) < 1e-9 && started.upperBound == 3)
         let ended = try #require(document.setZoomEdge(zoom.id, start: false, to: 0))
         #expect(ended.lowerBound == started.lowerBound && abs(ended.upperBound - (ended.lowerBound + StudioProject.shortestZoom)) < 1e-9)
-        #expect(document.project.zooms[0].isAutomatic == false)
+        #expect(document.project.zooms.first?.isAutomatic == false)
         #expect(document.setZoomEdge(UUID(), start: true, to: 1) == nil)
         // A stretch of the camera's layout alike, by its own shortest.
         #expect(document.setCameraSegmentEdge(segment.id, start: true, to: 3.9) == 2.5...3)
@@ -149,6 +148,7 @@ struct StudioDocumentStateTests {
         appearance.quality = .best
         appearance.cuts = [1...1.5]
         appearance.cursor.size = 2
+        try #require(appearance.zooms.count == 1)
         appearance.zooms[0].id = UUID()
         appearance.zooms[0].isAutomatic = false
         let reused = try await document.preparedMotion(for: appearance)
@@ -197,25 +197,7 @@ struct StudioDocumentStateTests {
             telemetry: StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2), project: project,
             duration: 4, recordingSize: CGSize(width: 320, height: 200), background: nil
         )
-        let videoComposition: AVVideoComposition
-        if #available(macOS 26, *) {
-            let configuration = AVVideoComposition.Configuration(
-                customVideoCompositorClass: StudioCompositor.self, frameDuration: CMTime(value: 1, timescale: 60),
-                instructions: [], renderSize: renderer.layout.canvas
-            )
-            videoComposition = AVVideoComposition(configuration: configuration)
-        } else {
-            let mutable = AVMutableVideoComposition()
-            mutable.customVideoCompositorClass = StudioCompositor.self
-            mutable.frameDuration = CMTime(value: 1, timescale: 60)
-            mutable.instructions = []
-            mutable.renderSize = renderer.layout.canvas
-            videoComposition = mutable
-        }
-        return StudioComposition(
-            asset: AVMutableComposition(), videoComposition: videoComposition,
-            renderer: renderer, duration: 4, colors: .init(of: nil)
-        )
+        return studioPreview(renderer: renderer, duration: 4)
     }
 }
 

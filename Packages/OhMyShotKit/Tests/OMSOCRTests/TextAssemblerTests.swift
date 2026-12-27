@@ -27,6 +27,14 @@ struct TextAssemblerTests {
     @Test func spacesBetweenChineseCharactersGoButKoreanKeepsItsSpaces() {
         #expect(TextAssembler.asProse("打开 设置") == "打开设置")
         #expect(TextAssembler.asProse("저장 버튼") == "저장 버튼")
+        #expect(TextAssembler.asProse("  打开  设置   ") == "  打开设置   ")
+        #expect(TextAssembler.asProse("ひら  がな   カナ") == "ひらがなカナ")
+        #expect(TextAssembler.asProse("文  abc  字  저장  버튼") == "文  abc  字  저장  버튼")
+        #expect(TextAssembler.asProse("文\t字") == "文\t字")
+        #expect(TextAssembler.assemble([line("// 打开  设置")]) == "// 打开  设置")
+        var exact = line("打开  设置")
+        exact.isExact = true
+        #expect(TextAssembler.assemble([exact]) == exact.text)
     }
 
     @Test func recognizesCodeAndProse() {
@@ -60,6 +68,25 @@ struct TextAssemblerTests {
     @Test func twoSpaceIndentationStaysTwo() {
         let lines = [line("jobs:", x: 0), line("test:", x: 20), line("runs-on: macos", x: 40), line("- run: swift", x: 60)]
         #expect(TextAssembler.indentation(lines) == [0, 2, 4, 6])
+    }
+
+    @Test func missingOrInvalidGeometryCannotProduceUnboundedSpaces() {
+        let noBoxes = ["let a = 1", "let b = 2"].map { OCRLine(text: $0, box: .zero, confidence: 1) }
+        #expect(TextAssembler.assemble(noBoxes) == "let a = 1\nlet b = 2")
+        var empty = line("left", characterWidth: 0)
+        var right = line("right", x: 30, characterWidth: 0)
+        #expect(TextAssembler.assemble([empty, right]) == "left\nright")
+        empty.direction = .leftToRight
+        right.direction = .leftToRight
+        #expect(TextAssembler.assemble([empty, right]) == "left right")
+        let valid = line("return a", x: 40, y: 30)
+        let invalid = line("text", x: .infinity, characterWidth: .infinity)
+        #expect(TextAssembler.indentation([empty, valid, invalid]) == [0, 4, 0])
+        #expect(TextAssembler.medianCharacterWidth([empty, invalid, line("中文文本"), line("}")]) == nil)
+        let tiny = line("let x = 0", characterWidth: .leastNormalMagnitude)
+        let far = line("return x", x: 1_000, characterWidth: .leastNormalMagnitude)
+        #expect(TextAssembler.indentation([tiny, far]) == [0, 0])
+        #expect(TextAssembler.rowContinuations([tiny, far]) == [nil, 1])
     }
 
     @Test func aCodeListingKeepsItsIndentation() {
@@ -104,8 +131,12 @@ struct TextAssemblerTests {
         #expect(TextAssembler.joinWrapped(["Title", "Body"], wraps: [false, false]) == "Title\nBody")
     }
 
+    @Test func aWrapHintCannotAbsorbTheStartOfAListItem() {
+        let lines = [line("Introduction", wraps: true), line("• First item", y: 28, wraps: true), line("continues", x: 20, y: 56)]
+        #expect(TextAssembler.assemble(lines, options: .init(joinsWrappedLines: true)) == "Introduction\n• First item continues")
+    }
+
     @Test func codeSplitIntoPiecesOnOneRowIsOneLine() {
-        // 10 px per character: "let options:" ends at 220, its continuation starts one space later.
         let lines = [
             line("func make() {", x: 100, y: 0),
             line("let options:", x: 140, y: 30),
@@ -196,6 +227,24 @@ struct TextAssemblerTests {
         #expect(TextAssembler.assemble([label, formula, below]) == "Figure 2\n$$E = mc^2$$\nA note under them")
         let vertical = OCRLine(text: "春风吹过", box: CGRect(x: 200, y: -30, width: 20, height: 80), confidence: 1, direction: .topToBottom)
         #expect(TextAssembler.assemble([label, vertical, below]) == "Figure 2\n春风吹过\nA note under them")
+    }
+
+    @Test func aCodeListingDoesNotIndentOrJoinATableRowOrDisplayFormula() {
+        var row = line("A\tB", x: 200)
+        row.isTableRow = true
+        row.isExact = true
+        var formula = line("$$x^2$$", x: 200)
+        formula.math = .display
+        for isolated in [row, formula] {
+            let lines = [line("let a = 1", x: 100), isolated, line("return a", x: 300)]
+            let expected = ["let a = 1", isolated.text, String(repeating: " ", count: 20) + "return a"]
+            for join in [false, true] {
+                let assembled = TextAssembler.assembly(lines, options: .init(joinsWrappedLines: join))
+                #expect(assembled.isCode)
+                #expect(assembled.text == expected.joined(separator: "\n"))
+                #expect(assembled.lineRanges.map { (assembled.text as NSString).substring(with: $0) } == expected)
+            }
+        }
     }
 
     @Test func fieldsJoinedOnARowKeepRangesOfTheirOwn() {

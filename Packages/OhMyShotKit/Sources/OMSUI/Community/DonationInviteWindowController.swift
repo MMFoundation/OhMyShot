@@ -18,20 +18,7 @@ public final class DonationInviteWindowController: NSWindowController, NSWindowD
     private var resolved = false
 
     public init() {
-        let window = DonationInviteWindow(
-            contentRect: .zero,
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: true
-        )
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        // Hidden on screen, read by VoiceOver, which would otherwise say the window has no title.
-        window.title = AppIdentity.displayName
-        window.isReleasedWhenClosed = false
-        // Keep the invitation above ordinary windows, on the Space the person is using when it opens.
-        window.level = .floating
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let window = InvitationWindow.make()
         super.init(window: window)
         let controller = NSHostingController(rootView: DonationInviteView(
             donate: { [weak self] in
@@ -60,26 +47,14 @@ public final class DonationInviteWindowController: NSWindowController, NSWindowD
         fatalError("init(coder:) is not supported")
     }
 
-    public func show() {
-        if windowLease == nil {
-            windowLease = ActiveResources.shared.acquire(.window)
-        }
-        window?.center()
-        showWindow(nil)
-        AppActivation.bringForward(window)
+    private func acquireLease() {
+        windowLease = windowLease ?? ActiveResources.shared.acquire(.window)
     }
 
+    public func show() { showInvitation(acquireLease) }
+
     #if DEBUG
-    /// For scripted captures: the window as it is shown, but behind the desktop picture, never in front of anyone.
-    public func showBehindWallpaper() {
-        guard let window else { return }
-        if windowLease == nil {
-            windowLease = ActiveResources.shared.acquire(.window)
-        }
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-        window.center()
-        window.orderFront(nil)
-    }
+    public func showBehindWallpaper() { showInvitationBehindWallpaper(acquireLease) }
     #endif
 
     public func windowWillClose(_ notification: Notification) {
@@ -90,14 +65,6 @@ public final class DonationInviteWindowController: NSWindowController, NSWindowD
         windowLease?.end()
         windowLease = nil
         onClose?()
-    }
-}
-
-/// Closes on Escape: its buttons take no focus, so the window itself is the first responder, and an Escape no button
-/// answers stops in its own `cancelOperation`.
-private final class DonationInviteWindow: NSWindow {
-    override func cancelOperation(_ sender: Any?) {
-        close()
     }
 }
 

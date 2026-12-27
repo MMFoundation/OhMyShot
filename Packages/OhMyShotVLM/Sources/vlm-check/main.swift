@@ -12,20 +12,39 @@ import MLX
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
+func usage(_ message: String? = nil) -> Never {
+    if let message { print(message) }
+    print("vlm-check MODEL_DIR STAGES.safetensors IMAGE.png [VOCABULARY.json]")
+    print("vlm-check read PACK_DIR TASK OUT.json IMAGE... (TASK: \(PaddleOCRVLReader.Task.allCases.map(\.rawValue).joined(separator: ", ")))")
+    exit(2)
+}
+
 // vlm-check read PACK_DIR TASK OUT.json IMAGE...: each picture read as TASK, written as Tools/l3-spike/vlm_mlx.py writes
-// its results ({name: {"text", "tokens", "wall"}}), for vlm_score.py.
-if arguments.first == "read", arguments.count >= 5 {
+// its results ({name: {"text", "tokens", "wall", "ending"}}), for vlm_score.py.
+if arguments.first == "read" {
+    guard arguments.count >= 5, !arguments.contains("") else {
+        usage("read requires a pack, a task, an output file and at least one image.")
+    }
+    guard let task = PaddleOCRVLReader.Task(rawValue: arguments[2]) else { usage("Unknown task: \(arguments[2])") }
+    var paths: [String: String] = [:]
+    let images = arguments.dropFirst(4).map { path in
+        let url = URL(filePath: path)
+        let name = url.deletingPathExtension().lastPathComponent
+        if let previous = paths.updateValue(path, forKey: name) {
+            usage("Duplicate image name '\(name)': \(previous) and \(path)")
+        }
+        return (name, url)
+    }
     let reader = try PaddleOCRVLReader.load(from: URL(filePath: arguments[1]))
-    let task = PaddleOCRVLReader.Task(rawValue: arguments[2])!
     var results: [String: [String: String]] = [:]
     var walls: [Double] = []
-    for path in arguments.dropFirst(4) {
-        let url = URL(filePath: path)
+    for (name, url) in images {
         let start = ContinuousClock.now
         let reading = try reader.read(fileAt: url, task: task)
-        let wall = Double((ContinuousClock.now - start).components.attoseconds) / 1e18 + Double((ContinuousClock.now - start).components.seconds)
+        let elapsed = (ContinuousClock.now - start).components
+        let wall = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         walls.append(wall)
-        results[url.deletingPathExtension().lastPathComponent] = ["text": reading.text, "tokens": "\(reading.tokens)", "wall": "\(wall)", "ending": reading.ending.rawValue]
+        results[name] = ["text": reading.text, "tokens": "\(reading.tokens)", "wall": "\(wall)", "ending": reading.ending.rawValue]
         print(String(format: "%@: %.2f s, %d tokens (%@)", url.lastPathComponent, wall, reading.tokens, reading.ending.rawValue))
     }
     try JSONEncoder().encode(results).write(to: URL(filePath: arguments[3]))
@@ -34,12 +53,10 @@ if arguments.first == "read", arguments.count >= 5 {
     exit(0)
 }
 
-guard arguments.count >= 3 else {
-    print("vlm-check MODEL_DIR STAGES.safetensors IMAGE.png [VOCABULARY.json]")
-    exit(2)
-}
+guard (3...4).contains(arguments.count), !arguments.contains("") else { usage() }
 let folder = URL(filePath: arguments[0])
 let stages = try loadArrays(url: URL(filePath: arguments[1]))
+guard let reference = stages["tokens"]?.asArray(Int32.self).map(Int.init) else { usage("Missing tokens in \(arguments[1])") }
 guard let source = CGImageSourceCreateWithURL(URL(filePath: arguments[2]) as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fatalError("no image") }
 
@@ -99,15 +116,20 @@ report("after the last norm", hidden, stages["post_layernorm"])
 report("projector", visual.projector(hidden, height: h, width: w), stages["projector"])
 
 report("vision tower", reader.seen(picture), stages["vision_whole"])
+report("first logits", reader.prefill(picture, prompt: prompt).logits[0, -1], stages["first_logits"])
 
+// vlm_stages.py records the end token when it occurs. Allow the model that last step too.
+let expectedEnding: PaddleOCRVL.Ending = reference.last == reader.configuration.endToken ? .end : .length
+let theirTokens = expectedEnding == .end ? Array(reference.dropLast()) : reference
 clock = .now
-let (read, ending) = reader.read(picture, prompt: prompt, maximum: 256)
+let (read, ending) = reader.read(picture, prompt: prompt, maximum: reference.count)
 let elapsed = ContinuousClock.now - clock
-let theirTokens = stages["tokens"]!.asArray(Int32.self).map(Int.init).filter { $0 != reader.configuration.endToken }
 let same = zip(read, theirTokens).prefix { $0 == $1 }.count
-print("read \(read.count) tokens (\(ending)) in \(elapsed); Python \(theirTokens.count); the same for the first \(same)")
+let equal = same == max(read.count, theirTokens.count) && ending == expectedEnding
+print("read \(read.count) tokens (\(ending)) in \(elapsed); Python \(theirTokens.count) (\(expectedEnding));",
+      "the same for the first \(same)", equal ? "(equal)" : "(DIFFERENT)")
 if arguments.count > 3 {
     let vocabulary = try PaddleOCRVLTokens(contentsOf: URL(filePath: arguments[3]))
     print("--- ours\n\(vocabulary.text(read))")
-    if same < max(read.count, theirTokens.count) { print("--- Python\n\(vocabulary.text(theirTokens))") }
+    if !equal { print("--- Python\n\(vocabulary.text(theirTokens))") }
 }

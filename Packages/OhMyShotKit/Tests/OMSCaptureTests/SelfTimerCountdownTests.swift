@@ -38,7 +38,7 @@ struct SelfTimerCountdownTests {
     }
 
     @MainActor
-    @Test func clickingInsideRecordingCountdownSkipsWhileCancelBadgeCancels() {
+    @Test func clickingInsideRecordingCountdownSkipsWhileCancelBadgeCancels() throws {
         let disc = CountdownDisc(seconds: 3, allowsClickToSkip: true)
         disc.frame = CGRect(x: 0, y: 0, width: 112, height: 112)
         disc.layoutSubtreeIfNeeded()
@@ -50,13 +50,15 @@ struct SelfTimerCountdownTests {
 
         let center = CGPoint(x: disc.discRect.midX, y: disc.discRect.midY)
         #expect(disc.hitTarget(at: center) == .disc)
-        disc.activate(at: center)
+        disc.performAction(for: try #require(disc.hitTarget(at: center)))
         #expect(skips == 1 && cancels == 0)
 
         let cancelCenter = CGPoint(x: disc.cancelBadgeRect.midX, y: disc.cancelBadgeRect.midY)
         #expect(disc.hitTarget(at: cancelCenter) == .cancelBadge)
-        disc.activate(at: cancelCenter)
+        disc.performAction(for: try #require(disc.hitTarget(at: cancelCenter)))
         #expect(skips == 1 && cancels == 1)
+        #expect(disc.accessibilityPerformPress())
+        #expect(skips == 2 && cancels == 1)
 
         // Screenshot self-timer (allowsClickToSkip == false) still cancels on clicking the disc.
         let photoDisc = CountdownDisc(seconds: 3, allowsClickToSkip: false)
@@ -66,8 +68,11 @@ struct SelfTimerCountdownTests {
         var photoCancels = 0
         photoDisc.onSkip = { photoSkips += 1 }
         photoDisc.onCancel = { photoCancels += 1 }
-        photoDisc.activate(at: CGPoint(x: photoDisc.discRect.midX, y: photoDisc.discRect.midY))
+        let photoCenter = CGPoint(x: photoDisc.discRect.midX, y: photoDisc.discRect.midY)
+        photoDisc.performAction(for: try #require(photoDisc.hitTarget(at: photoCenter)))
         #expect(photoSkips == 0 && photoCancels == 1)
+        #expect(photoDisc.accessibilityPerformPress())
+        #expect(photoSkips == 0 && photoCancels == 2)
     }
 
     @MainActor
@@ -88,11 +93,11 @@ struct SelfTimerCountdownTests {
             finish: { finished += 1 }
         )
         #expect(countdown.isRunning)
-        countdown.skipFromUser()
+        countdown.finishIfRunning()
         #expect(!countdown.isRunning)
         #expect(finished == 1 && cancelled == 0)
         // Second skip is a no-op.
-        countdown.skipFromUser()
+        countdown.finishIfRunning()
         #expect(finished == 1)
     }
 }

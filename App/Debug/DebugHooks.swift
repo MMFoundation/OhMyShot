@@ -1,17 +1,10 @@
 #if DEBUG
-import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
 import ImageIO
-import OMSAnnotate
 import OMSCapture
 import OMSCore
-import OMSOCR
-import OMSRecording
-import OMSStudio
 import OMSUI
 import OSLog
 import ScreenCaptureKit
@@ -31,7 +24,7 @@ struct DebugHooks {
     let searchSettings: (String) -> Void
     let showOnboarding: (OnboardingWindowController.Step, (hotKeys: () -> [String: Any]?, bindings: @MainActor () -> [SystemScreenshotKeys.Binding])?) -> Void
     let showHistory: () -> Void
-    let restoreLatestFromHistory: () -> Void
+    let restoreFromHistory: (HistoryItem) async -> Void
     let annotateLatestFromHistory: () -> Void
     let deleteLatestFromHistory: () -> Void
     let setRetention: (HistoryRetention) -> Void
@@ -51,13 +44,10 @@ struct DebugHooks {
     let settings: SettingsStore
     let uploads: UploadCoordinator
     let desktopIcons: DesktopCover
-    /// Deletes the captures the scripted checks made in the last few hours (the apps "Demo" and "Test"),
-    /// and says how many.
-    let removeCheckCaptures: () -> Int
+    /// Only records this instance's checks actually added, separate from History search's fixtures.
+    let checkCaptures: DebugCaptureFixtures
     /// Runs a URL API command as if it had come in through the URL scheme, past its approval prompt.
     let perform: (AutomationCommand) -> Void
-    /// What the URL API's `action=upload` does with a capture just kept.
-    let uploadAfterCapture: (HistoryItem) -> Void
     /// Runs what a global shortcut does, as if its keys were pressed.
     let pressShortcut: (CaptureShortcut) -> Void
     /// The newest capture's id in the history.
@@ -137,13 +127,10 @@ struct DebugHooks {
                 return true
             }
             let step: OnboardingWindowController.Step = Self.parameter("step", in: url) == "shortcuts" ? .shortcuts : .permission
-            let off = Dictionary(uniqueKeysWithValues: ["28", "29", "30", "31", "184"].map { ($0, ["enabled": false] as [String: Any]) })
-            let release: @MainActor () -> [SystemScreenshotKeys.Binding] = { SystemScreenshotKeys.defaultBindings(for: .release) }
-            switch Self.parameter("keys", in: url) {
-            case "on": showOnboarding(step, ({ nil }, release))
-            case "off": showOnboarding(step, ({ off }, release))
-            case "mixed": showOnboarding(step, ({ ["28": ["enabled": false]] }, release))
-            default: showOnboarding(step, nil)
+            if let preset = Self.parameter("keys", in: url), ["on", "off", "mixed"].contains(preset) {
+                showOnboarding(step, ({ Self.simulatedScreenshotKeys(preset) }, { SystemScreenshotKeys.defaultBindings(for: .release) }))
+            } else {
+                showOnboarding(step, nil)
             }
         case "appearance":
             // mode=dark|light; anything else follows the system again.
@@ -176,21 +163,9 @@ struct DebugHooks {
         case "status-icon":
             // Whether the menu bar's mark loads from the app's asset catalog (not the fallback symbol), drawn
             // at 2× into status-icon.png in the snapshot folder: black for template ink.
-            Task {
-                let image = NSImage(named: "MenuBarIcon")
-                Log.app.notice("debug.status-icon catalog image \(image != nil, privacy: .public), size \(String(describing: image?.size), privacy: .public), template \(image?.isTemplate ?? false, privacy: .public)")
-                guard let image else { return }
-                let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 72, pixelsHigh: 72, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-                NSColor.white.setFill()
-                NSRect(x: 0, y: 0, width: 72, height: 72).fill()
-                image.draw(in: NSRect(x: 0, y: 0, width: 72, height: 72))
-                NSGraphicsContext.restoreGraphicsState()
-                let file = Self.snapshotDirectory.appending(path: "status-icon.png")
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
-                Log.app.notice("debug.status-icon \(file.path(percentEncoded: false), privacy: .public)")
-            }
+            let image = NSImage(named: "MenuBarIcon")
+            Log.app.notice("debug.status-icon catalog image \(image != nil, privacy: .public), size \(String(describing: image?.size), privacy: .public), template \(image?.isTemplate ?? false, privacy: .public)")
+            Self.snapshotIcon(image, name: "status-icon", pixels: 72, whiteBackground: true)
         case "own-window-check":
             // Whether captures take the app's own standard windows in: a titled window filled with magenta opens
             // at the center of the main display for about a second, the middle of it is captured as an area
@@ -203,21 +178,14 @@ struct DebugHooks {
             let icon = Self.parameter("source", in: url) == "workspace"
                 ? workspaceIcon : NSApp.applicationIconImage
             Log.app.notice("debug.app-icon size \(String(describing: icon?.size), privacy: .public), \(icon?.representations.count ?? 0, privacy: .public) representations: \(icon?.representations.map { "\(type(of: $0)) \($0.pixelsWide)x\($0.pixelsHigh)" }.joined(separator: ", ") ?? "none", privacy: .public)")
-            if let icon {
-                let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-                icon.draw(in: NSRect(x: 0, y: 0, width: 256, height: 256))
-                NSGraphicsContext.restoreGraphicsState()
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: Self.snapshotDirectory.appending(path: "app-icon.png"))
-            }
+            Self.snapshotIcon(icon, name: "app-icon", pixels: 256)
         case "menu-act":
             // title= a main-menu item's title as shown ("…" included), window= part of the title of the window it goes
             // to (else the key window), sent as the menu would: for commands with no key or button of their own here.
             let title = Self.parameter("title", in: url) ?? ""
             let window = Self.parameter("window", in: url)
                 .flatMap { part in NSApp.windows.first { $0.isVisible && $0.title.contains(part) } } ?? NSApp.keyWindow
-            let item = NSApp.mainMenu.flatMap { Self.menuItem(titled: title, in: $0) }
+            let item = NSApp.mainMenu.flatMap { menu in Self.menuItem(in: menu) { $0.title == title } }
             // activate=1 brings the app forward first, so the window is key and the command goes as the menu sends it.
             if Self.hasParameter("activate", in: url) { NSApp.activate() }
             window?.makeKeyAndOrderFront(nil)
@@ -248,10 +216,51 @@ struct DebugHooks {
         return true
     }
 
-    private static func menuItem(titled title: String, in menu: NSMenu) -> NSMenuItem? {
+    static func simulatedScreenshotKeys(_ preset: String?) -> [String: Any]? {
+        switch preset {
+        case "off": Dictionary(uniqueKeysWithValues: ["28", "29", "30", "31", "184"].map { ($0, ["enabled": false]) })
+        case "mixed": ["28": ["enabled": false]]
+        default: nil
+        }
+    }
+
+    static func writeSnapshot(_ data: Data, to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try ImageExporter.write(data, to: file)
+    }
+
+    static func writeSnapshot(_ image: CGImage, to file: URL) async throws {
+        try writeSnapshot(try await ImageExporter.encode(image, as: .png), to: file)
+    }
+
+    static func snapshotIcon(_ image: NSImage?, name: String, pixels: Int, whiteBackground: Bool = false, directory: URL = snapshotDirectory) {
+        let file = directory.appending(path: "\(name).png")
+        do {
+            guard let image, let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { throw ImageExporter.ExportError.cannotEncode }
+            let bounds = NSRect(x: 0, y: 0, width: pixels, height: pixels)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            if whiteBackground {
+                NSColor.white.setFill()
+                bounds.fill()
+            }
+            image.draw(in: bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            guard let data = bitmap.representation(using: .png, properties: [:]) else { throw ImageExporter.ExportError.cannotEncode }
+            try writeSnapshot(data, to: file)
+            Log.app.notice("debug.\(name, privacy: .public) \(file.path(percentEncoded: false), privacy: .public)")
+        } catch {
+            Log.app.error("debug.\(name, privacy: .public) snapshot failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    static func menuItem(in menu: NSMenu, where matches: (NSMenuItem) -> Bool) -> NSMenuItem? {
         for item in menu.items {
-            if item.title == title { return item }
-            if let submenu = item.submenu, let found = menuItem(titled: title, in: submenu) { return found }
+            if matches(item) { return item }
+            if let submenu = item.submenu, let found = menuItem(in: submenu, where: matches) { return found }
         }
         return nil
     }
@@ -263,6 +272,31 @@ struct DebugHooks {
             if let found = button(in: subview, where: matches) { return found }
         }
         return nil
+    }
+
+    /// Capture only the selected windows and write with ImageIO. ScreenCaptureKit on macOS 27.2 beta
+    /// interprets SCScreenshotConfiguration.fileURL as a directory.
+    static func snapshotImage(_ filter: SCContentFilter, pixels: CGSize? = nil) async throws -> CGImage? {
+        if #available(macOS 26, *) {
+            let configuration = SCScreenshotConfiguration()
+            configuration.dynamicRange = .sdr
+            configuration.showsCursor = false
+            if let pixels {
+                configuration.width = Int(pixels.width)
+                configuration.height = Int(pixels.height)
+                configuration.includeChildWindows = false
+            }
+            return try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration).sdrImage
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.captureDynamicRange = .SDR
+        configuration.showsCursor = false
+        if let pixels {
+            configuration.width = Int(pixels.width)
+            configuration.height = Int(pixels.height)
+            configuration.includeChildWindows = false
+        }
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
     func snapshotWindows() async {
@@ -282,27 +316,7 @@ struct DebugHooks {
                     .replacingOccurrences(of: "/", with: "-")
                 // Two windows with one title (a closing editor and its successor) keep both captures.
                 if !used.insert(name).inserted { name += " \(window.windowID)" }
-                let image: CGImage?
-                if #available(macOS 26, *) {
-                    let configuration = SCScreenshotConfiguration()
-                    configuration.dynamicRange = .sdr
-                    configuration.showsCursor = false
-                    // Written with ImageIO rather than SCScreenshotConfiguration.fileURL: on macOS 27.2 beta
-                    // ScreenCaptureKit treats that URL as a directory and fails to save.
-                    image = try await SCScreenshotManager.captureScreenshot(
-                        contentFilter: SCContentFilter(desktopIndependentWindow: window),
-                        configuration: configuration
-                    ).sdrImage
-                } else {
-                    let configuration = SCStreamConfiguration()
-                    configuration.captureDynamicRange = .SDR
-                    configuration.showsCursor = false
-                    image = try await SCScreenshotManager.captureImage(
-                        contentFilter: SCContentFilter(desktopIndependentWindow: window),
-                        configuration: configuration
-                    )
-                }
-                guard let image else { continue }
+                guard let image = try await Self.snapshotImage(SCContentFilter(desktopIndependentWindow: window)) else { continue }
                 let file = directory.appending(path: "\(name).png")
                 guard
                     let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)
@@ -351,18 +365,17 @@ struct DebugHooks {
             }
             drawGlass(in: frame)
             // Lists draw their rows in layers of their own: each list as it draws itself, beside the window's picture.
+            let name = (window.title.isEmpty ? "window-\(window.windowNumber)" : window.title).replacingOccurrences(of: "/", with: "-")
             func drawLists(in view: NSView) {
                 for subview in view.subviews {
                     if let table = subview as? NSTableView, let rep = table.bitmapImageRepForCachingDisplay(in: table.bounds) {
                         table.cacheDisplay(in: table.bounds, to: rep)
-                        let name = (window.title.isEmpty ? "window-\(window.windowNumber)" : window.title).replacingOccurrences(of: "/", with: "-")
                         try? rep.representation(using: .png, properties: [:])?.write(to: directory.appending(path: "\(name)-list.png"))
                     }
                     drawLists(in: subview)
                 }
             }
             drawLists(in: frame)
-            let name = (window.title.isEmpty ? "window-\(window.windowNumber)" : window.title).replacingOccurrences(of: "/", with: "-")
             let file = directory.appending(path: "\(name)-drawn.png")
             guard let image = context.makeImage(), let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
             CGImageDestinationAddImage(destination, image, nil)
@@ -381,40 +394,25 @@ struct DebugHooks {
 
     /// Captures one of the app's windows alone as the window server draws it, once it has had its first
     /// frame, into the snapshot folder as `name`.png: for windows kept behind the desktop picture.
-    func captureHiddenWindow(_ window: NSWindow, name: String) async {
+    func captureHiddenWindow(_ window: NSWindow, name: String, isCurrent: () -> Bool = { true }) async {
         // Long enough for the window server to have the window's first frame.
         try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, isCurrent() else { return }
         do {
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            guard !Task.isCancelled, isCurrent() else { return }
+            guard let id = CGWindowID(exactly: window.windowNumber), let target = shareable.windows.first(where: { $0.windowID == id }) else {
                 Log.app.error("debug.hidden-window no window \(window.windowNumber, privacy: .public)")
                 return
             }
-            let image: CGImage?
-            if #available(macOS 26, *) {
-                let configuration = SCScreenshotConfiguration()
-                configuration.dynamicRange = .sdr
-                configuration.showsCursor = false
-                image = try await SCScreenshotManager.captureScreenshot(
-                    contentFilter: SCContentFilter(desktopIndependentWindow: target),
-                    configuration: configuration
-                ).sdrImage
-            } else {
-                let configuration = SCStreamConfiguration()
-                configuration.captureDynamicRange = .SDR
-                configuration.showsCursor = false
-                image = try await SCScreenshotManager.captureImage(
-                    contentFilter: SCContentFilter(desktopIndependentWindow: target),
-                    configuration: configuration
-                )
-            }
-            guard let image else {
+            guard let image = try await Self.snapshotImage(SCContentFilter(desktopIndependentWindow: target)) else {
                 Log.app.error("debug.hidden-window no image")
                 return
             }
             let file = Self.snapshotDirectory.appending(path: "\(name).png")
-            try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
-            try await ImageExporter.write(image, to: file, format: .png)
+            let png = try await ImageExporter.encode(image, as: .png)
+            guard !Task.isCancelled, isCurrent() else { return }
+            try Self.writeSnapshot(png, to: file)
             Log.app.notice("debug.hidden-window \(file.path(percentEncoded: false), privacy: .public) \(image.width, privacy: .public)x\(image.height, privacy: .public)")
         } catch {
             Log.app.error("debug.hidden-window failed: \(error.localizedDescription, privacy: .public)")
@@ -447,17 +445,28 @@ struct DebugHooks {
         }
     }
 
+    var canBeginDemo: Bool {
+        !overlay.isActive && captures.preparingRequestID == nil && !captures.isSelfTimerRunning
+    }
+
+    static func demoFrames(in layout: DisplayLayout, draw: (DisplayInfo) -> CGImage?) -> [CGDirectDisplayID: CapturedFrame]? {
+        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
+        for each in layout.displays {
+            guard let image = draw(each) else { return nil }
+            frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
+        }
+        return frames
+    }
+
     /// Frames of the drawn tools screen for every display, injected so nothing real is read.
     func injectToolsDemoFrames() -> DisplayInfo? {
         let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return nil }
-        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
-        for each in layout.displays {
-            if let image = DebugToolsDemo.screen(for: each) {
-                frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
-            }
+        guard canBeginDemo, let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary,
+              let frames = Self.demoFrames(in: layout, draw: DebugToolsDemo.screen(for:)),
+              overlay.injectDemoFrames(frames) else {
+            Log.app.error("debug.tools-demo: overlay busy or drawn frames unavailable")
+            return nil
         }
-        overlay.injectedFrames = frames
         return display
     }
 
@@ -472,16 +481,27 @@ struct DebugHooks {
             ) else { return nil }
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             guard let data = context.data else { return nil }
-            return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: image.width * 4 * image.height))
+            return withExtendedLifetime(context) {
+                Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: image.width * 4 * image.height))
+            }
         }
         guard let a = bytes(first), let b = bytes(second) else { return nil }
         return zip(a, b).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
     }
 
-    func waitForOverlayFrames() async {
-        for _ in 0..<40 where overlay.isActive && !overlay.hasFrames {
-            try? await Task.sleep(for: .milliseconds(25))
+    func waitForOverlayFrames() async -> Bool {
+        guard let session = overlay.debugSessionID else {
+            overlay.discardUnstartedDemo()
+            return false
         }
+        for _ in 0..<40 {
+            guard overlay.debugSessionID == session else { return false }
+            if Task.isCancelled { break }
+            if overlay.debugFramesReady { return true }
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { break }
+        }
+        if overlay.debugSessionID == session { overlay.cancel() }
+        return false
     }
 
     static func intParameter(_ name: String, in url: URL) -> Int? {

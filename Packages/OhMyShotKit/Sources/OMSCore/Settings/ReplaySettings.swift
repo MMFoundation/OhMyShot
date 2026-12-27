@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// How much recent screen activity Instant Replay retains in its rolling hardware-encoded ring buffer.
@@ -21,14 +20,7 @@ public enum ReplayDuration: Int, CaseIterable, Identifiable, Codable, Sendable {
 
     /// Compact technical label for badges, HUD pills, and quick-slice chips ("15s", "30s", "1m", "2m", "3m", "5m").
     public var shortLabel: String {
-        switch self {
-        case .seconds15: "15s"
-        case .seconds30: "30s"
-        case .minute1: "1m"
-        case .minutes2: "2m"
-        case .minutes3: "3m"
-        case .minutes5: "5m"
-        }
+        Self.formatCompact(seconds: seconds)
     }
 
     /// Human-readable localized label for Settings pickers and menus.

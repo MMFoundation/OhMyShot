@@ -25,31 +25,60 @@ struct CloudToggle: View {
         .toggleStyle(.button)
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(model.image == nil)
-        .help(help)
+        .help(Text(verbatim: Self.help(for: model, with: cloud)))
     }
 
-    /// Where the picture goes, and in how many pieces or at what size when it doesn't go whole, on a line of its own:
-    /// the first line has no closing period to put a second sentence after.
-    private var help: Text {
-        if model.readsInCloud { return Text("Show the text read on this Mac (⇧⌘R)", bundle: .module) }
+    /// The toolbar and the empty state both reuse this service's last result, even if it had no text.
+    static func help(for model: TextRecognitionModel, with cloud: CloudModel) -> String {
+        if model.readsInCloud { return String(localized: "Show the text read on this Mac (⇧⌘R)", bundle: .module) }
+        guard let image = model.image else { return String(localized: "Read with \(cloud.displayName)", bundle: .module) }
+        if case .read(let result) = model.cloud, result.provider == cloud {
+            return String(localized: "Show the previous result from \(cloud.displayName) (⇧⌘R)", bundle: .module)
+        }
         let host = cloud.host ?? cloud.address
         let sends = String(localized: "Read with \(cloud.displayName): sends this picture to \(host) (⇧⌘R)", bundle: .module)
-        guard let image = model.image else { return Text(verbatim: sends) }
         let plan = CloudPicture.plan(width: image.width, height: image.height, limits: .of(cloud.kind))
+        guard let estimate = estimate(plan) else { return sends }
+        return "\(sends)\n\(estimate)"
+    }
+
+    /// Encoding can reduce the scale and piece count again to meet the service's byte limit.
+    static func estimate(_ plan: CloudPicture.Plan) -> String? {
         let percent = Int((plan.scale * 100).rounded())
-        switch (plan.pieces.count > 1, plan.scale < 1) {
+        return switch (plan.pieces.count > 1, plan.scale < 1) {
         case (true, true):
-            let detail = String(localized: "It goes in \(plan.pieces.count) pieces, at \(percent)% of its size.", bundle: .module)
-            return Text(verbatim: "\(sends)\n\(detail)")
+            String(localized: "Estimated upload of \(plan.pieces.count) pieces at \(percent)% of the original size.", bundle: .module)
         case (true, false):
-            let detail = String(localized: "It goes in \(plan.pieces.count) pieces.", bundle: .module)
-            return Text(verbatim: "\(sends)\n\(detail)")
+            String(localized: "Estimated upload of \(plan.pieces.count) pieces.", bundle: .module)
         case (false, true):
-            let detail = String(localized: "It goes at \(percent)% of its size.", bundle: .module)
-            return Text(verbatim: "\(sends)\n\(detail)")
+            String(localized: "Estimated upload at \(percent)% of the original size.", bundle: .module)
         case (false, false):
-            return Text(verbatim: sends)
+            nil
         }
+    }
+}
+
+@ViewBuilder private func cloudFailure(
+    _ title: Text, message: String, canRetry: Bool, retry: @escaping () -> Void
+) -> some View {
+    Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(.orange)
+        .accessibilityHidden(true)
+    VStack(alignment: .leading, spacing: 1) {
+        title.font(.callout)
+            .lineLimit(1)
+        Text(verbatim: message)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .textSelection(.enabled)
+            .help(message)
+    }
+    .accessibilityElement(children: .combine)
+    Spacer(minLength: 8)
+    if canRetry {
+        Button(action: retry) { Text("Try Again", bundle: .module) }
+            .controlSize(.small)
     }
 }
 
@@ -66,26 +95,10 @@ struct CloudTranslationNotice: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Couldn’t translate with \(cloud.displayName)", bundle: .module)
-                        .font(.callout)
-                        .lineLimit(1)
-                    Text(verbatim: message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .textSelection(.enabled)
-                        .help(message)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 8)
-                if canRetry {
-                    Button { model.translate() } label: { Text("Try Again", bundle: .module) }
-                        .controlSize(.small)
-                }
+                cloudFailure(
+                    Text("Couldn’t translate with \(cloud.displayName)", bundle: .module),
+                    message: message, canRetry: canRetry, retry: model.translate
+                )
             }
             .frame(minHeight: 22)
             .padding(.horizontal, 16)
@@ -119,61 +132,32 @@ struct CloudStatus: View {
         case .reading(let characters):
             CloudProgress(cloud: cloud, characters: characters)
             Spacer(minLength: 8)
-            Button { model.readsInCloud = false } label: { Text("Cancel", bundle: .module) }
+            Button { model.cancelCloudReading() } label: { Text("Cancel", bundle: .module) }
                 .controlSize(.small)
-        case .read(let result) where result.reading.text.isEmpty:
-            Text("\(cloud.displayName) found no text", bundle: .module)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button { model.retryCloudReading() } label: { Text("Re-read", bundle: .module) }
-                .controlSize(.small)
-        case .read(let result) where !result.reading.isComplete:
-            // Text cut short is said in words, as a failure is: a glyph alone would go unseen until the text was copied.
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text("\(cloud.displayName) stopped before the end of the text", bundle: .module)
+        case .read(let result):
+            if !result.reading.isComplete {
+                // Text cut short is said in words, as a failure is: a glyph alone would go unseen until the text was copied.
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: TextRecognitionModel.cloudAnnouncement(for: result.reading, with: result.provider))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .layoutPriority(1)
+                .layoutPriority(result.reading.isComplete ? 0 : 1)
             Spacer(minLength: 8)
-            summary(result)
-            Button { model.retryCloudReading() } label: { Text("Re-read", bundle: .module) }
-                .controlSize(.small)
-        case .read(let result):
-            Text("Read by \(cloud.displayName)", bundle: .module)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            summary(result)
-            Button { model.retryCloudReading() } label: { Text("Re-read", bundle: .module) }
-                .controlSize(.small)
-        case .failed(let message, let canRetry):
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Couldn’t read with \(cloud.displayName)", bundle: .module)
-                    .font(.callout)
-                    .lineLimit(1)
-                Text(verbatim: message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .help(message)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            if canRetry {
-                Button { model.retryCloudReading() } label: { Text("Try Again", bundle: .module) }
+            if !result.reading.text.isEmpty { summary(result) }
+            if result.provider == model.cloudModel {
+                Button { model.retryCloudReading() } label: { Text("Re-read", bundle: .module) }
                     .controlSize(.small)
             }
+        case .failed(let message, let canRetry):
+            cloudFailure(
+                Text("Couldn’t read with \(cloud.displayName)", bundle: .module),
+                message: message, canRetry: canRetry, retry: model.retryCloudReading
+            )
         }
     }
 
@@ -185,7 +169,7 @@ struct CloudStatus: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
-            .help(Self.details(result.reading, host: cloud.host ?? cloud.address))
+            .help(Self.details(result.reading, host: result.provider.host ?? result.provider.address))
     }
 
     /// "claude-opus-5-5 · 2,712 tokens": the model that answered, and what the reading cost in tokens.
@@ -221,20 +205,22 @@ struct CloudEmptyState: View {
                     Label { Text("Read with \(cloud.displayName)", bundle: .module) } icon: { Image(systemName: CloudToggle.symbol(for: cloud)) }
                 }
                 .padding(.top, 6)
-                .help(Text("Sends this picture to \(cloud.host ?? cloud.address)", bundle: .module))
+                .help(Text(verbatim: CloudToggle.help(for: model, with: cloud)))
             }
         case .reading(let characters):
             VStack(spacing: 10) {
                 CloudProgress(cloud: cloud, characters: characters)
-                Button { model.readsInCloud = false } label: { Text("Cancel", bundle: .module) }
+                Button { model.cancelCloudReading() } label: { Text("Cancel", bundle: .module) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .read:
-            // Only an empty reading leaves the empty state.
+        case .read(let result):
+            let complete = result.reading.isComplete
             PanelPlaceholder(
-                symbol: "text.magnifyingglass",
-                title: Text("No text found", bundle: .module),
-                message: Text("Neither this Mac nor \(cloud.displayName) found text in it.", bundle: .module)
+                symbol: complete ? "text.magnifyingglass" : "exclamationmark.triangle",
+                title: complete ? Text("No text found", bundle: .module) : Text("Couldn’t read with \(cloud.displayName)", bundle: .module),
+                message: complete
+                    ? Text("Neither this Mac nor \(cloud.displayName) found text in it.", bundle: .module)
+                    : Text(verbatim: TextRecognitionModel.cloudAnnouncement(for: result.reading, with: result.provider))
             ) {
                 Button { model.retryCloudReading() } label: { Text("Re-read", bundle: .module) }
                     .padding(.top, 6)
@@ -265,7 +251,8 @@ private struct CloudProgress: View {
             ProgressView().controlSize(.small)
             Group {
                 if characters > 0 {
-                    Text("Reading with \(cloud.displayName)… \(characters.formatted()) characters", bundle: .module)
+                    let count = String(localized: "\(characters) characters", bundle: .module)
+                    Text("Reading with \(cloud.displayName)… \(count)", bundle: .module)
                 } else {
                     Text("Sending to \(cloud.host ?? cloud.address)…", bundle: .module)
                 }

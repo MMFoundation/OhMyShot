@@ -148,11 +148,7 @@ struct TextBlocksTests {
 
     @Test func aRenderedPageIsFoundAsItsParagraphs() async throws {
         let size = CGSize(width: 900, height: 420)
-        let font = NSFont.systemFont(ofSize: 13)
-        let picture = NSImage(size: size, flipped: true) { rect in
-            NSColor.white.setFill()
-            rect.fill()
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
+        let image = try ocrTextImage(size: size, font: .systemFont(ofSize: 13)) { attributes in
             let first = [
                 "Every capture keeps one copy in the history, so a card that has gone",
                 "can still be found. The text in a screenshot can be copied, translated,",
@@ -165,14 +161,10 @@ struct TextBlocksTests {
             ]
             for (index, line) in first.enumerated() { (line as NSString).draw(at: CGPoint(x: 100, y: 60 + CGFloat(index) * 20), withAttributes: attributes) }
             for (index, line) in second.enumerated() { (line as NSString).draw(at: CGPoint(x: 100, y: 190 + CGFloat(index) * 20), withAttributes: attributes) }
-            return true
         }
-        var rect = CGRect(origin: .zero, size: size)
-        let image = try #require(picture.cgImage(forProposedRect: &rect, context: nil, hints: nil))
         let scale = CGFloat(image.width) / size.width
         let blocks = await TextBlocks.find(in: image)
-        #expect(blocks.count == 2, "\(blocks)")
-        guard blocks.count == 2 else { return }
+        try #require(blocks.count == 2, "\(blocks)")
         // Each block takes in its three lines and nothing of the other, in pixels from the top left.
         #expect(blocks[0].minY < 70 * scale && blocks[0].maxY > 90 * scale && blocks[0].maxY < 190 * scale, "\(blocks[0])")
         #expect(blocks[1].minY > 150 * scale && blocks[1].minY < 200 * scale && blocks[1].maxY > 230 * scale, "\(blocks[1])")

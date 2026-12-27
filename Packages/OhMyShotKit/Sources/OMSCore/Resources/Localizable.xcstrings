@@ -2050,6 +2050,40 @@
         }
       }
     },
+    "Couldn’t restore all the saved secrets. Enter them again before uploading." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron restaurar todas las credenciales guardadas. Vuelve a introducirlas antes de subir archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de restaurer tous les identifiants enregistrés. Saisissez-les à nouveau avant l’envoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存された認証情報の一部を復元できませんでした。アップロードする前に再入力してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法恢复所有已保存的凭据。请在上传前重新输入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法回復所有已儲存的憑證。請在上傳前重新輸入。"
+          }
+        }
+      }
+    },
     "Couldn’t save" : {
       "localizations" : {
         "es" : {
@@ -3236,41 +3270,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GIF 影像"
-          }
-        }
-      }
-    },
-    "Give it a name." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ponle un nombre."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Donnez-lui un nom."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "名前を付けてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请为它起个名字。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請為它取個名稱。"
           }
         }
       }
@@ -6811,6 +6810,40 @@
         }
       }
     },
+    "The upload address has more than one value for the same query parameter." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La dirección de subida contiene varios valores para el mismo parámetro de consulta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’adresse d’envoi contient plusieurs valeurs pour un même paramètre de requête."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップロード先のURLで同じクエリパラメータに複数の値が指定されています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传地址中同一个查询参数有多个值。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上傳位址中的同一個查詢參數有多個值。"
+          }
+        }
+      }
+    },
     "The uploader has no request URL." : {
       "localizations" : {
         "es" : {
@@ -6958,7 +6991,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le module de téléversement utilise l’ancien type de réponse « Headers » de ShareX, que ShareX lui-même ne prend plus en charge. Utilisez plutôt {header:nom} dans son URL."
+            "value" : "Le module de téléversement utilise l’ancien type de réponse « Headers » de ShareX, que ShareX lui-même ne prend plus en charge. Utilisez plutôt {header:name} dans son URL."
           }
         },
         "ja" : {

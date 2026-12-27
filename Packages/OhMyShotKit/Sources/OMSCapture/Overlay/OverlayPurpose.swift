@@ -1,7 +1,5 @@
 import Foundation
 
-/// What each purpose of the overlay does differently, said once: the controller and each display's view ask these,
-/// never which purposes they are, so a purpose added later is asked about each of them where it is declared.
 extension OverlayController.Purpose {
     /// What is chosen is taken as a picture of the screen: Capture Area and Annotate Area. Only these keep the pointer in
     /// a frozen frame and show the actual-size lens when Settings choose it.

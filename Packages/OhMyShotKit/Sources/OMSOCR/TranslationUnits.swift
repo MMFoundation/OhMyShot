@@ -48,6 +48,12 @@ public struct TranslationUnit: Sendable, Equatable {
         self.bulleted = bulleted
         self.isVertical = isVertical
     }
+
+    /// Overlays restore the bullet and show formulas as readable text. Copied translations keep the LaTeX.
+    func drawnText(_ translation: String) -> String {
+        let text = hasMath ? MathText.readable(in: translation) : translation
+        return bulleted ? Bullets.drawnMark + text : text
+    }
 }
 
 public enum TranslationUnits {
@@ -72,10 +78,6 @@ public enum TranslationUnits {
         var current: [Int] = []
         for index in lines.indices {
             if includeVertical, isVertical(lines[index]) {
-                if !current.isEmpty {
-                    units.append(makeHorizontalUnit(current, lines: lines, inCode: inCode, technical: technical))
-                    current = []
-                }
                 verticalIndices.append(index)
                 continue
             }
@@ -86,9 +88,6 @@ public enum TranslationUnits {
             else { continue }
             units.append(makeHorizontalUnit(current, lines: lines, inCode: inCode, technical: technical))
             current = []
-        }
-        if !current.isEmpty {
-            units.append(makeHorizontalUnit(current, lines: lines, inCode: inCode, technical: technical))
         }
         if includeVertical, !verticalIndices.isEmpty {
             units.append(contentsOf: groupVertical(verticalIndices, in: lines, technical: technical))
@@ -108,31 +107,44 @@ public enum TranslationUnits {
     /// prices, `writtenMath`) come back in its translation as written.
     public static func lines(of text: String, read: [TranslationUnit] = []) -> [TranslationUnit] {
         let bullet = Bullets.drawnMark.trimmingCharacters(in: .whitespaces)
-        let asRead = Dictionary(read.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
-        var written: [(index: Int, line: OCRLine, bulleted: Bool)] = []
+        var written: [(index: Int, line: OCRLine, bulleted: Bool, original: TranslationUnit?)] = []
         for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             var text = line.trimmingCharacters(in: .whitespaces)
             let bulleted = text.hasPrefix(bullet)
             if bulleted { text = text.dropFirst(bullet.count).trimmingCharacters(in: .whitespaces) }
             guard !text.isEmpty else { continue }
-            let math: OCRLine.Math? = if let unit = asRead[text] {
-                unit.skip == .formula ? .display : unit.hasMath ? .inline : nil
+            written.append((index, OCRLine(text: text, box: .zero, confidence: 1), bulleted, nil))
+        }
+        // Edits to one occurrence must not change the skip reason of another. Reserve unchanged positions
+        // when the nonblank lines still line up, then match moved lines once each in reading order.
+        var remaining: [String: [TranslationUnit]] = [:]
+        for position in read.indices.reversed() {
+            let unit = read[position]
+            if read.count == written.count, written[position].line.text == unit.text {
+                written[position].original = unit
+            } else {
+                remaining[unit.text, default: []].append(unit)
+            }
+        }
+        for position in written.indices {
+            let text = written[position].line.text
+            if written[position].original == nil { written[position].original = remaining[text]?.popLast() }
+            written[position].line.math = if let original = written[position].original {
+                original.skip == .formula ? .display : original.hasMath ? .inline : nil
             } else {
                 writtenMath(in: text)
             }
-            written.append((index, OCRLine(text: text, box: .zero, confidence: 1, math: math), bulleted))
         }
         let lines = written.map(\.line)
         let technical = isTechnical(lines.map(\.text))
         let inCode = codeLines(lines, carries: lines.map { _ in false })
         return written.indices.map { position in
-            let (index, line, bulleted) = written[position]
+            let (index, line, bulleted, original) = written[position]
             let skip: TranslationUnit.Skip?
-            if let unit = asRead[line.text] {
-                skip = unit.skip == .vertical || unit.skip == .table ? nil : unit.skip
+            if let original {
+                skip = original.skip == .vertical || original.skip == .table ? nil : original.skip
             } else {
-                let prose = line.math == nil ? line.text : line.text.replacing(TextAssembler.mathSpan, with: " ")
-                skip = Self.skip(prose, members: [line], isCode: inCode[position], technical: technical)
+                skip = Self.skip(TextAssembler.withoutMath(line), members: [line], isCode: inCode[position], technical: technical)
             }
             return TranslationUnit(lines: [index], text: line.text, box: .zero, skip: skip, hasMath: line.math != nil, bulleted: bulleted)
         }
@@ -141,20 +153,8 @@ public enum TranslationUnits {
     /// The formulas written-out `text` holds, as `FormulaMerge` writes them: the whole of it one set apart (`$$…$$`),
     /// or some within it (`$…$`).
     static func writtenMath(in text: String) -> OCRLine.Math? {
-        let formulas = text.matches(of: TextAssembler.mathSpan).map(\.range).filter { isFormula($0, in: text) }
-        guard let formula = formulas.first else { return nil }
-        return formulas.count == 1 && formula == text.startIndex..<text.endIndex && text.hasPrefix("$$") ? .display : .inline
-    }
-
-    /// Whether what stands between dollar signs at `range` in `text` is a formula rather than prices, which read as one
-    /// between their signs ("$5 per month or $50"). Told as Pandoc tells them: one set apart (`$$…$$`) is; else no space
-    /// stands just inside either sign, and no figure just after the second.
-    private static func isFormula(_ range: Range<String.Index>, in text: String) -> Bool {
-        let span = text[range]
-        if span.hasPrefix("$$") { return true }
-        let inside = span.dropFirst().dropLast()
-        guard let first = inside.first, let last = inside.last, !first.isWhitespace, !last.isWhitespace else { return false }
-        return range.upperBound == text.endIndex || !text[range.upperBound].isWholeNumber
+        guard let formula = text.firstMatch(of: TextAssembler.mathSpan) else { return nil }
+        return formula.range == text.startIndex..<text.endIndex && text.hasPrefix("$$") ? .display : .inline
     }
 
     /// The text of `units` one to a line, each list item behind its drawn bullet: what was read, written out.
@@ -167,11 +167,13 @@ public enum TranslationUnits {
     ) -> TranslationUnit {
         let members = indices.map { lines[$0] }
         var texts = members.map { line in
-            line.math != nil ? TextAssembler.withMath(line.text) : TextAssembler.isCodeLike(line.text) ? TextAssembler.asCode(line.text) : TextAssembler.asProse(line.text)
+            line.math != nil ? TextAssembler.withMath(line.text)
+                : line.isExact ? line.text
+                : TextAssembler.isCodeLike(line.text) ? TextAssembler.asCode(line.text) : TextAssembler.asProse(line.text)
         }
         // A bullet read as text is not translated: it is drawn again in front of the translation.
-        let bulleted = !inCode[indices[0]] && members[0].math == nil && Bullets.strippingMark(from: texts[0]) != nil
-        if bulleted, let rest = Bullets.strippingMark(from: texts[0]) { texts[0] = rest }
+        let item = !inCode[indices[0]] && members[0].math == nil && !members[0].isTableRow ? Bullets.strippingMark(from: texts[0]) : nil
+        if let item { texts[0] = item }
         let text = TextAssembler.joinWrapped(texts, wraps: members.dropLast().map { _ in true } + [false])
         let box = members.dropFirst().reduce(members[0].box) { $0.union($1.box) }
         // A formula's LaTeX is neither code nor figures: what is around it decides.
@@ -181,7 +183,7 @@ public enum TranslationUnits {
             lines: indices, text: text, box: box,
             skip: skip(prose, members: members, isCode: inCode[indices[0]], technical: technical, allowVertical: false),
             hasMath: hasMath,
-            bulleted: bulleted,
+            bulleted: item != nil,
             isVertical: false
         )
     }
@@ -207,17 +209,24 @@ public enum TranslationUnits {
             }
         }
         return clusters.groups.map { group in
-            // Traditional Japanese/Chinese vertical columns read right-to-left (`midX` descending), top-to-bottom.
-            let ordered = group.map { indices[$0] }.sorted { lhs, rhs in
+            // Anchor each column at its rightmost fragment. Pairwise "same column" tolerances are not transitive.
+            let rightToLeft = group.map { indices[$0] }.sorted { lhs, rhs in
                 let a = lines[lhs].box
                 let b = lines[rhs].box
-                if abs(a.midX - b.midX) > min(a.width, b.width) * 0.4 {
-                    return a.midX > b.midX
-                }
-                return a.minY < b.minY
+                return (-a.midX, -a.width, a.minY, a.height, lines[lhs].text) < (-b.midX, -b.width, b.minY, b.height, lines[rhs].text)
             }
+            var columns: [[Int]] = []
+            for index in rightToLeft {
+                let box = lines[index].box
+                if let first = columns.last?.first, lines[first].box.midX - box.midX <= min(lines[first].box.width, box.width) * 0.4 {
+                    columns[columns.count - 1].append(index)
+                } else {
+                    columns.append([index])
+                }
+            }
+            let ordered = columns.flatMap { column in column.sorted { lines[$0].box.minY < lines[$1].box.minY } }
             let members = ordered.map { lines[$0] }
-            let pieces = members.map { TextAssembler.asProse($0.text) }.filter { !$0.isEmpty }
+            let pieces = members.map { $0.isExact ? $0.text : TextAssembler.asProse($0.text) }.filter { !$0.isEmpty }
             let text = joinVerticalPieces(pieces)
             let box = members.dropFirst().reduce(members[0].box) { $0.union($1.box) }
             return TranslationUnit(

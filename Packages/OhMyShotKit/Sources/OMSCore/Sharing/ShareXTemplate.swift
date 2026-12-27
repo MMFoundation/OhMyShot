@@ -88,7 +88,6 @@ public struct ShareXTemplate: Equatable, Sendable {
 
     private static let requestFunctions: Set<String> = ["filename", "random", "base64"]
     private static let responseFunctions: Set<String> = requestFunctions.union(["response", "responseurl", "header", "json", "xml", "regex"])
-    private static let refused: Set<String> = ["input", "select", "inputbox", "prompt", "outputbox"]
 
     /// Reads a template. Throws for a syntax error, a function that does not exist or is refused, or one
     /// used where it cannot work; a JSON path written out in the template is checked too.
@@ -104,7 +103,7 @@ public struct ShareXTemplate: Equatable, Sendable {
         for node in nodes {
             guard case .call(let rawName, let parameters) = node else { continue }
             let name = rawName.lowercased()
-            if refused.contains(name) || !responseFunctions.contains(name) {
+            if !responseFunctions.contains(name) {
                 throw ShareXTemplateError.unsupportedFunction(rawName)
             }
             if scope == .request, !requestFunctions.contains(name) {
@@ -240,8 +239,6 @@ public struct ShareXTemplate: Equatable, Sendable {
         let characters: [Character]
         var position = 0
 
-        init(characters: [Character]) { self.characters = characters }
-
         mutating func parseTopLevel() throws -> [Node] {
             let nodes = try parse(isFunction: false)
             if position < characters.count { throw ShareXTemplateError.strayCharacter(characters[position]) }
@@ -263,10 +260,10 @@ public struct ShareXTemplate: Equatable, Sendable {
                 let c = characters[position]
                 if !escaped {
                     if c == "{" {
+                        guard !isFunction else { throw ShareXTemplateError.strayCharacter(c) }
                         position += 1
                         flush()
                         let call = try parse(isFunction: true)
-                        guard position < characters.count else { throw ShareXTemplateError.unterminated }
                         position += 1 // past the closing brace
                         nodes += call
                         continue
@@ -311,10 +308,8 @@ struct JSONPath: Equatable {
     }
 
     let steps: [Step]
-    let text: String
 
     init(_ path: String) throws {
-        text = path
         var chars = Array(path)
         if chars.first == "$" { chars.removeFirst() }
         var steps: [Step] = []

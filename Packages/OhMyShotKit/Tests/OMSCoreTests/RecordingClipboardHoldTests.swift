@@ -35,7 +35,7 @@ struct RecordingClipboardHoldTests {
         #expect(hold.heldID == first)
         count += 1
         hold.copied(second, retention: .never)
-        #expect(hold.watch == watch)
+        #expect(hold.watch === watch)
         #expect(released == [first])
         hold.updatePolling(for: .oneMonth)
         #expect(hold.watch == nil)

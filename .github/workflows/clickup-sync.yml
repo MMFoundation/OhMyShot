@@ -11,7 +11,9 @@ permissions:
   issues: read
 
 concurrency:
-  group: clickup-sync-${{ github.event.issue.number || 'manual' }}
+  # Backfill and live events share the same read-then-create operation.
+  group: clickup-sync-${{ github.repository }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -27,18 +29,22 @@ jobs:
           STATUS_CLOSED: "complete"
         run: |
           python3 - <<'PY'
-          import json, os, sys, time, urllib.request, urllib.error
+          import http.client, json, os, sys, time, urllib.request, urllib.error, urllib.parse
 
           CU = "https://api.clickup.com/api/v2"
           TOKEN = os.environ["CLICKUP_TOKEN"]
           LIST_ID = os.environ["CLICKUP_LIST_ID"]
           S_OPEN, S_CLOSED = os.environ["STATUS_OPEN"], os.environ["STATUS_CLOSED"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          issues = f"https://api.github.com/repos/{repo}/issues"
+          gh = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                "Accept": "application/vnd.github+json"}
           # GitHub label -> ClickUp tag (labels not listed here are ignored)
           TAGS = {"bug": "bug", "feature": "feature", "enhancement": "enhancement",
                   "documentation": "docs", "docs": "docs", "refactor": "refactor",
                   "question": "question"}
 
-          def call(method, url, body=None, headers=None):
+          def call(method, url, body=None, headers=None, reconcile=None):
               data = json.dumps(body).encode() if body is not None else None
               h = {"Content-Type": "application/json", **(headers or {})}
               for attempt in range(4):
@@ -47,15 +53,26 @@ jobs:
                       with urllib.request.urlopen(req, timeout=30) as r:
                           raw = r.read()
                           return json.loads(raw) if raw else {}
-                  except urllib.error.HTTPError as e:
-                      if e.code == 429 or e.code >= 500:
+                  except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:
+                      code = getattr(e, "code", None)
+                      if isinstance(e, urllib.error.HTTPError):
+                          e.close()
+                      if code is not None and code != 429 and code < 500:
+                          sys.exit(f"{method} {url} returned {code}")
+                      if reconcile and code != 429:
+                          # A lost reply can follow a successful creation. Never repeat it blindly.
+                          for delay in (1, 2, 4):
+                              time.sleep(delay)
+                              result = reconcile()
+                              if result is not None:
+                                  return result
+                          sys.exit(f"{method} {url} outcome uncertain. Check ClickUp before rerunning.")
+                      if attempt < 3:
                           time.sleep(2 ** attempt)
-                          continue
-                      sys.exit(f"{method} {url} -> {e.code}: {e.read().decode()[:300]}")
               sys.exit(f"{method} {url} failed after retries")
 
-          def cu(method, path, body=None):
-              return call(method, CU + path, body, {"Authorization": TOKEN})
+          def cu(method, path, body=None, reconcile=None):
+              return call(method, CU + path, body, {"Authorization": TOKEN}, reconcile)
 
           def find_task(number):
               prefix = f"[#{number}] "
@@ -74,8 +91,10 @@ jobs:
               return sorted({TAGS[l["name"].lower()] for l in issue.get("labels", [])
                              if l["name"].lower() in TAGS})
 
-          def upsert(issue):
-              n = issue["number"]
+          def upsert(n):
+              task = find_task(n)
+              # Event payloads and backfill pages may predate a later close, edit or label change.
+              issue = call("GET", f"{issues}/{n}", headers=gh)
               closed = issue["state"] == "closed"
               name = f"[#{n}] {issue['title']}"
               body = (issue.get("body") or "").strip()[:20000]
@@ -83,24 +102,16 @@ jobs:
                       f"**Opened by:** @{issue['user']['login']}\n\n---\n\n{body}")
               desired = tags_of(issue)
 
-              task = find_task(n)
               if task is None:
                   task = cu("POST", f"/list/{LIST_ID}/task", {
                       "name": name, "markdown_description": desc,
-                      "status": S_CLOSED if closed else S_OPEN})
-                  for t in desired:
-                      cu("POST", f"/task/{task['id']}/tag/{t}")
-                  return task
-
-              update = {"name": name, "markdown_description": desc}
-              is_closed = task["status"]["type"] == "closed"
-              # only touch status when open/closed state actually differs, so
-              # in progress / in review set in ClickUp are never overwritten
-              if closed and not is_closed:
-                  update["status"] = S_CLOSED
-              elif not closed and is_closed:
-                  update["status"] = S_OPEN
-              cu("PUT", f"/task/{task['id']}", update)
+                      "status": S_CLOSED if closed else S_OPEN}, reconcile=lambda: find_task(n))
+              else:
+                  update = {"name": name, "markdown_description": desc}
+                  # Leave custom in-progress states alone while the issue is open.
+                  if closed != (task["status"]["type"] == "closed"):
+                      update["status"] = S_CLOSED if closed else S_OPEN
+                  cu("PUT", f"/task/{task['id']}", update)
 
               existing = {t["name"] for t in task.get("tags", [])}
               for t in desired:
@@ -111,32 +122,49 @@ jobs:
                       cu("DELETE", f"/task/{task['id']}/tag/{t}")
               return task
 
+          def mirror_comment(task_id, number, comment):
+              path = f"/task/{task_id}/comment"
+              source = f"https://github.com/{repo}/issues/{number}#issuecomment-{comment['id']}"
+
+              def existing():
+                  cursor = ""
+                  while True:
+                      comments = cu("GET", path + cursor)["comments"]
+                      for item in comments:
+                          text = item.get("comment_text") or "".join(
+                              part.get("text", "") for part in item.get("comment", []))
+                          if text.splitlines()[:1] == [source]:
+                              return item
+                      if len(comments) < 25:
+                          return None
+                      end = comments[-1]
+                      next_page = "?" + urllib.parse.urlencode({"start": end["date"], "start_id": end["id"]})
+                      if cursor == next_page:
+                          sys.exit("ClickUp comment pagination did not advance")
+                      cursor = next_page
+
+              if existing() is None:
+                  text = f"{source}\n💬 {comment['user']['login']} on GitHub\n\n{comment['body'][:5000]}"
+                  cu("POST", path, {"comment_text": text}, reconcile=existing)
+
           event = os.environ["GITHUB_EVENT_NAME"]
           with open(os.environ["GITHUB_EVENT_PATH"]) as f:
               payload = json.load(f)
 
           if event == "workflow_dispatch":
-              repo = os.environ["GITHUB_REPOSITORY"]
-              gh = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                    "Accept": "application/vnd.github+json"}
               page = 1
               while True:
-                  items = call("GET", f"https://api.github.com/repos/{repo}/issues"
-                                      f"?state=open&per_page=100&page={page}", headers=gh)
+                  items = call("GET", f"{issues}?state=open&per_page=100&page={page}", headers=gh)
                   for it in items:
                       if "pull_request" not in it:
-                          upsert(it)
+                          upsert(it["number"])
                   if len(items) < 100:
                       break
                   page += 1
-          elif event == "issues":
-              upsert(payload["issue"])
-          elif event == "issue_comment":
+          elif event in ("issues", "issue_comment"):
               issue = payload["issue"]
-              if "pull_request" in issue:
-                  sys.exit(0)  # PR conversation, not an issue
-              task = upsert(issue)
-              c = payload["comment"]
-              cu("POST", f"/task/{task['id']}/comment", {
-                  "comment_text": f"💬 {c['user']['login']} on GitHub:\n\n{c['body'][:5000]}"})
+              if "pull_request" not in issue:
+                  task = upsert(issue["number"])
+                  if event == "issue_comment":
+                      mirror_comment(task["id"], issue["number"], payload["comment"])
           PY

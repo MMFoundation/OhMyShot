@@ -27,7 +27,7 @@ xcrun swiftc -parse-as-library -module-name OhMyShot -target arm64-apple-macos15
     @"$work/sources" Scripts/tests/PinAnnotationChecks.swift -o "$work/check"
 for bundle in "$embedded"/../Resources/*.bundle; do ln -s "$bundle" "$work/"; done
 
-for source in clipboard file capture share; do
+for source in clipboard file capture share clipboard-data clipboard-file; do
     mkdir "$work/$source"
     HOME="$work/$source" CFFIXED_USER_HOME="$work/$source" "$work/check" "$source"
 done

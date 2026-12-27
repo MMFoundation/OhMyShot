@@ -5,7 +5,7 @@ import OMSCore
 
 /// All-In-One's hovered window: the parts windows in front of it cover, and its edge dashed there.
 @MainActor
-struct AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
+struct AllInOneCoveredEdgeTests {
     private let window = WindowTarget(id: 1, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "App", title: nil)
 
     private func front(_ id: CGWindowID, _ frame: CGRect, alpha: CGFloat = 1, elevated: Bool = false) -> WindowTarget {
@@ -38,6 +38,34 @@ struct AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
         #expect(OverlayController.coveringRects(over: window, picture: window.frame, in: catalog).count == 2)
         #expect(OverlayController.coveringRects(over: window, picture: window.frame, in: catalog, passedThroughAt: pointer)
             == [CGRect(x: 450, y: 350, width: 50, height: 50)])
+    }
+
+    @Test(arguments: [false, true])
+    func coveringTheHighlightedWindowDoesNotDashAForegroundLock(highlightLocked: Bool) throws {
+        let display = OverlayPanelTestFixtures.retinaDisplay
+        let view = OverlayView(display: display)
+        defer { view.clear() }
+        let lock = front(1, CGRect(x: 100, y: 100, width: 250, height: 100))
+        let middle = front(2, CGRect(x: 200, y: 80, width: 120, height: 160))
+        let rear = front(3, CGRect(x: 0, y: 0, width: 500, height: 500))
+        let elsewhere = front(4, lock.frame.offsetBy(dx: 800, dy: 0))
+        view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, allInOne: true)
+        view.setSelectedWindows(highlightLocked ? [elsewhere, rear, lock] : [elsewhere, lock])
+        view.highlight(.init(window: rear, area: rear.frame, display: display))
+        let covers = OverlayController.coveringRects(over: rear, picture: rear.frame, in: [lock, middle, rear], skipping: [lock.id])
+        #expect(covers == [middle.frame])
+        view.showWindowPreviews([], occlusion: [rear.id: covers])
+        #expect(view.occludedWindowOutline.path == nil && view.occludedWindowShade.path == nil)
+        let crossing = CGPath(rect: middle.frame, transform: nil)
+        let border = try #require(view.border.path)
+        #expect(!border.lineIntersection(crossing).isEmpty)
+        #expect(view.room.path?.contains(CGPoint(x: 250, y: 150), using: .evenOdd) == false)
+
+        let reachesLeftEdge = CGRect(x: 0, y: 80, width: 320, height: 160)
+        view.showWindowPreviews([], occlusion: [rear.id: [reachesLeftEdge]])
+        let dashes = try #require(view.occludedWindowOutline.path).boundingBoxOfPath
+        #expect(abs(dashes.minX) < 0.5 && abs(dashes.maxX) < 0.5)
+        #expect(view.border.path?.lineIntersection(crossing).isEmpty == false)
     }
 
     @Test func theEdgeIsDashedOnlyWhereItIsCovered() throws {
@@ -75,19 +103,26 @@ struct AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
         #expect(all.visible.isEmpty)
         #expect(try #require(all.covered).boundingBoxOfPath.insetBy(dx: -0.5, dy: -0.5).contains(rect))
     }
+}
+
+#if DEBUG
+extension AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
+    private func beginFrozenOverlay(_ controller: OverlayController) async throws -> OverlayView {
+        controller.freezesScreen = true
+        controller.disablesStartupWatchdogForTesting = true
+        var presented: [CGDirectDisplayID] = []
+        controller.injectedFramePresented = { presented.append($0) }
+        defer { controller.injectedFramePresented = nil }
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        try await waitUntil(200, interval: .milliseconds(10)) { !presented.isEmpty }
+        try #require(presented.first == Self.displayA.id)
+        return try #require(controller.overlayView(for: Self.displayA.id))
+    }
 
     @Test func aHoveredWindowIsDashedWhereCoveredBeforeItsPixelsArrive() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
-        controller.freezesScreen = true
-        controller.disablesStartupWatchdogForTesting = true
-        let (frames, presented) = AsyncStream<CGDirectDisplayID>.makeStream()
-        defer { presented.finish() }
-        controller.injectedFramePresented = { presented.yield($0) }
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        var frameIterator = frames.makeAsyncIterator()
-        #expect(await frameIterator.next() == Self.displayA.id)
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let view = try await beginFrozenOverlay(controller)
         let frame = CGRect(x: 100_100, y: 100, width: 300, height: 200)
         let target = WindowTarget(id: 91, frame: frame, ownerName: "App", title: nil)
         let covering = front(92, frame.offsetBy(dx: 150, dy: 80))
@@ -109,15 +144,7 @@ struct AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
     @Test func aHoveredWindowWithClearWindowsInFrontHasASolidEdge() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
-        controller.freezesScreen = true
-        controller.disablesStartupWatchdogForTesting = true
-        let (frames, presented) = AsyncStream<CGDirectDisplayID>.makeStream()
-        defer { presented.finish() }
-        controller.injectedFramePresented = { presented.yield($0) }
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        var frameIterator = frames.makeAsyncIterator()
-        #expect(await frameIterator.next() == Self.displayA.id)
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let view = try await beginFrozenOverlay(controller)
         let frame = CGRect(x: 100_100, y: 100, width: 300, height: 200)
         let target = WindowTarget(id: 81, frame: frame, ownerName: "App", title: nil)
         let clear = front(82, frame.offsetBy(dx: 150, dy: 0), alpha: 0)
@@ -129,3 +156,4 @@ struct AllInOneCoveredEdgeTests: OverlayControllerTestSupport {
         #expect(view.occludedWindowOutline.path == nil)
     }
 }
+#endif

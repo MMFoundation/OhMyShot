@@ -11,11 +11,7 @@ struct ScrollStitcherSpeedTests {
     func timePerView() throws {
         let width = 3500, height = 2400, pageHeight = 12000
         var page = [UInt32](repeating: 0xFFFF_FFFF, count: width * pageHeight)
-        var state: UInt64 = 3
-        func random(_ range: ClosedRange<Int>) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return range.lowerBound + Int((state >> 33) % UInt64(range.count))
-        }
+        var random = ScrollStitcherTests.SeededSampler(state: 3)
         var top = 10
         while top + 28 < pageHeight {
             var x = 500 + random(0...40)

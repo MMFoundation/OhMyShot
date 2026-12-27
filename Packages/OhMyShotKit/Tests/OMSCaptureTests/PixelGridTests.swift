@@ -27,6 +27,10 @@ struct PixelGridTests {
         #expect(grid.span(throughX: -5, y: 20, horizontal: true) == 0...29)
     }
 
+    private func pairSpan(_ a: UInt32, _ b: UInt32, tolerance: MeasureTolerance = .medium) -> ClosedRange<Int> {
+        PixelGrid(width: 2, height: 1, pixels: [a, b]).span(throughX: 0, y: 0, horizontal: true, tolerance: tolerance)
+    }
+
     @Test func colorsWithinTheToleranceAreOneRun() {
         // A soft shadow's dithering: off by a few levels, still one surface.
         let nearlyWhite: UInt32 = 0xFFFA_FBFC
@@ -34,7 +38,7 @@ struct PixelGridTests {
         pixels[12] = nearlyWhite
         let grid = PixelGrid(width: 20, height: 1, pixels: pixels)
         #expect(grid.span(throughX: 5, y: 0, horizontal: true) == 0...19)
-        #expect(!PixelGrid.matches(Self.white, 0xFFE5_E5E5))
+        #expect(pairSpan(Self.white, 0xFFE5_E5E5) == 0...0)
     }
 
     @Test func aBoxShrinksToWhatItHolds() {
@@ -75,12 +79,12 @@ struct PixelGridTests {
             for shift: UInt32 in [0, 8, 16] {
                 let exact = Self.black | UInt32(tolerance.threshold) << shift
                 let beyond = Self.black | UInt32(tolerance.threshold + 1) << shift
-                #expect(PixelGrid.matches(Self.black, exact, tolerance: tolerance))
-                #expect(!PixelGrid.matches(Self.black, beyond, tolerance: tolerance))
+                #expect(pairSpan(Self.black, exact, tolerance: tolerance) == 0...1)
+                #expect(pairSpan(Self.black, beyond, tolerance: tolerance) == 0...0)
             }
         }
         // The grid's chosen screenshot semantics compare RGB, independent of an alpha byte.
-        #expect(PixelGrid.matches(0x0012_3456, 0xFF12_3456, tolerance: .zero))
+        #expect(pairSpan(0x0012_3456, 0xFF12_3456, tolerance: .zero) == 0...1)
     }
 
     @Test func toleranceCanRecoverAFaintHairline() {

@@ -9,7 +9,6 @@ as the app's Wordmark image (Packages/OhMyShotKit/Sources/OMSUI/Resources/Assets
 for any appearance and dark for Dark, where the What's New banner shows it.
 """
 import json
-import math
 import os
 import sys
 
@@ -132,9 +131,8 @@ def main(font_path):
         if bp.bounds:
             xmin, ymin = min(xmin, bp.bounds[0]), min(ymin, bp.bounds[1])
             xmax, ymax = max(xmax, bp.bounds[2]), max(ymax, bp.bounds[3])
-        x += font["hmtx"][name][0] + TRACKING
         if k + 1 < len(names):
-            x += kern(name, names[k + 1])
+            x += font["hmtx"][name][0] + TRACKING + kern(name, names[k + 1])
 
     pad = 8
     vb = f"{xmin - pad:.0f} {ymin - pad:.0f} {xmax - xmin + 2 * pad:.0f} {ymax - ymin + 2 * pad:.0f}"

@@ -1,7 +1,4 @@
-import Foundation
-
-/// What a clip saved from the replay keeps of the sound buffered with it: the system's sound and the
-/// microphone both are always buffered, and each clip keeps them both, one, or neither.
+/// The audio sources Instant Replay requests for buffering and includes in saved clips.
 public enum ReplaySound: String, CaseIterable, Codable, Sendable {
     case all
     case system

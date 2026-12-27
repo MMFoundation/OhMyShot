@@ -1,9 +1,9 @@
+import AppKit
 import OMSCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The controls of Settings › General › File name: the pattern laid out as bricks in a tray, the box of bricks that
-/// can go in it, the name the next file would take, and whether saving asks for a name.
+/// Settings › Screenshots › File name lets you build a pattern, preview the next name and choose whether saving asks for one.
 ///
 /// A brick is a token, a word, or a separator. Clicking a brick in the box puts it at the end of the tray, and
 /// dragging one puts it where it is dropped; bricks in the tray are dragged to reorder them, and dragged back to the
@@ -14,14 +14,9 @@ struct FileNameSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
-    /// Where the brick being dragged came from; nil while nothing of this view's is dragged (text dragged in from
-    /// another app goes into the name as typed).
-    @State private var dragged: BrickSource?
-    /// The gap between bricks a drop would land in, while something is dragged over the tray.
-    @State private var dropGap: Int?
+    @State private var drag = FileNameBrickDrag()
     /// Where each brick of the tray is, by its place in the pattern, in the tray's coordinates.
     @State private var brickFrames: [Int: CGRect] = [:]
-    @State private var boxTargeted = false
     @State private var hoveredBrick: String?
     @State private var editing: WordEdit?
     @State private var draft = ""
@@ -87,8 +82,7 @@ struct FileNameSettings: View {
                 Text("Ask for a name when saving", bundle: .module)
             }
         }
-        // A drag that ends anywhere, dropped or not, puts the lifted brick down again.
-        .modifier(DragSessionEndedModifier(onEnd: endDrag))
+        .onDisappear { drag.end() }
     }
 
     // MARK: The tray
@@ -133,7 +127,7 @@ struct FileNameSettings: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if let caret = dropGap.flatMap({ Self.caret(forGap: $0, frames: orderedFrames) }) {
+            if let caret = drag.gap.flatMap({ Self.caret(forGap: $0, frames: orderedFrames) }) {
                 Capsule()
                     .fill(Color.accentColor)
                     .frame(width: 2, height: caret.height)
@@ -147,15 +141,15 @@ struct FileNameSettings: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(dropGap != nil ? Color.accentColor : Color(nsColor: .separatorColor),
-                              lineWidth: dropGap != nil ? 1.5 : (contrast == .increased ? 1 : 0.5))
+                .strokeBorder(drag.gap != nil ? Color.accentColor : Color(nsColor: .separatorColor),
+                              lineWidth: drag.gap != nil ? 1.5 : (contrast == .increased ? 1 : 0.5))
                 .allowsHitTesting(false)
         }
         .coordinateSpace(.named(Self.traySpace))
         .onDrop(of: [.plainText], delegate: TrayDrop(
             gap: { Self.gap(at: $0, frames: orderedFrames) },
-            dropGap: $dropGap,
-            operation: { dragged.map { if case .tray = $0 { .move } else { .copy } } ?? .copy },
+            dropGap: $drag.gap,
+            operation: { traySourceIndex == nil ? .copy : .move },
             perform: drop
         ))
         .contextMenu {
@@ -177,11 +171,16 @@ struct FileNameSettings: View {
         if editing == .existing(brick.index) {
             wordField
         } else {
-            let lifted = dragged == .tray(brick.index)
+            let lifted = drag.source == .tray(brick.index)
             BrickView(piece: brick.piece)
                 .opacity(lifted ? 0.3 : 1)
+                .overlay {
+                    dragSource(for: brick.piece, from: .tray(brick.index)) {
+                        if case .word(let word) = brick.piece { beginEditing(.existing(brick.index), text: word) }
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
-                    if hoveredBrick == brick.id, dragged == nil {
+                    if hoveredBrick == brick.id, drag.source == nil {
                         Button { remove(brick.index) } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 13))
@@ -199,15 +198,6 @@ struct FileNameSettings: View {
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.traySpace)) } action: { frame in
                     brickFrames[brick.index] = frame
-                }
-                .onTapGesture {
-                    if case .word(let word) = brick.piece { beginEditing(.existing(brick.index), text: word) }
-                }
-                .onDrag {
-                    commitEdit()
-                    hoveredBrick = nil
-                    dragged = .tray(brick.index)
-                    return NSItemProvider(object: brick.piece.text as NSString)
                 }
                 .help(tooltip(brick.piece))
                 .contextMenu { brickActions(brick) }
@@ -295,37 +285,59 @@ struct FileNameSettings: View {
         .frame(width: Self.width, alignment: .leading)
         .background {
             // Somewhere to put a brick back, while one from the tray is dragged over it.
-            if boxTargeted {
+            if drag.boxTargeted {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
         }
-        .onDrop(of: [.plainText], delegate: BoxDrop(isTargeted: $boxTargeted, accepts: { isFromTray }) {
-            if case .tray(let index) = dragged { remove(index) }
-            endDrag()
+        .onDrop(of: [.plainText], delegate: BoxDrop(isTargeted: $drag.boxTargeted, accepts: { traySourceIndex != nil }) {
+            guard let index = traySourceIndex else { return false }
+            remove(index)
+            drag.end()
+            return true
         })
     }
 
-    private var isFromTray: Bool {
-        if case .tray = dragged { true } else { false }
+    private var dropSource: FileNameBrickDrag.Source? {
+        guard drag.source != nil else { return nil }
+        let token = NSPasteboard(name: .drag).string(forType: FileNameBrickDrag.marker)
+        return drag.source(for: token, pattern: settings.fileNamePattern)
+    }
+
+    private var traySourceIndex: Int? {
+        if case .tray(let index) = dropSource { return index }
+        return nil
     }
 
     /// A brick in the box that never runs out: a token not in the name, a separator, or (nil) a new word.
     private func boxBrick(_ piece: FilenameTemplate.Piece?) -> some View {
         let title = piece?.spokenName ?? String(localized: "Text", bundle: .module)
-        return Button {
+        let add = {
             if let piece { append(piece) } else { beginEditing(.new(pieces.count), text: "") }
-        } label: {
+        }
+        return Button(action: add) {
             if let piece { BrickView(piece: piece) } else { BrickView.textBrick }
         }
         .buttonStyle(.plain)
-        .onDrag {
-            commitEdit()
-            dragged = piece.map(BrickSource.box) ?? .newWord
-            return NSItemProvider(object: (piece?.text ?? "") as NSString)
+        .overlay {
+            dragSource(for: piece, from: piece.map(FileNameBrickDrag.Source.box) ?? .newWord, click: add)
         }
         .help(piece.map(tooltip) ?? Text("Add \(title)", bundle: .module))
         .accessibilityLabel(Text("Add \(title)", bundle: .module))
+    }
+
+    private func dragSource(
+        for piece: FilenameTemplate.Piece?, from source: FileNameBrickDrag.Source, click: @escaping () -> Void
+    ) -> some View {
+        BrickDragSource(piece: piece, click: click, begin: {
+            commitEdit()
+            hoveredBrick = nil
+            if case .tray(let index) = source {
+                guard pieces.indices.contains(index), pieces[index] == piece else { return nil }
+            }
+            return drag.begin(source, pattern: settings.fileNamePattern)
+        }, end: { drag.end($0) })
+        .accessibilityHidden(true)
     }
 
     // MARK: Changes
@@ -364,8 +376,8 @@ struct FileNameSettings: View {
     }
 
     private func drop(at gap: Int, providers: [NSItemProvider]) -> Bool {
-        defer { endDrag() }
-        switch dragged {
+        defer { drag.end() }
+        switch dropSource {
         case .tray(let index):
             move(index, toGap: gap)
         case .box(let piece):
@@ -388,12 +400,6 @@ struct FileNameSettings: View {
             }
         }
         return true
-    }
-
-    private func endDrag() {
-        dragged = nil
-        dropGap = nil
-        boxTargeted = false
     }
 
     private func beginEditing(_ edit: WordEdit, text: String) {
@@ -470,12 +476,6 @@ struct FileNameSettings: View {
 }
 
 // MARK: - Bricks
-
-private enum BrickSource: Equatable {
-    case tray(Int)
-    case box(FilenameTemplate.Piece)
-    case newWord
-}
 
 private enum WordEdit: Equatable {
     case existing(Int)
@@ -655,7 +655,7 @@ private struct TrayDrop: DropDelegate {
 private struct BoxDrop: DropDelegate {
     @Binding var isTargeted: Bool
     let accepts: () -> Bool
-    let perform: () -> Void
+    let perform: () -> Bool
 
     func validateDrop(info: DropInfo) -> Bool { accepts() }
     func dropEntered(info: DropInfo) { isTargeted = true }
@@ -663,8 +663,8 @@ private struct BoxDrop: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
-        perform()
-        return true
+        isTargeted = false
+        return perform()
     }
 }
 
@@ -708,16 +708,104 @@ extension FilenameTemplate.Piece {
     }
 }
 
-private struct DragSessionEndedModifier: ViewModifier {
-    let onEnd: () -> Void
+/// A move or removal requires this editor's current drag and the same pattern the brick came from.
+struct FileNameBrickDrag {
+    enum Source: Equatable {
+        case tray(Int)
+        case box(FilenameTemplate.Piece)
+        case newWord
+    }
 
-    func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.onDragSessionUpdated { session in
-                if case .ended = session.phase { onEnd() }
-            }
-        } else {
-            content
+    static let marker = NSPasteboard.PasteboardType("org.ohmyshot.filename-brick")
+    private var active: (source: Source, token: String, pattern: String)?
+    var source: Source? { active?.source }
+    var gap: Int?
+    var boxTargeted = false
+
+    mutating func begin(_ source: Source, pattern: String) -> String {
+        self = Self()
+        let token = UUID().uuidString
+        active = (source, token, pattern)
+        return token
+    }
+
+    func source(for token: String?, pattern: String) -> Source? {
+        guard let active, active.token == token, active.pattern == pattern else { return nil }
+        return active.source
+    }
+
+    mutating func end(_ token: String? = nil) {
+        guard token == nil || token == active?.token else { return }
+        self = Self()
+    }
+}
+
+/// SwiftUI only reports a cancelled drag on macOS 26 and later. AppKit reports every session end,
+/// including Escape and drops outside the window, on every supported system.
+private struct BrickDragSource: NSViewRepresentable {
+    let piece: FilenameTemplate.Piece?
+    let click: () -> Void
+    let begin: () -> String?
+    let end: (String) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.locale) private var locale
+
+    func makeNSView(context: Context) -> SourceView { SourceView() }
+    func updateNSView(_ view: SourceView, context: Context) { view.source = self }
+
+    private func preview(scale: CGFloat) -> NSImage? {
+        let brick = Group {
+            if let piece { BrickView(piece: piece) } else { BrickView.textBrick }
+        }
+        let renderer = ImageRenderer(content: brick.environment(\.colorScheme, colorScheme).environment(\.locale, locale))
+        renderer.scale = scale
+        return renderer.nsImage
+    }
+
+    final class SourceView: NSView, NSDraggingSource {
+        var source: BrickDragSource?
+        private var pressed: CGPoint?
+        private var ended: (() -> Void)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // Let the SwiftUI context menu take right-click and Control-click.
+            if let event = NSApp?.currentEvent, event.type == .rightMouseDown || event.modifierFlags.contains(.control) { return nil }
+            return super.hitTest(point)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            pressed = event.locationInWindow
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { pressed = nil }
+            if pressed != nil, bounds.contains(convert(event.locationInWindow, from: nil)) { source?.click() }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let pressed, let source else { return }
+            let point = event.locationInWindow
+            guard hypot(point.x - pressed.x, point.y - pressed.y) > 3 else { return }
+            self.pressed = nil
+            guard let preview = source.preview(scale: window?.backingScaleFactor ?? 1), let token = source.begin() else { return }
+            let payload = NSPasteboardItem()
+            guard payload.setString(source.piece?.text ?? "", forType: .string),
+                  payload.setString(token, forType: FileNameBrickDrag.marker) else { return source.end(token) }
+            let item = NSDraggingItem(pasteboardWriter: payload)
+            item.setDraggingFrame(bounds, contents: preview)
+            ended = { source.end(token) }
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? [.copy, .move] : .copy
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            ended?()
+            ended = nil
         }
     }
 }

@@ -3,15 +3,16 @@ import Foundation
 import Testing
 @testable import OMSAnnotate
 
-/// Draw on Screen's toolbar and keys, without putting a canvas on screen: the bar is the in-place toolbar's size, marks
-/// the tool in hand, and lights Undo, Redo, and Clear only when they can act; keys that carry flags of their own still
-/// count as plain keys.
 @MainActor
 struct ScreenSketchTests {
+    private let scratch = ScratchDefaults()
+
     private func makeController() -> ScreenSketchController {
-        ScreenSketchController(defaults: UserDefaults(suiteName: "ohmyshot.tests.sketch.\(UUID().uuidString)")!)
+        ScreenSketchController(defaults: scratch.make())
     }
 
+    // These tests need a headless board registered with the controller.
+    #if DEBUG
     @Test func coexistenceInputGateRestoresDrawLevelAndClickThroughPreference() throws {
         let controller = makeController()
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
@@ -91,16 +92,41 @@ struct ScreenSketchTests {
         }
         #expect(block.string == "before after")
     }
+    #endif
+
+    private func mountSketch(_ controller: ScreenSketchController) -> (SketchView, NSWindow) {
+        let frame = CGRect(x: -9000, y: -9000, width: 400, height: 300)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = SketchView(frame: CGRect(origin: .zero, size: frame.size), controller: controller)
+        window.contentView = view
+        return (view, window)
+    }
+
+    private func draw(_ view: SketchView, from start: CGPoint, via samples: [CGPoint] = [], to end: CGPoint) throws {
+        let window = try #require(view.window)
+        try #require(!window.isVisible)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try mouseEvent(type, at: view.convert(point, to: nil), in: window)
+        }
+        view.mouseDown(with: try event(.leftMouseDown, start))
+        for point in samples + [end] {
+            view.mouseDragged(with: try event(.leftMouseDragged, point))
+        }
+        view.mouseUp(with: try event(.leftMouseUp, end))
+    }
 
     @Test func fadedLaserPausesWhileHeldAndRestartsOnMotion() throws {
         let controller = makeController()
-        let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
-        defer { controller.stop() }
+        let (view, window) = mountSketch(controller)
+        defer {
+            withExtendedLifetime(controller) { view.stopFrames() }
+            window.close()
+        }
         controller.choose(.laser)
         let start = ProcessInfo.processInfo.systemUptime
         func event(_ type: NSEvent.EventType, x: CGFloat, time: TimeInterval) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 50), modifierFlags: [], timestamp: start + time,
-                windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            try mouseEvent(type, at: CGPoint(x: x, y: 50), in: window, timestamp: start + time)
         }
         view.mouseDown(with: try event(.leftMouseDown, x: 20, time: 0))
         #expect(view.frames == nil)
@@ -116,25 +142,32 @@ struct ScreenSketchTests {
         #expect(view.frames == nil)
     }
 
-    @Test func theBarIsACapsuleOfRoundChipsMarkingTheToolInHand() {
+    private func selectedTools(in bar: SketchToolbarView) throws -> [ScreenSketchController.Tool] {
+        try ScreenSketchController.Tool.allCases.filter { try toolbarChip($0.name, in: bar).state == .on }
+    }
+
+    @Test func theBarIsACapsuleOfRoundChipsMarkingTheToolInHand() throws {
         let controller = makeController()
         controller.choose(.arrow)
         let bar = SketchToolbarView(controller: controller)
         #expect(bar.fittingSize.height == 42)
-        let look = bar.debugLook
-        #expect(look.toolsOn == [.arrow])
-        #expect(!look.undo && !look.redo && !look.clear && !look.clicksThrough)
+        #expect(try selectedTools(in: bar) == [.arrow])
+        #expect(try !toolbarChip(String(localized: "Undo", bundle: .module), in: bar).isEnabled)
+        #expect(try !toolbarChip(String(localized: "Redo", bundle: .module), in: bar).isEnabled)
+        #expect(try !toolbarChip(String(localized: "Clear", bundle: .module), in: bar).isEnabled)
+        #expect(try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar).state == .off)
     }
 
-    @Test func clickingThroughLeavesNoToolInHandAndChoosingOneDrawsAgain() {
+    @Test func clickingThroughLeavesNoToolInHandAndChoosingOneDrawsAgain() throws {
         let controller = makeController()
         let bar = SketchToolbarView(controller: controller)
+        let through = try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar)
         controller.setClicksThrough(true)
         bar.refresh()
-        #expect(bar.debugLook.toolsOn.isEmpty && bar.debugLook.clicksThrough)
+        #expect(try selectedTools(in: bar).isEmpty && through.state == .on)
         controller.choose(.pen)
         bar.refresh()
-        #expect(bar.debugLook.toolsOn == [.pen] && !bar.debugLook.clicksThrough)
+        #expect(try selectedTools(in: bar) == [.pen] && through.state == .off)
     }
 
     /// With Click Through on the canvas gives the keyboard up, so T and Escape cannot bring drawing back: the toolbar
@@ -148,7 +181,8 @@ struct ScreenSketchTests {
         #expect(toolbar.note.text == nil && toolbar.note.frame == nil)
         #expect(bar.hoverTagGap == 12)
         // Off, its tag says what turning it on hands over, under its name and key.
-        let help = try #require(bar.debugClickThroughTooltip)
+        let through = try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar)
+        let help = try #require(through.toolTip)
         #expect(help.hasPrefix(String(localized: "Click Through", bundle: .module) + " (T)\n"))
         #expect(help.hasSuffix(String(localized: "Clicks and keys go to the apps until you pick a tool again.", bundle: .module)))
 
@@ -182,13 +216,14 @@ struct ScreenSketchTests {
         #expect(visible.contains(ScreenCanvasToolbarNote.frame(of: size, beside: side, within: visible)))
     }
 
+    #if DEBUG
     /// ⌘Delete clears the drawings as it clears the guides in Guides & Layout, beside plain Delete.
     @Test func commandDeleteClearsAsItDoesInGuides() throws {
         let controller = makeController()
         let view = controller.debugAttachBoard()
         defer { controller.stop() }
         controller.choose(.pen)
-        controller.debugDraw(on: 0, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 60))
+        try draw(view, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 60))
         #expect(!view.marks.isEmpty)
         let commandDelete = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil,
@@ -199,6 +234,7 @@ struct ScreenSketchTests {
         controller.undo()
         #expect(!view.marks.isEmpty)
     }
+    #endif
 
     @Test func forwardDeleteAndTheKeypadsDigitsAreAnsweredAsPlainKeys() throws {
         let controller = makeController()
@@ -246,8 +282,7 @@ struct ScreenSketchTests {
     }
 
     @Test func blackInkIsAvailableAndLineWidthsPersistCycleAndRespondToBracketKeys() throws {
-        let suiteName = "ohmyshot.tests.sketch.widths.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = scratch.make()
         let controller = ScreenSketchController(defaults: defaults)
         #expect(ScreenSketchController.colors == [.red, .yellow, .green, .blue, .white, .black])
         controller.choose(.black)
@@ -302,12 +337,12 @@ struct ScreenSketchTests {
 
     @Test func highlighterDrawsTranslucentWideStrokeWithoutShadow() throws {
         let controller = makeController()
-        let view = controller.debugAttachBoard()
-        defer { controller.stop() }
+        let (view, window) = mountSketch(controller)
+        defer { window.close() }
         controller.choose(.yellow)
         controller.choose(.thick)
         controller.choose(.highlighter)
-        controller.debugDraw(on: 0, from: CGPoint(x: 20, y: 40), to: CGPoint(x: 160, y: 40))
+        try draw(view, from: CGPoint(x: 20, y: 40), to: CGPoint(x: 160, y: 40))
         let mark = try #require(view.marks.first)
         guard case .highlighter(let stroke) = mark.shape else {
             Issue.record("Expected highlighter stroke")
@@ -317,8 +352,60 @@ struct ScreenSketchTests {
         #expect(mark.style.color.alpha < 0.5 && mark.style.color.alpha > 0.2)
         #expect(!mark.style.shadow)
         #expect(mark.style.lineWidth > controller.lineWidth.value * 2)
+        #expect(mark.style.lineWidth == controller.lineWidth.value * 3.5)
+        #expect(mark.style.color == controller.color.withAlpha(0.38))
     }
 
+    @Test func penUsesTheLiveColorAndWidthAndLeavesNoDotOnAClick() throws {
+        let controller = makeController()
+        let (view, window) = mountSketch(controller)
+        defer { window.close() }
+        controller.choose(.pen)
+        let start = view.convert(CGPoint(x: 30, y: 40), to: nil)
+        let end = view.convert(CGPoint(x: 170, y: 60), to: nil)
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: start, in: window))
+        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: start, in: window))
+        #expect(view.marks.isEmpty && !controller.canUndo)
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: start, in: window))
+        controller.choose(.blue)
+        controller.choose(.thin)
+        view.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: end, in: window))
+        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: end, in: window))
+        let mark = try #require(view.marks.first)
+        #expect(mark.shape == .pen(Stroke(points: [CGPoint(x: 30, y: 40), CGPoint(x: 170, y: 60)])))
+        #expect(mark.style == Style(color: .blue, lineWidth: 2.5, shadow: true))
+    }
+
+    @Test func onlyTheThreeShapeToolsMakeDragShapes() {
+        for tool in ScreenSketchController.Tool.allCases {
+            let mark = SketchView.shape(tool, from: .zero, to: CGPoint(x: 40, y: 20), constrained: false, color: .blue)
+            #expect((mark != nil) == [.arrow, .rectangle, .ellipse].contains(tool))
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func textCommittedAtTheRightCornersFitsWithItsShadow(bottom: Bool, escape: Bool) throws {
+        let controller = makeController()
+        let view = SketchView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), controller: controller)
+        let point = CGPoint(x: 390, y: bottom ? 299 : 1)
+        let long = String(repeating: "A long label ", count: 4) + "end"
+        for (text, wraps) in [("Check the ending", false), (long, true)] {
+            view.beginTextEditing(at: point)
+            let field = try #require(view.activeTextField)
+            field.stringValue = text
+            view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            #expect(view.bounds.contains(field.frame) && field.frame.width > 84)
+            let command = escape ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:))
+            #expect(view.control(field, textView: NSTextView(), doCommandBy: command))
+            let mark = try #require(view.marks.last)
+            guard case .text(let block) = mark.shape else { Issue.record("Expected a text label"); return }
+            #expect(block.string == text)
+            #expect((block.width != nil) == wraps)
+            #expect(view.bounds.contains(mark.drawingBounds(scale: 1)))
+        }
+    }
+
+    #if DEBUG
     /// Escape finishes the text being typed and keeps it, as it does in the editor, without ending Draw on Screen.
     @Test func inlineTextIsKeptOnReturnAndOnEscapeWithoutStopping() throws {
         let controller = makeController()
@@ -378,33 +465,66 @@ struct ScreenSketchTests {
         let view = controller.debugAttachBoard()
         defer { controller.stop() }
         controller.choose(.pen)
-        controller.debugDraw(on: 0, from: CGPoint(x: 40, y: 50), to: CGPoint(x: 80, y: 50))
-        controller.debugDraw(on: 0, from: CGPoint(x: 120, y: 50), to: CGPoint(x: 160, y: 50))
+        try draw(view, from: CGPoint(x: 40, y: 50), to: CGPoint(x: 80, y: 50))
+        try draw(view, from: CGPoint(x: 120, y: 50), to: CGPoint(x: 160, y: 50))
         #expect(view.marks.count == 2)
 
         controller.choose(.eraser)
-        controller.debugDraw(on: 0, from: CGPoint(x: 30, y: 50), to: CGPoint(x: 170, y: 50))
+        try draw(view, from: CGPoint(x: 10, y: 50), via: [CGPoint(x: 100, y: 50)], to: CGPoint(x: 170, y: 50))
         #expect(view.marks.isEmpty)
 
-        // One undo snapshot restores both erased marks.
+        // One undo snapshot restores both erased marks. An empty stroke must leave Redo intact.
         controller.undo()
         #expect(view.marks.count == 2)
+        try draw(view, from: CGPoint(x: 30, y: 200), to: CGPoint(x: 170, y: 200))
+        try #require(controller.canRedo)
+        controller.redo()
+        #expect(view.marks.isEmpty)
     }
 
-    @Test func captureChipFollowsCallbackAndClickThroughShowsResumeTooltip() {
+    @Test func captureCommitsAndWrapsTheCurrentTextStyleBeforeCallingBack() throws {
+        let controller = makeController()
+        let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
+        defer { controller.stop() }
+        view.beginTextEditing(at: CGPoint(x: 390, y: 295))
+        let field = try #require(view.activeTextField)
+        let text = "A longer label for the lower right corner"
+        field.stringValue = text
+        controller.choose(.thick)
+        controller.choose(.green)
+        var captured: Annotation?
+        controller.onCapture = {
+            #expect(!view.isEditingText)
+            captured = view.marks.first
+        }
+        controller.capture()
+        let mark = try #require(captured)
+        guard case .text(let block) = mark.shape else { Issue.record("Expected a text label"); return }
+        #expect(block.string == text && block.fontSize == 30)
+        #expect(block.width != nil && TextLayout(block, scale: 1).lines.count > 1)
+        #expect(mark.style.color == .green && mark.style.shadow)
+        #expect(view.bounds.contains(mark.drawingBounds(scale: 1)))
+        controller.undo()
+        #expect(view.marks.isEmpty)
+    }
+    #endif
+
+    @Test func captureChipFollowsCallbackAndClickThroughShowsResumeTooltip() throws {
         let controller = makeController()
         let bar = SketchToolbarView(controller: controller)
-        #expect(!bar.debugHasCaptureChip)
+        let capture = String(localized: "Capture", bundle: .module)
+        #expect(!buttons(in: bar).contains { $0.accessibilityLabel() == capture && !$0.isHidden })
 
         var captured = 0
         controller.onCapture = { captured += 1 }
         bar.refresh()
-        #expect(bar.debugHasCaptureChip)
+        #expect(try !toolbarChip(capture, in: bar).isHidden)
         controller.capture()
         #expect(captured == 1)
 
         controller.setClicksThrough(true)
         bar.refresh()
-        #expect(bar.debugClickThroughTooltip == String(localized: "Click here to resume drawing", bundle: .module))
+        let through = try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar)
+        #expect(through.toolTip == String(localized: "Click here to resume drawing", bundle: .module))
     }
 }

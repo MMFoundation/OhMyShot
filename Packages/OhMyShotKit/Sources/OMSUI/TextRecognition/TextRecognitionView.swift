@@ -47,7 +47,7 @@ struct TextRecognitionView: View {
             model.fail(.unreadableFile)
             return false
         }
-        Task { await model.openDropped(file: file, picture: picture) }
+        model.openDropped(file: file, picture: picture)
         return true
     }
 
@@ -100,7 +100,7 @@ struct TextRecognitionView: View {
                 .help(model.isCode
                     ? Text("Code keeps its line breaks", bundle: .module)
                     : Text("Keep the lines as they are in the image, or join the lines of each paragraph", bundle: .module))
-                .disabled(model.isCode)
+                .disabled(model.isCode || model.edited)
             }
         }
         // Modes, not actions: the symbols alone, so Copy stays the one titled, filled control.
@@ -117,7 +117,7 @@ struct TextRecognitionView: View {
                 .toggleStyle(.button)
                 .help(Text("Wrap long lines in this window without changing the text you copy", bundle: .module))
             }
-            if let cloud = model.cloudModel {
+            if let cloud = model.panelCloudModel {
                 CloudToggle(model: model, cloud: cloud)
             }
             Toggle(isOn: $model.translates) {
@@ -133,7 +133,7 @@ struct TextRecognitionView: View {
             .disabled(model.phase != .ready && model.phase != .loading)
             .help(model.translates
                 ? Text("Show the text as read (⇧⌘T)", bundle: .module)
-                : Text("Translate the text, and show the translation in the image (⇧⌘T)", bundle: .module))
+                : Text("Translate text (⇧⌘T). Only unedited on-device readings can also show translations on the image.", bundle: .module))
             if model.translates, model.phase == .ready {
                 // A short label that never changes under the pointer; the menu names what Automatic chose.
                 Menu {
@@ -148,6 +148,7 @@ struct TextRecognitionView: View {
                     model.translationLanguage.map { Text(verbatim: Translator.name(of: $0)) } ?? Text("Automatic", bundle: .module)
                 }
                 .fixedSize()
+                .task { await model.loadTranslationTargets() }
                 .help(Text("The language to translate into", bundle: .module))
                 .accessibilityLabel(Text("Translate Into", bundle: .module))
                 if model.translatedImage != nil {

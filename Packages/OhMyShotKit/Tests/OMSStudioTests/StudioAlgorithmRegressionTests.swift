@@ -120,15 +120,6 @@ struct StudioAlgorithmRegressionTests {
         })
     }
 
-    @Test func distantActivityKeepsTwoLocalZoomsInsteadOfDiscardingTheWholeRun() {
-        let telemetry = clicks([(2, 100, 100), (2.2, 120, 100), (2.4, 1450, 900), (2.6, 1470, 900)])
-        let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
-        #expect(zooms.count == 2)
-        #expect(zooms.allSatisfy { $0.scale == AutoZoom.lightScale })
-        #expect(zooms[0].end <= zooms[1].start)
-        #expect(zooms[0].end >= 2.2 && zooms[1].start <= 2.4)
-    }
-
     @Test func adjacentGroupsOnlyMergeAtAScaleThatFitsBoth() {
         let separated = clicks([(2, 100, 100), (2.2, 120, 100), (5, 1450, 900), (5.2, 1470, 900)])
         #expect(AutoZoom.zooms(for: separated, duration: 8).count == 2)

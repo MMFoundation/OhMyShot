@@ -202,6 +202,40 @@
         }
       }
     },
+    "%lld fps" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fps"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld i/s"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fps"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 帧/秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 影格/秒"
+          }
+        }
+      }
+    },
     "1080p" : {
       "localizations" : {
         "es" : {
@@ -474,6 +508,40 @@
         }
       }
     },
+    "A timeline clip has an invalid source or time range." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un clip de la línea de tiempo tiene un origen o intervalo de tiempo no válido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un plan de la chronologie comporte une source ou une plage temporelle non valide."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タイムライン上のクリップのソースまたは時間範囲が無効です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间线中有片段的来源或时间范围无效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間軸上有片段的來源或時間範圍無效。"
+          }
+        }
+      }
+    },
     "A zoom at the playhead, following the pointer" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -544,6 +612,7 @@
       }
     },
     "About %@" : {
+      "comment" : "Estimated file size of a Studio movie, rounded for display.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -560,7 +629,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@について"
+            "value" : "約%@"
           }
         },
         "zh-Hans" : {
@@ -572,7 +641,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "關於 %@"
+            "value" : "約 %@"
           }
         }
       }
@@ -947,6 +1016,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入縮放"
+          }
+        }
+      }
+    },
+    "Adjust cuts or speed changes to leave at least 0.05 seconds in each clip." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta los cortes o la velocidad para que cada clip dure al menos 0,05 segundos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustez les coupes ou la vitesse pour conserver au moins 0,05 seconde par plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各クリップが0.05秒以上になるようにカット位置または速度を調整してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请调整剪切点或速度，确保每个片段至少保留 0.05 秒。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請調整剪接點或速度，讓每個片段至少保留 0.05 秒。"
           }
         }
       }
@@ -3651,6 +3754,40 @@
         }
       }
     },
+    "Couldn’t copy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo copiar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de la copie"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーできませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法拷貝"
+          }
+        }
+      }
+    },
     "Crop" : {
       "localizations" : {
         "es" : {
@@ -4878,41 +5015,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入時間，例如 0:12.50。"
-          }
-        }
-      }
-    },
-    "Enter a time such as 0:12.500." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Introduce un tiempo como 0:12.500."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saisissez un temps tel que 0:12.500."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "0:12.500 のように時刻を入力してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "输入时间，例如 0:12.500。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輸入時間，例如 0:12.500。"
           }
         }
       }
@@ -9174,36 +9276,130 @@
         }
       }
     },
-    "Removed %lld long pauses" : {
+    "Remove freeze frames before splitting or adding video clips." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se eliminaron %lld pausas largas"
+            "value" : "Elimina los fotogramas congelados antes de dividir o añadir clips de vídeo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld longues pauses supprimées"
+            "value" : "Supprimez les arrêts sur image avant de scinder ou d’ajouter des plans vidéo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld 件の長い無音を削除しました"
+            "value" : "ビデオクリップを分割または追加する前にフリーズフレームを削除してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已移除 %lld 处较长停顿"
+            "value" : "拆分或添加视频片段前，请先移除定格帧。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已移除 %lld 處較長停頓"
+            "value" : "分割或加入影片片段前，請先移除定格影格。"
+          }
+        }
+      }
+    },
+    "Removed %lld long pauses" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Removed %lld long pause"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Removed %lld long pauses"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Se eliminó %lld pausa larga"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Se eliminaron %lld pausas largas"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld longue pause supprimée"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld longues pauses supprimées"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld 件の長い無音を削除しました"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "已移除 %lld 处较长停顿"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "已移除 %lld 處較長停頓"
+                }
+              }
+            }
           }
         }
       }

@@ -14,21 +14,36 @@ enum TableTabStops {
         var stops: [NSTextTab]
     }
 
-    /// Each run of lines that hold a tab after other text (a tab only at a line's start indents, as in code), with the
-    /// stops its cells need in `font`.
-    static func blocks(in text: String, font: NSFont) -> [Block] {
+    /// A leading tab can also indent code. Keep a row with empty leading cells when OCR identified it
+    /// as a table row, or when it fits the columns on both sides after editing or translation.
+    static func blocks(in text: String, font: NSFont, tableRowStarts: Set<Int> = []) -> [Block] {
+        typealias Row = (range: NSRange, cells: [String])
         let string = text as NSString
-        var runs: [[(range: NSRange, cells: [String])]] = [[]]
+        var runs: [[Row]] = []
+        var current: [Row] = []
+        var pending: [Row] = []
+        func endRun() {
+            if !current.isEmpty { runs.append(current) }
+            current = []
+            pending = []
+        }
         string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: [.byLines, .substringNotRequired]) { _, line, enclosing, _ in
             let content = string.substring(with: line)
-            if content.range(of: #"\S\t"#, options: .regularExpression) != nil {
-                runs[runs.count - 1].append((enclosing, content.components(separatedBy: "\t")))
-            } else if !runs[runs.count - 1].isEmpty {
-                runs.append([])
+            guard let tab = content.lastIndex(of: "\t"), !content.allSatisfy(\.isWhitespace) else { return endRun() }
+            let cells = content.components(separatedBy: "\t")
+            if !tableRowStarts.contains(line.location), content[..<tab].allSatisfy(\.isWhitespace) {
+                guard current.last?.cells.count == cells.count else { return endRun() }
+                pending.append((enclosing, cells))
+                return
             }
+            if let last = pending.last, last.cells.count != cells.count { endRun() }
+            current.append(contentsOf: pending)
+            pending = []
+            current.append((enclosing, cells))
         }
+        endRun()
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        return runs.filter { !$0.isEmpty }.map { rows in
+        return runs.map { rows in
             let columns = rows.map(\.cells.count).max() ?? 0
             let widths = (0..<columns).map { column in
                 rows.map { $0.cells.indices.contains(column) ? ceil(($0.cells[column] as NSString).size(withAttributes: attributes).width) : 0 }.max() ?? 0

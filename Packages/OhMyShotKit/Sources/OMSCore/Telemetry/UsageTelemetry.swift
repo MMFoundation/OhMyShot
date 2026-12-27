@@ -107,6 +107,10 @@ public final class UsageTelemetry {
     ).year().month().day()
 
     private let file: URL
+    // An unwritable reports folder must not prevent an opt-out from surviving a relaunch.
+    private let defaults: UserDefaults
+    private let resetKey: String
+    private let removeFile: (URL) throws -> Void
     private let version: String
     private let context: @MainActor () -> Context
     private let send: (Data) async throws -> Void
@@ -120,12 +124,24 @@ public final class UsageTelemetry {
     private var uploadingGeneration: Int?
     private var consentGeneration = 0
 
-    public init?(
+    public convenience init?(
         file: URL, version: String, now: @escaping () -> Date = Date.init, context: @escaping @MainActor () -> Context,
+        send: @escaping (Data) async throws -> Void
+    ) {
+        self.init(file: file, version: version, defaults: .standard, now: now, context: context, send: send)
+    }
+
+    init?(
+        file: URL, version: String, defaults: UserDefaults,
+        removeFile: @escaping (URL) throws -> Void = FileManager.default.removeItem(at:),
+        now: @escaping () -> Date = Date.init, context: @escaping @MainActor () -> Context,
         send: @escaping (Data) async throws -> Void
     ) {
         guard version.utf8.count <= 24, version.wholeMatch(of: /[0-9]+(\.[0-9]+){0,3}/) != nil else { return nil }
         self.file = file
+        self.defaults = defaults
+        self.resetKey = "usageTelemetryNeedsReset." + file.standardizedFileURL.path
+        self.removeFile = removeFile
         self.version = version
         self.context = context
         self.now = now
@@ -139,10 +155,11 @@ public final class UsageTelemetry {
             usedDays.removeAll()
             needsWrite = false
             do {
-                try FileManager.default.removeItem(at: file)
+                try removeFile(file)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
                 // No pending reports.
             } catch {
+                defaults.set(true, forKey: resetKey)
                 Log.app.error("Could not remove the local usage data file")
             }
             return
@@ -150,7 +167,8 @@ public final class UsageTelemetry {
         guard !isEnabled else { return }
         isEnabled = true
         // A file an earlier version wrote, in the first format, starts over.
-        if let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+        if !defaults.bool(forKey: resetKey), let data = try? Data(contentsOf: file),
+           let stored = try? JSONDecoder().decode(Stored.self, from: data) {
             days = stored.days
             usedDays = stored.usedDays
         }
@@ -283,6 +301,7 @@ public final class UsageTelemetry {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(Stored(days: days, usedDays: usedDays)).write(to: file, options: .atomic)
+            if defaults.bool(forKey: resetKey) { defaults.removeObject(forKey: resetKey) }
             needsWrite = false
             return true
         } catch {

@@ -81,19 +81,30 @@ enum CloudTranslation {
         return found
     }
 
+    /// DeepL and Lara supply one result per input, in request order, without indices.
+    static func ordered(_ texts: [String], for batch: [(index: Int, text: String)]) throws -> [Int: String] {
+        guard texts.count == batch.count else { throw CloudReadingError.unexpectedAnswer }
+        var translations: [Int: String] = [:]
+        for (item, text) in zip(batch, texts) {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { translations[item.index] = text }
+        }
+        guard !translations.isEmpty || batch.isEmpty else { throw CloudReadingError.noTranslation }
+        return translations
+    }
+
     /// One translation an answer gave, and the index it gave it for, when it gave one.
     private struct Item {
         var index: Int?
         var text: String
     }
 
-    /// The items in an answer: the whole of it as JSON, else the part from its first bracket to its last, else each
-    /// object in it that reads as an item.
+    /// Try the outside container first, even in a Markdown fence. A wrapper can identify which array holds the answer.
     private static func items(in answer: String, order: [Int]) -> [Item] {
-        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidates = [trimmed[...], enclosed(in: trimmed, from: "[", to: "]"), enclosed(in: trimmed, from: "{", to: "}")]
-        let whole = candidates.lazy.compactMap { $0.flatMap(json).flatMap { items(of: $0, order: order) } }.first
-        return whole ?? salvaged(from: trimmed)
+        let candidates = [enclosed(in: answer, from: "[", to: "]"), enclosed(in: answer, from: "{", to: "}")]
+            .compactMap { $0 }.sorted { $0.startIndex < $1.startIndex }
+        let whole = candidates.lazy.compactMap { json($0).flatMap { items(of: $0, order: order) } }.first
+        return whole ?? salvaged(from: answer)
     }
 
     /// The part of `text` from the first `open` to the last `close`, when it has both in that order.
@@ -121,7 +132,7 @@ enum CloudTranslation {
             return strings.count == order.count ? zip(order, strings).map { Item(index: $0, text: $1) } : nil
         }
         let items = array.compactMap { ($0 as? [String: Any]).flatMap(item(of:)) }
-        if items.count == order.count, items.allSatisfy({ $0.index == nil }) {
+        if array.count == order.count, items.count == order.count, items.allSatisfy({ $0.index == nil }) {
             return zip(order, items).map { Item(index: $0, text: $1.text) }
         }
         return items.isEmpty ? nil : items
@@ -130,14 +141,21 @@ enum CloudTranslation {
     /// An object's items: itself as an item (without its index only when it answers the one text asked), the items of
     /// the array it holds, or its translations by index.
     private static func items(inObject object: [String: Any], order: [Int]) -> [Item]? {
+        // A named result takes precedence over source text and metadata. An empty result stops
+        // the caller from trying a different array inside the same, already parsed wrapper.
+        if let translations = object["translations"] {
+            return items(of: translations, order: order) ?? []
+        }
         if let item = item(of: object), item.index != nil || order.count == 1 {
             return [Item(index: item.index ?? order[0], text: item.text)]
         }
-        if let inner = object.values.lazy.compactMap({ $0 as? [Any] }).first { return items(inArray: inner, order: order) }
         let byIndex = object.compactMap { key, value in
             Int(key.trimmingCharacters(in: .whitespaces)).flatMap { index in (value as? String).map { Item(index: index, text: $0) } }
         }
-        return byIndex.isEmpty ? nil : byIndex
+        if !byIndex.isEmpty { return byIndex }
+        let arrays = object.values.compactMap { $0 as? [Any] }
+        guard let only = arrays.first else { return nil }
+        return arrays.count == 1 ? items(inArray: only, order: order) : []
     }
 
     /// An object read as an item: its translation as text under `text` or `translation`, and its index, if it gives

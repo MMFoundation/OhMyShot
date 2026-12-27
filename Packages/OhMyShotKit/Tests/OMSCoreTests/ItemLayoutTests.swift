@@ -39,6 +39,7 @@ struct ItemLayoutTests {
         #expect(names(ItemLayout(order: ["b", "a"]), ["x", "a", "b"]) == ["b", "a", "x"])
         #expect(names(ItemLayout(order: ["b"]), ["a", "y", "b", "x"]) == ["b", "a", "y", "x"])
         #expect(names(ItemLayout(order: ["c", "a", "b"], hidden: ["b"]), ["a", "b", "x", "c"]) == ["c", "a", "x"])
+        #expect(names(ItemLayout(order: ["d", "a"]), items) == ["d", "a", "b", "c"])
     }
 
     /// A name no item has any longer (an item gone, or renamed), and a name listed twice, change nothing else; a renamed
@@ -50,12 +51,17 @@ struct ItemLayoutTests {
         let renamed = ItemLayout(order: ["d", "c", "b", "old a"], hidden: ["old a"])
         #expect(names(renamed, ["new a", "b", "c", "d"]) == ["d", "c", "b", "new a"])
         #expect(names(ItemLayout(order: ["gone"], hidden: ["gone"]), items) == items)
+        #expect(names(ItemLayout(order: ["gone", "c", "c", "a"]), items) == ["c", "a", "b", "d"])
     }
 
     @Test func anItemLeftOutIsDroppedUnlessAskedFor() {
         let layout = ItemLayout(order: ["d", "a", "b", "c"], hidden: ["b"])
         #expect(names(layout, items) == ["d", "a", "c"])
         #expect(names(layout, items, includingHidden: true) == ["d", "a", "b", "c"])
+        let partial = ItemLayout(order: ["d"], hidden: ["b"])
+        #expect(!partial.isDefault)
+        #expect(names(partial, items) == ["d", "a", "c"])
+        #expect(names(partial, items, includingHidden: true) == ["d", "a", "b", "c"])
     }
 
     /// Only what differs from how an item shows by default is kept, so showing again what was left out, or leaving out
@@ -98,8 +104,7 @@ struct ItemLayoutTests {
     /// put back by Reset.
     @MainActor
     @Test func settingsKeepTheAllInOneToolbarAndResetPutsItBack() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.allInOneToolbar.isDefault)
@@ -120,8 +125,7 @@ struct ItemLayoutTests {
     /// buttons under the area, read back as they were set, and put back by Reset.
     @MainActor
     @Test func settingsKeepTheAllInOneModesAndResetPutsThemBack() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.allInOneModes.isDefault)

@@ -19,8 +19,8 @@ public final class SelectionChromeView: NSView {
     private let thirds = CAShapeLayer()
     private let armsOutline = CAShapeLayer()
     private let arms = CAShapeLayer()
-    private let readingLayer = CALayer()
-    private let readingText = CATextLayer()
+    private let capsule = ReadingCapsule()
+    private var readingLayer: CALayer { capsule.layer }
     private var displayOptions: NSObjectProtocol?
 
     public var selection: CGRect = .zero {
@@ -99,14 +99,6 @@ public final class SelectionChromeView: NSView {
         armsOutline.lineWidth = 5.5
         arms.lineWidth = 3
         arms.strokeColor = .white
-        readingLayer.addSublayer(readingText)
-        readingLayer.shadowOpacity = 0.18
-        readingLayer.shadowRadius = 8
-        readingLayer.shadowOffset = CGSize(width: 0, height: -2)
-        let font = Theme.Typeface.reading()
-        readingText.font = font
-        readingText.fontSize = font.pointSize
-        readingText.alignmentMode = .center
         for sublayer in [room, outline, edge, thirds, armsOutline, arms, readingLayer] {
             layer?.addSublayer(sublayer)
         }
@@ -130,7 +122,8 @@ public final class SelectionChromeView: NSView {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         displayOptions = nil
         let scale = window?.backingScaleFactor ?? 2
-        for layer in [room, outline, edge, thirds, armsOutline, arms, readingLayer, readingText] { layer.contentsScale = scale }
+        for layer in [room, outline, edge, thirds, armsOutline, arms] { layer.contentsScale = scale }
+        capsule.setScale(scale)
         guard window != nil else { return }
         displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -160,10 +153,7 @@ public final class SelectionChromeView: NSView {
         let line = CGColor(gray: 0, alpha: contrast ? Theme.Overlay.outlineOpacityIncreasedContrast : Theme.Overlay.outlineOpacity)
         outline.strokeColor = line
         armsOutline.strokeColor = line
-        readingLayer.backgroundColor = Theme.Material.capsuleFill(dark: dark)
-        readingLayer.borderWidth = Theme.Material.edgeWidth(contrast: contrast)
-        readingLayer.borderColor = Theme.Material.edge(dark: dark, contrast: contrast)
-        readingText.foregroundColor = dark ? CGColor(gray: 1, alpha: 0.92) : CGColor(gray: 0, alpha: 0.85)
+        capsule.applyAppearance(dark: dark, contrast: contrast)
         CATransaction.commit()
     }
 
@@ -212,6 +202,14 @@ public final class SelectionChromeView: NSView {
             }
             thirds.path = lines
         }
+        let armsPath = Self.cornerPath(for: frame)
+        armsOutline.path = armsPath
+        arms.path = armsPath
+
+        placeReading(around: rect)
+    }
+
+    package nonisolated static func cornerPath(for frame: CGRect) -> CGPath {
         let arm = max(min(18, frame.width / 3, frame.height / 3), 0)
         let corners: [(CGPoint, CGFloat, CGFloat)] = [
             (CGPoint(x: frame.minX - 1.5, y: frame.minY - 1.5), 1, 1),
@@ -225,18 +223,13 @@ public final class SelectionChromeView: NSView {
             armsPath.addLine(to: corner)
             armsPath.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * arm))
         }
-        armsOutline.path = armsPath
-        arms.path = armsPath
-
-        placeReading(around: rect)
+        return armsPath
     }
 
     /// Above the selection's top-left corner; inside it when that is covered or off screen; on the
     /// toolbar's row, left of it, when the selection is too small to hold it; else below the selection.
     private func placeReading(around rect: CGRect) {
-        let font = Theme.Typeface.reading()
-        let textHeight = ceil(font.ascender - font.descender)
-        let size = CGSize(width: ceil((reading as NSString).size(withAttributes: [.font: font]).width) + 22, height: textHeight + 9)
+        let size = capsule.measureCenteredReading(reading)
         func fits(_ origin: CGPoint) -> Bool {
             let frame = CGRect(origin: origin, size: size)
             return bounds.insetBy(dx: 6, dy: 6).contains(frame) && (avoiding.isNull || !frame.intersects(avoiding.insetBy(dx: -6, dy: -6)))
@@ -253,10 +246,7 @@ public final class SelectionChromeView: NSView {
         origin.x = min(max(origin.x, 6), bounds.maxX - size.width - 6)
         origin.y = min(max(origin.y, 6), bounds.maxY - size.height - 6)
         readingLayer.frame = CGRect(origin: origin, size: size).integral
-        readingLayer.cornerRadius = size.height / 2
-        readingLayer.shadowPath = CGPath(roundedRect: readingLayer.bounds, cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
-        readingText.string = reading
-        readingText.frame = CGRect(x: 0, y: (size.height - textHeight) / 2 - 0.5, width: size.width, height: textHeight)
+        capsule.updateShadowPath()
         // No reading, no capsule: All-In-One shows the size in its bar's fields instead, but while the area is adjusted.
         readingLayer.isHidden = reading.isEmpty
     }

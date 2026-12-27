@@ -176,6 +176,15 @@ struct AutomationURLParserTests {
         #expect(!AutomationCommand.hideDesktopIcons.readsScreen)
     }
 
+    @Test func replayPermissionDependsOnWhetherTheToggleDisarmsIt() throws {
+        let toggle = try parse("ohmyshot://toggle-replay").get()
+        #expect(toggle.requiresScreenRecording(replayArmed: false))
+        #expect(!toggle.requiresScreenRecording(replayArmed: true))
+        #expect(AutomationCommand.saveReplay.requiresScreenRecording(replayArmed: true))
+        #expect(AutomationCommand.captureWindow(action: nil).requiresScreenRecording(replayArmed: true))
+        #expect(!AutomationCommand.toggleReplayOverlay.requiresScreenRecording(replayArmed: false))
+    }
+
     @Test func fileCommandsReportTheFilesTheyRead() {
         let file = URL(filePath: "/tmp/a.png")
         #expect(AutomationCommand.pin(file: file).fileURLs == [file])

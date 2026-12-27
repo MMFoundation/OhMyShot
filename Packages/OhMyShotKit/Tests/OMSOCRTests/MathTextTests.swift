@@ -34,6 +34,15 @@ struct MathTextTests {
         #expect(MathText.readable(#"\sqrt[3]{x}+\sqrt[n]{y}"#) == "∛x+ⁿ√y")
     }
 
+    @Test func fractionsAndRootsGroupTheOperatorsTheyRender() {
+        #expect(MathText.readable(#"\frac{a}{b\div c}"#) == "a/(b÷c)")
+        #expect(MathText.readable(#"\sqrt{b\div c}"#) == "√(b÷c)")
+        #expect(MathText.readable(#"\frac{a\cup b}{c\cap d}"#) == "(a∪b)/(c∩d)")
+        #expect(MathText.readable(#"\sqrt[3]{a\leq b}"#) == "∛(a≤b)")
+        #expect(MathText.readable(#"\frac{x}{a\not\subseteq b}"#) == "x/(a⊈b)")
+        #expect(MathText.readable(#"\sqrt[{n}]{\frac{a}{2b}}"#) == "ⁿ√(a/2b)")
+    }
+
     @Test func aFormulaWithAnythingUnknownStaysAsItsLatex() {
         #expect(MathText.readable(#"\begin{pmatrix}a&b\\c&d\end{pmatrix}"#) == nil)
         #expect(MathText.readable(#"x\foo{y}"#) == nil)
@@ -46,6 +55,7 @@ struct MathTextTests {
         #expect(MathText.readable(in: #"给定损失函数 $L(\theta)$，其中 $\eta>0$ 是学习率。"#) == "给定损失函数 L(θ)，其中 η>0 是学习率。")
         #expect(MathText.readable(in: #"$$x=\frac{1}{2}$$"#) == "x=½")
         #expect(MathText.readable(in: #"see $\foo$ and $x^{2}$"#) == #"see $\foo$ and x²"#)
+        #expect(MathText.readable(in: "Price $5 with $x^2$") == "Price $5 with x²")
         #expect(MathText.readable(in: "no formula") == "no formula")
     }
 }

@@ -1,13 +1,12 @@
 #if DEBUG
 import AppKit
 import Foundation
+import ImageIO
 import OMSCore
 import OMSUI
 import OSLog
 
-/// `debug/modelpack-*` endpoints: a pack served from this Mac (`Tools/model-packs/lab-server.py`) offered beside the
-/// build's own, its download driven step by step, and the Settings pane rendered behind the wallpaper. Nothing is
-/// shown and nothing leaves the Mac.
+/// `debug/modelpack-*` commands for lab and catalog packs, update reminders, OCR checks and Settings previews.
 @MainActor
 struct DebugModelPackHooks {
     /// Made when a hook first needs it, as Settings would.
@@ -19,6 +18,16 @@ struct DebugModelPackHooks {
     var reminder: () -> ModelPackUpdateReminder? = { nil }
 
     private static var settings: SettingsWindowController?
+    private static var render: Task<Void, Never>?
+
+    static func target(for hook: String, in url: URL, packs: [ModelPack]) -> ModelPack? {
+        let ids = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "id" } ?? []
+        if ids.isEmpty {
+            return hook == "modelpack-l2-read" ? ModelPackCatalog.ppocrV6Small : packs.last
+        }
+        guard ids.count == 1, let id = ids.first?.value, !id.isEmpty else { return nil }
+        return packs.first { $0.id == id }
+    }
 
     /// Returns true when `url` was one of these.
     func handle(_ url: URL) -> Bool {
@@ -26,7 +35,11 @@ struct DebugModelPackHooks {
         guard hook.hasPrefix("modelpack-") else { return false }
         func value(_ name: String) -> String? { DebugHooks.parameter(name, in: url) }
         let center = self.center()
-        let pack = value("id").flatMap { id in center.packs.first { $0.id == id } } ?? center.packs.last
+        let pack = Self.target(for: hook, in: url, packs: center.packs)
+        if pack == nil, DebugHooks.hasParameter("id", in: url) {
+            Log.app.error("debug.\(hook, privacy: .public): unknown or invalid pack id")
+            return true
+        }
         switch hook {
         case "modelpack-lab":
             // base=http://127.0.0.1:19010/ (default): offers the pack the lab server lists at <base>pack.json.
@@ -73,37 +86,32 @@ struct DebugModelPackHooks {
             // the OCR panel's second reading does (the pack alone, from a TIFF) and as the history's search does (Vision
             // with the pack beside it): the first read compiles the models if nothing has, the second finds them. Logs
             // each reading's time, from starting the reader to its answer, and its size.
-            let target = pack ?? ModelPackCatalog.ppocrV6Small
-            guard let folder = center.installedFolder(of: target), let png = DebugPanelDemo.png(),
-                  let helper = Bundle.main.url(forAuxiliaryExecutable: "OhMyShot Text Reader")
-            else {
+            guard let pack, let folder = center.installedFolder(of: pack) else {
                 Log.app.error("debug.modelpack-l2-read: the pack isn't installed")
                 return true
             }
+            guard let png = DebugPanelDemo.png(), let helper = Bundle.main.url(forAuxiliaryExecutable: "OhMyShot Text Reader") else {
+                Log.app.error("debug.modelpack-l2-read: missing demo image or text reader")
+                return true
+            }
             Task {
-                let file = FileManager.default.temporaryDirectory.appending(path: "OhMyShot L2 Demo.png")
-                let tiff = FileManager.default.temporaryDirectory.appending(path: "OhMyShot L2 Demo.tiff")
-                try? png.write(to: file)
-                if let image = NSBitmapImageRep(data: png)?.cgImage,
-                   let destination = CGImageDestinationCreateWithURL(tiff as CFURL, "public.tiff" as CFString, 1, nil) {
-                    CGImageDestinationAddImage(destination, image, nil)
-                    CGImageDestinationFinalize(destination)
-                }
-                defer {
-                    try? FileManager.default.removeItem(at: file)
-                    try? FileManager.default.removeItem(at: tiff)
-                }
-                for run in 1...2 {
-                    var started = ContinuousClock.now
-                    do {
-                        let lines = try await TextReaderTool.lines(ofPictureAt: tiff, pack: folder, helper: helper)
-                        Log.app.notice("debug.modelpack-l2-read run \(run, privacy: .public), the pack alone: \(lines.count, privacy: .public) lines in \(String(describing: ContinuousClock.now - started), privacy: .public)")
-                        started = ContinuousClock.now
-                        let text = try await TextReaderTool.text(ofPictureAt: file, joinsWrappedLines: false, pack: folder, helper: helper)
-                        Log.app.notice("debug.modelpack-l2-read run \(run, privacy: .public), with Vision: \(text.count, privacy: .public) characters, \(text.split(separator: "\n").count, privacy: .public) lines in \(String(describing: ContinuousClock.now - started), privacy: .public)")
-                    } catch {
-                        Log.app.error("debug.modelpack-l2-read run \(run, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                do {
+                    try await Self.withL2Pictures(png) { file, tiff in
+                        for run in 1...2 {
+                            var started = ContinuousClock.now
+                            do {
+                                let lines = try await TextReaderTool.lines(ofPictureAt: tiff, pack: folder, helper: helper)
+                                Log.app.notice("debug.modelpack-l2-read run \(run, privacy: .public), the pack alone: \(lines.count, privacy: .public) lines in \(String(describing: ContinuousClock.now - started), privacy: .public)")
+                                started = ContinuousClock.now
+                                let text = try await TextReaderTool.text(ofPictureAt: file, joinsWrappedLines: false, pack: folder, helper: helper)
+                                Log.app.notice("debug.modelpack-l2-read run \(run, privacy: .public), with Vision: \(text.count, privacy: .public) characters, \(text.split(separator: "\n").count, privacy: .public) lines in \(String(describing: ContinuousClock.now - started), privacy: .public)")
+                            } catch {
+                                Log.app.error("debug.modelpack-l2-read run \(run, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                            }
+                        }
                     }
+                } catch {
+                    Log.app.error("debug.modelpack-l2-read: cannot prepare demo pictures: \(error.localizedDescription, privacy: .public)")
                 }
             }
         case "modelpack-withdraw":
@@ -135,30 +143,33 @@ struct DebugModelPackHooks {
             }
         case "modelpack-render":
             // Settings › Text behind the wallpaper as <name>.png (modelpack-tools); consent=1 opens the first-download
-            // sheet for the pack (license=1 an installed pack's license sheet, switch=1 the confirmation of turning cloud
-            // reading off, with cloud-demo's model) and renders it as <name>-consent.png. The
-            // window closes once captured.
+            // sheet for the pack (license=1 an installed pack's license sheet, switch=1 the confirmation of removing
+            // cloud-demo's saved key) and renders it as <name>-consent.png. The window closes once captured.
             // Each render has a window of its own, closed once it is captured, so no sheet stays over the next.
+            Self.render?.cancel()
+            Self.render = nil
             Self.settings?.close()
             Self.settings = nil
             if value("close") == "1" { return true }
             let controller = makeSettings()
             Self.settings = controller
             controller.showBehindWallpaper(.text)
-            Task {
+            Self.render = Task {
                 defer {
                     if Self.settings === controller {
+                        Self.render = nil
                         controller.close()
                         Self.settings = nil
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(600))
-                guard let window = controller.window else { return }
+                guard !Task.isCancelled, Self.settings === controller, let window = controller.window, window.isVisible else { return }
                 if value("consent") == "1" || value("license") == "1" || value("switch") == "1", let pack {
                     let sheet: Notification.Name = value("switch") == "1" ? .debugOpenCloudSwitch
                         : value("license") == "1" ? .debugOpenModelPackLicense : .debugOpenModelPackConsent
-                    NotificationCenter.default.post(name: sheet, object: nil, userInfo: ["id": pack.id])
+                    controller.debugOpenSheet(sheet, id: pack.id)
                     try? await Task.sleep(for: .milliseconds(Int(value("wait") ?? "") ?? 1500))
+                    guard !Task.isCancelled, Self.settings === controller, window.isVisible else { return }
                     if let sheet = window.attachedSheet {
                         // A sheet's buttons and their keys: "\r" is the default (Return), "\u{1b}" Escape.
                         @MainActor func buttons(in view: NSView) -> [NSButton] {
@@ -178,6 +189,22 @@ struct DebugModelPackHooks {
             Log.app.error("debug.unknown \(hook, privacy: .public)")
         }
         return true
+    }
+
+    static func withL2Pictures(_ png: Data, read: (URL, URL) async throws -> Void) async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appending(path: "OhMyShot-L2-\(UUID())", directoryHint: .isDirectory)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: directory) }
+        let file = directory.appending(path: "page.png"), tiff = directory.appending(path: "page.tiff")
+        try png.write(to: file)
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let destination = CGImageDestinationCreateWithURL(tiff as CFURL, "public.tiff" as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        try await read(file, tiff)
     }
 
     private func state(of pack: ModelPack) -> String {

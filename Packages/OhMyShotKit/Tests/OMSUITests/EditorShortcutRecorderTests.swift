@@ -11,20 +11,6 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct EditorShortcutRecorderTests {
-    private func keyDown(_ characters: String, keyCode: Int, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 40, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(keyCode)
-        ))
-    }
-
-    private func flags(_ flags: NSEvent.ModifierFlags, keyCode: Int, timestamp: TimeInterval) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: timestamp, windowNumber: 0, context: nil,
-            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(keyCode)
-        ))
-    }
-
     @Test func theRecorderTakesASingleKeyAndRefusesTheEditorsOwn() throws {
         let savedEnabled = KeyboardShortcuts.isEnabled
         defer {
@@ -80,33 +66,35 @@ struct EditorShortcutRecorderTests {
     /// Space, alone or with ⌘ or ⌃, is no longer one of those.
     @Test func theGroupSaysWhatHappenedToAKey() {
         #expect(EditorShortcutsGroup.takenNotice([]) == nil)
-        #expect(EditorShortcutsGroup.takenNotice([.rectangle]) == "Cleared shortcut from Rectangle.")
-        let notices: [(EditorKey, String)] = [
-            (EditorKey("\r"), "↩ finishes, or edits the selected text."),
-            (EditorKey("\r", modifiers: .control), "⌃↩ finishes, or edits the selected text."),
-            (EditorKey("\r", modifiers: .command), "⌘↩ inserts a mark with the tool in hand."),
-            (EditorKey("\u{1b}"), "⎋ cancels what’s under way, or deselects the marks."),
-            (EditorKey("\u{7f}"), "⌫ deletes the selected marks."),
-            (EditorKey("\u{F728}"), "⌦ deletes the selected marks."),
-            (EditorKey("\u{F702}", modifiers: .command), "⌘← nudges the selected marks."),
+        let rectangle = String(localized: "Rectangle", bundle: .module)
+        #expect(EditorShortcutsGroup.takenNotice([.rectangle]) == String(localized: "Cleared shortcut from \(rectangle).", bundle: .module))
+        // Keep the expected glyphs independent of EditorKey.displayString.
+        let notices: [(EditorKey, String.LocalizationValue)] = [
+            (EditorKey("\r"), "\("↩") finishes, or edits the selected text."),
+            (EditorKey("\r", modifiers: .control), "\("⌃↩") finishes, or edits the selected text."),
+            (EditorKey("\r", modifiers: .command), "\("⌘↩") inserts a mark with the tool in hand."),
+            (EditorKey("\u{1b}"), "\("⎋") cancels what’s under way, or deselects the marks."),
+            (EditorKey("\u{7f}"), "\("⌫") deletes the selected marks."),
+            (EditorKey("\u{F728}"), "\("⌦") deletes the selected marks."),
+            (EditorKey("\u{F702}", modifiers: .command), "\("⌘←") nudges the selected marks."),
             (EditorKey("\t"), "⇥ selects the next mark, and ⇧⇥ the previous one."),
-            (EditorKey("1"), "1 picks a color for the marks."),
-            (EditorKey("q"), "In place, Q opens the next QR code’s or barcode’s card."),
-            (EditorKey("d", modifiers: .command), "⌘D duplicates the selected marks."),
-            (EditorKey("]", modifiers: .command), "⌘] brings the selected marks forward."),
-            (EditorKey("[", modifiers: .command), "⌘[ sends the selected marks backward."),
-            (EditorKey("]", modifiers: [.shift, .command]), "⇧⌘] brings the selected marks to the front."),
-            (EditorKey("{", modifiers: [.shift, .command]), "⇧⌘{ sends the selected marks to the back."),
-            (EditorKey("=", modifiers: .command), "⌘= zooms in."),
-            (EditorKey("-", modifiers: .command), "⌘- zooms out."),
-            (EditorKey("0", modifiers: .command), "⌘0 zooms to fit."),
-            (EditorKey("1", modifiers: .command), "⌘1 zooms to actual size."),
-            (EditorKey("e", modifiers: .command), "In place, ⌘E opens the marked area in the editor."),
-            (EditorKey("p", modifiers: [.shift, .command]), "⇧⌘P pins the picture to the screen."),
-            (EditorKey("u", modifiers: [.shift, .command]), "⇧⌘U uploads the picture to the default destination."),
+            (EditorKey("1"), "\("1") picks a color for the marks."),
+            (EditorKey("q"), "In place, \("Q") opens the next QR code’s or barcode’s card."),
+            (EditorKey("d", modifiers: .command), "\("⌘D") duplicates the selected marks."),
+            (EditorKey("]", modifiers: .command), "\("⌘]") brings the selected marks forward."),
+            (EditorKey("[", modifiers: .command), "\("⌘[") sends the selected marks backward."),
+            (EditorKey("]", modifiers: [.shift, .command]), "\("⇧⌘]") brings the selected marks to the front."),
+            (EditorKey("{", modifiers: [.shift, .command]), "\("⇧⌘{") sends the selected marks to the back."),
+            (EditorKey("=", modifiers: .command), "\("⌘=") zooms in."),
+            (EditorKey("-", modifiers: .command), "\("⌘-") zooms out."),
+            (EditorKey("0", modifiers: .command), "\("⌘0") zooms to fit."),
+            (EditorKey("1", modifiers: .command), "\("⌘1") zooms to actual size."),
+            (EditorKey("e", modifiers: .command), "In place, \("⌘E") opens the marked area in the editor."),
+            (EditorKey("p", modifiers: [.shift, .command]), "\("⇧⌘P") pins the picture to the screen."),
+            (EditorKey("u", modifiers: [.shift, .command]), "\("⇧⌘U") uploads the picture to the default destination."),
         ]
         for (key, notice) in notices {
-            #expect(EditorShortcutsGroup.keptNotice(key) == notice, "\(key.displayString)")
+            #expect(EditorShortcutsGroup.keptNotice(key) == String(localized: notice, bundle: .module), "\(key.displayString)")
         }
         for key in [EditorKey(" "), EditorKey(" ", modifiers: .control), EditorKey(" ", modifiers: .command), EditorKey("k", modifiers: .command)] {
             #expect(EditorShortcutsGroup.keptNotice(key) == nil, "\(key.displayString)")
@@ -117,8 +105,11 @@ struct EditorShortcutRecorderTests {
     @Test func everyActionIsNamedAndFound() {
         let titles = EditorShortcut.allCases.map(\.title)
         #expect(Set(titles).count == titles.count && !titles.contains(""))
-        #expect(SettingsTab.shortcuts.row(matching: "Highlight Box") == EditorShortcutsGroup.title)
-        #expect(SettingsTab.shortcuts.row(matching: "Pick Color from Canvas") == EditorShortcutsGroup.title)
-        #expect(SettingsTab.shortcuts.row(matching: "markup") == EditorShortcutsGroup.title)
+        for term in [String(localized: "Highlight Box", bundle: .module), String(localized: "Pick Color from Canvas", bundle: .module)] {
+            #expect(SettingsTab.shortcuts.row(matching: term) == EditorShortcutsGroup.title)
+        }
+        let terms = String(localized: "SEARCH_KEYWORDS_EDITOR_SHORTCUTS", defaultValue: "markup", bundle: .module)
+        let keywords = Bundle.module.preferredLocalizations.first == "en" ? ["markup"] : SettingsSearchRow.words(in: terms)
+        #expect(keywords.contains { SettingsTab.shortcuts.row(matching: $0) == EditorShortcutsGroup.title })
     }
 }

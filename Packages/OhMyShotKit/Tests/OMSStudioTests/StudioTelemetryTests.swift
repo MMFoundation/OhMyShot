@@ -22,13 +22,13 @@ struct StudioTelemetryTests {
         )
     }
 
-    @Test func timesMoveOntoTheMovieWithPausesCutOut() {
+    @Test func timesMoveOntoTheMovieWithPausesCutOut() throws {
         // The movie starts at 100 s on the host clock; recording was paused from 100.8 to 101.5 s.
         let moved = telemetry().retimed(start: 100, pauses: [100.8...101.5])
         // The pointer's place before the start begins the movie; what came during the pause is left out.
         #expect(zip(moved.samples.map(\.time), [0, 0.5, 1.3]).allSatisfy { abs($0 - $1) < 1e-9 } && moved.samples.count == 3, "\(moved.samples.map(\.time))")
         #expect(moved.samples.first.map { ($0.x, $0.y) } ?? (0, 0) == (10, 10))
-        #expect(moved.clicks.count == 2)
+        try #require(moved.clicks.count == 2)
         #expect(abs(moved.clicks[0].time - 0.6) < 1e-9)
         #expect(abs(moved.clicks[1].time - 1.2) < 1e-9)
         #expect(moved.keys.count == 1)
@@ -39,6 +39,13 @@ struct StudioTelemetryTests {
         let still = StudioTelemetry(width: 100, height: 100, pixelsPerPoint: 1, samples: [.init(time: 5, x: 1, y: 2, cursor: 0)])
         let moved = still.retimed(start: 10, pauses: [])
         #expect(moved.samples == [.init(time: 0, x: 1, y: 2, cursor: 0)])
+    }
+
+    @Test func pausesMergeOnTheHostClockAndIncludeTheirStartOnly() {
+        let keys = [100.0, 101, 102, 103, 104].map { StudioTelemetry.Key.unrecorded(time: $0, isRepeat: false) }
+        let raw = StudioTelemetry(width: 100, height: 100, pixelsPerPoint: 1, keys: keys)
+        let moved = raw.retimed(start: 100, pauses: [102...103, 98...99, 99...101, 100.5...102, 104...104], movieDuration: 2)
+        #expect(moved.keys.map(\.time) == [0, 1])
     }
 
     @Test func itIsKeptAsJSON() throws {
@@ -54,7 +61,7 @@ struct StudioTelemetryTests {
          "clicks":[{"time":1.5,"x":10,"y":20,"button":"primary"},{"time":2,"x":30,"y":40,"button":"secondary"}],"keys":[]}
         """
         let telemetry = try JSONDecoder().decode(StudioTelemetry.self, from: Data(old.utf8))
-        #expect(telemetry.clicks == [
+        try #require(telemetry.clicks == [
             .init(time: 1.5, x: 10, y: 20, button: .primary), .init(time: 2, x: 30, y: 40, button: .secondary),
         ])
         #expect(telemetry.clicks.allSatisfy { $0.releaseTime == nil && $0.releaseX == nil && $0.releaseY == nil && !$0.isDrag })
@@ -69,11 +76,11 @@ struct StudioTelemetryTests {
         original.clicks[1].releaseX = 60
         original.clicks[1].releaseY = 30
         let decoded = try JSONDecoder().decode(StudioTelemetry.self, from: JSONEncoder().encode(original))
-        #expect(decoded == original)
+        try #require(decoded == original)
         #expect(decoded.clicks[1].isDrag && !decoded.clicks[0].isDrag)
     }
 
-    @Test func releasesMoveOntoTheMovieAndOneInAPauseIsLeftOut() {
+    @Test func releasesMoveOntoTheMovieAndOneInAPauseIsLeftOut() throws {
         var raw = telemetry()
         // Pressed at 100.6 s and released after a pause, 100.8–101.5 s; pressed at 101.9 s and released at 102.4 s,
         // after another, 102.1–102.3 s.
@@ -86,7 +93,7 @@ struct StudioTelemetryTests {
         // Pressed at 101.9 s too, released inside a later pause.
         raw.clicks.append(.init(time: 101.9, x: 300, y: 300, button: .other, releaseTime: 102.2, releaseX: 350, releaseY: 300))
         let moved = raw.retimed(start: 100, pauses: [100.8...101.5, 102.1...102.3])
-        #expect(moved.clicks.count == 3)
+        try #require(moved.clicks.count == 3)
         #expect(abs((moved.clicks[0].releaseTime ?? 0) - 1.0) < 1e-9 && moved.clicks[0].releaseX == 200 && moved.clicks[0].releaseY == 30)
         #expect(abs((moved.clicks[1].releaseTime ?? 0) - 1.5) < 1e-9 && moved.clicks[1].releaseY == 51)
         // Released in the pause: kept as a click, with no release.
@@ -94,29 +101,29 @@ struct StudioTelemetryTests {
         #expect(moved.clicks[2].releaseTime == nil && moved.clicks[2].releaseX == nil && moved.clicks[2].releaseY == nil)
     }
 
-    @Test func theCamerasTimesSpanThePauses() {
+    @Test func theCamerasTimesSpanThePauses() throws {
         // The camera's movie began 0.2 s before the screen's; it filled what was recorded from inside the
         // pause to the end, and once before the movie began.
         var raw = telemetry()
         raw.camera = .init(start: 99.8, fills: [99.0...99.5, 101.0...103.0], bubble: StudioProject.Camera())
         let moved = raw.retimed(start: 100, pauses: [100.8...101.5])
-        let camera = try! #require(moved.camera)
+        let camera = try #require(moved.camera)
         #expect(abs(camera.start + 0.2) < 1e-9)
         // A time within the pause takes the movie's time where the pause was cut out; nothing before 0.
-        #expect(camera.fills.count == 1)
+        try #require(camera.fills.count == 1)
         #expect(abs(camera.fills[0].lowerBound - 0.8) < 1e-9 && abs(camera.fills[0].upperBound - 2.3) < 1e-9, "\(camera.fills)")
     }
 
-    @Test func theCamerasPartsFollowTheKeptOnes() {
+    @Test func theCamerasPartsFollowTheKeptOnes() throws {
         // Kept: 0–2 and 2.5–4 of the recording; the camera began at 1 s and lasts 2.5 s.
         let segments = StudioComposition.keptSegments(duration: 4, cuts: [2...2.5])
         let ranges = StudioComposition.cameraRanges(segments: segments, cameraStart: 1, cameraDuration: 2.5)
-        #expect(ranges.count == 2)
+        try #require(ranges.count == 2)
         // 1–2 of the recording is the camera's 0–1, at the movie's 1–2; 2.5–3.5 is its 1.5–2.5, at 2–3.
         #expect(abs(ranges[0].cameraStart) < 1e-9 && abs(ranges[0].movieStart - 1) < 1e-9 && abs(ranges[0].duration - 1) < 1e-9)
         #expect(abs(ranges[1].cameraStart - 1.5) < 1e-9 && abs(ranges[1].movieStart - 2) < 1e-9 && abs(ranges[1].duration - 1) < 1e-9)
         // A camera that began first starts inside its own movie.
-        let early = StudioComposition.cameraRanges(segments: segments, cameraStart: -0.5, cameraDuration: 10)
-        #expect(abs(early[0].cameraStart - 0.5) < 1e-9 && early[0].movieStart == 0)
+        let early = try #require(StudioComposition.cameraRanges(segments: segments, cameraStart: -0.5, cameraDuration: 10).first)
+        #expect(abs(early.cameraStart - 0.5) < 1e-9 && early.movieStart == 0)
     }
 }

@@ -55,13 +55,13 @@ def top_samples(output, pid, seconds, elapsed):
                 raise ValueError('wrong PID or malformed CPU/wakeups')
             rows.append((float(columns[1]), int(columns[2])))
             expecting = False
-    if expecting or len(rows) != seconds + 1 or elapsed < seconds:
+    if expecting or len(rows) != seconds + 1 or not math.isfinite(elapsed) or elapsed < seconds:
         raise ValueError(f'incomplete top sample ({len(rows) - 1}/{seconds} intervals, {elapsed:.3f} s)')
     intervals = rows[1:]
     cpu = [row[0] for row in intervals]
     wakes = sum(row[1] for row in intervals)
     return dict(intervals=seconds, elapsed_seconds=round(elapsed, 3), cpu_average_percent=sum(cpu) / seconds,
-                cpu_peak_percent=max(cpu), idle_wakeups=wakes, wakeups_per_second=wakes / seconds,
+                cpu_peak_percent=max(cpu), idle_wakeups=wakes, wakeups_per_interval=wakes / len(intervals),
                 samples=[dict(cpu_percent=c, idle_wakeups=w) for c, w in intervals])
 
 
@@ -96,7 +96,8 @@ def sample_power(args):
         print(f"{result['process']} (pid {pid})")
         if not args.memory_only:
             print("CPU            average {cpu_average_percent:.2f}%, peak {cpu_peak_percent:.1f}%".format(**result))
-            print("Idle wakeups   {idle_wakeups} in {intervals} s ({wakeups_per_second:.2f} per second)".format(**result))
+            print("Idle wakeups   {idle_wakeups} in {intervals} intervals "
+                  "({wakeups_per_interval:.2f} per interval, {elapsed_seconds:.3f} s elapsed)".format(**result))
         print("Footprint      {footprint}".format(**result))
 
 

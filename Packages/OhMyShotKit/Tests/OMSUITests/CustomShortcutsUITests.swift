@@ -8,28 +8,32 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct CustomShortcutsUITests {
+    @Test func aNonfiniteRatioTypedIntoTheNumberFieldKeepsTheLastDimension() throws {
+        let format = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_US")).precision(.fractionLength(0...2))
+        let parsed = try format.parseStrategy.parse("NaN")
+        #expect(CustomShortcutSelectionRow.clampedRatio(parsed, previous: 16) == 16)
+        #expect(CustomShortcutSelectionRow.clampedRatio(200, previous: 16) == 100)
+    }
+
     @Test func conflictResolutionClearsBuiltInAndOtherCustomShortcuts() {
         let customA = CustomCaptureShortcut(name: "Area with Pointer", mode: .area)
         let customB = CustomCaptureShortcut(name: "16:9 JPEG", mode: .area)
         let builtInName = CaptureShortcut.pinFromClipboard.name
-        let previousBuiltIn = KeyboardShortcuts.getShortcut(for: builtInName)
-        defer {
-            KeyboardShortcuts.setShortcut(previousBuiltIn, for: builtInName)
-            cleanupCustomKeys([customA, customB])
-        }
-
+        let input = ShortcutTestKeyboard()
         let keys = KeyboardShortcuts.Shortcut(.p, modifiers: [.command, .option, .control])
         for name in [builtInName, customA.keyboardShortcutName, customB.keyboardShortcutName] {
-            KeyboardShortcuts.setShortcut(keys, for: name)
+            input.keys[name] = keys
         }
 
         let allNames = HotkeyCenter.allShortcutNames(customShortcuts: [customA, customB])
-        let cleared = HotkeyCenter.clearOtherAssignments(of: keys, keeping: customB.keyboardShortcutName, among: allNames)
+        let cleared = HotkeyCenter.clearOtherAssignments(
+            of: keys, keeping: customB.keyboardShortcutName, among: allNames, keyboard: input.keyboard
+        )
 
         #expect(Set(cleared) == [builtInName, customA.keyboardShortcutName])
-        #expect(KeyboardShortcuts.getShortcut(for: builtInName) == nil)
-        #expect(KeyboardShortcuts.getShortcut(for: customA.keyboardShortcutName) == nil)
-        #expect(KeyboardShortcuts.getShortcut(for: customB.keyboardShortcutName) == keys)
+        #expect(input.keys[builtInName] == nil)
+        #expect(input.keys[customA.keyboardShortcutName] == nil)
+        #expect(input.keys[customB.keyboardShortcutName] == keys)
     }
 
     @Test func clearedNoticeListsBuiltInAndCustomTitles() throws {
@@ -46,24 +50,20 @@ struct CustomShortcutsUITests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let colliding = CustomCaptureShortcut(name: "Colliding", mode: .area)
         let separate = CustomCaptureShortcut(name: "Separate", mode: .fullscreen)
-        defer {
-            cleanupCustomKeys([colliding, separate])
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        try withRestoredBuiltInShortcuts {
-            let center = HotkeyCenter(profile: .development, defaults: defaults)
-            let areaDefault = try #require(center.defaultShortcut(for: .captureArea))
-            let uniqueKey = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .option, .control, .shift])
+        let input = ShortcutTestKeyboard()
+        let center = HotkeyCenter(profile: .development, defaults: defaults, keyboard: input.keyboard)
+        let areaDefault = try #require(center.defaultShortcut(for: .captureArea))
+        let uniqueKey = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .option, .control, .shift])
 
-            KeyboardShortcuts.setShortcut(areaDefault, for: colliding.keyboardShortcutName)
-            KeyboardShortcuts.setShortcut(uniqueKey, for: separate.keyboardShortcutName)
-            center.resetToDefaults(clearingConflictsOn: [colliding, separate])
+        input.keys[colliding.keyboardShortcutName] = areaDefault
+        input.keys[separate.keyboardShortcutName] = uniqueKey
+        center.resetToDefaults(clearingConflictsOn: [colliding, separate])
 
-            #expect(KeyboardShortcuts.getShortcut(for: CaptureShortcut.captureArea.name) == areaDefault)
-            #expect(KeyboardShortcuts.getShortcut(for: colliding.keyboardShortcutName) == nil)
-            #expect(KeyboardShortcuts.getShortcut(for: separate.keyboardShortcutName) == uniqueKey)
-        }
+        #expect(input.keys[CaptureShortcut.captureArea.name] == areaDefault)
+        #expect(input.keys[colliding.keyboardShortcutName] == nil)
+        #expect(input.keys[separate.keyboardShortcutName] == uniqueKey)
     }
 
     @Test func detectsEnabledMacOSScreenshotClashForCustomShortcut() {
@@ -86,21 +86,5 @@ struct CustomShortcutsUITests {
         #expect(SettingsTab.shortcuts.row(matching: "fixed size") == "Custom shortcuts")
         #expect(SettingsTab.shortcuts.row(matching: "New Capture Shortcut") == "Custom shortcuts")
         #expect(SettingsTab.shortcuts.matches("hotkey") == [])
-    }
-
-    private func cleanupCustomKeys(_ shortcuts: [CustomCaptureShortcut]) {
-        for shortcut in shortcuts {
-            HotkeyCenter.removeCustomShortcutKeys(for: shortcut.id)
-        }
-    }
-
-    private func withRestoredBuiltInShortcuts(_ body: () throws -> Void) rethrows {
-        let snapshot = CaptureShortcut.allCases.map { ($0.name, KeyboardShortcuts.getShortcut(for: $0.name)) }
-        defer {
-            for (name, keys) in snapshot {
-                KeyboardShortcuts.setShortcut(keys, for: name)
-            }
-        }
-        try body()
     }
 }

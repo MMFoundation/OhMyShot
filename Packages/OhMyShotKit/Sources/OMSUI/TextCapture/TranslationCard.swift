@@ -67,9 +67,7 @@ public final class TranslationCard {
         let open = panel.map { $0.frame.insetBy(dx: Self.shadowMargin, dy: Self.shadowMargin) }
         model.onChangeTarget = onChangeTarget
         model.onOpenInWindow = openInWindow
-        model.onDownload = download.map { download in
-            { [weak self] source, target in download(source, target) { self?.downloaded($0) } }
-        }
+        model.onDownload = download
         model.fill(text, target: target, languages: languages, translate: translate)
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -102,27 +100,13 @@ public final class TranslationCard {
         panel.onResignKey = nil
         panel.onCancel = nil
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.15
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-        }
-        Task { [weak self] in
-            if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
-            panel.orderOut(nil)
-            panel.contentView = nil
+        fadeOutTranslationPanel(panel, duration: duration) { [weak self] in
             guard let self, self.panel == nil else { return }
             windowLease = nil
             model.onOpenInWindow = nil
             model.onDownload = nil
         }
         onClose?()
-    }
-
-    /// The languages asked for came in, or didn't: in, the card translates its text again, if it is still open.
-    private func downloaded(_ succeeded: Bool) {
-        guard succeeded, isOpen else { return }
-        model.retry()
     }
 
     /// Where the card stands as it shows text. While Keep Open holds it `open`, where it is, its top edge kept. Else
@@ -188,6 +172,21 @@ public final class TranslationCard {
     }
 }
 
+/// Keep the departing panel alive until its fade ends, even if a new translation is already on screen.
+func fadeOutTranslationPanel(_ panel: NSPanel, duration: TimeInterval, completion: @escaping () -> Void) {
+    NSAnimationContext.runAnimationGroup { context in
+        context.duration = duration
+        context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        panel.animator().alphaValue = 0
+    }
+    Task {
+        if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
+        panel.orderOut(nil)
+        panel.contentView = nil
+        completion()
+    }
+}
+
 /// A borderless panel over other apps' windows, on every Space, that takes keys without bringing the app forward. It
 /// moves with a drag on the card's header (`WindowDragGesture`), never on its text, which a drag selects.
 private final class CardPanel: NSPanel {
@@ -199,14 +198,8 @@ private final class CardPanel: NSPanel {
             contentRect: CGRect(x: 0, y: 0, width: TranslationCard.width, height: 200),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = false
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        animationBehavior = .none
     }
 
     override var canBecomeKey: Bool { true }

@@ -1,5 +1,5 @@
-"""PaddleOCR-VL-1.6's language model (ERNIE-4.5-0.3B) as stateful Core ML: parity with transformers, sizes,
-and decode / prefill speed per compute unit. The vision tower is not part of this.
+"""Convert only PaddleOCR-VL-1.6's language model (ERNIE-4.5-0.3B) to stateful Core ML and check parity and sizes.
+Run vlm_text_speed.py to measure decode and prefill speed per compute unit.
 
 vlm_text_coreml.py MODEL_DIR OUT_DIR
 """
@@ -9,7 +9,6 @@ import numpy as np, torch, coremltools as ct
 
 sys.path.insert(0, str(Path(__file__).parent))
 import ctfix  # noqa: F401
-from usage import usage
 from transformers import PaddleOCRVLForConditionalGeneration
 
 model_dir, out = sys.argv[1], Path(sys.argv[2])

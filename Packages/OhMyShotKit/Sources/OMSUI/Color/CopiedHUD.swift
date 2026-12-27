@@ -61,7 +61,10 @@ public final class CopiedHUD {
     }
 
     /// Shows `text`, led by `swatch` for a color, by `point` in AppKit's global coordinates.
-    public func show(_ text: String, swatch: CGColor? = nil, near point: CGPoint, duration: Duration? = nil) {
+    public func show(
+        _ text: String, swatch: CGColor? = nil, near point: CGPoint, duration: Duration? = nil,
+        announcement: String? = nil
+    ) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
@@ -84,7 +87,7 @@ public final class CopiedHUD {
         panel.orderFrontRegardless()
         windowLease = windowLease ?? ActiveResources.shared.acquire(.window)
         if let view = panel.contentView {
-            VoiceOver.announce(text, from: view)
+            VoiceOver.announce(announcement ?? text, from: view)
         }
         let hold = hold(for: text, duration: duration)
         fade = Task { [weak self] in

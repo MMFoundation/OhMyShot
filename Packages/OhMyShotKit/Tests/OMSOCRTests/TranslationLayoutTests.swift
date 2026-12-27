@@ -10,20 +10,6 @@ struct TranslationLayoutTests {
         OCRLine(text: text, box: CGRect(x: x, y: y, width: width, height: height), confidence: 1)
     }
 
-    /// A white bitmap of `size`, with `marks` (top-left rects) filled black.
-    private func withPixels<T>(_ size: CGSize, marks: [CGRect], _ body: (Pixels) throws -> T) throws -> T {
-        let context = try #require(CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-        context.fill(CGRect(origin: .zero, size: size))
-        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-        for mark in marks { context.fill(CGRect(x: mark.minX, y: size.height - mark.maxY, width: mark.width, height: mark.height)) }
-        let data = try #require(context.data)
-        return try body(Pixels(base: data.assumingMemoryBound(to: UInt8.self), width: Int(size.width), height: Int(size.height), bytesPerRow: context.bytesPerRow))
-    }
-
     // MARK: List items
 
     @Test func aBulletReadAsTextIsTakenOff() {
@@ -124,6 +110,59 @@ struct TranslationLayoutTests {
         #expect(floored.scale == 0.9 && floored.truncated)
     }
 
+    @Test func fittingAtTheExactReadableFloorIsNotTruncation() {
+        let language = Locale.Language(identifier: "zh-Hans")
+        let text = String(repeating: "汉", count: 10)
+        func width(at size: CGFloat) -> CGFloat {
+            let font = TranslationOverlay.font(size: size, bold: false, language: language)
+            let string = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+            return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil))
+        }
+        let slot = (width(at: 13) + width(at: 16 * 0.85)) / 2
+        let member = line("Source", y: 0, width: slot)
+        func layout(_ text: String) -> TranslationOverlay.Layout {
+            TranslationOverlay.layout(
+                text, box: member.box, room: slot, members: [member], size: 16,
+                language: language, color: CGColor(gray: 0, alpha: 1), minimumScale: 13.0 / 16
+            )
+        }
+        let exact = layout(text)
+        #expect(exact.scale == 13.0 / 16)
+        #expect(exact.lines.count == 1 && !exact.truncated)
+        let longer = layout(text + "汉汉")
+        #expect(longer.lines.count == 1 && longer.truncated)
+    }
+
+    @Test func erasureStopsAtKeptLinesBesideTheBoxAndAtItsCorners() {
+        let box = CGRect(x: 10, y: 20, width: 100, height: 20)
+        let free = TranslationOverlay.erasure(of: box, keeping: [])
+        #expect(free.minX == 8 && free.maxX == 112)
+        for neighbor in [
+            CGRect(x: 1, y: 20, width: 8, height: 20),
+            CGRect(x: 111, y: 20, width: 40, height: 20),
+            CGRect(x: 111, y: 41, width: 40, height: 20),
+            CGRect(x: 1, y: 2, width: 8, height: 17),
+        ] {
+            #expect(!free.intersection(neighbor).isEmpty)
+            let protected = TranslationOverlay.erasure(of: box, keeping: [neighbor])
+            #expect(protected.contains(box))
+            #expect(protected.intersection(neighbor).isEmpty)
+        }
+    }
+
+    @Test func aClippedBorderNeedsAnInteriorPixelToFindInk() throws {
+        let box = CGRect(x: 0, y: 0, width: 3, height: 3)
+        try withPixels(box.size, marks: [CGRect(x: 1, y: 1, width: 1, height: 1)]) { pixels in
+            #expect(TranslationOverlay.inkLeft(of: box, in: pixels) == 1)
+            #expect(LineColors(pixels: pixels, box: box).inkRows == 1...2)
+        }
+        try withPixels(CGSize(width: 2, height: 2), marks: [box]) { pixels in
+            #expect(TranslationOverlay.inkLeft(of: box, in: pixels) == nil)
+            let colors = LineColors(pixels: pixels, box: box)
+            #expect(colors.inkRows == nil && colors.paper.0 == 255 && colors.ink.components?.first == 0)
+        }
+    }
+
     // MARK: Running on
 
     /// Each line's width, the space a line breaks at left out.
@@ -131,8 +170,8 @@ struct TranslationLayoutTests {
         layout.lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth($0)) }
     }
 
-    /// A paragraph translated into English runs on to the right, no further than it needs, before it shrinks; one
-    /// translated into Chinese keeps its column and shrinks.
+    /// With widening enabled the paragraph uses spare room on the right before shrinking.
+    /// By default it shrinks to stay in its column.
     @Test func aParagraphOfWordsRunsOnBeforeItShrinks() {
         let members = (0..<3).map { OCRLine(text: "line", box: CGRect(x: 0, y: CGFloat($0) * 26, width: 200, height: 20), confidence: 1) }
         let box = members.dropFirst().reduce(members[0].box) { $0.union($1.box) }
@@ -143,6 +182,8 @@ struct TranslationLayoutTests {
         #expect(widths(wide).max()! > 200 && widths(wide).max()! < 600)
         let kept = TranslationOverlay.layout(text, box: box, room: 600, members: members, size: 16, language: Locale.Language(identifier: "en"), color: black)
         #expect(widths(kept).allSatisfy { $0 <= 200 } && kept.scale < 1)
+        #expect(kept.lines.count >= 2)
+        #expect(kept.lines.allSatisfy { CTLineGetTypographicBounds($0, nil, nil, nil) <= 200 })
     }
 
     /// With no room beside it, a paragraph of words grows into the blank rows under it, from its top, before it shrinks.

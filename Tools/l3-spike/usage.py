@@ -1,4 +1,6 @@
 """This process's resource use from proc_pid_rusage (RUSAGE_INFO_V6): footprint, peaks, CPU energy."""
+from __future__ import annotations
+
 import ctypes, os
 
 class RUsageV6(ctypes.Structure):
@@ -37,6 +39,18 @@ def usage(pid: int | None = None) -> dict:
         "cpu_s": (info.ri_user_time + info.ri_system_time) * tick / 1e9,
         "cpu_energy_j": info.ri_energy_nj / 1e9,
     }
+
+def report_mlx(label, results, load_s, peak_bytes):
+    """MLX peak covers all measured images, excluding model loading and the unscored warm-up."""
+    u = usage()
+    walls = sorted(v["wall"] for v in results.values())
+    tokens = sum(v["tokens"] for v in results.values())
+    seconds = sum(v["tokens"] / max(v["decode_tps"], 1e-9) for v in results.values())
+    rate = tokens / seconds if seconds else 0
+    print(f"[{label}] load {load_s:.1f} s; wall p50 {walls[len(walls)//2]:.2f} s p95 {walls[int(len(walls)*0.95)]:.2f} s; "
+          f"decode {rate:.0f} tok/s; mlx peak {peak_bytes/1e9:.2f} GB; footprint peak {u['peak_footprint_mb']:.0f} MB; "
+          f"cpu {u['cpu_s']:.1f} s, cpu energy {u['cpu_energy_j']:.0f} J")
+
 
 if __name__ == "__main__":
     x = 0

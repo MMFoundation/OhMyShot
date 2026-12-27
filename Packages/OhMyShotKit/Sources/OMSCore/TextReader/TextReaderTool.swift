@@ -152,8 +152,8 @@ public enum TextReaderTool {
     /// The formulas the formula pack installed in `formulas` reads and the tables and charts the VLM pack installed in
     /// `vlm` reads in the picture at `url`, found in one run of the layout model (Docs/ocr.md › Formulas among text, ›
     /// The VLM pack); the VLM reads for `seconds` at most, and not at all while the system is short of memory, when
-    /// `tablesLeft` says how many tables and charts were left to Vision (`pressure` stands in for the system's, to check
-    /// that). `found` is told how many there are to read, before they are.
+    /// `tablesLeft` says how many tables and charts were left to Vision. Tests can set a lower bound on system
+    /// memory `pressure`. `found` is told how many there are to read, before they are.
     ///
     /// Unless overridden, the process deadline accounts for the formula reading budget (30 seconds when `formulas` is
     /// requested) plus the VLM's `seconds` and a short allowance for startup, returning the completed elements and

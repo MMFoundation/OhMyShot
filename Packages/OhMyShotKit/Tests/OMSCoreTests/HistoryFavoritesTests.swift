@@ -5,10 +5,6 @@ import Testing
 
 /// Favorites in Capture History: kept in the capture's record, and past Keep captures (but not with History off).
 struct HistoryFavoritesTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryFavoritesTests-\(UUID().uuidString)"))
-    }
-
     private func add(_ store: HistoryStore, age: TimeInterval, now: Date) throws -> HistoryItem {
         try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil, date: now.addingTimeInterval(-age))
     }
@@ -27,11 +23,12 @@ struct HistoryFavoritesTests {
         #expect(store.item(id: item.id)?.favorite == nil)
     }
 
-    /// A record written before favorites has no such field, and reads as no favorite.
-    @Test func aRecordFromBeforeFavoritesIsNoFavorite() throws {
+    @Test func aLegacyRecordDefaultsMissingCaptureDetailsAndFavorites() throws {
         let json = #"{"id":"6F1A2C9E-7D7B-4C1E-9A65-2B1C0E4F8A11","kind":"screenshot","createdAt":0,"pixelWidth":4,"pixelHeight":4,"fileName":"a.png"}"#
         let item = try JSONDecoder().decode(HistoryItem.self, from: Data(json.utf8))
         #expect(item.favorite == nil && !item.isFavorite)
+        #expect(item.area == nil)
+        #expect(item.pixelsPerPoint == nil && item.windowTitle == nil && item.isTemplateNamed == nil)
     }
 
     @Test(arguments: [HistoryRetention.oneDay, .threeDays, .oneWeek, .oneMonth])

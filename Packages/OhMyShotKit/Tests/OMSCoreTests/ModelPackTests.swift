@@ -19,7 +19,7 @@ final class PackStubProtocol: URLProtocol, @unchecked Sendable {
         var corrupt = false
         /// Waits this long between chunks of 1000 bytes.
         var chunkDelay: Duration?
-        /// Sends no more than this many bytes of a file until `release(host:)`, so a test sees a download under way.
+        /// Sends no more than this many bytes of a file until the limit is cleared, so a test sees a download under way.
         var holdsAfter: Int?
     }
 
@@ -29,14 +29,12 @@ final class PackStubProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private static let behaviors = Mutex<[String: Behavior]>([:])
-    private static let held = Mutex<Set<String>>([])
     private static let log = Mutex<[String: [Seen]]>([:])
     private let stopped = Atomic<Bool>(false)
     private var streaming: Timer?
 
     static func install(host: String, _ behavior: Behavior) {
         behaviors.withLock { $0[host] = behavior }
-        held.withLock { if behavior.holdsAfter != nil { $0.insert(host) } else { $0.remove(host) } }
         log.withLock { $0[host] = [] }
     }
 
@@ -46,15 +44,13 @@ final class PackStubProtocol: URLProtocol, @unchecked Sendable {
 
     static func requests(host: String) -> [Seen] { log.withLock { $0[host] ?? [] } }
 
-    static func release(host: String) { _ = held.withLock { $0.remove(host) } }
-
     static func configuration() -> URLSessionConfiguration {
         let configuration = ModelPackDownloader.defaultConfiguration()
         configuration.protocolClasses = [PackStubProtocol.self]
         return configuration
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { behaviors.withLock { $0[request.url?.host() ?? ""] != nil } }
+    override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
@@ -65,7 +61,10 @@ final class PackStubProtocol: URLProtocol, @unchecked Sendable {
             log[host, default: []].append(Seen(path: path, range: range))
             return log[host]!.filter { $0.path == path }.count
         }
-        guard let behavior = Self.behaviors.withLock({ $0[host] }) else { return }
+        guard let behavior = Self.behaviors.withLock({ $0[host] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
         if let status = behavior.status {
             respond(status: status, headers: [:], body: Data(), cutAfter: nil, delay: nil)
             return
@@ -105,12 +104,13 @@ final class PackStubProtocol: URLProtocol, @unchecked Sendable {
         // Chunks on a timer of the loading thread's run loop, where URL loading wants its client told things.
         let offset = Mutex(0)
         let interval = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
-        let host = request.url?.host() ?? "", holdsAfter = Self.behaviors.withLock { $0[host]?.holdsAfter }
+        let host = request.url?.host() ?? ""
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
             guard let self, !stopped.load(ordering: .relaxed) else { return timer.invalidate() }
             let chunk = offset.withLock { start -> Range<Int>? in
-                if let holdsAfter, start >= holdsAfter, Self.held.withLock({ $0.contains(host) }) { return nil }
-                let end = min(start + 1000, sent)
+                let limit = Self.behaviors.withLock { $0[host]?.holdsAfter } ?? sent
+                guard start < limit else { return nil }
+                let end = min(start + 1000, sent, limit)
                 defer { start = end }
                 return start..<end
             }
@@ -146,6 +146,11 @@ struct ModelPackTests {
         let resources: ActiveResources
         let files: [String: Data]
 
+        func cleanUp() {
+            do { try FileManager.default.removeItem(at: store.root) }
+            catch { Issue.record(error) }
+        }
+
         /// `files` with the license every pack carries.
         func licensed(_ files: [String: Data]) -> [String: Data] {
             files.merging(["LICENSE.txt": self.files["LICENSE.txt"]!]) { kept, _ in kept }
@@ -160,8 +165,8 @@ struct ModelPackTests {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func rig(space: Int64? = nil) throws -> Rig {
-        let root = FileManager.default.temporaryDirectory.appending(path: "OMSModelPackTests-\(UUID().uuidString)")
+    private func rig(space: Int64? = nil, base: URL = FileManager.default.temporaryDirectory) throws -> Rig {
+        let root = base.appending(path: "OMSModelPackTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = ModelPackStore(root: root)
         let resources = ActiveResources()
@@ -177,18 +182,32 @@ struct ModelPackTests {
         return Rig(store: store, downloader: downloader, resources: resources, files: files)
     }
 
-    private func pack(hosts: [String], files: [String: Data], version: String = "1", id: String = "test-pack") -> ModelPack {
+    private func pack(
+        hosts: [String], files: [String: Data], version: String = "1", id: String = "test-pack",
+        revision: String = "abc123", readsEarlier: [String]? = nil
+    ) -> ModelPack {
         ModelPack(
             id: id, version: version, name: "Test", summary: "For tests.",
             license: .init(name: "Apache-2.0", file: "LICENSE.txt", url: URL(string: "https://www.apache.org/licenses/LICENSE-2.0")!),
             original: URL(string: "https://huggingface.co/PaddlePaddle")!, host: "Test Host",
-            mirrors: hosts.map { URL(string: "https://\($0)/org/repo/resolve/abc123/")! },
-            files: files.keys.sorted().map { ModelPack.File(path: $0, size: Int64(files[$0]!.count), sha256: Self.sha(files[$0]!)) }
+            mirrors: hosts.map { URL(string: "https://\($0)/org/repo/resolve/\(revision)/")! },
+            files: files.keys.sorted().map { ModelPack.File(path: $0, size: Int64(files[$0]!.count), sha256: Self.sha(files[$0]!)) },
+            readsEarlier: readsEarlier
         )
+    }
+
+    private func installPrevious(_ rig: Rig, host: String, changed: [String: Data] = [:]) async throws -> ModelPack {
+        var served = rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }
+        for (path, data) in changed { served["org/repo/resolve/def456/\(path)"] = data }
+        PackStubProtocol.install(host: host, .init(files: served))
+        let old = pack(hosts: [host], files: rig.files, version: "1")
+        _ = try await rig.downloader.download(old)
+        return old
     }
 
     @Test func aCancelledDownloadLeavesNoFolderBehind() throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let first = pack(hosts: ["h.test"], files: rig.files)
         let staging = rig.store.downloadFolder(of: first)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -314,6 +333,7 @@ struct ModelPackTests {
 
     @Test func customMirrorIsTriedBeforeHuggingFaceDuringDownload() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let mirrorHost = "custom-hf-mirror.test"
         PackStubProtocol.install(host: mirrorHost, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
         let pack = pack(hosts: ["huggingface.co"], files: rig.files)
@@ -333,6 +353,7 @@ struct ModelPackTests {
     @MainActor
     @Test func licenseOrFallbackUsesBundledApache2WhenUnreachable() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-license-offline.test"
         PackStubProtocol.install(host: host, .init(status: 503))
         let pack = pack(hosts: [host], files: rig.files)
@@ -342,6 +363,9 @@ struct ModelPackTests {
         #expect(offline.isFallback)
         #expect(offline.text.contains("Apache License"))
         #expect(offline.text.contains("SHA-256"))
+        // The full generic license through the appendix in App/Acknowledgments.md (Swift Numerics, before its exception).
+        let body = try #require(offline.text.split(separator: "\n\n", maxSplits: 1).last)
+        #expect(Self.sha(Data(body.utf8)) == "65c6633c2c9effa87f95bfe794d5da07bd3faab2814e4a0a15883e28ec4e543f")
 
         // Once reachable, the pack's own LICENSE.txt is returned instead of the fallback.
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
@@ -354,6 +378,7 @@ struct ModelPackTests {
 
     @Test func aPackComesDownChecksOutAndIsInstalled() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-whole.test"
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
         let pack = pack(hosts: [host], files: rig.files)
@@ -375,6 +400,7 @@ struct ModelPackTests {
 
     @Test func aDownloadCutOffGoesOnFromWhereItStopped() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-cut.test"
         let big = "det.mlpackage/Data/weights/weight.bin"
         let files = rig.licensed([big: rig.files[big]!])
@@ -394,6 +420,7 @@ struct ModelPackTests {
 
     @Test func aServerThatIgnoresTheRangeHasTheFileStartedOver() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-norange.test"
         let path = "rec/model 1.bin"
         let files = rig.licensed([path: rig.files[path]!])
@@ -409,6 +436,7 @@ struct ModelPackTests {
 
     @Test func aPartialFileThatIsWrongIsCaughtAndFetchedAgain() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-wrongpart.test"
         let path = "rec/model 1.bin"
         let files = rig.licensed([path: rig.files[path]!])
@@ -423,6 +451,7 @@ struct ModelPackTests {
 
     @Test func aFileDamagedTwiceFailsTheDownload() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-damaged.test"
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }, corrupt: true))
         let pack = pack(hosts: [host], files: rig.files)
@@ -436,6 +465,7 @@ struct ModelPackTests {
 
     @Test func theNextMirrorIsTriedWhenOneFails() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let down = "packs-down.test", up = "packs-up.test"
         PackStubProtocol.install(host: down, .init(status: 503))
         PackStubProtocol.install(host: up, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
@@ -449,6 +479,7 @@ struct ModelPackTests {
 
     @Test func everyMirrorDownIsUnreachable() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-alldown.test"
         PackStubProtocol.install(host: host, .init(status: 404))
         let pack = pack(hosts: [host], files: rig.files)
@@ -457,33 +488,52 @@ struct ModelPackTests {
 
     @Test func aDiskTooFullStopsBeforeAnyRequest() async throws {
         let rig = try rig(space: 1000)
+        defer { rig.cleanUp() }
         let host = "packs-full.test"
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
         let pack = pack(hosts: [host], files: rig.files)
-        await #expect(throws: ModelPackError.self) { try await rig.downloader.download(pack) }
+        await #expect(throws: ModelPackError.notEnoughSpace(needed: pack.size + ModelPackDownloader.spareSpace, available: 1000)) {
+            try await rig.downloader.download(pack)
+        }
+        let staging = try rig.store.prepareDownload(of: pack)
+        for (path, bytes) in rig.files { try bytes.write(to: ModelPackStore.place(path, under: staging)) }
+        func download(space: Int64) async throws -> ModelPackStore.Receipt {
+            try await ModelPackDownloader(
+                store: rig.store, resources: rig.resources, sessionConfiguration: PackStubProtocol.configuration,
+                availableSpace: { _ in space }
+            ).download(pack)
+        }
+        let reserve = ModelPackDownloader.spareSpace
+        await #expect(throws: ModelPackError.notEnoughSpace(needed: reserve, available: reserve - 1)) {
+            try await download(space: reserve - 1)
+        }
+        #expect(try await download(space: reserve).size == pack.size)
         #expect(PackStubProtocol.requests(host: host).isEmpty)
         #expect(rig.resources.isIdle)
     }
 
     @Test func stoppingADownloadKeepsWhatCameAndItGoesOnLater() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-slow.test"
         let big = "det.mlpackage/Data/weights/weight.bin"
         let files = rig.licensed([big: rig.files[big]!])
-        PackStubProtocol.install(host: host, .init(files: files.mapKeys { "org/repo/resolve/abc123/\($0)" }, chunkDelay: .milliseconds(30)))
+        PackStubProtocol.install(host: host, .init(files: files.mapKeys { "org/repo/resolve/abc123/\($0)" }, chunkDelay: .milliseconds(5), holdsAfter: 2000))
         let pack = pack(hosts: [host], files: files)
         let license = Int64(files["LICENSE.txt"]!.count)
 
         let downloader = rig.downloader
-        let task = Task { try await downloader.download(pack) }
-        try await waitUntil { rig.store.downloaded(pack) >= license + 2000 }
-        task.cancel()
-        await #expect(throws: CancellationError.self) { try await task.value }
+        try await withThrowingTaskGroup(of: ModelPackStore.Receipt.self) { group in
+            group.addTask { try await downloader.download(pack) }
+            try await waitUntil { rig.store.downloaded(pack) >= license + 2000 || rig.store.receipt(of: pack) != nil }
+            group.cancelAll()
+            await #expect(throws: CancellationError.self) { try await group.next() }
+        }
         let kept = rig.store.downloaded(pack) - license
-        #expect(kept >= 2000 && kept < files[big]!.count)
+        #expect(kept == 2000)
         #expect(rig.resources.isIdle)
 
-        PackStubProtocol.change(host: host) { $0.chunkDelay = nil }
+        PackStubProtocol.change(host: host) { $0.chunkDelay = nil; $0.holdsAfter = nil }
         _ = try await rig.downloader.download(pack)
         #expect(PackStubProtocol.requests(host: host).last?.range == "bytes=\(kept)-")
         #expect(try Data(contentsOf: rig.store.url(of: pack.file(big), in: pack)) == files[big])
@@ -491,12 +541,44 @@ struct ModelPackTests {
 
     // MARK: The store
 
+    @Test(arguments: ["/tmp", "/private/tmp"])
+    func missingFilesStayInsideEitherTemporaryRootButLinksDoNot(base: String) async throws {
+        let rig = try rig(base: URL(filePath: base, directoryHint: .isDirectory))
+        defer { rig.cleanUp() }
+        let manager = FileManager.default
+        let host = "packs-temp-\(UUID().uuidString.lowercased()).test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let pack = pack(hosts: [host], files: rig.files)
+        let staging = rig.store.downloadFolder(of: pack)
+        let outside = rig.store.root.appending(path: "outside")
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        try manager.createDirectory(at: outside, withIntermediateDirectories: true)
+        #expect(ModelPackStore.contains(staging, staging.appending(path: "LICENSE.txt")))
+        #expect(!ModelPackStore.contains(staging, staging))
+        #expect(!ModelPackStore.contains(staging, staging.appending(path: "../other")))
+        #expect(!ModelPackStore.contains(staging, staging.deletingLastPathComponent().appending(path: "1.download-more/file")))
+
+        let link = staging.appending(path: "det.mlpackage")
+        try manager.createSymbolicLink(at: link, withDestinationURL: outside)
+        #expect(!ModelPackStore.contains(staging, link.appending(path: "Data/weights/weight.bin")))
+        #expect(throws: CocoaError.self) { try rig.store.prepareDownload(of: pack) }
+        try manager.removeItem(at: link)
+        let partial = staging.appending(path: "LICENSE.txt.partial")
+        try manager.createSymbolicLink(at: partial, withDestinationURL: outside.appending(path: "missing"))
+        await #expect(throws: ModelPackError.self) { try await rig.downloader.download(pack) }
+        #expect(PackStubProtocol.requests(host: host).isEmpty)
+        #expect(try manager.contentsOfDirectory(atPath: outside.path).isEmpty)
+        try manager.removeItem(at: partial)
+
+        let receipt = try await rig.downloader.download(pack)
+        #expect(rig.store.receipt(of: pack) == receipt)
+    }
+
     @Test func whatNoListedPackUsesIsRemovedAndAPausedDownloadStays() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-versions.test"
-        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host)
         let gone = pack(hosts: [host], files: rig.files, id: "gone-pack")
         _ = try await rig.downloader.download(gone)
         // Version 2 changes the license and the detector; the recognizer it shares with version 1 is carried over.
@@ -516,21 +598,15 @@ struct ModelPackTests {
 
     @Test func anUpdateDownloadsOnlyWhatChanged() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-update.test"
         var changed = rig.files
         changed["det.mlpackage/Data/weights/weight.bin"] = Self.bytes(10_000, seed: 4)
         changed["layout/weight.bin"] = Self.bytes(2000, seed: 7)
-        let served = rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }.merging(changed.mapKeys { "org/repo/resolve/def456/\($0)" }) { a, _ in a }
-        PackStubProtocol.install(host: host, .init(files: served))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host, changed: changed)
         // A file of the old version damaged on the disk since isn't carried over.
         try Data([0]).write(to: rig.store.url(of: old.files.first { $0.path == "rec/model 1.bin" }!, in: old))
-        let listed = pack(hosts: [host], files: changed, version: "2")
-        let new = ModelPack(
-            id: listed.id, version: listed.version, name: listed.name, summary: listed.summary, license: listed.license, original: listed.original,
-            host: listed.host, mirrors: [URL(string: "https://\(host)/org/repo/resolve/def456/")!], files: listed.files
-        )
+        let new = pack(hosts: [host], files: changed, version: "2", revision: "def456")
 
         rig.store.removeUnused(keeping: [new])
         #expect(rig.store.downloaded(new) == Int64(changed["LICENSE.txt"]!.count))
@@ -545,6 +621,7 @@ struct ModelPackTests {
     @MainActor
     @Test func aLicenseReadButNotAgreedToLeavesThePackAvailable() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-license.test"
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
         let pack = pack(hosts: [host], files: rig.files)
@@ -565,6 +642,7 @@ struct ModelPackTests {
     @MainActor
     @Test func theCenterDownloadsPausesAndRemoves() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-center.test"
         let big = "det.mlpackage/Data/weights/weight.bin"
         let files = ["LICENSE.txt": rig.files["LICENSE.txt"]!, big: rig.files[big]!]
@@ -576,6 +654,7 @@ struct ModelPackTests {
 
         let evidence = { "requests \(PackStubProtocol.requests(host: host).count), downloaded \(rig.store.downloaded(pack)), state \(center.state(of: pack))" }
         center.download(pack)
+        defer { center.pause(pack) }
         try await waitUntil({ rig.store.downloaded(pack) >= 3000 }, evidence: evidence)
         center.pause(pack)
         try await waitUntil({ if case .paused = center.state(of: pack) { true } else { false } }, evidence: evidence)
@@ -583,7 +662,6 @@ struct ModelPackTests {
         #expect(done >= 3000)
 
         PackStubProtocol.change(host: host) { $0.chunkDelay = nil; $0.holdsAfter = nil }
-        PackStubProtocol.release(host: host)
         var installed: URL?
         center.onInstalled = { _, folder in installed = folder }
         center.download(pack)
@@ -606,10 +684,9 @@ struct ModelPackTests {
     @MainActor
     @Test func anOldVersionClearedAwayIsTold() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-old-version.test"
-        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host)
         let new = pack(hosts: [host], files: rig.files, version: "2")
         let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
         var removals = 0
@@ -631,18 +708,12 @@ struct ModelPackTests {
     @MainActor
     @Test func anEarlierVersionTheBuildReadsStandsInUntilTheUpdateIsInstalled() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-stand-in.test"
         var changed = rig.files
         changed["det.mlpackage/Data/weights/weight.bin"] = Self.bytes(10_000, seed: 4)
-        let served = rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }.merging(changed.mapKeys { "org/repo/resolve/def456/\($0)" }) { a, _ in a }
-        PackStubProtocol.install(host: host, .init(files: served))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
-        let listed = pack(hosts: [host], files: changed, version: "2")
-        let new = ModelPack(
-            id: listed.id, version: listed.version, name: listed.name, summary: listed.summary, license: listed.license, original: listed.original,
-            host: listed.host, mirrors: [URL(string: "https://\(host)/org/repo/resolve/def456/")!], files: listed.files, readsEarlier: ["1"]
-        )
+        let old = try await installPrevious(rig, host: host, changed: changed)
+        let new = pack(hosts: [host], files: changed, version: "2", revision: "def456", readsEarlier: ["1"])
         #expect(new.problem == nil)
         let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
         var removals = 0
@@ -672,17 +743,142 @@ struct ModelPackTests {
     }
 
     @MainActor
+    @Test(arguments: [true, false])
+    func rejectingTheWarmingVersionKeepsAnyServingVersion(withEarlier: Bool) async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let host = "packs-reject-warm-\(withEarlier).test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let old = pack(hosts: [host], files: rig.files)
+        let new = pack(hosts: [host], files: rig.files, version: "2", readsEarlier: ["1"])
+        if withEarlier { _ = try await rig.downloader.download(old) }
+        let serving = withEarlier ? rig.store.folder(of: old) : nil
+        let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        var installed = 0, failures = [String]()
+        center.onInstalled = { _, _ in installed += 1 }
+        center.onFailed = { _, reason in failures.append(reason) }
+        center.prepareInstalled = { [weak center] pack, folder in
+            guard let center else { return }
+            #expect(center.installedFolder(of: pack) == serving)
+            #expect(folder == rig.store.folder(of: new))
+            center.invalidateInstalledPack(pack, at: folder)
+        }
+        await center.refresh()
+        center.download(new)
+        try await waitUntil { !failures.isEmpty || installed > 0 }
+        guard case .failed(let reason, _) = center.state(of: new) else { Issue.record("Expected repair"); return }
+        #expect(installed == 0 && failures == [reason])
+        #expect(center.needsRepair(new) && rig.store.receipt(of: new) == nil)
+        #expect(center.installedFolder(of: new) == serving)
+        #expect(rig.store.downloaded(new) == new.size)
+
+        let reopened = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        #expect(reopened.needsRepair(new))
+        await reopened.refresh()
+        #expect(reopened.needsRepair(new) && reopened.installedFolder(of: new) == serving)
+        let beforeRepair = PackStubProtocol.requests(host: host).count
+        reopened.prepareInstalled = { _, _ in }
+        reopened.download(new)
+        try await waitUntil { if case .installed = reopened.state(of: new) { true } else { false } }
+        try await waitUntil { rig.store.receipt(of: old) == nil }
+        #expect(!reopened.needsRepair(new) && reopened.installedFolder(of: new) == rig.store.folder(of: new))
+        #expect(PackStubProtocol.requests(host: host).count == beforeRepair)
+    }
+
+    @MainActor
+    @Test func refreshAndOtherCompletedUpdatesKeepTheServingVersionUntilPreparationSucceeds() async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let host = "packs-concurrent-updates.test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let old = pack(hosts: [host], files: rig.files)
+        let new = pack(hosts: [host], files: rig.files, version: "2", readsEarlier: ["1"])
+        let otherOld = pack(hosts: [host], files: rig.files, id: "other")
+        let otherNew = pack(hosts: [host], files: rig.files, version: "2", id: "other", readsEarlier: ["1"])
+        _ = try await rig.downloader.download(old)
+        _ = try await rig.downloader.download(otherOld)
+        let center = ModelPackCenter(packs: [new, otherNew], store: rig.store, downloader: rig.downloader)
+        let (wait, resume) = AsyncStream<Void>.makeStream()
+        defer { resume.finish() }
+        center.prepareInstalled = { pack, _ in
+            if pack == new { for await _ in wait { break } }
+        }
+        var removals = 0
+        center.onRemoved = { removals += 1 }
+        await center.refresh()
+        center.download(new)
+        try await waitUntil { if case .preparing = center.state(of: new) { true } else { false } }
+        let serving = rig.store.folder(of: old)
+        #expect(center.installedFolder(of: new) == serving)
+        await center.refresh()
+        #expect(center.installedFolder(of: new) == serving && removals == 0)
+        center.download(otherNew)
+        try await waitUntil { removals == 1 }
+        #expect(rig.store.receipt(of: otherOld) == nil && rig.store.receipt(of: otherNew) != nil)
+        #expect(center.installedFolder(of: new) == serving && rig.store.receipt(of: new) == nil)
+        center.invalidateInstalledPack(new, at: rig.store.folder(of: otherNew))
+        #expect(center.installedFolder(of: new) == serving)
+        resume.finish()
+        try await waitUntil { removals == 2 }
+        center.invalidateInstalledPack(new, at: serving)
+        #expect(rig.store.receipt(of: old) == nil && rig.store.receipt(of: new) != nil)
+        #expect(center.installedFolder(of: new) == rig.store.folder(of: new))
+    }
+
+    @MainActor
+    @Test func aBrokenServingVersionDoesNotInvalidateTheWarmingReplacement() async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let host = "packs-reject-serving.test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let old = pack(hosts: [host], files: rig.files)
+        let new = pack(hosts: [host], files: rig.files, version: "2", readsEarlier: ["1"])
+        _ = try await rig.downloader.download(old)
+        let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        center.prepareInstalled = { [weak center] pack, _ in
+            guard let center else { return }
+            center.invalidateInstalledPack(pack, at: rig.store.folder(of: old))
+            #expect(center.installedFolder(of: pack) == nil && rig.store.receipt(of: old) == nil)
+        }
+        await center.refresh()
+        center.download(new)
+        try await waitUntil { if case .installed = center.state(of: new) { true } else { false } }
+        #expect(!center.needsRepair(new) && center.installedFolder(of: new) == rig.store.folder(of: new))
+    }
+
+    @MainActor
+    @Test func damagedOrInterruptedUpdatesCannotRetireTheEarlierVersion() async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let host = "packs-damaged-update.test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let old = pack(hosts: [host], files: rig.files)
+        let new = pack(hosts: [host], files: rig.files, version: "2", readsEarlier: ["1"])
+        _ = try await rig.downloader.download(old)
+        _ = try await rig.downloader.download(new)
+        let weights = rig.store.url(of: new.file("rec/model 1.bin"), in: new)
+        try FileManager.default.removeItem(at: weights)
+        let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        await center.refresh()
+        #expect(center.needsRepair(new) && center.installedFolder(of: new) == rig.store.folder(of: old))
+        var installed = false
+        center.onInstalled = { _, _ in installed = true }
+        center.prepareInstalled = { _, _ in try? FileManager.default.removeItem(at: weights) }
+        center.download(new)
+        try await waitUntil { if case .failed = center.state(of: new) { true } else { false } }
+        #expect(!installed && center.needsRepair(new) && rig.store.receipt(of: new) == nil)
+        await center.refresh()
+        #expect(center.installedFolder(of: new) == rig.store.folder(of: old))
+    }
+
+    @MainActor
     @Test func anEarlierVersionStandingInThatCantBeReadGoes() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-stand-in-broken.test"
-        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host)
         let listed = pack(hosts: [host], files: rig.files, version: "2")
-        let new = ModelPack(
-            id: listed.id, version: listed.version, name: listed.name, summary: listed.summary, license: listed.license, original: listed.original,
-            host: listed.host, mirrors: listed.mirrors, files: listed.files, readsEarlier: ["1"]
-        )
+        let new = pack(hosts: [host], files: rig.files, version: "2", readsEarlier: ["1"])
         let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
         await center.refresh()
         #expect(center.installedFolder(of: new) == rig.store.folder(of: old))
@@ -700,20 +896,15 @@ struct ModelPackTests {
     @MainActor
     @Test func anUpdateWaitingIsFoundWithoutChangingTheDisk() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-waiting.test"
         var changed = rig.files
         changed["det.mlpackage/Data/weights/weight.bin"] = Self.bytes(10_000, seed: 4)
-        let served = rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }.merging(changed.mapKeys { "org/repo/resolve/def456/\($0)" }) { a, _ in a }
-        PackStubProtocol.install(host: host, .init(files: served))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host, changed: changed)
         // The changed weights stop at 3000 bytes until released: the update is surely under way when it is paused.
         PackStubProtocol.change(host: host) { $0.chunkDelay = .milliseconds(5); $0.holdsAfter = 3000 }
         let listed = pack(hosts: [host], files: changed, version: "2")
-        let new = ModelPack(
-            id: listed.id, version: listed.version, name: listed.name, summary: listed.summary, license: listed.license, original: listed.original,
-            host: listed.host, mirrors: [URL(string: "https://\(host)/org/repo/resolve/def456/")!], files: listed.files, readsEarlier: ["1"]
-        )
+        let new = pack(hosts: [host], files: changed, version: "2", revision: "def456", readsEarlier: ["1"])
         let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
         let disk = { (try? FileManager.default.subpathsOfDirectory(atPath: rig.store.root.path(percentEncoded: false)))?.sorted() ?? [] }
         #expect(await ModelPackCenter(packs: [listed], store: ModelPackStore(root: rig.store.root.appending(path: "empty")), downloader: rig.downloader).waitingUpdates().isEmpty)
@@ -732,8 +923,16 @@ struct ModelPackTests {
 
         // Started and paused (resuming clears the marker), it still waits: version 1 says what it replaces.
         center.download(new)
-        let big = new.files.first { $0.path == "det.mlpackage/Data/weights/weight.bin" }!
-        try await waitUntil { (ModelPackStore.size(of: ModelPackStore.partial(of: ModelPackStore.place(big.path, under: rig.store.downloadFolder(of: new)))) ?? 0) >= 3000 }
+        defer { center.pause(new) }
+        let big = new.file("det.mlpackage/Data/weights/weight.bin")
+        let partial = ModelPackStore.partial(of: ModelPackStore.place(big.path, under: rig.store.downloadFolder(of: new)))
+        try await waitUntil {
+            if case .downloading = center.state(of: new) { return (ModelPackStore.size(of: partial) ?? 0) >= 3000 }
+            return true
+        }
+        // Give the timer enough ticks to finish an unthrottled transfer before checking the hold.
+        try await Task.sleep(for: .milliseconds(60))
+        try #require(ModelPackStore.size(of: partial) == 3000)
         center.pause(new)
         try await waitUntil { if case .paused = center.state(of: new) { true } else { false } }
         #expect(rig.store.updateOrigin(of: new) == nil)
@@ -741,19 +940,19 @@ struct ModelPackTests {
 
         // Installed, it waits no more.
         PackStubProtocol.change(host: host) { $0.chunkDelay = nil; $0.holdsAfter = nil }
-        PackStubProtocol.release(host: host)
         center.download(new)
         try await waitUntil { if case .installed = center.state(of: new) { true } else { false } }
+        try await waitUntil { rig.store.receipt(of: old) == nil }
+        #expect(PackStubProtocol.requests(host: host).last?.range == "bytes=3000-")
         #expect(await center.waitingUpdates().isEmpty)
     }
 
     @MainActor
     @Test func anUpdateOfAPackWithoutAStandInWaitsAfterItsOldVersionIsCleared() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-waiting-plain.test"
-        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
-        let old = pack(hosts: [host], files: rig.files, version: "1")
-        _ = try await rig.downloader.download(old)
+        let old = try await installPrevious(rig, host: host)
         let new = pack(hosts: [host], files: rig.files, version: "2")
         let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
         let waiting = ModelPackCenter.WaitingUpdate(pack: new, from: "1", readsMeanwhile: false)
@@ -781,6 +980,7 @@ struct ModelPackTests {
     @MainActor
     @Test func preparingStateRunsBeforeInstalled() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-preparing.test"
         PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
         let pack = pack(hosts: [host], files: rig.files)
@@ -813,8 +1013,37 @@ struct ModelPackTests {
     }
 
     @MainActor
+    @Test(arguments: [true, false])
+    func aFailureBeforeTheFirstModelByteSurvivesRefreshUntilCancellation(previewLicense: Bool) async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let host = "packs-failed-first-\(previewLicense).test"
+        PackStubProtocol.install(host: host, .init(files: rig.files.mapKeys { "org/repo/resolve/abc123/\($0)" }))
+        let pack = pack(hosts: [host], files: rig.files)
+        let center = ModelPackCenter(packs: [pack], store: rig.store, downloader: rig.downloader)
+        var reasons = [String]()
+        center.onFailed = { _, reason in reasons.append(reason) }
+        if previewLicense { _ = try await center.license(of: pack) }
+        await center.refresh()
+        #expect(center.state(of: pack) == .available)
+        PackStubProtocol.change(host: host) { $0.status = 503 }
+        center.download(pack)
+        try await waitUntil { !reasons.isEmpty }
+        let reason = try #require(reasons.first)
+        let done = previewLicense ? pack.file("LICENSE.txt").size : 0
+        await center.refresh()
+        #expect(center.state(of: pack) == .failed(message: reason, done: done))
+        #expect(!rig.store.downloadStarted(pack) && reasons.count == 1)
+        center.cancel(pack)
+        try await waitUntil { center.state(of: pack) == .available }
+        await center.refresh()
+        #expect(center.state(of: pack) == .available && reasons.count == 1)
+    }
+
+    @MainActor
     @Test func aFailedDownloadKeepsItsReasonWhenSettingsLooksAgain() async throws {
         let rig = try rig()
+        defer { rig.cleanUp() }
         let host = "packs-failed.test"
         let big = "det.mlpackage/Data/weights/weight.bin"
         let files = rig.licensed([big: rig.files[big]!])
@@ -851,7 +1080,7 @@ struct ModelPackTests {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        Issue.record("timed out \(evidence())")
+        try #require(condition(), "timed out \(evidence())")
     }
 }
 

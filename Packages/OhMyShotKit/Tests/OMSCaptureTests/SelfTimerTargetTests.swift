@@ -7,10 +7,7 @@ import Testing
 /// each captured on its own, and only the countdown's outline is the frame around them.
 struct SelfTimerTargetTests {
     /// A 2× display 800 × 600 points with its bottom-left corner at the origin.
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = OverlayPanelTestFixtures.retinaDisplay
     /// Two windows with desktop between them.
     private static let left = WindowTarget(id: 10, frame: CGRect(x: 20, y: 40, width: 200, height: 150), ownerName: "Notes", title: "Today")
     private static let right = WindowTarget(id: 11, frame: CGRect(x: 500, y: 300, width: 250, height: 200), ownerName: "Mail", title: "Inbox")

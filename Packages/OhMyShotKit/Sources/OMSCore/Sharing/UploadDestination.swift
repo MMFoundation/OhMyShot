@@ -219,8 +219,7 @@ public struct CustomHTTPSettings: Codable, Equatable, Sendable {
         case patch = "PATCH"
     }
 
-    /// The bodies a file can be sent in. ShareX has three more (none, URL-encoded form, JSON and XML) that
-    /// carry text rather than a file; importing a file that uses one is refused.
+    /// ShareX file uploads support MultipartFormData and Binary. Import rejects other body types.
     public enum BodyType: String, Codable, CaseIterable, Sendable {
         case multipartFormData = "MultipartFormData"
         case binary = "Binary"
@@ -301,6 +300,25 @@ public struct CustomHTTPSettings: Codable, Equatable, Sendable {
         self.thumbnailURLTemplate = thumbnailURLTemplate
         self.errorMessageTemplate = errorMessageTemplate
         self.deletionRequest = deletionRequest
+    }
+}
+
+extension CustomHTTPSettings {
+    static var duplicateNameIssue: String { String(localized: "Two rows have the same name.", bundle: .module) }
+    static var duplicateParameterIssue: String {
+        String(localized: "The upload address has more than one value for the same query parameter.", bundle: .module)
+    }
+
+    static func hasDuplicateHeaders(_ names: some Sequence<String>) -> Bool {
+        var seen = Set<String>()
+        return names.contains { !seen.insert($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).inserted }
+    }
+
+    func validateNames(forDeletion: Bool = false) throws {
+        if Self.hasDuplicateHeaders(headerNames) { throw UploadError.invalidConfiguration(Self.duplicateNameIssue) }
+        if !forDeletion, Set(parameterNames).count != parameterNames.count {
+            throw UploadError.invalidConfiguration(Self.duplicateParameterIssue)
+        }
     }
 }
 

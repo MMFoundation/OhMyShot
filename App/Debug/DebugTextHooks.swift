@@ -1,20 +1,14 @@
 #if DEBUG
 import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
 import ImageIO
-import OMSAnnotate
 import OMSCapture
 import OMSCore
 import OMSOCR
-import OMSRecording
-import OMSStudio
 import OMSUI
 import OSLog
-import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 /// Endpoints for reading text: Capture Text and Capture Formula over drawn screens or files, what the Shortcuts actions
@@ -247,7 +241,7 @@ extension DebugHooks {
         case (_, "no-clipboard-image"):
             textCapture.previewPanelFailure(.noImageOnClipboard)
         case ("file", _), ("finder", _), ("pasteboard", _):
-            guard let png = DebugPanelDemo.png() else { return }
+            guard let png = DebugPanelDemo.png(image) else { return }
             let file = Self.snapshotDirectory.appending(path: "ocr-panel-demo.png")
             do {
                 try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
@@ -279,9 +273,6 @@ extension DebugHooks {
         }
     }
 
-    /// A frozen screenshot over drawn screens: the drawn page frozen behind the overlay, an area chosen
-    /// without the mouse, and the capture delivered with the clipboard left alone. What is kept must be
-    /// the area cut from the frozen frame, pixel for pixel; then the capture and its card are removed.
     /// `formula-flow`: the picture at `path` on drawn screens, its area chosen with a 12-point margin, read by Capture
     /// Formula `times` times, each timed from the selection's end (the mouse-up) to the LaTeX.
     func runFormulaFlow(path: String, dark: Bool, times: Int) async {
@@ -316,13 +307,13 @@ extension DebugHooks {
         let local = CGRect(origin: origin, size: size).insetBy(dx: -12, dy: -12)
         let rect = CGRect(x: display.frame.minX + local.minX, y: display.frame.maxY - local.maxY, width: local.width, height: local.height)
         for run in 1...max(times, 1) {
-            overlay.injectedFrames = frames
+            guard canBeginDemo, overlay.injectDemoFrames(frames) else { return }
             let (answers, answer) = AsyncStream.makeStream(of: String?.self)
-            textCapture.captureFormula(copiesToClipboard: false, freezes: true) { latex in
+            textCapture.captureFormula(copiesToClipboard: false, freezes: true, allowsCloud: false) { latex in
                 answer.yield(latex)
                 answer.finish()
             }
-            await waitForOverlayFrames()
+            guard await waitForOverlayFrames(), overlay.debugDemoIsActive else { return }
             let started = ContinuousClock.now
             overlay.simulateSelection(rect)
             var latex: String?

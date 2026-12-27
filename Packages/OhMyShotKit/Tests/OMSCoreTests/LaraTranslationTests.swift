@@ -33,11 +33,11 @@ struct LaraTranslationTests {
         let host = "lara-translate.test"
         let model = Self.lara(at: host)
         let secrets = InMemorySecretStore()
-        try Self.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
+        try CloudStubProtocol.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
         let resources = ActiveResources()
         // One answer serves both requests: its token the key's, its translations the texts'.
         CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"token":"jwt-test","translation":["Hola","Adiós"]}"#))
-        let result = try await Self.reader(secrets, resources).translate([3: "Goodbye", 0: "Hello"], into: "es", with: model)
+        let result = try await CloudStubProtocol.reader(secrets, resources).translate([3: "Goodbye", 0: "Hello"], into: "es", with: model)
         #expect(result == [0: "Hola", 3: "Adiós"])
         #expect(resources.isIdle)
 
@@ -45,11 +45,11 @@ struct LaraTranslationTests {
         try #require(sent.count == 2)
         #expect(sent[0].request.url?.absoluteString == "https://\(host)/v2/auth")
         #expect(sent[0].request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Lara:") == true)
-        #expect(try json(sent[0].body)["id"] as? String == "AK-TEST")
+        #expect(try CloudStubProtocol.json(sent[0].body)["id"] as? String == "AK-TEST")
         #expect(sent[1].request.url?.absoluteString == "https://\(host)/v2/translate")
         #expect(sent[1].request.value(forHTTPHeaderField: "Authorization") == "Bearer jwt-test")
         #expect(sent[1].request.value(forHTTPHeaderField: "X-No-Trace") == "true")
-        let body = try json(sent[1].body)
+        let body = try CloudStubProtocol.json(sent[1].body)
         #expect(body["q"] as? [String] == ["Hello", "Goodbye"])
         #expect(body["target"] as? String == "es")
         #expect(body["content_type"] as? String == "text/plain")
@@ -65,15 +65,15 @@ struct LaraTranslationTests {
         let host = "lara-check.test"
         let model = Self.lara(at: host)
         let secrets = InMemorySecretStore()
-        try Self.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
+        try CloudStubProtocol.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
         CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"token":"jwt-test"}"#))
-        try await Self.reader(secrets, ActiveResources()).checkLaraKey(with: model)
+        try await CloudStubProtocol.reader(secrets, ActiveResources()).checkLaraKey(with: model)
         #expect(CloudStubProtocol.requests(host: host).map { $0.request.url?.path } == ["/v2/auth"])
 
         // An answer without a token fails the check.
         CloudStubProtocol.install(host: host, .init(status: 200, body: "{}"))
         await #expect(throws: CloudReadingError.unexpectedAnswer) {
-            try await Self.reader(secrets, ActiveResources()).checkLaraKey(with: model)
+            try await CloudStubProtocol.reader(secrets, ActiveResources()).checkLaraKey(with: model)
         }
     }
 
@@ -82,24 +82,24 @@ struct LaraTranslationTests {
         let model = Self.lara(at: host)
         let secrets = InMemorySecretStore()
         await #expect(throws: CloudReadingError.keyMissing) {
-            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
+            try await CloudStubProtocol.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
         }
         // A key kept that isn't an ID and a secret is as good as none; nothing is sent.
-        try Self.keyed(model, "sk-test", in: secrets)
+        try CloudStubProtocol.keyed(model, "sk-test", in: secrets)
         CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"token":"jwt-test"}"#))
         await #expect(throws: CloudReadingError.keyMissing) {
-            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
+            try await CloudStubProtocol.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
         }
         #expect(CloudStubProtocol.requests(host: host).isEmpty)
 
-        try Self.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "wrong").stored, in: secrets)
+        try CloudStubProtocol.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "wrong").stored, in: secrets)
         CloudStubProtocol.install(host: host, .init(status: 401, body: #"{"status":401,"error":{"type":"AuthenticationError","message":"Invalid credentials"}}"#))
         await #expect(throws: CloudReadingError.keyRejected("Invalid credentials")) {
-            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
+            try await CloudStubProtocol.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
         }
         CloudStubProtocol.install(host: host, .init(status: 402, body: #"{"status":402,"error":{"type":"PaymentRequired","message":"Quota exceeded"}}"#))
         await #expect(throws: CloudReadingError.rateLimited("Quota exceeded")) {
-            try await Self.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
+            try await CloudStubProtocol.reader(secrets, ActiveResources()).translate([0: "Hello"], into: "fr", with: model)
         }
     }
 
@@ -120,16 +120,28 @@ struct LaraTranslationTests {
         #expect(throws: CloudReadingError.unexpectedAnswer) { try CloudReader.laraTranslations(in: Data(#"{"status":200,"data":{}}"#.utf8)) }
     }
 
+    @Test func aBrokenTerminalLineNeverReturnsAPartialTranslation() throws {
+        let first = #"{"status":200,"data":{"translation":["Ho"]}}"# + "\r\n"
+        let truncated = first + #"{"status":200,"data":{"translation":["Hola"]"# + "\n \t\n"
+        #expect(throws: CloudReadingError.unexpectedAnswer) { try CloudReader.laraTranslations(in: Data(truncated.utf8)) }
+        let finished = first + #"{"status":200,"data":{"translation":["Hola"]}}"# + "\r\n\t \r\n"
+        #expect(try CloudReader.laraTranslations(in: Data(finished.utf8)) == ["Hola"])
+        let denied = first + #"{"status":401,"error":{"message":"Expired"}}"# + "\n"
+        #expect(throws: CloudReadingError.keyRejected("Expired")) { try CloudReader.laraTranslations(in: Data(denied.utf8)) }
+        let formatted = "{\n  \"translation\": [\"Hola\"]\n}"
+        #expect(try CloudReader.laraTranslations(in: Data(formatted.utf8)) == ["Hola"])
+    }
+
     @Test func laraIsToldTheLanguageTheTextsAreInAsItNamesATarget() async throws {
         let host = "lara-source.test"
         let model = Self.lara(at: host)
         let secrets = InMemorySecretStore()
-        try Self.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
+        try CloudStubProtocol.keyed(model, LaraAccessKey(id: "AK-TEST", secret: "lara-secret").stored, in: secrets)
         CloudStubProtocol.install(host: host, .init(status: 200, body: #"{"token":"jwt-test","translation":["Bread"]}"#))
-        let reader = Self.reader(secrets, ActiveResources())
+        let reader = CloudStubProtocol.reader(secrets, ActiveResources())
         _ = try await reader.translate([0: "麵包"], from: "zh-Hant", into: "en", with: model)
         _ = try await reader.translate([0: "Pain"], from: "fr", into: "en", with: model)
-        let bodies = try CloudStubProtocol.requests(host: host).filter { $0.request.url?.path == "/v2/translate" }.map { try json($0.body) }
+        let bodies = try CloudStubProtocol.requests(host: host).filter { $0.request.url?.path == "/v2/translate" }.map { try CloudStubProtocol.json($0.body) }
         #expect(bodies.map { $0["source"] as? String } == ["zh-TW", "fr"])
         #expect(bodies.map { $0["target"] as? String } == ["en", "en"])
     }
@@ -145,17 +157,5 @@ struct LaraTranslationTests {
         var model = CloudModel.Preset.lara.makeModel()
         model.address = "https://\(host)"
         return model
-    }
-
-    private func json(_ data: Data) throws -> [String: Any] {
-        try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    }
-
-    private static func reader(_ secrets: InMemorySecretStore, _ resources: ActiveResources) -> CloudReader {
-        CloudReader(secrets: secrets, resources: resources, sessionConfiguration: CloudStubProtocol.configuration)
-    }
-
-    private static func keyed(_ model: CloudModel, _ key: String, in secrets: InMemorySecretStore) throws {
-        try secrets.setSecret(key, field: try #require(CloudModelStore.keyField(for: model)), of: model.id)
     }
 }

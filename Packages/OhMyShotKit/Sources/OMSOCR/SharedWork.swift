@@ -53,9 +53,9 @@ final class SharedWork<Key: Hashable & Sendable, Value: Sendable>: Sendable {
 
     private func wait(_ continuation: CheckedContinuation<Value, Error>, as waiter: Int, for key: Key) {
         let arrival = state.withLock { state -> Arrival in
-            if case .done(let value) = state.entries[key] { return .kept(value) }
             // Cancelled before it began to wait, its cancellation found nothing to stop.
             if Task.isCancelled { return .cancelled }
+            if case .done(let value) = state.entries[key] { return .kept(value) }
             if case .running(let run, let task, var waiting) = state.entries[key] {
                 waiting[waiter] = continuation
                 state.entries[key] = .running(run: run, task: task, waiting: waiting)

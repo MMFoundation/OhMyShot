@@ -5,43 +5,39 @@ import Testing
 
 @MainActor
 struct HistoryTextLoadingTests {
+    private let preferences = UITestPreferences()
+
     private final class Loader {
         struct Request {
             var ids: Set<UUID>
             var continuation: CheckedContinuation<[UUID: HistorySearch.Entry], Never>?
         }
         var requests: [Request] = []
+        var suspends = true
         var cancellations = 0
         private var requestWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
-        private var cancellationWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
         func waitForRequests(_ count: Int) async {
             if requests.count >= count { return }
             await withCheckedContinuation { requestWaiters.append((count, $0)) }
         }
 
-        func waitForCancellations(_ count: Int) async {
-            if cancellations >= count { return }
-            await withCheckedContinuation { cancellationWaiters.append((count, $0)) }
-        }
-
         private func wakeWaiters() {
             let readyRequests = requestWaiters.filter { requests.count >= $0.0 }
             requestWaiters.removeAll { requests.count >= $0.0 }
             readyRequests.forEach { $0.1.resume() }
-            let readyCancellations = cancellationWaiters.filter { cancellations >= $0.0 }
-            cancellationWaiters.removeAll { cancellations >= $0.0 }
-            readyCancellations.forEach { $0.1.resume() }
         }
 
         func load(_ items: [HistoryItem], _: HistoryStore) async -> [UUID: HistorySearch.Entry] {
-            await withTaskCancellationHandler {
+            let ids = Set(items.map(\.id))
+            guard suspends else { requests.append(Request(ids: ids, continuation: nil)); return [:] }
+            return await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
-                    requests.append(Request(ids: Set(items.map(\.id)), continuation: continuation))
+                    requests.append(Request(ids: ids, continuation: continuation))
                     wakeWaiters()
                 }
             } onCancel: {
-                Task { @MainActor [weak self] in self?.cancellations += 1; self?.wakeWaiters() }
+                Task { @MainActor [weak self] in self?.cancellations += 1 }
             }
         }
 
@@ -60,14 +56,11 @@ struct HistoryTextLoadingTests {
         }
     }
 
-    private func model(_ loader: Loader) -> (HistoryModel, HistoryItem) {
+    private func model(_ loader: Loader) throws -> (HistoryModel, HistoryItem) {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryTextLoadingTests-\(UUID().uuidString)"))
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        let actions = HistoryActions.inert
         let model = HistoryModel(
-            store: store, settings: SettingsStore(defaults: UserDefaults()), actions: actions,
+            store: store, settings: SettingsStore(defaults: try preferences.make()), actions: actions,
             textLoader: { items, store in await loader.load(items, store) }
         )
         let item = HistoryItem(kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil, fileName: "capture.png")
@@ -75,9 +68,9 @@ struct HistoryTextLoadingTests {
         return (model, item)
     }
 
-    @Test func aReadNotificationDuringLoadingIsRetriedAndCoalesced() async {
+    @Test func aReadNotificationDuringLoadingIsRetriedAndCoalesced() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { model.release(); loader.finishAll() }
         model.query = "new"
         model.loadText(of: [item.id])
@@ -94,9 +87,9 @@ struct HistoryTextLoadingTests {
         #expect(loader.requests.count == 2)
     }
 
-    @Test func returnWaitsForTheInitialIndexInsteadOfAcceptingAnEmptySearch() async {
+    @Test func returnWaitsForTheInitialIndexInsteadOfAcceptingAnEmptySearch() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { model.release(); loader.finishAll() }
         model.loadText(of: [item.id])
         await loader.waitForRequests(1)
@@ -120,9 +113,9 @@ struct HistoryTextLoadingTests {
         #expect(!model.isIndexing && !model.isUpdatingSearch)
     }
 
-    @Test func typingAnotherQueryWhileReturnWaitsCancelsThatSubmission() async {
+    @Test func typingAnotherQueryWhileReturnWaitsCancelsThatSubmission() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { model.release(); loader.finishAll() }
         model.loadText(of: [item.id])
         await loader.waitForRequests(1)
@@ -141,9 +134,9 @@ struct HistoryTextLoadingTests {
         #expect(model.matches?[item.id] != nil && model.query == "new")
     }
 
-    @Test func replacingThePictureInvalidatesThePendingOldResult() async {
+    @Test func replacingThePictureInvalidatesThePendingOldResult() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { model.release(); loader.finishAll() }
         model.query = "old"
         model.loadText(of: [item.id])
@@ -159,9 +152,9 @@ struct HistoryTextLoadingTests {
         #expect(model.matches?[item.id] != nil)
     }
 
-    @Test func refreshingOneCaptureDoesNotInvalidateAnotherCapturesLoad() async {
+    @Test func refreshingOneCaptureDoesNotInvalidateAnotherCapturesLoad() async throws {
         let loader = Loader()
-        let (model, first) = model(loader)
+        let (model, first) = try model(loader)
         let second = HistoryItem(kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil, fileName: "second.png")
         model.items.append(second)
         defer { model.release(); loader.finishAll() }
@@ -175,17 +168,17 @@ struct HistoryTextLoadingTests {
         await model.waitForSearch()
         #expect(model.matches?[second.id] != nil)
         #expect(model.matches?[first.id] == nil)
-        await loader.waitForRequests(2)
-        if loader.requests.count == 2 { #expect(loader.requests[1].ids == [first.id]) }
+        try #require(loader.requests.count == 2)
+        #expect(loader.requests[1].ids == [first.id])
         loader.finish(1, text: "new")
         await model.waitForTextLoads()
         await model.waitForSearch()
         #expect(model.matches?[first.id] != nil)
     }
 
-    @Test func deletingACaptureRejectsTheResultAndItsQueuedRefresh() async {
+    @Test func deletingACaptureRejectsTheResultAndItsQueuedRefresh() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { model.release(); loader.finishAll() }
         model.query = "old"
         model.loadText(of: [item.id])
@@ -199,22 +192,25 @@ struct HistoryTextLoadingTests {
         #expect(loader.requests.count == 1)
     }
 
-    @Test func closingCancelsTheLoadAndRejectsEvenAnUncooperativeLoader() async {
+    @Test func closingCancelsTheLoadAndRejectsEvenAnUncooperativeLoader() async throws {
         let loader = Loader()
-        let (model, item) = model(loader)
+        let (model, item) = try model(loader)
         defer { loader.finishAll() }
         model.query = "old"
         model.loadText(of: [item.id])
-        await loader.waitForRequests(1)
+        try await requireEventually { loader.requests.count == 1 }
         model.loadText(of: [item.id])
         let pending = model.pendingWork()
+        loader.suspends = false
         model.release()
-        await loader.waitForCancellations(1)
+        try await requireEventually { loader.cancellations == 1 }
         loader.finish(0, text: "old")
         await pending.value
         #expect(model.matches?[item.id] == nil)
         #expect(await model.waitForCurrentResults() == false)
         model.loadText(of: [item.id])
+        #expect(!model.isIndexing)
+        await model.pendingWork().value
         #expect(loader.requests.count == 1)
     }
 

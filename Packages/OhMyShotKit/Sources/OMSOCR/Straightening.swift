@@ -234,8 +234,9 @@ public struct Straightening: Sendable, Equatable {
         return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - b * g), a * e - b * d].map { $0 / det }
     }
 
-    /// The homography taking the four points `from` to the four `to`, or nil when three of them lie on a line.
+    /// The row-major homography taking the four points `from` to the four `to`, or nil when three of them lie on a line.
     static func homography(from: [CGPoint], to: [CGPoint]) -> [Double]? {
+        guard from.count == 4, to.count == 4 else { return nil }
         var rows: [[Double]] = []
         for (p, q) in zip(from, to) {
             let x = Double(p.x), y = Double(p.y), u = Double(q.x), v = Double(q.y)
@@ -248,6 +249,7 @@ public struct Straightening: Sendable, Equatable {
             rows.swapAt(column, pivot)
             for row in 0..<8 where row != column {
                 let factor = rows[row][column] / rows[column][column]
+                guard factor != 0 else { continue }
                 for k in column..<9 { rows[row][k] -= factor * rows[column][k] }
             }
         }

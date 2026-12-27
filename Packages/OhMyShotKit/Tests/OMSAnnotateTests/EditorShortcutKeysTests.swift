@@ -11,33 +11,6 @@ import Testing
 struct EditorShortcutKeysTests {
     private let scratch = ScratchDefaults()
 
-    private func makeCanvas(tool: AnnotationTool? = .select, shortcuts: EditorShortcuts) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: tool, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.shortcuts = shortcuts
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        window.makeFirstResponder(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, session, window)
-    }
-
-    private func key(_ characters: String, keyCode: UInt16 = 0, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
-    }
-
     private func space(_ type: NSEvent.EventType = .keyDown, repeating: Bool = false, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
         try #require(NSEvent.keyEvent(
             with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
@@ -55,15 +28,30 @@ struct EditorShortcutKeysTests {
     /// Presses the pointer on `canvas` at `start`, in its window's points, moves it to `end` unless that is where it is,
     /// and lets go there.
     private func drag(_ canvas: AnnotationCanvasView, in window: NSWindow, from start: CGPoint, to end: CGPoint) throws {
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
-        if end != start { canvas.mouseDragged(with: try event(.leftMouseDragged, at: end)) }
-        canvas.mouseUp(with: try event(.leftMouseUp, at: end))
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown, at: start, in: window))
+        if end != start { canvas.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: end, in: window)) }
+        canvas.mouseUp(with: try mouseEvent(.leftMouseUp, at: end, in: window))
+    }
+
+    private func makeInPlaceEditor(
+        shortcuts: EditorShortcuts, configureToolbar: Bool = false,
+        copy: @escaping () -> Void = {}, cancel: @escaping () -> Void = {}
+    ) throws -> (InPlaceAnnotationView, NSWindow) {
+        let context = try #require(CGContext(
+            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let annotator = InPlaceAnnotationView(
+            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
+            selection: CGRect(x: 80, y: 40, width: 200, height: 150),
+            actions: .init(copy: { _ in copy() }, save: { _ in }, openInEditor: { _ in }, cancel: cancel),
+            toolPreferences: EditorToolPreferences(defaults: scratch.make())
+        )
+        annotator.canvas.shortcuts = shortcuts
+        if configureToolbar { annotator.toolbar.shortcuts = shortcuts }
+        let window = mountInPlace(annotator)
+        annotator.begin()
+        return (annotator, window)
     }
 
     /// The tags of the chips under `view`, by the name each chip is read by.
@@ -101,16 +89,18 @@ struct EditorShortcutKeysTests {
         shortcuts.setKey(EditorKey("e"), for: .ellipse)
         shortcuts.setKey(EditorKey("r"), for: .arrow)
         shortcuts.setKey(EditorKey("k", modifiers: .control), for: .pen)
-        let (canvas, session, window) = try makeCanvas(shortcuts: shortcuts)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), shortcuts: shortcuts)
         defer { window.close() }
         canvas.keyDown(with: try key("e", keyCode: 14))
         #expect(session.tool == .ellipse)
         canvas.keyDown(with: try key("r", keyCode: 15))
         #expect(session.tool == .arrow)
-        // Their old keys pick nothing now: O was the Ellipse's, and R, given to the Arrow, was taken from the Rectangle.
+        // O and A must each leave an unrelated tool in hand.
+        session.tool = .select
         canvas.keyDown(with: try key("o", keyCode: 31))
+        #expect(session.tool == .select)
         canvas.keyDown(with: try key("a", keyCode: 0))
-        #expect(session.tool == .arrow)
+        #expect(session.tool == .select)
         canvas.keyDown(with: try key("k", keyCode: 40, modifiers: .control))
         #expect(session.tool == .pen)
         // A tool's key with ⌃ pressed through the window's key equivalents too.
@@ -143,7 +133,7 @@ struct EditorShortcutKeysTests {
     /// single key among them; the menu bar's own ⌘C is left to it.
     @Test func copyAndSaveAnswerTheirKeys() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
-        let (canvas, _, window) = try makeCanvas(shortcuts: shortcuts)
+        let (canvas, _, window) = try makeEditorCanvas(defaults: scratch.make(), shortcuts: shortcuts)
         defer { window.close() }
         var copies = 0, saves = 0
         canvas.onCopy = { copies += 1 }
@@ -167,23 +157,9 @@ struct EditorShortcutKeysTests {
         shortcuts.setKey(EditorKey("e"), for: .pen)
         shortcuts.setKey(EditorKey("y"), for: .crop)
         shortcuts.setKey(EditorKey("j", modifiers: [.control, .command]), for: .copy)
-        let context = try #require(CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
         var copies = 0
-        let annotator = InPlaceAnnotationView(
-            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 200, height: 150), actions: .init(copy: { _ in copies += 1 }, save: { _ in }, openInEditor: { _ in }, cancel: {})
-        )
-        annotator.canvas.shortcuts = shortcuts
-        annotator.toolbar.shortcuts = shortcuts
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let (annotator, window) = try makeInPlaceEditor(shortcuts: shortcuts, configureToolbar: true, copy: { copies += 1 })
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
-        annotator.begin()
         annotator.canvas.keyDown(with: try key("e", keyCode: 14))
         #expect(annotator.session.tool == .pen)
         annotator.canvas.keyDown(with: try key("y", keyCode: 16))
@@ -200,7 +176,7 @@ struct EditorShortcutKeysTests {
     /// the keys. Given nothing, Space only pans, as it always did; ⌃Space is a key of its own, done as it is pressed.
     @Test func spaceDoesItsActionWhenTappedAndStillPansWhenHeld() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
-        let (canvas, session, window) = try makeCanvas(tool: .arrow, shortcuts: shortcuts)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow, shortcuts: shortcuts)
         defer { window.close() }
         var copies = 0
         canvas.onCopy = { copies += 1 }
@@ -266,7 +242,7 @@ struct EditorShortcutKeysTests {
     @Test func aScrollWhileSpaceIsHeldDropsItsTap() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
         shortcuts.setKey(EditorKey(" "), for: .copy)
-        let (canvas, _, window) = try makeCanvas(tool: .arrow, shortcuts: shortcuts)
+        let (canvas, _, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow, shortcuts: shortcuts)
         defer { window.close() }
         var copies = 0
         canvas.onCopy = { copies += 1 }
@@ -289,7 +265,7 @@ struct EditorShortcutKeysTests {
     @Test func whileTextIsTypedSpaceTypes() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
         shortcuts.setKey(EditorKey(" "), for: .copy)
-        let (canvas, _, window) = try makeCanvas(tool: .text, shortcuts: shortcuts)
+        let (canvas, _, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .text, shortcuts: shortcuts)
         defer { window.close() }
         var copies = 0
         canvas.onCopy = { copies += 1 }
@@ -306,26 +282,13 @@ struct EditorShortcutKeysTests {
     @Test func inPlaceSpaceDoesItsActionWhenTappedAndStillMovesTheSelectionWhenHeld() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
         shortcuts.setKey(EditorKey(" "), for: .copy)
-        let context = try #require(CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
         var copies = 0
-        let annotator = InPlaceAnnotationView(
-            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 200, height: 150), actions: .init(copy: { _ in copies += 1 }, save: { _ in }, openInEditor: { _ in }, cancel: {})
-        )
-        annotator.canvas.shortcuts = shortcuts
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let (annotator, window) = try makeInPlaceEditor(shortcuts: shortcuts, copy: { copies += 1 })
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
-        annotator.begin()
 
         let selection = annotator.selectionRect
         annotator.canvas.keyDown(with: try space())
-        annotator.simulateDrag(from: CGPoint(x: 150, y: 80), to: CGPoint(x: 170, y: 90))
+        try annotator.dragInPlace(from: CGPoint(x: 150, y: 80), to: CGPoint(x: 170, y: 90))
         annotator.canvas.keyUp(with: try space(.keyUp))
         #expect(annotator.selectionRect == selection.offsetBy(dx: 20, dy: 10))
         #expect(copies == 0)
@@ -342,26 +305,11 @@ struct EditorShortcutKeysTests {
     @Test func inPlaceSpaceTakesBackEscapesWarning() throws {
         let shortcuts = EditorShortcuts(defaults: scratch.make())
         shortcuts.setKey(EditorKey(" "), for: .smaller)
-        let context = try #require(CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
         var cancelled = false
-        let annotator = InPlaceAnnotationView(
-            frame: try #require(context.makeImage()), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 200, height: 150), actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true })
-        )
-        annotator.canvas.shortcuts = shortcuts
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let (annotator, window) = try makeInPlaceEditor(shortcuts: shortcuts, cancel: { cancelled = true })
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
-        annotator.begin()
         annotator.session.tool = .select
-        var document = annotator.session.document
-        document.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())]
-        annotator.session.commit(document, actionName: "Add")
+        annotator.commitRectangle(CGRect(x: 250, y: 140, width: 30, height: 30))
 
         let escape = try key("\u{1b}", keyCode: 53)
         annotator.canvas.keyDown(with: escape)

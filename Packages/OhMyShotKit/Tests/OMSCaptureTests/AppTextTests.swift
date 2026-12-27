@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 @testable import OMSCapture
@@ -57,6 +58,21 @@ struct AppTextTests {
     /// A minute from when a test asks: a `let` was a minute from the first test's start, and gone by the time a test
     /// ran late in a full, loaded run.
     private static var later: ContinuousClock.Instant { .now + .seconds(60) }
+
+    @Test func bothTitlesAndValuesRespectTheTextLimitWithoutACharacterCount() {
+        let limit = String(repeating: "字", count: 8_000)
+        let oversized = limit + "字"
+        for name in [kAXTitleAttribute, kAXValueAttribute] {
+            let accepted = SystemAppText.text { $0 == name ? limit as NSString : nil }
+            let rejected = SystemAppText.text { $0 == name ? oversized as NSString : nil }
+            #expect(accepted == limit)
+            #expect(rejected == nil)
+        }
+        let fallback = SystemAppText.text {
+            [kAXValueAttribute: oversized, kAXTitleAttribute: "Title"][$0] as NSString?
+        }
+        #expect(fallback == "Title")
+    }
 
     @Test func linesAreAskedAboutWhereThePictureShowsThem() {
         let screen = Screen()

@@ -67,12 +67,8 @@ nonisolated enum Redactor {
             let under = beneath.filter { $0.item.bounds(scale: scale).intersects(area) }
             if !under.isEmpty {
                 let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-                let context = AnnotationRenderer.bitmapContext(for: area.size, space: space)
+                let context = AnnotationRenderer.bitmapContext(in: area, space: space)
                 if let context {
-                    // y down, with the area's corner at the origin.
-                    context.translateBy(x: 0, y: area.height)
-                    context.scaleBy(x: 1, y: -1)
-                    context.translateBy(x: -area.minX, y: -area.minY)
                     if let part = image.cropping(to: area.offsetBy(dx: -source.bounds.minX, dy: -source.bounds.minY)) {
                         AnnotationRenderer.drawImage(part, in: area, context: context)
                     }
@@ -307,16 +303,7 @@ nonisolated enum Redactor {
         let bounds = CGRect(x: 0, y: 0, width: base.width, height: base.height)
         let source = rect.insetBy(dx: -padding, dy: -padding).intersection(bounds).integral
         guard var buffer = Bitmap(base, crop: source, downsampleBy: stride) else { return nil }
-        var scratch = Bitmap(width: buffer.width, height: buffer.height, colorSpace: buffer.colorSpace)
-        for _ in 0..<3 {
-            let error = buffer.withBuffer { input in
-                scratch.withBuffer { output in
-                    vImageBoxConvolve_ARGB8888(&input, &output, nil, 0, 0, UInt32(box), UInt32(box), nil, vImage_Flags(kvImageEdgeExtend))
-                }
-            }
-            guard error == kvImageNoError else { return nil }
-            swap(&buffer, &scratch)
-        }
+        guard buffer.blur(box: UInt32(box)) else { return nil }
         let inner = CGRect(x: rect.minX - source.minX, y: rect.minY - source.minY, width: rect.width, height: rect.height)
         let transform = CGAffineTransform(scaleX: CGFloat(buffer.width) / source.width, y: CGFloat(buffer.height) / source.height)
         return buffer.makeImage(interpolate: stride > 1)?.cropping(to: inner.applying(transform).integral)
@@ -412,7 +399,7 @@ nonisolated struct Bitmap {
         guard drawn else { return nil }
     }
 
-    mutating func withBuffer<Result>(_ body: (inout vImage_Buffer) -> Result) -> Result {
+    private mutating func withBuffer<Result>(_ body: (inout vImage_Buffer) -> Result) -> Result {
         let width = width
         let height = height
         let rowBytes = rowBytes
@@ -420,6 +407,20 @@ nonisolated struct Bitmap {
             var buffer = vImage_Buffer(data: raw.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
             return body(&buffer)
         }
+    }
+
+    mutating func blur(box: UInt32) -> Bool {
+        var scratch = Bitmap(width: width, height: height, colorSpace: colorSpace)
+        for _ in 0..<3 {
+            let error = withBuffer { input in
+                scratch.withBuffer { output in
+                    vImageBoxConvolve_ARGB8888(&input, &output, nil, 0, 0, box, box, nil, vImage_Flags(kvImageEdgeExtend))
+                }
+            }
+            guard error == kvImageNoError else { return false }
+            swap(&self, &scratch)
+        }
+        return true
     }
 
     func makeImage(interpolate: Bool = false) -> CGImage? {

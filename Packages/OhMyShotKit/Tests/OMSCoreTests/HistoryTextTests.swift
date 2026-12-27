@@ -3,11 +3,24 @@ import Synchronization
 import Testing
 @testable import OMSCore
 
-struct HistoryTextTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryTextTests-\(UUID().uuidString)"))
-    }
+private let fixedPictureDate = Date(timeIntervalSince1970: 1_700_000_000)
 
+private func setPictureDate(_ url: URL) throws {
+    try FileManager.default.setAttributes([.modificationDate: fixedPictureDate], ofItemAtPath: url.path(percentEncoded: false))
+}
+
+private func overwritePicture(_ url: URL, replacingFile: Bool) throws {
+    if replacingFile {
+        try Data([2]).write(to: url, options: .atomic)
+    } else {
+        let file = try FileHandle(forWritingTo: url)
+        try file.write(contentsOf: Data([2]))
+        try file.close()
+    }
+    try setPictureDate(url)
+}
+
+struct HistoryTextTests {
     private func screenshot(in store: HistoryStore, _ byte: UInt8 = 1) throws -> HistoryItem {
         try store.add(data: Data([byte]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
     }
@@ -41,6 +54,26 @@ struct HistoryTextTests {
         #expect(store.needingText(store.items()).map(\.id) == [item.id])
     }
 
+    @Test(arguments: [false, true])
+    func aSameLengthEditWithTheDateRestoredInvalidatesKeptText(replacingFile: Bool) throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let item = try screenshot(in: store), url = store.fileURL(for: item)
+        try setPictureDate(url)
+        let before = try #require(store.stamp(of: item))
+        try store.setText("secret", of: item, readFrom: before)
+        let reopened = HistoryStore(directory: store.directory)
+        #expect(reopened.text(of: item) == "secret")
+        try overwritePicture(url, replacingFile: replacingFile)
+        let after = try #require(reopened.stamp(of: item))
+        #expect(after.size == before.size && after.modified == before.modified)
+        #expect(after != before)
+        #expect(reopened.text(of: item) == nil)
+        #expect(reopened.needingText([item]) == [item])
+        try reopened.setText("redacted", of: item, readFrom: after)
+        #expect(reopened.text(of: item) == "redacted")
+    }
+
     @Test func markingUpOrPuttingBackAsTakenNeedsTheTextReadAgain() throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
@@ -51,7 +84,6 @@ struct HistoryTextTests {
         try read("with marks", of: marked, in: store)
         #expect(store.text(of: marked) == "with marks")
         let restored = try store.restoreOriginal(of: marked)
-        // The original comes back with its older date: still not the picture the text was read from.
         #expect(store.text(of: restored) == nil)
     }
 
@@ -121,11 +153,16 @@ struct HistoryTextTests {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let item = try screenshot(in: store)
+        let picture = store.fileURL(for: item)
+        try setPictureDate(picture)
         let stamp = try #require(store.stamp(of: item))
         let old = #"{"version":1,"stamp":{"size":\#(stamp.size),"modified":\#(stamp.modified)},"text":"打开设置"}"#
         try Data(old.utf8).write(to: store.textURL(for: item))
         #expect(store.text(of: item) == "打开设置")
         #expect(store.needingText(store.items(), reading: "ppocr-v6-small/1").map(\.id) == [item.id])
+        try overwritePicture(picture, replacingFile: false)
+        #expect(store.text(of: item) == nil)
+        #expect(store.needingText([item]) == [item])
     }
 }
 
@@ -232,26 +269,26 @@ struct HistorySearchTests {
 @Suite(.serialized)
 @MainActor
 struct HistoryTextReaderTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryTextReaderTests-\(UUID().uuidString)"))
-    }
+    private let resources = ActiveResources()
 
     /// A stand-in reader answering "read <id>" for each picture, or, with `answering`, for that many and then
     /// exiting; in its first `failingRuns` runs it answers each with an error instead, as a reading that timed out
-    /// does. Every start appends a line to `starts`.
+    /// does. It records each start and the ID of any job it took just before exiting without an answer.
     private func fakeReader(
-        in directory: URL, answering limit: Int? = nil, failingRuns: Int = 0, pause: Double = 0, holdFirstRun: Bool = false
+        in directory: URL, answering limit: Int? = nil, failingRuns: Int = 0, holdFirstRun: Bool = false
     ) throws -> (helper: URL, starts: URL) {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let helper = directory.appending(path: "fake-reader.sh"), starts = directory.appending(path: "starts")
-        let stop = limit.map { "[ \"$n\" -ge \($0) ] && exit 0" } ?? ""
-        // Keep the first process alive until the production reader terminates it. A wall-clock sleep
-        // cannot establish this precondition when other tests temporarily occupy the main actor. The first run says
-        // it started only once it holds: said before, a test stopping it at once could end it before it took the
-        // hold, and the run after it would take the hold instead and never answer.
+        let stop = limit.map { """
+        if [ "$n" -ge \($0) ]; then
+          echo "$id" >> '\(starts.appendingPathExtension("unanswered").path(percentEncoded: false))'
+          exit 0
+        fi
+        """ } ?? ""
+        // The first start marks the hold itself. A second process must never take it after the first was stopped.
         let started = "echo started >> '\(starts.path(percentEncoded: false))'"
         let hold = holdFirstRun ? """
-        if mkdir '\(directory.appending(path: "first-run").path(percentEncoded: false))' 2>/dev/null; then
+        if [ ! -s '\(starts.path(percentEncoded: false))' ]; then
           \(started)
           while :; do sleep 0.02; done
         fi
@@ -260,12 +297,14 @@ struct HistoryTextReaderTests {
         #!/bin/sh
         \(hold)
         \(started)
+        runs=0
+        while IFS= read -r start; do runs=$((runs + 1)); done < '\(starts.path(percentEncoded: false))'
         n=0
         while IFS= read -r line; do
+          rest=${line#*'"id":"'}
+          id=${rest%%'"'*}
           \(stop)
-          \(pause > 0 ? "sleep \(pause)" : "")
-          id=$(printf '%s' "$line" | sed 's/.*"id":"\\([^"]*\\)".*/\\1/')
-          if [ "$(wc -l < '\(starts.path(percentEncoded: false))' | tr -d ' ')" -le \(failingRuns) ]; then
+          if [ "$runs" -le \(failingRuns) ]; then
             printf '{"id":"%s","error":"timedOut"}\\n' "$id"
           else
             printf '{"id":"%s","text":"read %s"}\\n' "$id" "$id"
@@ -278,55 +317,73 @@ struct HistoryTextReaderTests {
         return (helper, starts)
     }
 
-    private func settled(_ reader: HistoryTextReader) async {
-        for _ in 0..<200 {
-            // Not yet started counts as not settled: finding what is waiting runs before the reader does.
-            if !reader.starting, reader.reading == 0, ActiveResources.shared.snapshot[.helperProcess] == nil { return }
-            try? await Task.sleep(for: .milliseconds(25))
-        }
+    private func settled(_ reader: HistoryTextReader, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await requireEventually({
+            !reader.isReading && reader.reading == 0 && resources.snapshot[.helperProcess] == nil
+        }, sourceLocation: sourceLocation)
+    }
+
+    private func unanswered(_ starts: URL) throws -> [String] {
+        try String(contentsOf: starts.appendingPathExtension("unanswered"), encoding: .utf8).split(separator: "\n").map(String.init)
     }
 
     private func starts(_ url: URL) -> Int {
         ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").count
     }
 
-    @Test func everyScreenshotWaitingIsReadInOneRunThatEnds() async throws {
+    @Test(.timeLimit(.minutes(1))) func everyScreenshotWaitingIsReadInOneRunThatEnds() async throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let one = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         let two = try store.add(data: Data([2]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         _ = try store.add(data: Data([3]), fileExtension: "mp4", kind: .recording, pixelWidth: 1, pixelHeight: 1, appName: nil, duration: 1)
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"))
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
         var told: [UUID] = []
-        reader.onRead = { told.append($0) }
+        let (finalAnswer, signal) = AsyncStream<Bool>.makeStream()
+        defer { signal.finish() }
+        reader.onRead = { [weak reader] id in
+            told.append(id)
+            if let reader, reader.reading == 0 { signal.yield(reader.isReading) }
+        }
         reader.readNow()
-        try? await Task.sleep(for: .milliseconds(50))
-        await settled(reader)
+        // Capture the in-flight flag inside onRead, even if the helper has exited before this task resumes.
+        var answers = finalAnswer.makeAsyncIterator()
+        let finalAnswerInFlight = await answers.next()
+        #expect(finalAnswerInFlight == true)
+        try await settled(reader)
         #expect(store.text(of: one) == "read \(one.id.uuidString)")
         #expect(store.text(of: two) == "read \(two.id.uuidString)")
+        #expect(told.count == 2)
         #expect(Set(told) == [one.id, two.id])
-        #expect(ActiveResources.shared.snapshot[.helperProcess] == nil)
+        #expect(!reader.isReading && resources.snapshot[.helperProcess] == nil)
         // Nothing left waiting: asking again starts nothing.
         reader.readNow()
-        try? await Task.sleep(for: .milliseconds(200))
-        await settled(reader)
+        try await settled(reader)
         #expect(starts(startsFile) == 1)
     }
 
-    @Test func aReaderThatStopsBeforeTakingItsInputDoesNotEndTheApp() async throws {
+    @Test func aReaderThatStopsAfterTheFirstJobDoesNotEndTheApp() async throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         // More than the pipe holds (64 KB), so writing it outlives a reader that is gone.
-        for byte in 0..<700 {
-            _ = try store.add(data: Data([UInt8(byte % 256)]), name: "A long name for a capture in the history", fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        for index in 0..<700 {
+            _ = try store.add(
+                data: Data([UInt8(index % 256)]), name: "A long name for a capture in the history \(index)", fileExtension: "png",
+                kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil, date: Date(timeIntervalSinceReferenceDate: Double(index))
+            )
         }
-        let (helper, _) = try fakeReader(in: store.directory.appending(path: "bin"), answering: 0)
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), answering: 0)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
         reader.readNow()
-        try? await Task.sleep(for: .milliseconds(100))
-        await settled(reader)
-        #expect(store.needingText(store.items()).count == 700)
+        try await settled(reader)
+        try #require(starts(startsFile) == 1)
+        let captures = store.items()
+        let first = try #require(captures.first)
+        #expect(try unanswered(startsFile) == [first.id.uuidString])
+        #expect(store.needingText(captures).count == 700)
     }
 
     @Test func readingNowStopsAReadingInTheBackgroundAndGoesOnAtOnce() async throws {
@@ -334,29 +391,24 @@ struct HistoryTextReaderTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let items = try (1...6).map { try store.add(data: Data([UInt8($0)]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil) }
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), holdFirstRun: true)
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
         defer { reader.stop() }
         reader.read(priority: .background)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while starts(startsFile) == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(reader.isReading)
+        // A background process can be throttled while the other suites are busy.
+        try await requireEventually(timeout: .seconds(15)) { starts(startsFile) > 0 }
         try #require(starts(startsFile) == 1)
+        #expect(reader.isReading && reader.reading == items.count)
         // History opens.
         reader.readNow()
-        await settled(reader)
-        for _ in 0..<80 where items.contains(where: { store.text(of: $0) == nil }) {
-            try? await Task.sleep(for: .milliseconds(50))
-            await settled(reader)
-        }
+        try await settled(reader)
         #expect(starts(startsFile) == 2)
         #expect(items.allSatisfy { store.text(of: $0) != nil })
     }
 
-    private func readAndSettle(_ reader: HistoryTextReader, now: Bool = false, retrying: Bool = false) async {
+    private func readAndSettle(_ reader: HistoryTextReader, now: Bool = false, retrying: Bool = false) async throws {
         if now { reader.readNow(retryingFailed: retrying) } else { reader.read(priority: .utility) }
-        try? await Task.sleep(for: .milliseconds(50))
-        await settled(reader)
+        try await settled(reader)
     }
 
     @Test func aCaptureTheReaderFailedOnIsTriedAgainAtTheNextReading() async throws {
@@ -365,11 +417,12 @@ struct HistoryTextReaderTests {
         let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         // The first reading times out (Vision compiling its models after a cleaner emptied the caches).
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), failingRuns: 1)
-        let reader = HistoryTextReader(store: store, helper: helper)
-        await readAndSettle(reader)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
+        try await readAndSettle(reader)
         #expect(store.text(of: item) == nil)
         // The next capture's reading, not the app's next run, reads it.
-        await readAndSettle(reader)
+        try await readAndSettle(reader)
         #expect(starts(startsFile) == 2)
         #expect(store.text(of: item) == "read \(item.id.uuidString)")
     }
@@ -379,16 +432,17 @@ struct HistoryTextReaderTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), failingRuns: HistoryTextReader.maxAttempts)
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
         for _ in 0..<HistoryTextReader.maxAttempts + 1 {
-            await readAndSettle(reader)
+            try await readAndSettle(reader)
         }
         // Not sent a fourth time after a capture, nor while History is open and a capture comes in.
-        await readAndSettle(reader, now: true)
+        try await readAndSettle(reader, now: true)
         #expect(starts(startsFile) == HistoryTextReader.maxAttempts)
         #expect(store.text(of: item) == nil)
         // History opening sends it once more.
-        await readAndSettle(reader, now: true, retrying: true)
+        try await readAndSettle(reader, now: true, retrying: true)
         #expect(starts(startsFile) == HistoryTextReader.maxAttempts + 1)
         #expect(store.text(of: item) == "read \(item.id.uuidString)")
     }
@@ -396,17 +450,42 @@ struct HistoryTextReaderTests {
     @Test func aReaderThatStopsPartwayCountsATryOnlyForTheCaptureItHad() async throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        let items = try (1...3).map { try store.add(data: Data([UInt8($0)]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil) }
-        // Answers one, then stops with the next in hand, every run.
+        let items = try (0...HistoryTextReader.maxAttempts).map { index in
+            try store.add(
+                data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil,
+                date: Date(timeIntervalSinceReferenceDate: -Double(index))
+            )
+        }
+        // The last capture must survive a full retry budget's worth of earlier exits.
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), answering: 1)
-        let reader = HistoryTextReader(store: store, helper: helper)
-        await readAndSettle(reader)
-        #expect(items.filter { store.text(of: $0) != nil }.count == 1)
-        // Each later reading goes on where the last stopped: none of them is held back for the app's next run.
-        await readAndSettle(reader)
-        await readAndSettle(reader)
-        #expect(starts(startsFile) == 3)
-        #expect(items.allSatisfy { store.text(of: $0) != nil })
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
+        var read: [UUID] = []
+        reader.onRead = { read.append($0) }
+        for (index, item) in items.enumerated() {
+            try await readAndSettle(reader)
+            #expect(read == items.prefix(index + 1).map(\.id))
+            #expect(store.text(of: item) == "read \(item.id.uuidString)")
+        }
+        #expect(starts(startsFile) == items.count)
+        #expect(try unanswered(startsFile) == items.dropFirst().map { $0.id.uuidString })
+    }
+
+    @Test func exitingWithoutAnAnswerUsesUpTheFirstCapturesRetryBudget() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"), answering: 0)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
+        defer { reader.stop() }
+        let budget = HistoryTextReader.maxAttempts
+        for _ in 0...budget { try await readAndSettle(reader) }
+        #expect(starts(startsFile) == budget)
+        #expect(try unanswered(startsFile) == Array(repeating: item.id.uuidString, count: budget))
+        #expect(store.text(of: item) == nil)
+        try await readAndSettle(reader, now: true, retrying: true)
+        #expect(starts(startsFile) == budget + 1)
+        #expect(try unanswered(startsFile) == Array(repeating: item.id.uuidString, count: budget + 1))
     }
 
     @Test func afterTheFirstReadOnlyQueuedScreenshotsAreChecked() async throws {
@@ -418,25 +497,25 @@ struct HistoryTextReaderTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let original = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"))
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
         defer { reader.stop() }
         var read: [UUID] = []
         reader.onRead = { read.append($0) }
         reader.readNow()
-        await settled(reader)
+        try await settled(reader)
         try FileManager.default.removeItem(at: store.textURL(for: original))
 
         let new = try store.add(data: Data([2]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         reader.enqueue(new, immediately: false)
         reader.enqueue(new, immediately: true)
-        await settled(reader)
+        try await settled(reader)
         #expect(read == [original.id, new.id])
         #expect(store.text(of: original) == nil)
         #expect(store.text(of: new) != nil)
 
         let edited = try store.replacePicture(of: original, with: Data([3, 4]), pixelWidth: 2, pixelHeight: 1)
         reader.enqueue(edited, immediately: true)
-        await settled(reader)
+        try await settled(reader)
         #expect(read == [original.id, new.id, original.id])
         #expect(store.text(of: edited) != nil)
 
@@ -445,42 +524,54 @@ struct HistoryTextReaderTests {
         let replacement = try store.add(data: Data([5]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         try #require(replacement.fileName == new.fileName)
         reader.readNow()
-        await settled(reader)
+        try await settled(reader)
         #expect(store.text(of: replacement) == nil)
         #expect(starts(startsFile) == 3)
         #expect(listings.withLock { $0 } == 1)
         reader.readSoon(rescanning: true)
         reader.readNow()
-        await settled(reader)
+        try await settled(reader)
         #expect(read.last == replacement.id)
         #expect(store.text(of: replacement) != nil)
         #expect(listings.withLock { $0 } == 2)
     }
 
-    @Test func anEditWhileReadingDiscardsTheOldAnswerAndReadsTheNewPicture() async throws {
+    @Test(arguments: [false, true])
+    func anEditWhileReadingDiscardsTheOldAnswerAndReadsTheNewPicture(externalEdit: Bool) async throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let original = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        let picture = store.fileURL(for: original)
+        try setPictureDate(picture)
         let release = store.directory.appending(path: "answer-now")
+        let first = store.directory.appending(path: "first-run")
         let helper = store.directory.appending(path: "reader.sh")
         try """
         #!/bin/sh
-        while [ ! -f '\(release.path(percentEncoded: false))' ]; do sleep 0.01; done
+        if [ ! -f '\(first.path(percentEncoded: false))' ]; then
+          : > '\(first.path(percentEncoded: false))'
+          while [ ! -f '\(release.path(percentEncoded: false))' ]; do sleep 0.01; done
+          exec /usr/bin/sed -n 's/.*"id":"\\([^"]*\\)".*/{"id":"\\1","text":"stale"}/p'
+        fi
         exec /usr/bin/sed -n 's/.*"id":"\\([^"]*\\)".*/{"id":"\\1","text":"current"}/p'
         """.write(to: helper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path(percentEncoded: false))
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
         defer { reader.stop() }
         var read: [UUID] = []
         reader.onRead = { read.append($0) }
         reader.readNow()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while reader.reading == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(reader.reading == 1)
-        let edited = try store.replacePicture(of: original, with: Data([2, 3]), pixelWidth: 2, pixelHeight: 1)
+        try await requireEventually { reader.reading == 1 }
+        let edited: HistoryItem
+        if externalEdit {
+            try overwritePicture(picture, replacingFile: false)
+            edited = original
+        } else {
+            edited = try store.replacePicture(of: original, with: Data([2, 3]), pixelWidth: 2, pixelHeight: 1)
+        }
         reader.enqueue(edited, immediately: true)
         try Data().write(to: release)
-        await settled(reader)
+        try await settled(reader)
         #expect(read == [original.id])
         #expect(store.text(of: edited) == "current")
     }
@@ -493,19 +584,19 @@ struct HistoryTextReaderTests {
         try store.setText("打开设置", of: item, readFrom: stamp)
         let (helper, startsFile) = try fakeReader(in: store.directory.appending(path: "bin"))
         var pack: TextReaderPack?
-        let reader = HistoryTextReader(store: store, helper: helper) { pack }
+        let reader = HistoryTextReader(store: store, helper: helper, pack: { pack }, resources: resources)
         defer { reader.stop() }
         reader.readNow()
-        await settled(reader)
+        try await settled(reader)
         #expect(starts(startsFile) == 0)
         for revision in ["one", "two"] {
             pack = TextReaderPack(folder: store.directory, reading: revision)
             reader.readNow()
-            await settled(reader)
+            try await settled(reader)
             #expect(store.text(of: item) == "read \(item.id.uuidString)")
             try store.setText("打开设置", of: item, readFrom: stamp, reading: revision)
             reader.readNow()
-            await settled(reader)
+            try await settled(reader)
         }
         #expect(starts(startsFile) == 2)
     }
@@ -520,14 +611,14 @@ struct HistoryTextReaderTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let existing = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         let (helper, _) = try fakeReader(in: store.directory.appending(path: "bin"))
-        let reader = HistoryTextReader(store: store, helper: helper)
+        let reader = HistoryTextReader(store: store, helper: helper, resources: resources)
         defer { reader.stop() }
         reader.readNow()
-        await settled(reader)
+        try await settled(reader)
         #expect(store.text(of: existing) == nil)
         let new = try store.add(data: Data([2]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         reader.enqueue(new, immediately: true)
-        await settled(reader)
+        try await settled(reader)
         #expect(store.text(of: existing) != nil && store.text(of: new) != nil)
         #expect(listings.withLock { $0 } == 2)
     }

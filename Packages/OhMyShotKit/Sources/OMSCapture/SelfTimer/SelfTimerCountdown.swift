@@ -2,7 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import OMSCore
 import OMSDesign
-import OSLog
 import QuartzCore
 
 /// Self-Timer's countdown: the area about to be captured outlined where it lies, and a small disc
@@ -14,6 +13,17 @@ import QuartzCore
 /// window of this app, its panels are left out of the capture.
 public final class SelfTimerCountdown {
     public private(set) var isRunning = false
+
+    #if DEBUG
+    /// The scripted timer snapshot may include only these panels over its own drawn backdrop.
+    public var debugWindowIDs: Set<CGWindowID>? {
+        guard isRunning, let discPanel else { return nil }
+        let panels = outlinePanels + [discPanel]
+        let ids = Set(panels.compactMap { $0.isVisible ? CGWindowID(exactly: $0.windowNumber) : nil })
+        guard ids.count == panels.count, !ids.contains(kCGNullWindowID) else { return nil }
+        return ids
+    }
+    #endif
 
     private var outlinePanels: [CountdownPanel] = []
     private var discPanel: CountdownPanel?
@@ -61,7 +71,7 @@ public final class SelfTimerCountdown {
         panel.allowsToolTipsWhenApplicationIsInactive = true
         let disc = CountdownDisc(seconds: seconds, allowsClickToSkip: allowsClickToSkip)
         disc.onCancel = { [weak self] in self?.cancelFromUser() }
-        disc.onSkip = { [weak self] in self?.skipFromUser() }
+        disc.onSkip = { [weak self] in self?.finishIfRunning() }
         disc.frame = CGRect(origin: .zero, size: panel.frame.size)
         panel.contentView = disc
         discPanel = panel
@@ -101,10 +111,7 @@ public final class SelfTimerCountdown {
                     return
                 }
             }
-            guard let self, isRunning else { return }
-            let finish = onFinish
-            close()
-            finish?()
+            if !Task.isCancelled { self?.finishIfRunning() }
         }
     }
 
@@ -113,8 +120,8 @@ public final class SelfTimerCountdown {
         close()
     }
 
-    /// Finishes the countdown immediately, as clicking the countdown disc does when click-to-skip is enabled.
-    func skipFromUser() {
+    /// Finishes once, on expiry or when the recording countdown is skipped.
+    func finishIfRunning() {
         guard isRunning else { return }
         let finish = onFinish
         close()
@@ -199,9 +206,8 @@ final class CountdownPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// The disc counting down: the seconds left in the reading face, a ring that runs out with the
-/// time, and a small cancel affordance so clicking the disc cancels the countdown without activating the app.
-/// Glass over an opaque window-colored backing, as the All-In-One bar is; a solid disc with Reduce Transparency.
+/// A glass countdown disc, solid with Reduce Transparency. Pressing it starts a recording immediately
+/// or cancels a screenshot countdown. The small badge always cancels.
 final class CountdownDisc: NSView {
     enum HitTarget: Equatable {
         case cancelBadge
@@ -315,13 +321,7 @@ final class CountdownDisc: NSView {
         return nil
     }
 
-    /// Triggers the click action for `point` (for deterministic tests and mouse-up handling).
-    func activate(at point: CGPoint) {
-        guard let target = hitTarget(at: point) else { return }
-        performAction(for: target)
-    }
-
-    private func performAction(for target: HitTarget) {
+    func performAction(for target: HitTarget) {
         if allowsClickToSkip, target == .disc {
             onSkip?()
         } else {
@@ -395,11 +395,7 @@ final class CountdownDisc: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        if allowsClickToSkip {
-            onSkip?()
-        } else {
-            onCancel?()
-        }
+        performAction(for: .disc)
         return true
     }
 
@@ -538,7 +534,6 @@ private final class CountdownEscapeMonitor {
     }
 
     func arm() {
-        guard escapeHotKey == nil, localMonitor == nil else { return }
         let hotKey = EscapeHotKey(pressed: onEscape)
         if hotKey.arm() {
             escapeHotKey = hotKey

@@ -16,13 +16,8 @@ nonisolated struct WindowAlphaMask: Sendable {
               abs(CGFloat(height) - frame.height * scale) <= 1 else { return nil }
         let (count, overflow) = width.multipliedReportingOverflow(by: height)
         guard !overflow, count > 0, count <= 32 * 1024 * 1024,
-              let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-              ), let data = context.data else { return nil }
-        context.setBlendMode(.copy)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+              let context = WindowPicture.rgbaContext(for: image), let data = context.data else { return nil }
+        defer { withExtendedLifetime(context) {} }
         let alpha = data.assumingMemoryBound(to: UInt8.self)
         let rowBytes = context.bytesPerRow
         var bits = [UInt8](repeating: 0, count: (count + 7) / 8)

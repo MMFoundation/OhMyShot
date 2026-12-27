@@ -1,11 +1,9 @@
 import AVFoundation
 import CoreGraphics
-import CoreImage
 import CoreMedia
 import CoreVideo
 import Foundation
 import OMSCore
-import Synchronization
 
 extension RecordingFinisher {
     /// What the recording window changes in a kept recording: the part kept, its sound and how loud it is, its
@@ -62,6 +60,13 @@ extension RecordingFinisher {
         to destination: URL,
         edits: Edits,
         progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> Movie {
+        try await export(source, to: destination, edits: edits, progress: progress, buffers: RecordingExportBuffers())
+    }
+
+    static func export(
+        _ source: URL, to destination: URL, edits: Edits, progress: (@Sendable (Double) -> Void)? = nil,
+        buffers: RecordingExportBuffers
     ) async throws -> Movie {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
@@ -127,39 +132,53 @@ extension RecordingFinisher {
         let audioInput = audioOutput.map { _ in AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 2)) }
         if let audioInput { try add(audioInput, to: writer) }
 
-        try Task.checkCancellation()
-        guard reader.startReading() else { throw FinishError.readingFailed(String(describing: reader.error)) }
-        guard writer.startWriting() else { throw FinishError.writingFailed(String(describing: writer.error)) }
-        writer.startSession(atSourceTime: .zero)
-
         // Samples move to the part's own time. The frame showing when the part begins comes first, a little
         // before it: it starts the movie. Times must keep increasing.
         let start = range.start
         let length = range.duration
         let interval = format.frameInterval
-        let videoTiming = VideoTiming()
-        let videoPump: any MediaPump
+        // All timing and last-frame state is local to the video pump's serial queue.
+        var lastTime: CMTime?
+        func presentationTime(_ sample: CMSampleBuffer) -> CMTime? {
+            let time = max(sample.presentationTimeStamp - start, .zero)
+            guard time < length, lastTime.map({ time > $0 }) ?? true else { return nil }
+            lastTime = time
+            return time
+        }
+        let report = sampleProgress(totalSeconds: length.seconds, report: progress)
+        let videoPump: Pump
         if let adaptor = pixelBufferAdaptor {
-            videoPump = FilteredVideoPump(
-                output: videoOutput, input: videoInput, adaptor: adaptor,
-                adjustments: edits.adjustments, start: start, length: length, interval: interval,
-                onSample: sampleProgress(totalSeconds: length.seconds, report: progress)
-            )
+            var last: CVPixelBuffer?
+            func append(_ pixels: CVPixelBuffer, at time: CMTime) throws {
+                guard adaptor.append(pixels, withPresentationTime: time) else {
+                    throw FinishError.writingFailed("Could not append a filtered frame")
+                }
+            }
+            videoPump = Pump(output: videoOutput, input: videoInput, label: "edit.filteredVideo") { sample in
+                guard let source = sample.imageBuffer, let time = presentationTime(sample) else { return }
+                guard let rendered = buffers.render(source, adjustments: edits.adjustments, pool: adaptor.pixelBufferPool) else {
+                    throw FinishError.writingFailed("Could not render a filtered frame")
+                }
+                try append(rendered, at: time)
+                last = rendered
+                report?(time)
+            } end: {
+                if let last, let lastTime, length - interval > lastTime { try append(last, at: length - interval) }
+            }
         } else {
             videoPump = Pump(
                 output: videoOutput, input: videoInput, label: "edit.video",
                 transform: { sample in
-                    let time = max(sample.presentationTimeStamp - start, .zero)
-                    guard time < length, videoTiming.accepts(time) else { return nil }
-                    return RecordingWriter.retimed(sample, to: time)
+                    guard let time = presentationTime(sample) else { return nil }
+                    return try retime(sample, to: time)
                 },
                 ending: { last in
                     // The last frame again a frame before the end, for a frame's length.
                     let time = length - interval
                     guard time > last.presentationTimeStamp else { return nil }
-                    return RecordingWriter.retimed(last, to: time, duration: interval)
+                    return try retime(last, to: time, duration: interval)
                 },
-                onSample: sampleProgress(totalSeconds: length.seconds, report: progress)
+                onSample: report
             )
         }
         let audioPump = audioOutput.flatMap { output in
@@ -167,7 +186,7 @@ extension RecordingFinisher {
                 Pump(output: output, input: input, label: "edit.audio", transform: { sample in
                     let time = sample.presentationTimeStamp - start
                     guard time >= .zero, time < length else { return nil }
-                    return RecordingWriter.retimed(sample, to: time)
+                    return try retime(sample, to: time)
                 })
             }
         }
@@ -176,137 +195,12 @@ extension RecordingFinisher {
             pixelWidth: format.width, pixelHeight: format.height, progress: progress
         )
     }
-}
 
-/// Renders each decoded video frame through `MediaColorAdjustments` into the writer adaptor's pixel buffer pool.
-private final class FilteredVideoPump: MediaPump, @unchecked Sendable {
-    private let output: AVAssetReaderOutput
-    private let input: AVAssetWriterInput
-    private let adaptor: AVAssetWriterInputPixelBufferAdaptor
-    private let adjustments: MediaColorAdjustments
-    private let start: CMTime
-    private let length: CMTime
-    private let interval: CMTime
-    private let onSample: (@Sendable (CMTime) -> Void)?
-    private let queue = DispatchQueue(label: "OhMyShot.finish.edit.filteredVideo")
-    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private let cancelled = Mutex(false)
-    private let timing = VideoTiming()
-    private var isDone = false
-    private var lastFrame: (buffer: CVPixelBuffer, time: CMTime)?
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    init(
-        output: AVAssetReaderOutput,
-        input: AVAssetWriterInput,
-        adaptor: AVAssetWriterInputPixelBufferAdaptor,
-        adjustments: MediaColorAdjustments,
-        start: CMTime,
-        length: CMTime,
-        interval: CMTime,
-        onSample: (@Sendable (CMTime) -> Void)?
-    ) {
-        self.output = output
-        self.input = input
-        self.adaptor = adaptor
-        self.adjustments = adjustments
-        self.start = start
-        self.length = length
-        self.interval = interval
-        self.onSample = onSample
-    }
-
-    private var isCancelled: Bool {
-        cancelled.withLock { $0 }
-    }
-
-    func cancel() {
-        cancelled.withLock { $0 = true }
-        queue.async { [self] in
-            finishIfNeeded(markInputFinished: false)
+    private static func retime(_ sample: CMSampleBuffer, to time: CMTime, duration: CMTime? = nil) throws -> CMSampleBuffer {
+        guard let copy = RecordingWriter.retimed(sample, to: time, duration: duration) else {
+            throw FinishError.writingFailed("Could not retime a sample")
         }
-    }
-
-    func run() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                guard !isDone, !isCancelled else {
-                    isDone = true
-                    continuation.resume()
-                    return
-                }
-                self.continuation = continuation
-                input.requestMediaDataWhenReady(on: queue) { [self] in
-                    guard !isDone else { return }
-                    if isCancelled {
-                        finishIfNeeded(markInputFinished: false)
-                        return
-                    }
-                    while input.isReadyForMoreMediaData {
-                        if isCancelled {
-                            finishIfNeeded(markInputFinished: false)
-                            return
-                        }
-                        guard let sample = output.copyNextSampleBuffer() else {
-                            if let last = lastFrame {
-                                let finalTime = length - interval
-                                if finalTime > last.time {
-                                    _ = adaptor.append(last.buffer, withPresentationTime: finalTime)
-                                }
-                            }
-                            finishIfNeeded(markInputFinished: true)
-                            return
-                        }
-                        guard let sourceBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-                        let time = max(sample.presentationTimeStamp - start, .zero)
-                        guard time < length, timing.accepts(time) else { continue }
-                        guard let filteredBuffer = render(sourceBuffer) else {
-                            finishIfNeeded(markInputFinished: false)
-                            return
-                        }
-                        if !adaptor.append(filteredBuffer, withPresentationTime: time) {
-                            finishIfNeeded(markInputFinished: false)
-                            return
-                        }
-                        lastFrame = (filteredBuffer, time)
-                        onSample?(time)
-                    }
-                }
-            }
-        }
-    }
-
-    private func render(_ sourceBuffer: CVPixelBuffer) -> CVPixelBuffer? {
-        var destination: CVPixelBuffer?
-        if let pool = adaptor.pixelBufferPool {
-            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &destination)
-        }
-        if destination == nil {
-            CVPixelBufferCreate(
-                kCFAllocatorDefault,
-                CVPixelBufferGetWidth(sourceBuffer),
-                CVPixelBufferGetHeight(sourceBuffer),
-                kCVPixelFormatType_32BGRA,
-                [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary,
-                &destination
-            )
-        }
-        guard let outputBuffer = destination else { return nil }
-        let ciInput = CIImage(cvPixelBuffer: sourceBuffer)
-        let ciOutput = adjustments.apply(to: ciInput)
-        MediaColorAdjustments.sharedContext.render(ciOutput, to: outputBuffer, bounds: ciInput.extent, colorSpace: colorSpace)
-        return outputBuffer
-    }
-
-    private func finishIfNeeded(markInputFinished: Bool) {
-        guard !isDone else { return }
-        if markInputFinished {
-            input.markAsFinished()
-        }
-        isDone = true
-        let active = continuation
-        continuation = nil
-        active?.resume()
+        return copy
     }
 }
 
@@ -319,17 +213,5 @@ extension RecordingQuality {
         case .medium: RecordingFormat.standardQuality
         case .low: 0.45
         }
-    }
-}
-
-/// The newest frame time written, so frames that would not move forward are left out. Touched only on the
-/// video pump's queue.
-private final class VideoTiming: @unchecked Sendable {
-    private var last: CMTime?
-
-    func accepts(_ time: CMTime) -> Bool {
-        if let last, time <= last { return false }
-        last = time
-        return true
     }
 }

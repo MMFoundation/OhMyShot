@@ -74,7 +74,9 @@ nonisolated public struct EdgeAnalysis: Equatable, Sendable {
                 }
             }
         }
-        guard let dominant = buckets.values.max(by: { $0.count < $1.count }), total > 0 else {
+        guard let dominant = buckets.max(by: {
+            $0.value.count != $1.value.count ? $0.value.count < $1.value.count : $0.key > $1.key
+        })?.value else {
             return EdgeAnalysis(opaque: opaque, edgeColor: nil, content: nil, canvasColor: canvasColor)
         }
         let edge = Pixel(

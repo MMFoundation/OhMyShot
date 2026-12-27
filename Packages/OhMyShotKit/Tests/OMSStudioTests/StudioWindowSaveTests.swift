@@ -47,19 +47,417 @@ private func waitForEvent(_ stream: AsyncStream<Void>, timeout: Duration = .seco
 @MainActor
 @Suite(.serialized)
 struct StudioWindowSaveTests {
-    private func window(folder: URL, retainsInHistory: Bool = true, save: @escaping (URL) -> URL?) -> (StudioWindowController, StudioDocument) {
-        let source = folder.appending(path: "source.mp4")
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "StudioWindowSaveTests-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func window(
+        folder: URL, retainsInHistory: Bool = true, duration: Double = 1, project: StudioProject = StudioProject(),
+        source: URL? = nil,
+        kept: @escaping (StudioProject) -> Void = { _ in },
+        makeGIF: ((URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil,
+        save: @escaping (URL) -> URL?
+    ) -> (StudioWindowController, StudioDocument) {
+        let source = source ?? folder.appending(path: "source.mp4")
         let document = StudioDocument(
-            source: source, telemetry: StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 1), project: StudioProject(), duration: 1,
+            source: source, telemetry: StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 1), project: project, duration: duration,
             recordingSize: CGSize(width: 160, height: 100), folder: folder, hasBeenExported: true, background: { _, _ in nil }
         )
         document.compositionLoader = { _, _ in throw CancellationError() }
         let controller = StudioWindowController(
-            document: document, title: "Studio", swatches: [], movie: nil,
-            actions: .init(keep: { _, _ in source }, copy: { _ in }, save: save, progress: { _ in }), retainsInHistory: retainsInHistory
+            document: document, title: "Studio", swatches: [], movie: source,
+            actions: .init(
+                keep: { _, snapshot in kept(snapshot); return source },
+                copy: { _ in Issue.record("Unexpected clipboard fallback") }, save: save, progress: { _ in }, makeGIF: makeGIF
+            ), retainsInHistory: retainsInHistory
         )
+        controller.renderMovie = { document, _, url, _ in
+            StudioExporter.Movie(url: url, pixelWidth: 160, pixelHeight: 100, duration: document.movieDuration, byteCount: 0)
+        }
         return (controller, document)
     }
+
+    private func closeAndWait(_ editor: StudioWindowController) async -> Bool {
+        let closed = AsyncStream<Void>.makeStream()
+        editor.closeIfSaved { saved in
+            if saved { closed.continuation.yield() }
+            closed.continuation.finish()
+        }
+        return await waitForEvent(closed.stream)
+    }
+
+    @Test func closeAndQuitUseTheCurrentHistorySettingAndDiscardOnlyTheConfirmedRevision() async throws {
+        for initial in [false, true] {
+            let folder = try temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (editor, doc) = window(folder: folder, retainsInHistory: initial) { _ in nil }
+            defer { doc.markExported(); editor.window?.close() }
+            var retained = initial
+            editor.currentHistoryRetention = { retained }
+            doc.project.aspect = .square
+            let confirmed = doc.project
+            for setting in [!initial, initial] {
+                retained = setting
+                #expect(editor.requiresExternalCopy == !setting)
+                #expect(try await editor.closeDecision(for: .keep) == (setting ? .keep : .confirmExternalCopy))
+                #expect(try await editor.closeDecision(for: .quit) == (setting ? .keep : .confirmExternalCopy))
+                #expect(try await editor.closeDecision(for: .discard(confirmed)) == (setting ? .keep : .discard))
+            }
+            retained = false
+            doc.project.padding = 0.23
+            #expect(try await editor.closeDecision(for: .discard(confirmed)) == .confirmExternalCopy)
+            // Exercise a policy change at the write boundary, after the initial close decision.
+            editor.currentHistoryRetention = { doc.hasPendingSave }
+            #expect(try await editor.closeDecision(for: .quit) == .confirmExternalCopy)
+            #expect(!doc.hasPendingSave)
+        }
+    }
+
+    @Test func externalCopyDecisionWaitsForBothSuccessfulAndFailedBackgroundLoads() async throws {
+        for valid in [false, true] {
+            let folder = try temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (editor, doc) = window(folder: folder, retainsInHistory: false) { $0 }
+            defer { doc.markExported(); editor.window?.close() }
+            try await doc.flushSave()
+            #expect(editor.saveCopy(doc.source) != nil)
+            let picture = folder.appending(path: "chosen.png")
+            if valid {
+                let bitmap = try #require(NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                ))
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: picture)
+            }
+            let gate = AsyncStream<Void>.makeStream()
+            editor.enqueueProjectEdit { document in
+                _ = await waitForEvent(gate.stream)
+                do {
+                    try await document.choosePicture(at: picture)
+                    #expect(valid)
+                } catch {
+                    #expect(!valid)
+                }
+            }
+            #expect(editor.hasPendingProjectSave)
+            let decision = Task { try await editor.closeDecision(for: .keep) }
+            gate.continuation.yield()
+            #expect(try await decision.value == (valid ? .confirmExternalCopy : .skipExport))
+            #expect((doc.lastPicture != nil) == valid)
+            try await doc.flushSave()
+        }
+    }
+
+    @Test func failedCloseDoesNotSkipExportForTheNextRevision() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var kept: [StudioProject] = []
+        let (editor, doc) = window(folder: folder, kept: { kept.append($0) }) { _ in nil }
+        try await doc.flushSave()
+        doc.setProjectWriter(StudioProjectWriter(write: { _, _ in throw CocoaError(.fileWriteNoPermission) }))
+        doc.project.padding = 0.23
+        let cancelled = doc.project
+        editor.cancelledExportProject = cancelled
+        for request in [StudioWindowController.CloseAction.keep, .skipExport(cancelled), .quit] {
+            await #expect(throws: CocoaError.self) { try await editor.closeDecision(for: request) }
+            #expect(doc.hasPendingSave)
+        }
+        doc.setProjectWriter(StudioProjectWriter())
+        #expect(try await editor.closeDecision(for: .keep) == .confirmCancelledExport)
+        #expect(doc.saveState == .saved)
+        #expect(try await editor.closeDecision(for: .skipExport(cancelled)) == .skipExport)
+        doc.project.padding = 0.24
+        #expect(try await editor.closeDecision(for: .skipExport(cancelled)) == .keep)
+        #expect(await closeAndWait(editor))
+        #expect(kept == [doc.project] && !doc.hasUnexportedChanges)
+    }
+
+    @Test func closeSavesAndExportsQueuedClipsInTheOrderChosen() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var kept: [StudioProject] = []
+        let (editor, doc) = window(folder: folder, kept: { kept.append($0) }) { _ in nil }
+        try await doc.flushSave()
+        let first = folder.appending(path: "first.mov")
+        let second = folder.appending(path: "second.mp4")
+        let started = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        doc.videoClipImporter = { source, destination in
+            try Data(source.lastPathComponent.utf8).write(to: destination)
+            if source == first {
+                started.continuation.yield()
+                _ = await waitForEvent(gate.stream)
+                return 3
+            }
+            return 5
+        }
+        editor.importVideoClip(from: first)
+        editor.importVideoClip(from: second)
+        #expect(editor.hasPendingProjectSave)
+        let closing = Task { await closeAndWait(editor) }
+        #expect(await waitForEvent(started.stream))
+        #expect(doc.project.clips.isEmpty && kept.isEmpty)
+        gate.continuation.yield()
+        #expect(await closing.value)
+        let saved = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+        #expect(saved.clips.map(\.sourceEnd) == [1, 3, 5])
+        #expect(saved == doc.project && kept == [saved])
+        #expect(!editor.hasPendingProjectSave)
+    }
+
+    @Test func delayedPauseRemovalIsSavedOnCloseAndSkippedAfterSplitOrForcedClose() async throws {
+        // A quiet track shorter than the recording leaves a non-silent (unknown) tail.
+        let source = try await StudioSoundTests.movie(seconds: 1.5, sounds: [(1, 0)])
+        defer { try? FileManager.default.removeItem(at: source) }
+        enum Scenario { case close, split, force }
+        for scenario in [Scenario.close, .split, .force] {
+            let folder = try temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (editor, doc) = window(folder: folder, duration: 4, source: source) { _ in nil }
+            try await doc.flushSave()
+            let gate = AsyncStream<Void>.makeStream()
+            let closed = AsyncStream<Void>.makeStream()
+            editor.enqueueProjectEdit { _ in _ = await waitForEvent(gate.stream) }
+            editor.model.removePauses()
+            editor.model.removePauses()
+            #expect(editor.model.detectingPauses && editor.hasPendingProjectSave)
+            if scenario == .split { _ = try #require(doc.splitAt(2)) }
+            if scenario == .force {
+                editor.onClose = { closed.continuation.yield() }
+                editor.window?.close()
+            } else {
+                editor.closeIfSaved { saved in
+                    if saved { closed.continuation.yield() }
+                    closed.continuation.finish()
+                }
+            }
+            gate.continuation.yield()
+            try #require(await waitForEvent(closed.stream))
+            #expect(!editor.model.detectingPauses && !editor.hasPendingProjectSave)
+            let reopened = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+            #expect(reopened == doc.project)
+            if scenario == .close {
+                #expect(reopened.cuts.count == 1 && editor.model.removedPauses == 1)
+            } else {
+                #expect(reopened.cuts.isEmpty && editor.model.removedPauses == nil)
+                #expect(reopened.clips.count == (scenario == .split ? 2 : 0))
+            }
+        }
+    }
+
+    @Test func forcedCloseCancelsRunningAndQueuedVideoImportsBeforeRelease() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (editor, doc) = window(folder: folder) { _ in nil }
+        try await doc.flushSave()
+        let copied = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let closed = AsyncStream<Void>.makeStream()
+        let first = folder.appending(path: "first.mp4")
+        doc.videoClipImporter = { source, destination in
+            #expect(source == first)
+            try Data("clip".utf8).write(to: destination)
+            copied.continuation.yield()
+            _ = await waitForEvent(gate.stream)
+            return 3
+        }
+        editor.onClose = { closed.continuation.yield() }
+        editor.importVideoClip(from: first)
+        editor.importVideoClip(from: folder.appending(path: "second.mp4"))
+        #expect(await waitForEvent(copied.stream))
+        editor.window?.close()
+        gate.continuation.yield()
+        #expect(await waitForEvent(closed.stream))
+        #expect(!editor.hasPendingProjectSave && doc.project.clips.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(!names.contains { $0.hasPrefix("clip-") })
+    }
+
+    @Test func closingWithoutHistoryCancelsGIFBeforeAskingForAnExternalCopy() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let started = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        var cancelled = false
+        let (editor, doc) = window(folder: folder, retainsInHistory: false, makeGIF: { _, _ in
+            started.continuation.yield()
+            _ = await waitForEvent(gate.stream)
+            cancelled = Task.isCancelled
+        }) { _ in nil }
+        defer { editor.window?.close() }
+        try await doc.flushSave()
+        editor.makeGIF()
+        #expect(await waitForEvent(started.stream))
+        #expect(try await editor.closeDecision(for: .keep) == .confirmExternalCopy)
+        #expect(cancelled && !editor.isMakingGIF)
+    }
+
+    @Test func rejectedClipboardWriteDoesNotFlashCopiedOrRetryTheLegacyAction() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (editor, doc) = window(folder: folder) { _ in nil }
+        defer { editor.window?.close() }
+        try await doc.flushSave()
+        let attempted = AsyncStream<Void>.makeStream()
+        editor.copyRecording = { url in
+            #expect(url == doc.source)
+            attempted.continuation.yield()
+            return false
+        }
+        editor.model.showCopyFeedback(.copied)
+        editor.copyMovie()
+        #expect(await waitForEvent(attempted.stream))
+        #expect(editor.model.copyFeedback == .failed)
+    }
+
+    private func arrow(in editor: StudioWindowController, forward: Bool, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        let window = try #require(editor.window)
+        let characters = String(try #require(UnicodeScalar(forward ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey)))
+        return try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: forward ? 124 : 123
+        ))
+    }
+
+    @Test func commandNudgesStayOnTheFocusedOccurrenceAcrossRepeatsAndSplits() async throws {
+        for split in [false, true] {
+            let folder = try temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let mask = StudioProject.RedactionMask(start: 2, end: 6, rect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+            let clips: [StudioProject.TimelineClip] = [
+                .init(sourceStart: 0, sourceEnd: split ? 4 : 10),
+                .init(sourceStart: split ? 4 : 0, sourceEnd: 10, speed: 2)
+            ]
+            let (editor, doc) = window(folder: folder, duration: 10, project: .init(redactions: [mask], clips: clips)) { _ in nil }
+            defer { doc.markExported(); editor.window?.close() }
+            let second = try #require(doc.redactionSpans.last)
+            #expect(second.id.clip == clips[1].id)
+            doc.selection = .redaction(mask.id)
+            editor.model.focusedRedactionSpan = second.id
+            editor.seek(toRecordingTime: split ? 2 : second.start)
+            let right = try arrow(in: editor, forward: true, modifiers: .command)
+            let frame = 1 / Double(doc.project.resolvedFramesPerSecond)
+            for index in 1...3 {
+                #expect(editor.handleKeyDown(right))
+                let edited = try #require(doc.project.redactions.first)
+                #expect(abs(edited.start - ((split ? 4 : 2) + Double(index) * 2 * frame)) < 1e-8)
+                #expect(abs(doc.time - (second.start + Double(index) * frame)) < 1e-8)
+                #expect(editor.model.focusedRedactionSpan == second.id)
+            }
+            doc.selection = .none
+            #expect(!editor.handleKeyDown(right))
+            try await doc.flushSave()
+        }
+    }
+
+    @Test func frameAndArrowCommandsMoveThroughAFreezeInBothDirections() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let project = StudioProject(freezeFrames: [.init(at: 3, duration: 2)])
+        let (editor, doc) = window(folder: folder, duration: 8, project: project) { _ in nil }
+        defer { doc.markExported(); editor.window?.close() }
+        editor.seek(toRecordingTime: 3)
+        #expect(editor.currentMovieTime == 5)
+        let frame = 1 / Double(doc.project.resolvedFramesPerSecond)
+        for count in 1...3 {
+            editor.stepFrame(forward: false)
+            #expect(abs(editor.currentMovieTime - (5 - Double(count) * frame)) < 1e-8)
+            #expect(doc.time == 3)
+        }
+        editor.stepFrame(forward: true)
+        #expect(abs(editor.currentMovieTime - (5 - 2 * frame)) < 1e-8)
+        let left = try arrow(in: editor, forward: false)
+        let right = try arrow(in: editor, forward: true, modifiers: .shift)
+        editor.seek(toMovieTime: 4)
+        #expect(editor.handleKeyDown(left))
+        #expect(editor.handleKeyDown(left))
+        #expect(abs(editor.currentMovieTime - 3.8) < 1e-8 && doc.time == 3)
+        let firstPosition = TransportBar.spokenPosition(of: doc, controller: editor)
+        #expect(firstPosition != TransportBar.spokenPosition(of: doc, controller: nil))
+        #expect(editor.handleKeyDown(right))
+        #expect(abs(editor.currentMovieTime - 4.8) < 1e-8 && doc.time == 3)
+        #expect(firstPosition != TransportBar.spokenPosition(of: doc, controller: editor))
+        editor.seek(toRecordingTime: 1)
+        #expect(editor.currentMovieTime == 1)
+        try await doc.flushSave()
+    }
+
+    @Test func arrowSeeksReachPastThePrimaryBeforeAndAfterPreviewFailure() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let project = StudioProject(clips: [
+            .init(sourceStart: 0, sourceEnd: 2), .init(mediaAsset: "external.mov", sourceStart: 0, sourceEnd: 10)
+        ])
+        let (editor, doc) = window(folder: folder, duration: 2, project: project) { _ in nil }
+        defer { editor.window?.close() }
+        let right = try arrow(in: editor, forward: true, modifiers: .shift)
+        editor.seek(toMovieTime: 6)
+        #expect(doc.composition == nil && editor.handleKeyDown(right))
+        #expect(editor.currentMovieTime == 7)
+        doc.previewFailed("Missing preview")
+        #expect(editor.handleKeyDown(right) && editor.currentMovieTime == 8)
+        editor.seek(toMovieTime: 12)
+        #expect(editor.handleKeyDown(right) && editor.currentMovieTime == 12)
+        try await doc.flushSave()
+    }
+
+    @Test func clipNavigationUsesMovieStartsAndAPausedPlayheadStaysWithinEdits() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clips: [StudioProject.TimelineClip] = [
+            .init(sourceStart: 0, sourceEnd: 5),
+            .init(sourceStart: 5, sourceEnd: 10, transitionIn: .crossfade, transitionDuration: 0.5)
+        ]
+        let (editor, doc) = window(folder: folder, duration: 10, project: .init(clips: clips)) { _ in nil }
+        defer { doc.markExported(); editor.window?.close() }
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        doc.undoManagerProvider = { undo }
+        let next = try arrow(in: editor, forward: true, modifiers: .option)
+        let previous = try arrow(in: editor, forward: false, modifiers: .option)
+        #expect(editor.handleKeyDown(next) && doc.selectedClip == clips[0].id)
+        #expect(editor.handleKeyDown(next) && doc.selectedClip == clips[1].id)
+        #expect(doc.time == 4.5 && editor.model.revealRequest?.time == 4.5)
+        editor.mark(start: true)
+        #expect(doc.selectedClip == clips[1].id)
+        #expect(editor.handleKeyDown(previous) && doc.selectedClip == clips[0].id)
+        editor.seek(toMovieTime: 8)
+        undo.beginUndoGrouping()
+        doc.deleteClip(clips[1].id)
+        undo.endUndoGrouping()
+        #expect(!doc.isPlaying && doc.time == 5 && editor.currentMovieTime == 5)
+        undo.undo()
+        #expect(doc.timelineDuration == 9.5 && editor.currentMovieTime == doc.time)
+        editor.seek(toMovieTime: 8)
+        undo.beginUndoGrouping()
+        doc.updateClip(clips[1].id) { $0.speed = 2 }
+        undo.endUndoGrouping()
+        #expect(doc.time == 7 && editor.currentMovieTime == 7)
+        undo.undo()
+        #expect(doc.time == 7 && editor.currentMovieTime == 7)
+        try await doc.flushSave()
+    }
+
+    #if DEBUG
+    @Test func keyboardChecksFailClosedAndChooseADistinctHundredth() throws {
+        let defaults = StudioWindowController.keyboardCheckDefaults
+        #expect(defaults.count == 15 && defaults.values.allSatisfy { !$0 })
+        for key in ["timeFieldFocus", "timeFieldSet", "returnCommitsTime", "playheadAXIncrement", "playheadAXMoves",
+                    "deleteRemovesChosenZoom", "undoRestoresZoom", "deleteCutsRange", "undoRestoresRange"] {
+            #expect(defaults[key] == false)
+        }
+        let minimum = StudioProject.shortestZoom
+        var zoom = StudioProject.Zoom(start: 0, end: minimum, scale: 2, isAutomatic: false)
+        #expect(StudioWindowController.debugAlternativeStart(for: zoom) == nil)
+        zoom.start = 1.234
+        zoom.end = zoom.start + minimum
+        let target = try #require(StudioWindowController.debugAlternativeStart(for: zoom))
+        #expect(target != StudioTimeInput.format(zoom.start))
+        #expect(try #require(StudioTimeInput.parse(target)) < zoom.start)
+    }
+    #endif
 
     @Test func aNoHistoryCloseOffersExternalCopiesOrExplicitDiscard() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -69,7 +467,7 @@ struct StudioWindowSaveTests {
         defer { doc.markExported(); editor.window?.close(); doc.releasePreview() }
         #expect(editor.requiresExternalCopy)
         let alert = StudioWindowController.externalCopyAlert()
-        #expect(alert.buttons.map(\.title).count == 4)
+        try #require(alert.buttons.count == 4)
         #expect(alert.buttons[2].hasDestructiveAction && alert.buttons[3].keyEquivalent == "\u{1b}")
         #expect(!alert.informativeText.contains("reopen"))
         #expect(editor.saveCopy(doc.source) != nil && !editor.requiresExternalCopy)
@@ -189,16 +587,13 @@ struct StudioWindowSaveTests {
         #expect(reportedCurrentness == [true])
 
         let canceled = await editor.saveCopyAs(from: source, to: nil)
-        if case .some = canceled { #expect(Bool(false), "Canceled Save As reported a result") }
+        #expect(canceled == nil)
         #expect(reportedURLs == [saved])
         #expect(reportedCurrentness == [true])
 
         let destination = folder.appending(path: "saved-as.mp4")
         let copied = await editor.saveCopyAs(from: source, to: destination)
-        guard case .saved(let copiedURL)? = copied else {
-            #expect(Bool(false), "Save As should complete")
-            return
-        }
+        let copiedURL = try #require(copied?.url)
         #expect(copiedURL == destination)
         #expect(reportedURLs == [saved, destination])
         #expect(reportedCurrentness == [true, true])
@@ -213,10 +608,7 @@ struct StudioWindowSaveTests {
 
         let missing = folder.appending(path: "missing.mp4")
         let failed = await editor.saveCopyAs(from: missing, to: folder.appending(path: "failed.mp4"))
-        guard case .failed? = failed else {
-            #expect(Bool(false), "A failed copy should return a failure")
-            return
-        }
+        _ = try #require(failed?.failure)
         #expect(reportedURLs == [saved, destination])
         #expect(reportedCurrentness == [true, true])
         try await document.flushSave()

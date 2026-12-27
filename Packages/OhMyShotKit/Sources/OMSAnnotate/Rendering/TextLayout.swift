@@ -8,8 +8,6 @@ import Foundation
 nonisolated struct TextLayout {
     let font: CTFont
     let lines: [CTLine]
-    /// Each line's advance, trailing spaces excluded.
-    let lineWidths: [CGFloat]
     let lineHeight: CGFloat
     /// From the top of a line to its baseline.
     let baseline: CGFloat
@@ -78,8 +76,9 @@ nonisolated struct TextLayout {
             }
         }
         self.lines = lines
-        lineWidths = lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth($0)) }
-        let width = wrapWidth ?? lineWidths.max() ?? 0
+        let width = wrapWidth ?? lines.lazy.map {
+            CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth($0))
+        }.max() ?? 0
         textSize = CGSize(width: ceil(max(width, 1)), height: lineHeight * CGFloat(max(lines.count, 1)))
         inset = switch block.look {
         case .plain: .zero

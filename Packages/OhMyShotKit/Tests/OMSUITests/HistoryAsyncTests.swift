@@ -6,17 +6,16 @@ import Testing
 
 @MainActor
 struct HistoryAsyncTests {
+    private let preferences = UITestPreferences()
+
     private func model(
         items: [HistoryItem] = [], itemsLoader: HistoryModel.ItemsLoader? = nil,
         searcher: HistoryModel.Searcher? = nil, thumbnailLoader: HistoryModel.ThumbnailLoader? = nil
-    ) -> HistoryModel {
+    ) throws -> HistoryModel {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryAsync-\(UUID())"))
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        let actions = HistoryActions.inert
         let model = HistoryModel(
-            store: store, settings: SettingsStore(defaults: UserDefaults()), actions: actions,
+            store: store, settings: SettingsStore(defaults: try preferences.make()), actions: actions,
             textLoader: { items, _ in
                 var folding = HistorySearch.Folding()
                 return Dictionary(uniqueKeysWithValues: items.map {
@@ -32,10 +31,10 @@ struct HistoryAsyncTests {
         HistoryItem(kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: "Safari", fileName: name)
     }
 
-    @Test func directoryChangesCoalesceAndOnlyTheNewestListingCanPublish() async {
+    @Test func directoryChangesCoalesceAndOnlyTheNewestListingCanPublish() async throws {
         let loader = DirectoryLoader()
         let existing = item("existing"), newest = item("newest")
-        let model = model(items: [existing], itemsLoader: { _ in await loader.read() })
+        let model = try model(items: [existing], itemsLoader: { _ in await loader.read() })
         defer { model.release() }
         model.selection = [existing.id]
         model.focus = existing.id
@@ -58,17 +57,20 @@ struct HistoryAsyncTests {
         #expect(loader.requests.count == 2)
     }
 
-    @Test func closingRejectsAnUncooperativeDirectoryLoader() async {
+    @Test func closingRejectsAnUncooperativeDirectoryLoader() async throws {
         let loader = DirectoryLoader()
-        let model = model(itemsLoader: { _ in await loader.read() })
+        let model = try model(itemsLoader: { _ in await loader.read() })
         model.reload()
-        await loader.waitForCount(1)
+        try await requireEventually { loader.requests.count == 1 }
         let pending = model.pendingWork()
+        loader.suspends = false
         model.release()
         loader.finish(0, items: [item("late")])
         await pending.value
         #expect(model.items.isEmpty && !model.isReloading)
         model.reload()
+        #expect(!model.isReloading)
+        await model.pendingWork().value
         #expect(loader.requests.count == 1)
     }
 
@@ -76,7 +78,7 @@ struct HistoryAsyncTests {
         let directory = DirectoryLoader(), thumbnails = ThumbnailLoader()
         let old = item("old.png")
         let newer = HistoryItem(id: old.id, kind: .screenshot, pixelWidth: 2, pixelHeight: 1, appName: "Safari", fileName: "new.png")
-        let model = model(
+        let model = try model(
             items: [old], itemsLoader: { _ in await directory.read() }, thumbnailLoader: { url in await thumbnails.read(url) }
         )
         defer { model.release() }
@@ -103,7 +105,7 @@ struct HistoryAsyncTests {
     @Test func oldSearchResultsCannotReplaceANewerQueryOrAClearedQuery() async throws {
         let searcher = Searcher()
         let first = item("first"), second = item("second")
-        let model = model(items: [first, second], searcher: { query, _, _ in try await searcher.read(query) })
+        let model = try model(items: [first, second], searcher: { query, _, _ in try await searcher.read(query) })
         defer { model.release() }
         model.query = "first"
         await searcher.waitForCount(1)
@@ -127,9 +129,9 @@ struct HistoryAsyncTests {
         #expect(model.matches == nil && model.visibleItems.count == 2)
     }
 
-    @Test func onlyVisibleCardsBuildExcerptsAndInvalidationHidesOldTextImmediately() async {
+    @Test func onlyVisibleCardsBuildExcerptsAndInvalidationHidesOldTextImmediately() async throws {
         let first = item("first"), second = item("second")
-        let model = model(items: [first, second])
+        let model = try model(items: [first, second])
         defer { model.release() }
         model.query = "searchable"
         model.loadText(of: [first.id, second.id])
@@ -167,23 +169,28 @@ struct HistoryAsyncTests {
     @Test func closingCancelsAPendingSearchWithoutPublishingItsResult() async throws {
         let searcher = Searcher()
         let capture = item("capture")
-        let model = model(items: [capture], searcher: { query, _, _ in try await searcher.read(query) })
+        let model = try model(items: [capture], searcher: { query, _, _ in try await searcher.read(query) })
         model.query = "late"
-        await searcher.waitForCount(1)
+        try await requireEventually { searcher.requests.count == 1 }
         let pending = model.pendingWork()
+        searcher.suspends = false
         model.release()
         searcher.finish(0, ids: [capture.id])
         await pending.value
         #expect(model.matches == nil && !model.isSearchPending)
         model.query = "another"
+        #expect(!model.isSearchPending)
+        await model.pendingWork().value
         #expect(searcher.requests.count == 1)
     }
 
     private final class DirectoryLoader {
+        var suspends = true
         var requests: [CheckedContinuation<[HistoryItem], Never>?] = []
         private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
         func read() async -> [HistoryItem] {
-            await withCheckedContinuation { continuation in
+            guard suspends else { requests.append(nil); return [] }
+            return await withCheckedContinuation { continuation in
                 requests.append(continuation)
                 let ready = waiters.filter { requests.count >= $0.0 }
                 waiters.removeAll { requests.count >= $0.0 }
@@ -202,10 +209,12 @@ struct HistoryAsyncTests {
     }
 
     private final class Searcher {
+        var suspends = true
         var requests: [(String, CheckedContinuation<HistorySearchIndex.Result, Error>?)] = []
         private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
         func read(_ query: String) async throws -> HistorySearchIndex.Result {
-            try await withCheckedThrowingContinuation { continuation in
+            guard suspends else { requests.append((query, nil)); throw CancellationError() }
+            return try await withCheckedThrowingContinuation { continuation in
                 requests.append((query, continuation))
                 let ready = waiters.filter { requests.count >= $0.0 }
                 waiters.removeAll { requests.count >= $0.0 }

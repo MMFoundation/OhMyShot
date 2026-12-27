@@ -61,6 +61,7 @@ final class LayoutPopoverModel {
 
     func apply(_ preset: LayoutPreset) {
         let next = preset.apply(preservingColor: config.color, opacity: config.opacity)
+        guard next != config else { return }
         config = next
         onApplyPreset?(preset)
     }
@@ -81,21 +82,12 @@ final class LayoutPopoverModel {
 /// responsive container breakpoints, color, and opacity).
 struct ScreenGuidesLayoutPopoverView: View {
     @Bindable var model: LayoutPopoverModel
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.locale) private var locale
 
     private static let width: CGFloat = 336
 
-    private static let containerPresets: [(id: String, width: CGFloat?)] = [
-        ("full", nil),
-        ("1440", 1440),
-        ("1280", 1280),
-        ("1024", 1024),
-        ("768", 768),
-        ("390", 390),
-    ]
-
+    private static let containerPresets: [CGFloat?] = [nil, 1440, 1280, 1024, 768, 390]
     private static let gridSpacingPresets: [CGFloat] = [4, 8, 12, 16, 24, 32, 64]
     private static let layoutColors = ScreenGuidesController.colors
 
@@ -178,7 +170,7 @@ struct ScreenGuidesLayoutPopoverView: View {
     }
 
     private var modePicker: some View {
-        LayoutModeSegmentedControl(
+        NativeSegmentedControl(
             selection: Binding(
                 get: { model.config.kind },
                 set: { kind in
@@ -188,13 +180,13 @@ struct ScreenGuidesLayoutPopoverView: View {
                     }
                 }
             ),
-            labels: [
+            options: [
                 (.columns, localized("Columns")),
                 (.grid, localized("Grid")),
                 (.columnsAndGrid, localized("Both")),
                 (.baseline, localized("Baseline")),
             ],
-            accessibilityLabel: localized("Type")
+            accessibilityLabel: localized("Type"), distribution: .fillProportionally
         )
         .frame(maxWidth: .infinity)
         .frame(height: 24)
@@ -207,7 +199,6 @@ struct ScreenGuidesLayoutPopoverView: View {
             GroupedPopoverCard {
                 stepperRow(
                     title: Text("Columns", bundle: .module),
-                    accessibilityTitle: localized("Columns"),
                     valueText: Text(verbatim: "\(model.config.columnCount)"),
                     value: Binding(
                         get: { model.config.columnCount },
@@ -218,7 +209,6 @@ struct ScreenGuidesLayoutPopoverView: View {
                 rowDivider
                 stepperRow(
                     title: Text("Gutter", bundle: .module),
-                    accessibilityTitle: localized("Gutter"),
                     valueText: Text(verbatim: model.reading(model.config.columnGutter)),
                     value: Binding(
                         get: { Int(model.config.columnGutter) },
@@ -230,7 +220,6 @@ struct ScreenGuidesLayoutPopoverView: View {
                 rowDivider
                 stepperRow(
                     title: Text("Margin", bundle: .module),
-                    accessibilityTitle: localized("Margin"),
                     valueText: Text(verbatim: model.reading(model.config.columnMargin)),
                     value: Binding(
                         get: { Int(model.config.columnMargin) },
@@ -242,7 +231,6 @@ struct ScreenGuidesLayoutPopoverView: View {
                 rowDivider
                 stepperRow(
                     title: Text("Rows", bundle: .module),
-                    accessibilityTitle: localized("Rows"),
                     valueText: model.config.rowCount == 0
                         ? Text("Off", bundle: .module)
                         : Text(verbatim: "\(model.config.rowCount)"),
@@ -264,7 +252,6 @@ struct ScreenGuidesLayoutPopoverView: View {
                 rowDivider
                 stepperRow(
                     title: Text("Major line", bundle: .module),
-                    accessibilityTitle: localized("Major line"),
                     valueText: model.config.gridSubdivisions <= 1
                         ? Text("Off", bundle: .module)
                         : Text("Every \(model.config.gridSubdivisions)", bundle: .module),
@@ -296,21 +283,14 @@ struct ScreenGuidesLayoutPopoverView: View {
                 .foregroundStyle(.secondary)
             }
             LayoutOptionStrip {
-                ForEach(Self.containerPresets, id: \.id) { option in
-                    let isSelected = model.config.maxContainerWidth == option.width
+                ForEach(Self.containerPresets, id: \.self) { width in
                     LayoutStripChoice(
-                        isSelected: isSelected,
-                        accessibilityLabel: option.width == nil ? localized("Full") : option.id
+                        title: width.map(model.reading) ?? localized("Full"),
+                        isSelected: model.config.maxContainerWidth == width
                     ) {
                         model.update {
-                            $0.maxContainerWidth = option.width
+                            $0.maxContainerWidth = width
                             $0.isEnabled = true
-                        }
-                    } label: {
-                        if option.width == nil {
-                            Text("Full", bundle: .module)
-                        } else {
-                            Text(verbatim: option.id)
                         }
                     }
                 }
@@ -341,21 +321,17 @@ struct ScreenGuidesLayoutPopoverView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
+                .accessibilityElement(children: .combine)
                 .accessibilityLabel(Text("Spacing", bundle: .module))
+                .accessibilityValue(Text(verbatim: model.reading(model.config.gridSpacing)))
             }
             LayoutOptionStrip {
                 ForEach(Self.gridSpacingPresets, id: \.self) { step in
-                    let isSelected = Int(model.config.gridSpacing) == Int(step)
-                    LayoutStripChoice(
-                        isSelected: isSelected,
-                        accessibilityLabel: model.reading(step)
-                    ) {
+                    LayoutStripChoice(title: model.reading(step), isSelected: model.config.gridSpacing == step) {
                         model.update {
                             $0.gridSpacing = step
                             $0.isEnabled = true
                         }
-                    } label: {
-                        Text(verbatim: "\(Int(step))")
                     }
                 }
             }
@@ -439,7 +415,6 @@ struct ScreenGuidesLayoutPopoverView: View {
 
     private func stepperRow(
         title: Text,
-        accessibilityTitle: String,
         valueText: Text,
         isMutedValue: Bool = false,
         value: Binding<Int>,
@@ -458,7 +433,9 @@ struct ScreenGuidesLayoutPopoverView: View {
             }
             .labelsHidden()
             .controlSize(.small)
-            .accessibilityLabel(Text(verbatim: accessibilityTitle))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(title)
+            .accessibilityValue(valueText)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -534,7 +511,7 @@ private struct LayoutPresetChip: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                     .accessibilityHidden(true)
-                Text(preset.localizedKey, bundle: .module)
+                Text(verbatim: localizedTitle)
                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -578,11 +555,10 @@ private struct LayoutOptionStrip<Content: View>: View {
 }
 
 /// One pill inside `LayoutOptionStrip`: elevated surface + accent highlight when chosen, clearly readable even when inactive.
-private struct LayoutStripChoice<Label: View>: View {
+private struct LayoutStripChoice: View {
+    let title: String
     let isSelected: Bool
-    let accessibilityLabel: String
     let action: () -> Void
-    @ViewBuilder let label: Label
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -604,7 +580,7 @@ private struct LayoutStripChoice<Label: View>: View {
             Color.primary.opacity(0.82)
         }
         Button(action: action) {
-            label
+            Text(verbatim: title)
                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(labelColor)
@@ -627,7 +603,7 @@ private struct LayoutStripChoice<Label: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        .accessibilityLabel(Text(verbatim: title))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -682,84 +658,9 @@ private struct LayoutColorSwatch: View {
     }
 }
 
-/// Full-width native `NSSegmentedControl` using `.fillProportionally` so short localized labels (e.g. Chinese) span
-/// edge-to-edge without an empty trailing gap and longer localized labels (e.g. French/Spanish) do not clip.
-private struct LayoutModeSegmentedControl: NSViewRepresentable {
-    @Binding var selection: LayoutOverlayConfig.Kind
-    let labels: [(LayoutOverlayConfig.Kind, String)]
-    let accessibilityLabel: String
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection, kinds: labels.map(\.0))
-    }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(
-            labels: labels.map(\.1),
-            trackingMode: .selectOne,
-            target: context.coordinator,
-            action: #selector(Coordinator.changed(_:))
-        )
-        control.segmentDistribution = .fillProportionally
-        control.controlSize = .regular
-        control.setAccessibilityLabel(accessibilityLabel)
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sync(control)
-        return control
-    }
-
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.selection = $selection
-        context.coordinator.kinds = labels.map(\.0)
-        if control.segmentCount != labels.count {
-            control.segmentCount = labels.count
-        }
-        for (index, (_, title)) in labels.enumerated() where control.label(forSegment: index) != title {
-            control.setLabel(title, forSegment: index)
-        }
-        control.setAccessibilityLabel(accessibilityLabel)
-        sync(control)
-    }
-
-    private func sync(_ control: NSSegmentedControl) {
-        if let index = labels.firstIndex(where: { $0.0 == selection }), control.selectedSegment != index {
-            control.selectedSegment = index
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var selection: Binding<LayoutOverlayConfig.Kind>
-        var kinds: [LayoutOverlayConfig.Kind]
-
-        init(selection: Binding<LayoutOverlayConfig.Kind>, kinds: [LayoutOverlayConfig.Kind]) {
-            self.selection = selection
-            self.kinds = kinds
-        }
-
-        @objc func changed(_ sender: NSSegmentedControl) {
-            let index = sender.selectedSegment
-            guard kinds.indices.contains(index) else { return }
-            selection.wrappedValue = kinds[index]
-        }
-    }
-}
-
 extension LayoutPreset {
     var title: String {
         title(locale: .current)
-    }
-
-    var localizedKey: LocalizedStringKey {
-        switch self {
-        case .grid8pt: "8 pt Grid"
-        case .columns12Web1280: "12-Col (1280)"
-        case .columns12Full: "12-Col Full"
-        case .columns4Mobile390: "4-Col (390)"
-        case .ruleOfThirds: "Rule of Thirds"
-        case .baseline8pt: "8 pt Baseline"
-        }
     }
 
     func title(locale: Locale) -> String {

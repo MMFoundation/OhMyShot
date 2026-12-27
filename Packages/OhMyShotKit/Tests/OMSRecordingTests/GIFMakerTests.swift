@@ -58,6 +58,7 @@ struct GIFMakerTests {
         let frames = try Self.frames(of: url)
         #expect(frames.map(\.delay).reduce(0, +) == 120_100)
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        try #require(frames.count >= 3)
         for index in 1..<frames.count {
             let picture = try #require(CGImageSourceCreateImageAtIndex(source, index, nil))
             #expect(abs(try Self.gray(of: picture, x: 1, y: 1) - 64) < 4)
@@ -66,9 +67,9 @@ struct GIFMakerTests {
     }
 
     @Test func aTwentyMinuteStillMovieKeepsItsFullGIFDuration() async throws {
-        let movie = try await Self.movie(seconds: 1_200) { second in
-            second == 0 ? [TestMedia.frame(at: 0, gray: 100), TestMedia.frame(at: 1_199, gray: 100)] : []
-        }
+        let movie = try await Self.movie(seconds: 1_200, frames: [
+            TestMedia.frame(at: 0, gray: 100), TestMedia.frame(at: 1_199, gray: 100),
+        ])
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
         let gif = try await GIFMaker.make(from: movie, to: url, options: .init(framesPerSecond: 10))
@@ -79,9 +80,7 @@ struct GIFMakerTests {
     }
 
     @Test func aStillStretchIsOneFrameShownForAsLong() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            [TestMedia.frame(at: 0, gray: 40), TestMedia.frame(at: 1, gray: 200)].filter { _ in second == 0 }
-        }
+        let movie = try await Self.movie(seconds: 2, frames: [TestMedia.frame(at: 0, gray: 40), TestMedia.frame(at: 1, gray: 200)])
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -99,12 +98,10 @@ struct GIFMakerTests {
     }
 
     @Test func onlyWhatChangedIsWritten() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            second == 0 ? [
-                TestMedia.frame(at: 0, gray: 128),
-                TestMedia.frame(at: 1, gray: 128, squares: [(x: 100, y: 80, size: 40, gray: 235)]),
-            ] : []
-        }
+        let movie = try await Self.movie(seconds: 2, frames: [
+            TestMedia.frame(at: 0, gray: 128),
+            TestMedia.frame(at: 1, gray: 128, squares: [(x: 100, y: 80, size: 40, gray: 235)]),
+        ])
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -124,12 +121,10 @@ struct GIFMakerTests {
     }
 
     @Test func changesFarApartLeaveWhatIsBetweenThemTransparent() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            second == 0 ? [
-                TestMedia.frame(at: 0, gray: 128),
-                TestMedia.frame(at: 1, gray: 128, squares: [(x: 8, y: 8, size: 16, gray: 235), (x: 296, y: 216, size: 16, gray: 30)]),
-            ] : []
-        }
+        let movie = try await Self.movie(seconds: 2, frames: [
+            TestMedia.frame(at: 0, gray: 128),
+            TestMedia.frame(at: 1, gray: 128, squares: [(x: 8, y: 8, size: 16, gray: 235), (x: 296, y: 216, size: 16, gray: 30)]),
+        ])
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -148,9 +143,7 @@ struct GIFMakerTests {
     }
 
     @Test func aPartScaledDown() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            second == 0 ? (0..<20).map { TestMedia.frame(at: Double($0) / 10, gray: UInt8(40 + $0 * 8)) } : []
-        }
+        let movie = try await Self.movie(seconds: 2, frames: Self.ramp())
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -169,9 +162,7 @@ struct GIFMakerTests {
     }
 
     @Test func cancellingRemovesTheFile() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            second == 0 ? (0..<20).map { TestMedia.frame(at: Double($0) / 10, gray: UInt8(40 + $0 * 8)) } : []
-        }
+        let movie = try await Self.movie(seconds: 2, frames: Self.ramp())
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -182,18 +173,17 @@ struct GIFMakerTests {
     }
 
     @Test func cancellingOnceEveryFrameIsReadStillRemovesTheFile() async throws {
-        let movie = try await Self.movie(seconds: 2) { second in
-            second == 0 ? (0..<20).map { TestMedia.frame(at: Double($0) / 10, gray: UInt8(40 + $0 * 8)) } : []
-        }
+        let movie = try await Self.movie(seconds: 2, frames: Self.ramp())
         let url = Self.temporaryGIF()
         defer { [movie, url].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         // Cancelled as the last frame read is told, whichever it is (the writer may end the movie with the last frame
         // again): every frame has been read, and the ticks after it are still to be written.
-        let last = try await Self.lastFrameTime(of: movie)
+        let video = try await TestMedia.videoSamples(of: movie)
+        try #require(video.count >= 20 && video.lastTime >= 1.9)
         let task = Task {
             try await GIFMaker.make(from: movie, to: url) { fraction in
-                if fraction >= last / 2 - 0.001, fraction < 1 { withUnsafeCurrentTask { $0?.cancel() } }
+                if fraction >= video.lastTime / 2 - 0.001, fraction < 1 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
@@ -253,36 +243,40 @@ struct GIFMakerTests {
         #expect(Timeline(framesPerSecond: 120, length: 1).framesPerSecond == 50)
     }
 
-    // MARK: Helpers
-
-    /// A movie of `seconds` written as a recording is: each second's frames come from `frames(second)`.
-    private static func movie(seconds: Int, frames: (Int) -> [CMSampleBuffer]) async throws -> URL {
-        let url = TestMedia.temporaryMovie()
-        let writer = try TestMedia.writer(url: url)
-        for second in 0..<seconds {
-            for frame in frames(second) {
-                nonisolated(unsafe) let sample = frame
-                try await TestMedia.append(sample, to: writer)
-            }
-        }
-        try await writer.finish(at: TestMedia.time(Double(seconds)))
-        return url
+    @Test func aMissingGraphicControlDoesNotInheritThePreviousFramesSettings() throws {
+        let frames = try Self.frames(in: Self.twoImages)
+        #expect(frames.map(\.delay) == [100, 0])
+        #expect(frames.map(\.transparent) == [true, false])
     }
 
-    /// When the movie's last frame shows, in seconds from its start.
-    private static func lastFrameTime(of url: URL) async throws -> Double {
-        let asset = AVURLAsset(url: url)
-        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        reader.add(output)
-        reader.startReading()
-        var last = 0.0
-        // The reader also hands out markers without data, which are no frames.
-        while let sample = output.copyNextSampleBuffer() {
-            if CMSampleBufferGetDataBuffer(sample) != nil { last = max(last, sample.presentationTimeStamp.seconds) }
+    @Test func incompleteBlocksAndUnknownTagsAreNotTrailers() {
+        let data = Self.twoImages
+        for end in data.indices {
+            #expect(throws: GIFReadError.malformed) { try Self.frames(in: Array(data.prefix(end))) }
         }
-        return last
+        #expect(throws: GIFReadError.malformed) { try Self.frames(in: data.dropLast() + [0x7F, 0x3B]) }
+    }
+
+    // MARK: Helpers
+
+    /// Two one-pixel images with local palettes. Only the first has a graphic control.
+    private static var twoImages: [UInt8] {
+        let header = Array("GIF89a".utf8) + [1, 0, 1, 0, 0, 0, 0]
+        let control: [UInt8] = [0x21, 0xF9, 4, 5, 100, 0, 0, 0]
+        let image: [UInt8] = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0, 0, 0, 255, 255, 255, 2, 2, 0x44, 1, 0]
+        return header + control + image + image + [0x3B]
+    }
+
+    private static func ramp() -> [CMSampleBuffer] {
+        (0..<20).map { TestMedia.frame(at: Double($0) / 10, gray: UInt8(40 + $0 * 8)) }
+    }
+
+    private static func movie(seconds: Int, frames: sending [CMSampleBuffer]) async throws -> URL {
+        let url = TestMedia.temporaryMovie()
+        let writer = try TestMedia.writer(url: url)
+        try await TestMedia.append(frames, to: writer)
+        try await writer.finish(at: TestMedia.time(Double(seconds)))
+        return url
     }
 
     private static func temporaryGIF() -> URL {
@@ -293,34 +287,73 @@ struct GIFMakerTests {
         try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     }
 
-    /// Each frame's place, how long it shows (in hundredths of a second), and whether it has a transparent
-    /// index, read from the file's blocks.
-    private static func frames(of url: URL) throws -> [(x: Int, y: Int, width: Int, height: Int, delay: Int, transparent: Bool)] {
-        let bytes = [UInt8](try Data(contentsOf: url))
-        func word(_ index: Int) -> Int { Int(bytes[index]) | Int(bytes[index + 1]) << 8 }
-        var frames: [(x: Int, y: Int, width: Int, height: Int, delay: Int, transparent: Bool)] = []
-        var index = 13 + (bytes[10] & 0x80 != 0 ? 3 << (Int(bytes[10] & 7) + 1) : 0)
-        var delay = 0, transparent = false
-        while index < bytes.count {
-            switch bytes[index] {
-            case 0x21:
-                if bytes[index + 1] == 0xF9 {
-                    delay = word(index + 4)
-                    transparent = bytes[index + 3] & 1 != 0
-                }
-                var cursor = index + 2
-                while bytes[cursor] != 0 { cursor += Int(bytes[cursor]) + 1 }
-                index = cursor + 1
-            case 0x2C:
-                frames.append((word(index + 1), word(index + 3), word(index + 5), word(index + 7), delay, transparent))
-                var cursor = index + 10 + (bytes[index + 9] & 0x80 != 0 ? 3 << (Int(bytes[index + 9] & 7) + 1) : 0) + 1
-                while bytes[cursor] != 0 { cursor += Int(bytes[cursor]) + 1 }
-                index = cursor + 1
-            default:
-                index = bytes.count
+    private typealias Frame = (x: Int, y: Int, width: Int, height: Int, delay: Int, transparent: Bool)
+
+    private enum GIFReadError: Error { case malformed }
+
+    private static func frames(of url: URL) throws -> [Frame] {
+        try frames(in: Array(Data(contentsOf: url)))
+    }
+
+    /// Read the GIF blocks independently of the writer. A graphic control applies to just the next image.
+    private static func frames(in data: [UInt8]) throws -> [Frame] {
+        var bytes = data[...]
+        func byte() throws -> UInt8 {
+            guard let value = bytes.popFirst() else { throw GIFReadError.malformed }
+            return value
+        }
+        func word() throws -> Int {
+            try Int(byte()) | Int(byte()) << 8
+        }
+        func skip(_ count: Int) throws {
+            guard count <= bytes.count else { throw GIFReadError.malformed }
+            bytes.removeFirst(count)
+        }
+        func skipPalette(_ flags: UInt8) throws {
+            if flags & 0x80 != 0 { try skip(3 << (Int(flags & 7) + 1)) }
+        }
+        func skipBlocks() throws {
+            while true {
+                let count = try Int(byte())
+                if count == 0 { return }
+                try skip(count)
             }
         }
-        return frames
+
+        guard bytes.starts(with: "GIF89a".utf8) || bytes.starts(with: "GIF87a".utf8) else { throw GIFReadError.malformed }
+        try skip(10)
+        let flags = try byte()
+        try skip(2)
+        try skipPalette(flags)
+        var frames: [Frame] = []
+        var delay = 0, transparent = false
+        while true {
+            switch try byte() {
+            case 0x21:
+                if try byte() == 0xF9 {
+                    guard try byte() == 4 else { throw GIFReadError.malformed }
+                    transparent = try byte() & 1 != 0
+                    delay = try word()
+                    try skip(1)
+                    guard try byte() == 0 else { throw GIFReadError.malformed }
+                } else {
+                    try skipBlocks()
+                }
+            case 0x2C:
+                let frame = try (word(), word(), word(), word(), delay, transparent)
+                try skipPalette(byte())
+                try skip(1) // LZW code size
+                try skipBlocks()
+                frames.append(frame)
+                delay = 0
+                transparent = false
+            case 0x3B:
+                guard bytes.isEmpty && !frames.isEmpty else { throw GIFReadError.malformed }
+                return frames
+            default:
+                throw GIFReadError.malformed
+            }
+        }
     }
 
     /// The green value of one pixel, as the GIF shows it.

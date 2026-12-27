@@ -52,7 +52,7 @@ struct IllustrationStage<Content: View>: View {
 
 /// Keys as keycaps, one per modifier and one for the key: ⇧ ⌘ 4. VoiceOver reads the keys as one.
 struct KeyCaps: View {
-    let keys: String
+    let shortcut: AssignedShortcut
     var size: CGFloat = 12
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -70,7 +70,7 @@ struct KeyCaps: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(Array(Self.parts(of: keys).enumerated()), id: \.offset) { _, part in
+            ForEach(Array(Self.parts(of: shortcut.displayString).enumerated()), id: \.offset) { _, part in
                 let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
                 Text(verbatim: part)
                     .font(.system(size: size, weight: .medium))
@@ -84,7 +84,7 @@ struct KeyCaps: View {
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: keys))
+        .accessibilityLabel(Text(verbatim: shortcut.doubleTap?.accessibilityDescription ?? shortcut.displayString))
     }
 }
 

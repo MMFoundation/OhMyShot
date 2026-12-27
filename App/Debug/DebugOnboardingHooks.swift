@@ -39,12 +39,7 @@ struct DebugOnboardingHooks {
                 isGranted: { granted }, hasAsked: { asked }, refresh: {},
                 request: { asked = true; granted = true }, openSettings: { granted = true }
             )
-            let off = Dictionary(uniqueKeysWithValues: ["28", "29", "30", "31", "184"].map { ($0, ["enabled": false] as [String: Any]) })
-            let keys: [String: Any]? = switch value("keys") {
-            case "off": off
-            case "mixed": ["28": ["enabled": false]]
-            default: nil
-            }
+            let keys = DebugHooks.simulatedScreenshotKeys(value("keys"))
             let step = value("step").flatMap(OnboardingProgress.Step.init(rawValue:)) ?? .welcome
             let result = value("result")
             let controller = OnboardingWindowController(

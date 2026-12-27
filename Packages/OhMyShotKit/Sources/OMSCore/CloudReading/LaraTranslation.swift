@@ -42,7 +42,7 @@ extension CloudReader {
     func laraToken(for model: CloudModel, endpoint: URL, key: String?) async throws -> String {
         guard let key = key.flatMap(LaraAccessKey.init(stored:)) else { throw CloudReadingError.keyMissing }
         let request = try Self.laraAuthRequest(to: endpoint.deletingLastPathComponent().appending(path: "auth"), key: key, date: .now)
-        let data = try await laraAnswer(to: request, origin: model.origin)
+        let data = try await bufferedAnswer(to: request, origin: model.origin)
         guard let token = (try? JSONDecoder().decode(LaraToken.self, from: data))?.token, !token.isEmpty else {
             throw CloudReadingError.unexpectedAnswer
         }
@@ -93,15 +93,8 @@ extension CloudReader {
         var body: [String: Any] = ["q": batch.map(\.text), "target": Self.laraLanguage(target), "content_type": "text/plain"]
         if let source { body["source"] = Self.laraLanguage(source) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        let texts = try Self.laraTranslations(in: try await laraAnswer(to: request, origin: model.origin))
-        guard texts.count == batch.count else { throw CloudReadingError.unexpectedAnswer }
-        var translations: [Int: String] = [:]
-        for (item, text) in zip(batch, texts) {
-            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { translations[item.index] = text }
-        }
-        guard !translations.isEmpty || batch.isEmpty else { throw CloudReadingError.noTranslation }
-        return translations
+        let data = try await bufferedAnswer(to: request, origin: model.origin)
+        return try CloudTranslation.ordered(Self.laraTranslations(in: data), for: batch)
     }
 
     /// The translations in Lara's answer to a batch, in the texts' order. Lara streams its result a line at a time, the
@@ -110,11 +103,17 @@ extension CloudReader {
     /// - Throws: `CloudReadingError` for a line whose status is an error, `.unexpectedAnswer` for an answer with no
     ///   translations in it.
     static func laraTranslations(in data: Data) throws -> [String] {
-        let whole = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line in
-            (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+        let last: [String: Any]
+        if let whole = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            last = whole
+        } else {
+            // Earlier lines are partial updates, even when they already have the right number of entries.
+            guard let text = String(data: data, encoding: .utf8),
+                  let line = text.split(whereSeparator: \.isNewline).last(where: { !$0.allSatisfy(\.isWhitespace) }),
+                  let terminal = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            else { throw CloudReadingError.unexpectedAnswer }
+            last = terminal
         }
-        guard let last = whole ?? lines.last else { throw CloudReadingError.unexpectedAnswer }
         let result = (last["data"] ?? last["content"]) as? [String: Any] ?? last
         if let status = last["status"] as? Int, !(200..<300).contains(status) {
             let detail = (try? JSONSerialization.data(withJSONObject: result)) ?? Data()
@@ -148,19 +147,6 @@ extension CloudReader {
         } catch {
             throw Self.failure(error, of: "key check", at: host)
         }
-    }
-
-    /// The body of Lara's answer to `request`, once it is all in. Holds a lease and a session of its own until then, as
-    /// `streamedAnswer` does.
-    private func laraAnswer(to request: URLRequest, origin: String?) async throws -> Data {
-        let lease = resources.acquire(.cloudReading)
-        defer { lease.end() }
-        let session = URLSession(configuration: makeConfiguration())
-        defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request, delegate: CloudRedirect(origin: origin))
-        guard let http = response as? HTTPURLResponse else { throw CloudReadingError.unexpectedAnswer }
-        guard !(200..<300).contains(http.statusCode) else { return data }
-        throw CloudReadingError.from(status: http.statusCode, body: data)
     }
 }
 

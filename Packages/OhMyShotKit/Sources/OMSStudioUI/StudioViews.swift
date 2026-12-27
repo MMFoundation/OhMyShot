@@ -1,7 +1,8 @@
 @_spi(StudioUI) import OMSStudio
 import AppKit
-import AVKit
+import AVFoundation
 import CoreGraphics
+import CoreMedia
 import OMSCore
 import OMSDesign
 import SwiftUI
@@ -19,7 +20,6 @@ struct StudioView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 PlayerArea(view: player)
-                    // The chosen zoom is aimed over the movie itself.
                     .overlay { StudioZoomAim(document: document) { model.isAimingFocused = $0 } }
                     .overlay { StudioRedactionCanvas(document: document, model: model) }
                     .padding(20)
@@ -28,7 +28,7 @@ struct StudioView: View {
                 Divider()
                 TransportBar(document: document, model: model)
                 // Saving is told under the window's title; only a save that failed takes a row, for Retry.
-                if case .failed = document.saveState { saveFailure }
+                if case .failed(let reason) = document.saveState { saveFailure(reason) }
                 StudioTimeline(document: document, model: model)
                     .frame(height: (document.canChangeLayoutAlongTheTimeline ? StudioTimeline.heightWithLayouts : StudioTimeline.height)
                         + StudioTextOverlayLane.height(for: document.project.textOverlays)
@@ -36,8 +36,7 @@ struct StudioView: View {
             }
             Divider()
             StudioInspector(
-                document: document, swatches: swatches, sourcePath: sourcePath, appName: appName,
-                choosePicture: { model.controller?.chooseBackgroundPicture() }
+                document: document, model: model, swatches: swatches, sourcePath: sourcePath, appName: appName
             ) { time in
                 model.controller?.pausePlayback()
                 model.controller?.seek(toRecordingTime: time)
@@ -134,20 +133,18 @@ struct StudioView: View {
         }
     }
 
-    private var saveFailure: some View {
+    private func saveFailure(_ reason: String) -> some View {
         HStack(spacing: 8) {
-            if case .failed(let reason) = document.saveState {
-                Label { Text("Project changes haven’t been saved", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
-                    .font(.callout)
-                    .lineLimit(1)
-                    .help(reason)
-                    .accessibilityHint(reason)
-                Spacer(minLength: 4)
-                Button {
-                    Task { try? await document.flushSave() }
-                } label: { Text("Retry Saving", bundle: .module) }
-                    .controlSize(.small)
-            }
+            Label { Text("Project changes haven’t been saved", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
+                .font(.callout)
+                .lineLimit(1)
+                .help(reason)
+                .accessibilityHint(reason)
+            Spacer(minLength: 4)
+            Button {
+                Task { try? await document.flushSave() }
+            } label: { Text("Retry Saving", bundle: .module) }
+                .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .frame(height: 24)
@@ -206,9 +203,13 @@ struct StudioView: View {
                 model.controller?.copyMovie()
             } label: {
                 Label {
-                    model.copied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
+                    switch model.copyFeedback {
+                    case .copied: Text("Copied", bundle: .module)
+                    case .failed: Text("Couldn’t copy", bundle: .module)
+                    case nil: Text("Copy", bundle: .module)
+                    }
                 } icon: {
-                    Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
+                    Image(systemName: model.copyFeedback == .copied ? "checkmark" : "doc.on.doc")
                 }
                 .labelStyle(.titleAndIcon)
             }
@@ -258,7 +259,6 @@ struct PlayerArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Play and pause, where the preview is, and the timeline's two commands.
 struct TransportBar: View {
     @Bindable var document: StudioDocument
     @Bindable var model: StudioWindowModel
@@ -275,10 +275,11 @@ struct TransportBar: View {
             .keyboardShortcut(.space, modifiers: [])
             .help(document.isPlaying ? Text("Pause (Space)", bundle: .module) : Text("Play (Space)", bundle: .module))
             .accessibilityLabel(document.isPlaying ? Text("Pause", bundle: .module) : Text("Play", bundle: .module))
-            Text(verbatim: "\(Self.format(document.movieTime(document.time))) / \(Self.format(Self.movieDuration(of: document)))")
+            let now = model.controller?.currentMovieTime ?? document.movieTime(document.time)
+            Text(verbatim: "\(Self.format(now)) / \(Self.format(Self.movieDuration(of: document)))")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(Self.spokenPosition(of: document))
+                .accessibilityLabel(Self.spokenPosition(of: document, controller: model.controller))
             if model.shuttleRate != 0, model.shuttleRate != 1 {
                 let speed = Self.shuttleLabel(model.shuttleRate)
                 Text(verbatim: speed)
@@ -290,9 +291,10 @@ struct TransportBar: View {
                     .accessibilityLabel(Text("Playback speed \(speed)", bundle: .module))
             }
             Spacer(minLength: 8)
+            let conversionIssue = document.clipConversionIssue
             ViewThatFits(in: .horizontal) {
-                transportActions(compact: false)
-                transportActions(compact: true)
+                transportActions(compact: false, conversionIssue: conversionIssue)
+                transportActions(compact: true, conversionIssue: conversionIssue)
             }
         }
         .controlSize(.regular)
@@ -301,25 +303,24 @@ struct TransportBar: View {
     }
 
     @ViewBuilder
-    private func transportActions(compact: Bool) -> some View {
+    private func transportActions(compact: Bool, conversionIssue: String?) -> some View {
         HStack(spacing: compact ? 6 : 8) {
             Button {
                 document.addZoom()
             } label: {
                 Label { Text("Add Zoom", bundle: .module) } icon: { Image(systemName: "plus.magnifyingglass") }
             }
-            // Dimmed rather than doing nothing where zooms fill the playhead's place to the end.
             .disabled(!document.canAddZoom)
             .help(document.canAddZoom
                 ? Text("A zoom at the playhead, following the pointer (Z)", bundle: .module)
                 : Text("No room for a zoom at the playhead: move it past the zooms there", bundle: .module))
             Button {
-                _ = document.splitAt(document.time)
+                _ = document.splitAt()
             } label: {
                 Label { Text("Split", bundle: .module) } icon: { Image(systemName: "rectangle.split.2x1") }
             }
-            .disabled(document.timelineDuration < StudioProject.TimelineClip.minimumDuration * 2)
-            .help(Text("Split the clip at the playhead (⌘B)", bundle: .module))
+            .disabled(conversionIssue != nil || (!document.isMultiClip && document.duration < StudioProject.TimelineClip.minimumDuration * 2))
+            .help(conversionIssue.map { Text(verbatim: $0) } ?? Text("Split the clip at the playhead (⌘B)", bundle: .module))
             Menu {
                 Button {
                     _ = document.addTextOverlay()
@@ -332,30 +333,34 @@ struct TransportBar: View {
                 } label: {
                     Label { Text("Add Video Clip…", bundle: .module) } icon: { Image(systemName: "plus.rectangle.on.rectangle") }
                 }
-                Button {
-                    _ = document.addFreezeFrame()
-                } label: {
-                    Label { Text("Add Freeze Frame", bundle: .module) } icon: { Image(systemName: "snowflake") }
+                .disabled(conversionIssue != nil)
+                .help(conversionIssue.map { Text(verbatim: $0) } ?? Text("Add Video Clip…", bundle: .module))
+                if !document.isMultiClip {
+                    Button {
+                        _ = document.addFreezeFrame()
+                    } label: {
+                        Label { Text("Add Freeze Frame", bundle: .module) } icon: { Image(systemName: "snowflake") }
+                    }
+                    .disabled(document.duration <= 0)
                 }
-                .disabled(document.isMultiClip || document.duration <= 0)
             } label: {
                 Label { Text("Insert", bundle: .module) } icon: { Image(systemName: "plus.circle") }
             }
             .fixedSize()
-            .help(Text("Insert a title, freeze frame, or another video clip", bundle: .module))
-            Button {
-                document.addSpeed()
-            } label: {
-                // A gauge with a plus, as Add Zoom's glass has one: the Speed menu's gauge, further along, has none.
-                Label { Text("Add Speed", bundle: .module) } icon: { Image(systemName: "gauge.with.dots.needle.bottom.50percent.badge.plus") }
+            .help(document.isMultiClip ? Text("Insert", bundle: .module) : Text("Insert a title, freeze frame, or another video clip", bundle: .module))
+            if !document.isMultiClip {
+                Button {
+                    document.addSpeed()
+                } label: {
+                    Label { Text("Add Speed", bundle: .module) } icon: { Image(systemName: "gauge.with.dots.needle.bottom.50percent.badge.plus") }
+                }
+                .disabled(!document.canAddSpeed)
+                .help(document.selectedRange != nil
+                    ? Text("Play the stretch chosen on the clip faster or slower", bundle: .module)
+                    : document.canAddSpeed
+                    ? Text("Play a stretch faster or slower from the playhead", bundle: .module)
+                    : Text("No room for a speed stretch at the playhead: move it past the speeds there", bundle: .module))
             }
-            .disabled(!document.canAddSpeed)
-            // A stretch chosen on the clip is the one that speeds up, as the Speed menu sets it; else one at the playhead.
-            .help(document.selectedRange != nil
-                ? Text("Play the stretch chosen on the clip faster or slower", bundle: .module)
-                : document.canAddSpeed
-                ? Text("Play a stretch faster or slower from the playhead", bundle: .module)
-                : Text("No room for a speed stretch at the playhead: move it past the speeds there", bundle: .module))
             if document.canChangeLayoutAlongTheTimeline {
                 Button {
                     document.addCameraSegment()
@@ -367,43 +372,46 @@ struct TransportBar: View {
                     ? Text("Shows the camera another way from the playhead: filling the movie, or hidden", bundle: .module)
                     : Text("No room for a layout at the playhead: move it past the layouts there", bundle: .module))
             }
-            if document.selectedRange == nil, let cut = document.selectedCut {
-                Button {
-                    document.restoreCut(at: cut)
-                } label: {
-                    Label { Text("Restore Cut", bundle: .module) } icon: { Image(systemName: "arrow.uturn.backward") }
-                }
-                .help(Text("Put the chosen cut back in the movie", bundle: .module))
-            } else {
-                if let range = document.selectedRange {
-                    Button {
-                        document.keepOnly(range)
-                    } label: {
-                        Label { Text("Keep Only", bundle: .module) } icon: { Image(systemName: "timeline.selection") }
-                    }
-                    .help(Text("Trim the movie to only the chosen range", bundle: .module))
-                }
-                Button {
-                    if document.selectedRange != nil { document.deleteSelection() }
-                } label: {
-                    Label { Text("Cut", bundle: .module) } icon: { Image(systemName: "scissors") }
-                }
-                // Dimmed, saying why, rather than doing nothing where the cut would leave no movie at all.
-                .disabled(!document.canCutChosenRange)
-                .help(document.selectedRange != nil && !document.canCutChosenRange
-                    ? Text("Cutting this stretch would leave nothing of the movie", bundle: .module)
-                    : Text("Leave the stretch chosen on the clip out of the movie (drag along the clip, or I and O)", bundle: .module))
-            }
-            Menu {
-                SpeedChoices(document: document)
-            } label: {
-                Label { Text("Speed", bundle: .module) } icon: { Image(systemName: "gauge.with.dots.needle.67percent") }
-            }
-            .fixedSize()
-            .disabled(!document.canSetSpeed)
-            .help(Text("Play the stretch chosen on the clip faster or slower", bundle: .module))
+            if !document.isMultiClip { rangeActions }
         }
         .labelStyle(AdaptiveLabelStyle(compact: compact))
+    }
+
+    @ViewBuilder private var rangeActions: some View {
+        if document.selectedRange == nil, let cut = document.selectedCut {
+            Button {
+                document.restoreCut(at: cut)
+            } label: {
+                Label { Text("Restore Cut", bundle: .module) } icon: { Image(systemName: "arrow.uturn.backward") }
+            }
+            .help(Text("Put the chosen cut back in the movie", bundle: .module))
+        } else {
+            if let range = document.selectedRange {
+                Button {
+                    document.keepOnly(range)
+                } label: {
+                    Label { Text("Keep Only", bundle: .module) } icon: { Image(systemName: "timeline.selection") }
+                }
+                .help(Text("Trim the movie to only the chosen range", bundle: .module))
+            }
+            Button {
+                if document.selectedRange != nil { document.deleteSelection() }
+            } label: {
+                Label { Text("Cut", bundle: .module) } icon: { Image(systemName: "scissors") }
+            }
+            .disabled(!document.canCutChosenRange)
+            .help(document.selectedRange != nil && !document.canCutChosenRange
+                ? Text("Cutting this stretch would leave nothing of the movie", bundle: .module)
+                : Text("Leave the stretch chosen on the clip out of the movie (drag along the clip, or I and O)", bundle: .module))
+        }
+        Menu {
+            SpeedChoices(document: document)
+        } label: {
+            Label { Text("Speed", bundle: .module) } icon: { Image(systemName: "gauge.with.dots.needle.67percent") }
+        }
+        .fixedSize()
+        .disabled(!document.canSetSpeed)
+        .help(Text("Play the stretch chosen on the clip faster or slower", bundle: .module))
     }
 
     private struct AdaptiveLabelStyle: LabelStyle {
@@ -418,14 +426,13 @@ struct TransportBar: View {
         }
     }
 
-    /// How long the movie is, cuts left out.
     static func movieDuration(of document: StudioDocument) -> Double {
-        document.composition?.duration ?? document.movieTime(document.duration)
+        document.composition?.duration ?? document.movieDuration
     }
 
     /// Where the movie is, for VoiceOver: "1.2 of 3.5 seconds".
-    static func spokenPosition(of document: StudioDocument) -> Text {
-        let now = oneDecimal(document.movieTime(document.time))
+    static func spokenPosition(of document: StudioDocument, controller: StudioWindowController?) -> Text {
+        let now = oneDecimal(controller?.currentMovieTime ?? document.movieTime(document.time))
         let length = oneDecimal(movieDuration(of: document))
         return Text("\(now) of \(length) seconds", bundle: .module)
     }
@@ -442,7 +449,13 @@ struct TransportBar: View {
 
     /// A speed, a decimal only where it has one: "2×", "0.5×".
     static func speed(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1))) + "×"
+        value.formatted(.number.precision(.fractionLength(0...16))) + "×"
+    }
+
+    static func speedRates(including rate: Double?) -> [Double] {
+        let presets = StudioProject.speedRates
+        guard let rate, rate != 1, !presets.contains(rate) else { return presets }
+        return presets + [rate]
     }
 
     /// A shuttle speed label: "2×", "4×", "−1×", "−2×".
@@ -460,57 +473,41 @@ struct TransportBar: View {
 /// The inspector: the background, the frame, the cursor, the camera, zooms, keys, and the movie's quality.
 struct StudioInspector: View {
     @Bindable var document: StudioDocument
+    let model: StudioWindowModel
     let swatches: [StudioWindowController.Swatch]
     var sourcePath: String? = nil
     var appName: String? = nil
-    /// Asks for a picture for the background, in a sheet over the window.
-    let choosePicture: () -> Void
     let seekToMask: (Double) -> Void
     @Environment(\.colorSchemeContrast) private var contrast
     /// The Blurred recording tile's picture: a frame of the recording, blurred, once it is read.
     @State private var blurredFrame: CGImage?
     @State private var sourceInfo: VideoInspectorInfo?
-    @State private var detectingPauses = false
-    @State private var pauseStatus: String?
+    @State private var importedSource: (name: String, duration: Double)?
 
     var body: some View {
         ScrollViewReader { proxy in
             form
-                // A zoom, cut, speed stretch, clip, title, freeze frame, or layout chosen on the timeline brings its section into view.
-                .onChange(of: document.selectedZoom) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenZoomID, anchor: .top)
-                }
-                .onChange(of: document.selectedClip) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenClipID, anchor: .top)
-                }
-                .onChange(of: document.selectedTextOverlay) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenTitleID, anchor: .top)
-                }
-                .onChange(of: document.selectedFreezeFrame) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenFreezeID, anchor: .top)
-                }
-                .onChange(of: document.selectedRedaction) { _, chosen in
-                    if chosen != nil { proxy.scrollTo("redaction-controls", anchor: .top) }
-                }
-                .onChange(of: document.selectedCut) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenCutID, anchor: .top)
-                }
-                .onChange(of: document.selectedSpeed) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenSpeedID, anchor: .top)
-                }
-                .onChange(of: document.selectedSegment) { _, chosen in
-                    guard chosen != nil else { return }
-                    proxy.scrollTo(Self.chosenLayoutID, anchor: .top)
+                .onChange(of: document.selection) { _, selection in
+                    if let id = Self.sectionID(for: selection) { proxy.scrollTo(id, anchor: .top) }
                 }
         }
     }
 
+    static func sectionID(for selection: StudioSelection) -> String? {
+        switch selection {
+        case .zoom: chosenZoomID
+        case .clip: chosenClipID
+        case .textOverlay: chosenTitleID
+        case .freezeFrame: chosenFreezeID
+        case .redaction: chosenRedactionID
+        case .cut: chosenCutID
+        case .speed: chosenSpeedID
+        case .cameraSegment: chosenLayoutID
+        case .range, .none: nil
+        }
+    }
+
+    private static let chosenRedactionID = "redaction-controls"
     private static let chosenZoomID = "chosen-zoom"
     private static let chosenClipID = "chosen-clip"
     private static let chosenTitleID = "chosen-title"
@@ -527,10 +524,7 @@ struct StudioInspector: View {
             // The zoom chosen on the timeline, first: it is what was just picked out, at the window's bottom.
             if let id = document.selectedZoom, let zoom = document.project.zooms.first(where: { $0.id == id }) {
                 Section {
-                    StudioTimeRangeFields(start: zoom.start, end: zoom.end) { value, start in
-                        document.setZoomEdge(id, start: start, to: value) ?? zoom.start...zoom.end
-                    }
-                    .id(id)
+                    StudioTimeRangeFields.primary(zoom, in: document)
                     LabeledSlider(
                         title: Text("Zoom", bundle: .module),
                         value: Binding(get: { zoom.scale }, set: { scale in document.updateZoom(id) { $0.scale = scale } }),
@@ -610,17 +604,7 @@ struct StudioInspector: View {
                         }
                         .id("speed-\(speedIndex)")
                     }
-                    Picker(selection: Binding(get: { rate }, set: { document.setSpeed($0) })) {
-                        Text("As recorded", bundle: .module).tag(1.0)
-                        ForEach(StudioProject.speedRates, id: \.self) { rate in
-                            Text(verbatim: TransportBar.speed(rate)).tag(rate)
-                        }
-                        if rate != 1.0, !StudioProject.speedRates.contains(where: { abs($0 - rate) < 1e-6 }) {
-                            Text(verbatim: TransportBar.speed(rate)).tag(rate)
-                        }
-                    } label: {
-                        Text("Speed", bundle: .module)
-                    }
+                    speedPicker(Binding(get: { rate }, set: { document.setSpeed($0) }))
                     if let start = document.selectedSpeed {
                         Button(role: .destructive) {
                             document.removeSpeed(at: start)
@@ -656,17 +640,9 @@ struct StudioInspector: View {
                         Button {
                             document.project.background = .gradient(swatch.name)
                         } label: {
-                            Image(decorative: swatch.picture, scale: 2)
-                                .resizable()
-                                .frame(width: 44, height: 30)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(
-                                            chosen ? Color.accentColor : contrast == .increased ? Self.swatchEdgeStrong : Self.swatchEdge,
-                                            lineWidth: chosen ? 2 : 1
-                                        )
-                                )
+                            backgroundTile(chosen: chosen) {
+                                Image(decorative: swatch.picture, scale: 2).resizable()
+                            }
                         }
                         .buttonStyle(.plain)
                         .help(Text(verbatim: swatch.title))
@@ -678,16 +654,7 @@ struct StudioInspector: View {
                 // than a color well, whose empty capsule read as a switch turned off.
                 LabeledContent {
                     Button(action: choosePlainColor) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(plainColor)
-                            .frame(width: 44, height: 30)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(
-                                        isPlainColor ? Color.accentColor : contrast == .increased ? Self.swatchEdgeStrong : Self.swatchEdge,
-                                        lineWidth: isPlainColor ? 2 : 1
-                                    )
-                            )
+                        backgroundTile(chosen: isPlainColor) { plainColor }
                     }
                     .buttonStyle(.plain)
                     .help(Text("Choose a plain color", bundle: .module))
@@ -700,7 +667,7 @@ struct StudioInspector: View {
                 // Choose Image…, which asks for another.
                 LabeledContent {
                     HStack(spacing: 8) {
-                        Button(action: choosePicture) { Text("Choose Image…", bundle: .module) }
+                        Button { model.controller?.chooseBackgroundPicture() } label: { Text("Choose Image…", bundle: .module) }
                             .controlSize(.small)
                         if let name = shownPicture, let thumbnail = document.pictureThumbnail(name) {
                             Button {
@@ -774,10 +741,10 @@ struct StudioInspector: View {
                     Text("Preset", bundle: .module)
                 }
                 .accessibilityLabel(Text("Crop preset", bundle: .module))
-                LabeledSlider(title: Text("Left", bundle: .module), accessibilityTitle: Text("Crop Left", bundle: .module), value: cropLeftBinding, range: 0...0.9, reading: Self.percent, document: document)
-                LabeledSlider(title: Text("Right", bundle: .module), accessibilityTitle: Text("Crop Right", bundle: .module), value: cropRightBinding, range: 0...0.9, reading: Self.percent, document: document)
-                LabeledSlider(title: Text("Top", bundle: .module), accessibilityTitle: Text("Crop Top", bundle: .module), value: cropTopBinding, range: 0...0.9, reading: Self.percent, document: document)
-                LabeledSlider(title: Text("Bottom", bundle: .module), accessibilityTitle: Text("Crop Bottom", bundle: .module), value: cropBottomBinding, range: 0...0.9, reading: Self.percent, document: document)
+                LabeledSlider(title: Text("Left", bundle: .module), accessibilityTitle: Text("Crop Left", bundle: .module), value: cropBinding(.minXEdge), range: 0...0.9, reading: Self.percent, document: document)
+                LabeledSlider(title: Text("Right", bundle: .module), accessibilityTitle: Text("Crop Right", bundle: .module), value: cropBinding(.maxXEdge), range: 0...0.9, reading: Self.percent, document: document)
+                LabeledSlider(title: Text("Top", bundle: .module), accessibilityTitle: Text("Crop Top", bundle: .module), value: cropBinding(.minYEdge), range: 0...0.9, reading: Self.percent, document: document)
+                LabeledSlider(title: Text("Bottom", bundle: .module), accessibilityTitle: Text("Crop Bottom", bundle: .module), value: cropBinding(.maxYEdge), range: 0...0.9, reading: Self.percent, document: document)
                 if document.project.crop != nil {
                     Button {
                         document.resetCrop()
@@ -793,34 +760,10 @@ struct StudioInspector: View {
                 Toggle(isOn: $document.project.colorAdjustments.isColorEnabled) {
                     Text("Color Adjustments", bundle: .module)
                 }
-                LabeledSlider(
-                    title: Text("Brightness", bundle: .module),
-                    value: colorSliderBinding(\.brightness),
-                    range: MediaColorAdjustments.sliderRange,
-                    reading: { "\(Int($0.rounded()))" },
-                    document: document
-                )
-                LabeledSlider(
-                    title: Text("Contrast", bundle: .module),
-                    value: colorSliderBinding(\.contrast),
-                    range: MediaColorAdjustments.sliderRange,
-                    reading: { "\(Int($0.rounded()))" },
-                    document: document
-                )
-                LabeledSlider(
-                    title: Text("Saturation", bundle: .module),
-                    value: colorSliderBinding(\.saturation),
-                    range: MediaColorAdjustments.sliderRange,
-                    reading: { "\(Int($0.rounded()))" },
-                    document: document
-                )
-                LabeledSlider(
-                    title: Text("Hue Shift", bundle: .module),
-                    value: colorSliderBinding(\.hueShift),
-                    range: MediaColorAdjustments.sliderRange,
-                    reading: { "\(Int($0.rounded()))" },
-                    document: document
-                )
+                colorSlider(Text("Brightness", bundle: .module), \.brightness)
+                colorSlider(Text("Contrast", bundle: .module), \.contrast)
+                colorSlider(Text("Saturation", bundle: .module), \.saturation)
+                colorSlider(Text("Hue Shift", bundle: .module), \.hueShift)
                 Picker(selection: $document.project.colorAdjustments.filter) {
                     ForEach(MediaImageFilter.allCases) { filter in
                         Text(verbatim: filter.displayName).tag(filter)
@@ -837,7 +780,7 @@ struct StudioInspector: View {
                     document: document
                 )
                 .disabled(document.project.colorAdjustments.filter == .none)
-                if !document.project.colorAdjustments.isIdentity || document.project.colorAdjustments.isColorEnabled {
+                if document.project.colorAdjustments != .identity {
                     Button {
                         document.project.colorAdjustments = .identity
                     } label: {
@@ -850,7 +793,6 @@ struct StudioInspector: View {
 
             Section {
                 Toggle(isOn: $document.project.showsCursor) { Text("Show the pointer", bundle: .module) }
-                // With the pointer hidden these change nothing, and say so by being dimmed.
                 Group {
                     Picker(selection: $document.project.cursor.style) {
                         Text("As recorded", bundle: .module).tag(StudioProject.Cursor.Style.recorded)
@@ -970,11 +912,8 @@ struct StudioInspector: View {
                     // Other layouts for stretches of the movie: not side by side, which widens all of it.
                     if document.canChangeLayoutAlongTheTimeline {
                         if let id = document.selectedSegment, let segment = document.project.cameraSegments.first(where: { $0.id == id }) {
-                            StudioTimeRangeFields(start: segment.start, end: segment.end) { value, start in
-                                document.setCameraSegmentEdge(id, start: start, to: value) ?? segment.start...segment.end
-                            }
-                            .id(id)
-                            .id(Self.chosenLayoutID)
+                            StudioTimeRangeFields.primary(segment, in: document)
+                                .id(Self.chosenLayoutID)
                             Picker(selection: Binding(get: { segment.layout }, set: { document.setCameraSegmentLayout(id, $0) })) {
                                 ForEach(StudioProject.Camera.Layout.stretchLayouts, id: \.self) { layout in
                                     Text(verbatim: layout.name).tag(layout)
@@ -1064,7 +1003,6 @@ struct StudioInspector: View {
                                 ? Text("No clicks or typing to follow, so no zooms were placed.", bundle: .module)
                                 : Text("No clicks to follow, so no zooms were placed.", bundle: .module)
                         } else {
-                            // A lone click places none: a zoom in and straight back out for one click only jolts.
                             document.hasKeyPresses
                                 ? Text("The clicks and typing were too few or too spread out to zoom on. Add Zoom places one by hand.", bundle: .module)
                                 : Text("The clicks were too few or too spread out to zoom on. Add Zoom places one by hand.", bundle: .module)
@@ -1169,30 +1107,23 @@ struct StudioInspector: View {
                         range: 0...3, reading: Self.seconds, document: document
                     )
                     .disabled(document.project.audio.master.isMuted)
-                    Button {
-                        detectingPauses = true
-                        pauseStatus = nil
-                        Task {
-                            let removed = await document.removePauses()
-                            detectingPauses = false
-                            if removed > 0 {
-                                pauseStatus = String(localized: "Removed \(removed) long pauses", bundle: .module)
-                            } else {
-                                pauseStatus = String(localized: "No long pauses found", bundle: .module)
+                    if !document.isMultiClip {
+                        Button(action: model.removePauses) {
+                            HStack(spacing: 6) {
+                                Label { Text("Remove Pauses", bundle: .module) } icon: { Image(systemName: "waveform.badge.minus") }
+                                if model.detectingPauses { ProgressView().controlSize(.small) }
                             }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Label { Text("Remove Pauses", bundle: .module) } icon: { Image(systemName: "waveform.badge.minus") }
-                            if detectingPauses { ProgressView().controlSize(.small) }
+                        .disabled(model.detectingPauses)
+                        .help(Text("Automatically cut long silent pauses from the recording", bundle: .module))
+                        if let removed = model.removedPauses {
+                            let status = removed > 0
+                                ? String(localized: "Removed \(removed) long pauses", bundle: .module)
+                                : String(localized: "No long pauses found", bundle: .module)
+                            Text(verbatim: status)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                         }
-                    }
-                    .disabled(detectingPauses || document.isMultiClip)
-                    .help(Text("Automatically cut long silent pauses from the recording", bundle: .module))
-                    if let pauseStatus {
-                        Text(verbatim: pauseStatus)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("Audio", bundle: .module)
@@ -1210,12 +1141,13 @@ struct StudioInspector: View {
                 } label: {
                     Text("Resolution", bundle: .module)
                 }
-                Picker(selection: Binding(
-                    get: { document.project.resolvedFramesPerSecond <= 30 ? 30 : 60 },
-                    set: { document.setFramesPerSecond($0 == 60 ? nil : $0) }
-                )) {
+                Picker(selection: frameRateChoice) {
                     Text("60 fps", bundle: .module).tag(60)
                     Text("30 fps", bundle: .module).tag(30)
+                    let fps = document.project.resolvedFramesPerSecond
+                    if fps != 30 && fps != 60 {
+                        Text("\(fps) fps", bundle: .module).tag(fps)
+                    }
                 } label: {
                     Text("Frame rate", bundle: .module)
                 }
@@ -1254,21 +1186,9 @@ struct StudioInspector: View {
                     } label: {
                         Text("Source", bundle: .module)
                     }
-                    LabeledContent {
-                        Text(verbatim: info.formattedFileSize)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    } label: {
-                        Text("File Size", bundle: .module)
-                    }
+                    numberRow(Text("File Size", bundle: .module), info.formattedFileSize)
                     if let rate = info.formattedDataRate {
-                        LabeledContent {
-                            Text(verbatim: rate)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Text("Data Rate", bundle: .module)
-                        }
+                        numberRow(Text("Data Rate", bundle: .module), rate)
                     }
                     if let video = info.primaryVideo {
                         LabeledContent {
@@ -1278,21 +1198,9 @@ struct StudioInspector: View {
                         } label: {
                             Text("Video", bundle: .module)
                         }
-                        LabeledContent {
-                            Text(verbatim: video.aspectRatio)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Text("Aspect Ratio", bundle: .module)
-                        }
+                        numberRow(Text("Aspect Ratio", bundle: .module), video.aspectRatio)
                         if let fps = video.formattedFPS {
-                            LabeledContent {
-                                Text(verbatim: fps)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            } label: {
-                                Text("Encoded FPS", bundle: .module)
-                            }
+                            numberRow(Text("Encoded FPS", bundle: .module), fps)
                         }
                     }
                     if let audio = info.primaryAudio {
@@ -1321,6 +1229,30 @@ struct StudioInspector: View {
         .formStyle(.grouped)
     }
 
+    private func numberRow(_ title: Text, _ value: String) -> some View {
+        LabeledContent {
+            Text(verbatim: value).monospacedDigit().foregroundStyle(.secondary)
+        } label: { title }
+    }
+
+    var frameRateChoice: Binding<Int> {
+        Binding(
+            get: { document.project.resolvedFramesPerSecond },
+            set: { document.setFramesPerSecond($0 == 60 ? nil : $0) }
+        )
+    }
+
+    private func speedPicker(_ value: Binding<Double>) -> some View {
+        Picker(selection: value) {
+            Text("As recorded", bundle: .module).tag(1.0)
+            ForEach(TransportBar.speedRates(including: value.wrappedValue), id: \.self) { rate in
+                Text(verbatim: TransportBar.speed(rate)).tag(rate)
+            }
+        } label: {
+            Text("Speed", bundle: .module)
+        }
+    }
+
     /// Where the chosen zoom looks, as the picker has it: following the pointer, or held on a spot of its own,
     /// which choosing it puts where the zoom looks now.
     private enum ZoomTarget: Hashable {
@@ -1341,29 +1273,19 @@ struct StudioInspector: View {
         HStack(spacing: 4) {
             ForEach(StudioProject.zoomPresets, id: \.self) { preset in
                 let selected = abs(current - preset) < 0.05
+                let button = Button {
+                    choose(preset)
+                } label: {
+                    Text(verbatim: TransportBar.speed(preset))
+                        .font(.system(size: 10, weight: selected ? .semibold : .regular).monospacedDigit())
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.mini)
+                .accessibilityLabel(Text("Zoom \(TransportBar.speed(preset))", bundle: .module))
                 if selected {
-                    Button {
-                        choose(preset)
-                    } label: {
-                        Text(verbatim: TransportBar.speed(preset))
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                    .accessibilityLabel(Text("Zoom \(TransportBar.speed(preset))", bundle: .module))
-                    .accessibilityAddTraits(.isSelected)
+                    button.buttonStyle(.borderedProminent).accessibilityAddTraits(.isSelected)
                 } else {
-                    Button {
-                        choose(preset)
-                    } label: {
-                        Text(verbatim: TransportBar.speed(preset))
-                            .font(.system(size: 10, weight: .regular).monospacedDigit())
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .accessibilityLabel(Text("Zoom \(TransportBar.speed(preset))", bundle: .module))
+                    button.buttonStyle(.bordered)
                 }
             }
         }
@@ -1374,31 +1296,24 @@ struct StudioInspector: View {
         if let id = document.selectedClip,
            let index = document.project.clips.firstIndex(where: { $0.id == id }) {
             let clip = document.project.clips[index]
-            let sourceLimit = clip.isPrimarySource ? document.duration : max(clip.sourceEnd, clip.sourceStart + StudioProject.TimelineClip.minimumDuration)
+            let sourceLimit = clip.isPrimarySource ? document.duration : importedSource.flatMap {
+                $0.name == clip.mediaAsset ? $0.duration : nil
+            }
             Section {
                 StudioTimeRangeFields(start: clip.sourceStart, end: clip.sourceEnd) { value, isStart in
-                    document.updateClip(id, named: String(localized: "Trim Clip", bundle: .module)) { item in
-                        if isStart {
-                            item.sourceStart = min(max(value, 0), item.sourceEnd - StudioProject.TimelineClip.minimumDuration)
-                        } else {
-                            item.sourceEnd = max(min(value, sourceLimit), item.sourceStart + StudioProject.TimelineClip.minimumDuration)
-                        }
-                    }
-                    let updated = document.project.clips.first(where: { $0.id == id }) ?? clip
-                    return updated.sourceStart...updated.sourceEnd
+                    trim(clip, start: isStart, to: value, sourceLimit: sourceLimit)
                 }
                 .id(clip.id)
-                Picker(selection: Binding(
+                .disabled(sourceLimit == nil)
+                .task(id: clip.mediaAsset) {
+                    guard let name = clip.mediaAsset, let duration = await importedDuration(of: name),
+                          !Task.isCancelled else { return }
+                    importedSource = (name, duration)
+                }
+                speedPicker(Binding(
                     get: { clip.speed },
                     set: { speed in document.updateClip(id, named: String(localized: "Change Clip Speed", bundle: .module)) { $0.speed = speed } }
-                )) {
-                    Text("As recorded", bundle: .module).tag(1.0)
-                    ForEach(StudioProject.speedRates, id: \.self) { rate in
-                        Text(verbatim: TransportBar.speed(rate)).tag(rate)
-                    }
-                } label: {
-                    Text("Speed", bundle: .module)
-                }
+                ))
                 Toggle(isOn: Binding(
                     get: { clip.isMuted },
                     set: { muted in document.updateClip(id, named: muted ? String(localized: "Mute Clip", bundle: .module) : String(localized: "Unmute Clip", bundle: .module)) { $0.isMuted = muted } }
@@ -1432,7 +1347,8 @@ struct StudioInspector: View {
                                 get: { clip.transitionDuration },
                                 set: { dur in document.updateClip(id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionDuration = dur } }
                             ),
-                            range: 0.1...2.0, reading: Self.seconds, document: document
+                            range: StudioProject.TimelineClip.transitionDurationRange,
+                            reading: { "\($0.formatted(.number.precision(.fractionLength(1...2)))) s" }, document: document
                         )
                     }
                 }
@@ -1459,39 +1375,55 @@ struct StudioInspector: View {
         }
     }
 
+    /// A trim changes the clip range, never the length of its source file.
+    func importedDuration(of name: String) async -> Double? {
+        guard StudioFiles.isValidAssetName(name) else { return nil }
+        let asset = AVURLAsset(url: document.folder.appending(path: name))
+        guard let duration = try? await asset.load(.duration).seconds,
+              duration.isFinite, duration >= StudioProject.TimelineClip.minimumDuration else { return nil }
+        return duration
+    }
+
+    func trim(
+        _ clip: StudioProject.TimelineClip, start: Bool, to value: Double, sourceLimit: Double?
+    ) -> ClosedRange<Double> {
+        if let sourceLimit, sourceLimit.isFinite, value.isFinite {
+            document.updateClip(clip.id, named: String(localized: "Trim Clip", bundle: .module)) { item in
+                guard item.mediaAsset == clip.mediaAsset else { return }
+                let minimum = StudioProject.TimelineClip.minimumDuration
+                if start {
+                    item.sourceStart = min(max(value, 0), item.sourceEnd - minimum)
+                } else if sourceLimit >= item.sourceStart + minimum {
+                    item.sourceEnd = min(max(value, item.sourceStart + minimum), sourceLimit)
+                }
+            }
+        }
+        let updated = document.project.clips.first(where: { $0.id == clip.id }) ?? clip
+        return updated.sourceStart...updated.sourceEnd
+    }
+
     @ViewBuilder
     private var chosenTitleControls: some View {
         if let id = document.selectedTextOverlay,
            let overlay = document.project.textOverlays.first(where: { $0.id == id }) {
             Section {
                 StudioTimeRangeFields(start: overlay.start, end: overlay.end) { value, isStart in
+                    guard let current = document.project.textOverlays.first(where: { $0.id == id }) else {
+                        return overlay.start...overlay.end
+                    }
                     let edited = StudioTextOverlayLane.edited(
-                        overlay, edge: isStart ? .start : .end,
-                        shift: value - (isStart ? overlay.start : overlay.end),
+                        current, edge: isStart ? .start : .end,
+                        shift: value - (isStart ? current.start : current.end),
                         duration: document.timelineDuration
                     )
                     document.updateTextOverlay(edited)
                     return edited.start...edited.end
                 }
                 .id(overlay.id)
-                TextField(text: Binding(
-                    get: { document.project.textOverlays.first(where: { $0.id == id })?.text ?? overlay.text },
-                    set: { text in
-                        guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                        current.text = text
-                        document.updateTextOverlay(current)
-                    }
-                )) {
+                TextField(text: titleBinding(overlay, \.text)) {
                     Text("Text", bundle: .module)
                 }
-                Picker(selection: Binding(
-                    get: { overlay.style },
-                    set: { style in
-                        guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                        current.style = style
-                        document.updateTextOverlay(current)
-                    }
-                )) {
+                Picker(selection: titleBinding(overlay, \.style)) {
                     ForEach(StudioProject.TextOverlay.Style.allCases, id: \.self) { style in
                         Text(verbatim: style.displayName).tag(style)
                     }
@@ -1501,50 +1433,22 @@ struct StudioInspector: View {
                 LabeledSlider(
                     title: Text("Size", bundle: .module),
                     accessibilityTitle: Text("Title font size", bundle: .module),
-                    value: Binding(
-                        get: { overlay.fontSize },
-                        set: { size in
-                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                            current.fontSize = size
-                            document.updateTextOverlay(current)
-                        }
-                    ),
+                    value: titleBinding(overlay, \.fontSize),
                     range: 12...120, reading: { "\(Int($0.rounded())) pt" }, document: document
                 )
                 LabeledSlider(
                     title: Text("Horizontal", bundle: .module),
-                    value: Binding(
-                        get: { overlay.x },
-                        set: { x in
-                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                            current.x = x
-                            document.updateTextOverlay(current)
-                        }
-                    ),
+                    value: titleBinding(overlay, \.x),
                     range: 0.05...0.95, reading: Self.percent, document: document
                 )
                 LabeledSlider(
                     title: Text("Vertical", bundle: .module),
-                    value: Binding(
-                        get: { overlay.y },
-                        set: { y in
-                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                            current.y = y
-                            document.updateTextOverlay(current)
-                        }
-                    ),
+                    value: titleBinding(overlay, \.y),
                     range: 0.05...0.95, reading: Self.percent, document: document
                 )
                 LabeledSlider(
                     title: Text("Fade", bundle: .module),
-                    value: Binding(
-                        get: { overlay.fadeDuration },
-                        set: { fade in
-                            guard var current = document.project.textOverlays.first(where: { $0.id == id }) else { return }
-                            current.fadeDuration = fade
-                            document.updateTextOverlay(current)
-                        }
-                    ),
+                    value: titleBinding(overlay, \.fadeDuration),
                     range: 0...1.5, reading: Self.seconds, document: document
                 )
                 Button(role: .destructive) { document.removeTextOverlay(id) } label: {
@@ -1554,6 +1458,16 @@ struct StudioInspector: View {
                 Text("Chosen Title", bundle: .module)
             }
             .id(Self.chosenTitleID)
+        }
+    }
+
+    func titleBinding<T>(_ title: StudioProject.TextOverlay, _ key: WritableKeyPath<StudioProject.TextOverlay, T>) -> Binding<T> {
+        Binding {
+            (document.project.textOverlays.first { $0.id == title.id } ?? title)[keyPath: key]
+        } set: { value in
+            guard var current = document.project.textOverlays.first(where: { $0.id == title.id }) else { return }
+            current[keyPath: key] = value
+            document.updateTextOverlay(current)
         }
     }
 
@@ -1644,13 +1558,9 @@ struct StudioInspector: View {
                     // A tile that opens the Colors panel, as the plain background's does: never a color well.
                     LabeledContent {
                         Button { chooseRedactionColor(mask) } label: {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(.sRGB, red: mask.color.red, green: mask.color.green, blue: mask.color.blue))
-                                .frame(width: 44, height: 30)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(contrast == .increased ? Self.swatchEdgeStrong : Self.swatchEdge, lineWidth: 1)
-                                )
+                            backgroundTile(chosen: false) {
+                                Color(.sRGB, red: mask.color.red, green: mask.color.green, blue: mask.color.blue)
+                            }
                         }
                         .buttonStyle(.plain)
                         .help(Text("Choose the redaction’s color", bundle: .module))
@@ -1689,7 +1599,7 @@ struct StudioInspector: View {
                     Button(role: .destructive) { document.deleteRedaction(mask.id) } label: { Text("Remove Redaction", bundle: .module) }
                 }
             } header: { Text("Chosen Redaction", bundle: .module) }
-            .id("redaction-controls")
+            .id(Self.chosenRedactionID)
         }
     }
 
@@ -1737,43 +1647,24 @@ struct StudioInspector: View {
     /// made (the document takes changes within 0.4 s of each other back as one).
     private func choosePlainColor() {
         let color = plainNSColor
-        // Weakly: the panel outlives the window, and a project closed takes no more colors.
         let use = { [weak document] (color: NSColor) in
             guard let document, let srgb = color.usingColorSpace(.sRGB) else { return }
             document.project.background = .color(red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
         }
         use(color)
-        openColorsPanel(on: color, use: use)
+        SharedColorPanel.present(for: model, color: color, apply: use)
     }
 
     /// Opens the Colors panel on a solid redaction's color, whose changes follow as they are made.
     private func chooseRedactionColor(_ mask: StudioProject.RedactionMask) {
         let id = mask.id
         let color = NSColor(srgbRed: mask.color.red, green: mask.color.green, blue: mask.color.blue, alpha: 1)
-        openColorsPanel(on: color) { [weak document] color in
+        SharedColorPanel.present(for: model, color: color) { [weak document] color in
             guard let document, let srgb = color.usingColorSpace(.sRGB),
                   var current = document.project.redactions.first(where: { $0.id == id }) else { return }
             current.color = .init(red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
             document.updateRedaction(current)
         }
-    }
-
-    /// Points the Colors panel at `color`, sending its changes to `use`.
-    private func openColorsPanel(on color: NSColor, use: @escaping (NSColor) -> Void) {
-        let link = PlainColorLink(apply: use)
-        // The panel doesn't keep its target, so the link keeps itself until the next one takes its place.
-        PlainColorLink.current = link
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.isContinuous = true
-        // Setting the panel's color sends its action: aimed at nothing first, so the color never reaches the
-        // editor (or the Studio) that used the panel last.
-        panel.setTarget(nil)
-        panel.setAction(nil)
-        panel.color = color
-        panel.setTarget(link)
-        panel.setAction(#selector(PlainColorLink.changed(_:)))
-        panel.orderFront(nil)
     }
 
     private var isPlainColor: Bool {
@@ -1875,56 +1766,44 @@ struct StudioInspector: View {
         }
     }
 
-    private var cropLeftBinding: Binding<Double> {
-        Binding {
-            Double(document.project.effectiveCrop.minX)
-        } set: { newValue in
-            let crop = document.project.effectiveCrop
-            let rightInset = max(0, 1.0 - Double(crop.maxX))
-            let left = min(max(newValue, 0), max(0, 0.9 - rightInset))
-            let width = max(0.1, 1.0 - left - rightInset)
-            document.setCrop(CGRect(x: left, y: Double(crop.minY), width: width, height: Double(crop.height)))
+    func cropBinding(_ edge: CGRectEdge) -> Binding<Double> {
+        let horizontal = edge == .minXEdge || edge == .maxXEdge
+        let near = edge == .minXEdge || edge == .minYEdge
+        func insets(_ rect: CGRect) -> (Double, Double) {
+            let first = horizontal ? rect.minX : rect.minY
+            let last = horizontal ? rect.maxX : rect.maxY
+            return (Double(first), max(0, 1 - Double(last)))
         }
-    }
-
-    private var cropRightBinding: Binding<Double> {
-        Binding {
-            max(0, 1.0 - Double(document.project.effectiveCrop.maxX))
-        } set: { newValue in
-            let crop = document.project.effectiveCrop
-            let left = Double(crop.minX)
-            let right = min(max(newValue, 0), max(0, 0.9 - left))
-            let width = max(0.1, 1.0 - left - right)
-            document.setCrop(CGRect(x: left, y: Double(crop.minY), width: width, height: Double(crop.height)))
-        }
-    }
-
-    private var cropTopBinding: Binding<Double> {
-        Binding {
-            Double(document.project.effectiveCrop.minY)
-        } set: { newValue in
-            let crop = document.project.effectiveCrop
-            let bottomInset = max(0, 1.0 - Double(crop.maxY))
-            let top = min(max(newValue, 0), max(0, 0.9 - bottomInset))
-            let height = max(0.1, 1.0 - top - bottomInset)
-            document.setCrop(CGRect(x: Double(crop.minX), y: top, width: Double(crop.width), height: height))
-        }
-    }
-
-    private var cropBottomBinding: Binding<Double> {
-        Binding {
-            max(0, 1.0 - Double(document.project.effectiveCrop.maxY))
-        } set: { newValue in
-            let crop = document.project.effectiveCrop
-            let top = Double(crop.minY)
-            let bottom = min(max(newValue, 0), max(0, 0.9 - top))
-            let height = max(0.1, 1.0 - top - bottom)
-            document.setCrop(CGRect(x: Double(crop.minX), y: top, width: Double(crop.width), height: height))
+        return Binding {
+            let (first, last) = insets(document.project.effectiveCrop)
+            return near ? first : last
+        } set: { value in
+            var rect = document.project.effectiveCrop
+            var (first, last) = insets(rect)
+            let opposite = near ? last : first
+            let inset = min(max(value, 0), max(0, 0.9 - opposite))
+            if near { first = inset } else { last = inset }
+            let span = max(0.1, 1 - first - last)
+            if horizontal {
+                rect.origin.x = first
+                rect.size.width = span
+            } else {
+                rect.origin.y = first
+                rect.size.height = span
+            }
+            document.setCrop(rect)
         }
     }
 
     static func percent(_ value: Double) -> String {
         "\(Int((value * 100).rounded()))%"
+    }
+
+    private func colorSlider(_ title: Text, _ keyPath: WritableKeyPath<MediaColorAdjustments, Double>) -> some View {
+        LabeledSlider(
+            title: title, value: colorSliderBinding(keyPath), range: MediaColorAdjustments.sliderRange,
+            reading: { "\(Int($0.rounded()))" }, document: document
+        )
     }
 
     private func colorSliderBinding(_ keyPath: WritableKeyPath<MediaColorAdjustments, Double>) -> Binding<Double> {
@@ -2085,7 +1964,7 @@ struct SpeedChoices: View {
     let document: StudioDocument
 
     var body: some View {
-        ForEach(StudioProject.speedRates, id: \.self) { rate in
+        ForEach(TransportBar.speedRates(including: document.chosenRate), id: \.self) { rate in
             Toggle(isOn: Binding(get: { document.chosenRate == rate }, set: { _ in document.setSpeed(rate) })) {
                 Text(verbatim: TransportBar.speed(rate))
             }
@@ -2160,22 +2039,5 @@ struct SoundLevelRow: View {
         case .microphone: Text("Microphone volume", bundle: .module)
         case .recorded: Text("Sound volume", bundle: .module)
         }
-    }
-}
-
-/// The Colors panel's target while it edits Studio's plain background: an object, since the panel keeps a
-/// target and an action rather than a closure.
-@MainActor
-final class PlainColorLink: NSObject {
-    /// The link the panel was last pointed at.
-    static var current: PlainColorLink?
-    private let apply: (NSColor) -> Void
-
-    init(apply: @escaping (NSColor) -> Void) {
-        self.apply = apply
-    }
-
-    @objc func changed(_ sender: NSColorPanel) {
-        apply(sender.color)
     }
 }

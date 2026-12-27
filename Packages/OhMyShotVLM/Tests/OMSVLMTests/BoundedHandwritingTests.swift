@@ -37,6 +37,18 @@ struct BoundedHandwritingTests {
         #expect(generation.tokens.count == limit)
     }
 
+    @Test(arguments: [[], [1000]])
+    func repetitionStartsAtTwelveMatchingTokens(prefix: [Int]) {
+        var generation = PaddleOCRVL.Generation(maximum: 512, detectsRepetition: true)
+        let phrase = [1, 2, 3]
+        let firstEleven = (0..<11).map { phrase[$0 % phrase.count] }
+        for token in prefix + firstEleven {
+            #expect(generation.accept(token, endToken: -1) == nil)
+        }
+        #expect(generation.accept(3, endToken: -1) == .repeats)
+        #expect(generation.tokens == prefix + phrase)
+    }
+
     @Test(arguments: [[7], [2, 3], [10, 11, 12, 13, 14], Array(0..<48)])
     func aRepeatingSuffixIsTrimmedAndNotReportedAsComplete(phrase: [Int]) {
         var generation = PaddleOCRVL.Generation(maximum: 512, detectsRepetition: true)

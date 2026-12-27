@@ -1,7 +1,10 @@
 """Does a stateful (KV cache) decoder convert and run on Core ML here, and on which compute units?"""
 import time, sys
+from pathlib import Path
 import numpy as np, torch, coremltools as ct
-import ctfix  # noqa
+
+sys.path.insert(0, str(Path(__file__).parent))
+import ctfix  # noqa: F401
 
 L, H, D, MAX = 4, 8, 64, 256  # layers, heads, head dim, cache length
 E = H * D

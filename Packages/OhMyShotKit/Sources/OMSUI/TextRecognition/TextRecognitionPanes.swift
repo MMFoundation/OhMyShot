@@ -21,7 +21,6 @@ struct RecognizedImagePane: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         GeometryReader { geometry in
@@ -178,11 +177,7 @@ struct RecognizedImagePane: View {
                 }
                 .background {
                     if selectingArea {
-                        Button {
-                            selectingArea = false
-                            dragStart = nil
-                            selectionRect = nil
-                        } label: {
+                        Button(action: cancelAreaSelection) {
                             EmptyView()
                         }
                         .keyboardShortcut(.cancelAction)
@@ -195,19 +190,19 @@ struct RecognizedImagePane: View {
         }
         .background(.background.secondary)
         .onChange(of: model.translates) { _, translating in
-            if translating {
-                selectingArea = false
-                dragStart = nil
-                selectionRect = nil
-            }
+            if translating { cancelAreaSelection() }
         }
         .onChange(of: model.image.map(ObjectIdentifier.init)) { _, _ in
             customFactor = nil
             gestureStartFactor = nil
-            selectingArea = false
-            dragStart = nil
-            selectionRect = nil
+            cancelAreaSelection()
         }
+    }
+
+    private func cancelAreaSelection() {
+        selectingArea = false
+        dragStart = nil
+        selectionRect = nil
     }
 
     private func areaSelectionGesture(displayed: CGSize, pixelSize: CGSize) -> some Gesture {
@@ -328,23 +323,7 @@ struct RecognizedImagePane: View {
                 .help(Text("Restore the full image and re-recognize", bundle: .module))
             }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background {
-            if reduceTransparency {
-                Capsule().fill(Color(nsColor: .windowBackgroundColor))
-            } else {
-                Capsule().fill(.regularMaterial)
-            }
-        }
-        .overlay {
-            Capsule().strokeBorder(
-                Color(cgColor: Theme.PictureBorder.color(dark: colorScheme == .dark, contrast: contrast == .increased)),
-                lineWidth: Theme.PictureBorder.width(contrast: contrast == .increased)
-            )
-        }
-        .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
+        .modifier(ImageControlCapsule())
     }
 
     private func zoomControls(
@@ -414,23 +393,7 @@ struct RecognizedImagePane: View {
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background {
-            if reduceTransparency {
-                Capsule().fill(Color(nsColor: .windowBackgroundColor))
-            } else {
-                Capsule().fill(.regularMaterial)
-            }
-        }
-        .overlay {
-            Capsule().strokeBorder(
-                Color(cgColor: Theme.PictureBorder.color(dark: colorScheme == .dark, contrast: contrast == .increased)),
-                lineWidth: Theme.PictureBorder.width(contrast: contrast == .increased)
-            )
-        }
-        .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
+        .modifier(ImageControlCapsule())
     }
 
     /// Lines in the text pane (once the text is edited they no longer match, so they stop reacting) and
@@ -462,6 +425,33 @@ struct RecognizedImagePane: View {
                     if inside { model.hoveredCode = index } else if model.hoveredCode == index { model.hoveredCode = nil }
                 }
         }
+    }
+}
+
+private struct ImageControlCapsule: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background {
+                if reduceTransparency {
+                    Capsule().fill(Color(nsColor: .windowBackgroundColor))
+                } else {
+                    Capsule().fill(.regularMaterial)
+                }
+            }
+            .overlay {
+                Capsule().strokeBorder(
+                    Color(cgColor: Theme.PictureBorder.color(dark: colorScheme == .dark, contrast: contrast == .increased)),
+                    lineWidth: Theme.PictureBorder.width(contrast: contrast == .increased)
+                )
+            }
+            .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
     }
 }
 
@@ -526,7 +516,7 @@ struct TextPane: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if model.readsInCloud, let cloud = model.cloudModel {
+                if model.readsInCloud, let cloud = model.panelCloudModel {
                     CloudStatus(model: model, cloud: cloud)
                 }
             case .empty:
@@ -535,11 +525,10 @@ struct TextPane: View {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         ElementsReading(counts: counts)
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let cloud = model.cloudModel {
+                } else if let cloud = model.panelCloudModel {
                     // Handwriting and faint text are what a cloud model may still read.
                     CloudEmptyState(model: model, cloud: cloud)
                 } else {
@@ -556,7 +545,7 @@ struct TextPane: View {
                             .padding(.top, 6)
                     }
                 }
-                if model.readsInCloud, let cloud = model.cloudModel {
+                if model.readsInCloud, let cloud = model.panelCloudModel {
                     CloudStatus(model: model, cloud: cloud)
                 }
             case .ready:
@@ -569,6 +558,7 @@ struct TextPane: View {
                     }
                 } else {
                     RecognizedTextEditor(model: model)
+                        .id(model.editorSession)
                     if model.edited {
                         EditedNotice(model: model)
                     } else if model.source == .handwriting {
@@ -578,7 +568,7 @@ struct TextPane: View {
                         FormulaNotice(counts: counts)
                     }
                 }
-                if model.readsInCloud, let cloud = model.cloudModel {
+                if model.readsInCloud, let cloud = model.panelCloudModel {
                     CloudStatus(model: model, cloud: cloud)
                 }
                 if !model.items.isEmpty || !model.codes.isEmpty || !model.formulas.isEmpty {
@@ -685,7 +675,7 @@ struct TranslationPane: View {
                     PanelPlaceholder(
                         symbol: "arrow.down.circle",
                         title: Text("Translating into \(Translator.name(of: translation.outcome.target)) needs a download", bundle: .module),
-                        message: Text("Languages are downloaded once. After that, translation runs on this Mac without a connection.", bundle: .module)
+                        message: Text("The download lets this Mac translate offline. If a translation service is selected, OhMyShot tries it first, including when you retry.", bundle: .module)
                     ) {
                         Button { model.requestDownload(language) } label: { Text("Download…", bundle: .module) }
                             .padding(.top, 6)
@@ -823,27 +813,35 @@ struct TranslationStatus: View {
     }
 }
 
+private func readingNotice(_ message: Text, button: Text, help: Text, action: @escaping () -> Void) -> some View {
+    VStack(spacing: 0) {
+        Divider()
+        HStack(spacing: 8) {
+            message
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button(action: action) { button }
+                .controlSize(.small)
+                .help(help)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
+
 /// Once the text is edited, lines on the image no longer select it; this says so and offers the text as
 /// read again.
 struct EditedNotice: View {
     let model: TextRecognitionModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 8) {
-                Text("Edited, no longer linked to the image", bundle: .module)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Button { model.revert() } label: { Text("Revert", bundle: .module) }
-                    .controlSize(.small)
-                    .help(Text("Replace your edits with the text as read (⌘Z undoes it)", bundle: .module))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
+        readingNotice(
+            Text("Edited, no longer linked to the image", bundle: .module),
+            button: Text("Revert", bundle: .module),
+            help: Text("Replace your edits with the text as read (⌘Z undoes it)", bundle: .module)
+        ) { model.revert() }
     }
 }
 
@@ -854,21 +852,11 @@ struct TableEditedNotice: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 8) {
-                Text("Edited. Text still shows what was read.", bundle: .module)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Button { model.revertTables(undoManager: undoManager) } label: { Text("Revert", bundle: .module) }
-                    .controlSize(.small)
-                    .help(Text("Put the table back as it was read (⌘Z undoes it)", bundle: .module))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
+        readingNotice(
+            Text("Edited. Text still shows what was read.", bundle: .module),
+            button: Text("Revert", bundle: .module),
+            help: Text("Put the table back as it was read (⌘Z undoes it)", bundle: .module)
+        ) { model.revertTables(undoManager: undoManager) }
     }
 }
 
@@ -877,21 +865,11 @@ struct HandwritingNotice: View {
     let model: TextRecognitionModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 8) {
-                Text("Read as handwriting on this Mac", bundle: .module)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Button { model.showStandardReading() } label: { Text("Show Standard Reading", bundle: .module) }
-                    .controlSize(.small)
-                    .help(Text("Show the text this Mac read first, without reading the picture again", bundle: .module))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
+        readingNotice(
+            Text("Read as handwriting on this Mac", bundle: .module),
+            button: Text("Show Standard Reading", bundle: .module),
+            help: Text("Show the text this Mac read first, without reading the picture again", bundle: .module)
+        ) { model.showStandardReading() }
     }
 }
 

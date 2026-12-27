@@ -1,5 +1,3 @@
-import Foundation
-
 /// What of the system's own bars a capture leaves out, so the wallpaper shows in their place: the menu bar and the
 /// Dock. Settings › Screenshots and Settings › Recording choose them apart.
 public struct HiddenChrome: Equatable, Sendable {

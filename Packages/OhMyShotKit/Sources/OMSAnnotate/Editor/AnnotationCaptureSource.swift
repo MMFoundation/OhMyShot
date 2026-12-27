@@ -9,20 +9,23 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
     public let requiresFlattenedCopy: Bool
 
     @concurrent public static func load(_ item: HistoryItem, from history: HistoryStore) async -> Self? {
-        func image(at url: URL) -> CGImage? {
+        func image(at url: URL, upright: Bool) -> CGImage? {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+            if upright { return ImageLoader.orientedImage(from: source) }
             return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         }
+        guard let current = history.item(forFileAt: history.fileURL(for: item)), current.id == item.id else { return nil }
         let annotations = history.annotationsURL(for: item)
-        let marked = history.hasOriginal(item) || FileManager.default.fileExists(atPath: annotations.path(percentEncoded: false))
-        if marked, let data = try? Data(contentsOf: annotations),
+        let hasOriginal = history.hasOriginal(item)
+        let marked = hasOriginal || FileManager.default.fileExists(atPath: annotations.path(percentEncoded: false))
+        if hasOriginal, let data = try? Data(contentsOf: annotations),
            let document = try? JSONDecoder().decode(AnnotationDocument.self, from: data),
            Self.canOpen(document),
-           let original = image(at: history.originalURL(for: item)),
+           let original = image(at: history.originalURL(for: item), upright: current.usesOrientedOriginal == true),
            document.pixelSize == CGSize(width: original.width, height: original.height) {
             return Self(image: original, document: document, requiresFlattenedCopy: false)
         }
-        guard let flattened = image(at: history.fileURL(for: item)) else { return nil }
+        guard let flattened = image(at: history.fileURL(for: item), upright: true) else { return nil }
         return Self(image: flattened, document: nil, requiresFlattenedCopy: marked)
     }
 
@@ -48,12 +51,5 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
             pixelWidth: image.width, pixelHeight: image.height, appName: item.appName, pixelsPerPoint: item.pixelsPerPoint,
             windowTitle: item.windowTitle
         )
-    }
-}
-
-nonisolated extension AnnotationDocument {
-    static func fitsPixelBudget(_ size: CGSize) -> Bool {
-        (1...CGFloat(maxPictureSide)).contains(size.width) && (1...CGFloat(maxPictureSide)).contains(size.height)
-            && size.width * size.height <= CGFloat(maxPictureArea)
     }
 }

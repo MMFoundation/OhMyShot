@@ -13,7 +13,7 @@ import QuartzCore
 /// what to record, the Dock, and other apps' menus, and the recording's filter takes it in.
 public final class CameraBubble {
     /// Pure placement state for the bubble's corner, drag position, and pre-fill memory.
-    struct Placement: Equatable {
+    struct Placement {
         var area: CGRect = .zero
         var bubble: CGRect?
         var snappedCorner: CameraBubbleCommand.Corner? = .bottomLeft
@@ -21,15 +21,7 @@ public final class CameraBubble {
         var fills = false
         var preFill: (frame: CGRect, corner: CameraBubbleCommand.Corner?, wasMoved: Bool)?
 
-        static func == (lhs: Placement, rhs: Placement) -> Bool {
-            lhs.area == rhs.area && lhs.bubble == rhs.bubble && lhs.snappedCorner == rhs.snappedCorner
-                && lhs.wasMoved == rhs.wasMoved && lhs.fills == rhs.fills
-                && lhs.preFill?.frame == rhs.preFill?.frame
-                && lhs.preFill?.corner == rhs.preFill?.corner
-                && lhs.preFill?.wasMoved == rhs.preFill?.wasMoved
-        }
-
-        mutating func update(area newArea: CGRect, side: CGFloat) {
+        mutating func update(area newArea: CGRect, side: CGFloat, in display: CGRect? = nil) {
             if area != newArea {
                 area = newArea
                 if !wasMoved {
@@ -41,7 +33,7 @@ public final class CameraBubble {
                 if let corner = snappedCorner {
                     bubble = CameraBubble.corner(corner, of: area, side: side)
                 } else {
-                    bubble = CGRect(origin: current.origin, size: CGSize(width: side, height: side))
+                    bubble = Self.frame(at: current.origin, side: side, in: display ?? area)
                 }
             } else {
                 bubble = CameraBubble.corner(.bottomLeft, of: area, side: side)
@@ -63,16 +55,22 @@ public final class CameraBubble {
         }
 
         mutating func drag(by delta: CGVector, in bounds: CGRect?) -> CGRect? {
-            guard var moved = bubble, !fills else { return nil }
-            moved = moved.offsetBy(dx: delta.dx, dy: delta.dy)
-            if let bounds {
-                moved.origin.x = min(max(moved.minX, bounds.minX), bounds.maxX - moved.width)
-                moved.origin.y = min(max(moved.minY, bounds.minY), bounds.maxY - moved.height)
-            }
+            guard let current = bubble, !fills else { return nil }
+            let origin = current.offsetBy(dx: delta.dx, dy: delta.dy).origin
+            let moved = Self.frame(at: origin, side: current.width, in: bounds)
             bubble = moved
             snappedCorner = nil
             wasMoved = true
             return moved
+        }
+
+        private static func frame(at origin: CGPoint, side: CGFloat, in bounds: CGRect?) -> CGRect {
+            var frame = CGRect(origin: origin, size: CGSize(width: side, height: side))
+            if let bounds, bounds.width >= side, bounds.height >= side {
+                frame.origin.x = min(max(origin.x, bounds.minX), bounds.maxX - side)
+                frame.origin.y = min(max(origin.y, bounds.minY), bounds.maxY - side)
+            }
+            return frame
         }
 
         /// Toggles filling `area`, preserving the pre-fill corner or custom dragged frame when toggling back.
@@ -90,12 +88,7 @@ public final class CameraBubble {
                         bubble = CameraBubble.corner(corner, of: area, side: side)
                         snappedCorner = corner
                     } else {
-                        var restored = CGRect(origin: saved.frame.origin, size: CGSize(width: side, height: side))
-                        if area.width >= side, area.height >= side {
-                            restored.origin.x = min(max(restored.minX, area.minX), area.maxX - side)
-                            restored.origin.y = min(max(restored.minY, area.minY), area.maxY - side)
-                        }
-                        bubble = restored
+                        bubble = Self.frame(at: saved.frame.origin, side: side, in: area)
                         snappedCorner = nil
                     }
                     wasMoved = saved.wasMoved
@@ -204,7 +197,7 @@ public final class CameraBubble {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         if changedCamera { startCamera(id) }
-        placement.update(area: area, side: side(for: area))
+        placement.update(area: area, side: side(for: area), in: panel.screen?.frame)
         layout()
         panel.orderFrontRegardless()
     }
@@ -230,7 +223,6 @@ public final class CameraBubble {
 
     // MARK: Private
 
-    /// The bubble's side, never more than half of what is recorded.
     private var side: CGFloat {
         side(for: placement.area)
     }
@@ -419,14 +411,9 @@ nonisolated private final class CameraSession: @unchecked Sendable {
 private final class BubblePanel: NSPanel {
     override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = false
-        isReleasedWhenClosed = false
-        animationBehavior = .none
         level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 2)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
     }
 
     override var canBecomeKey: Bool { false }
@@ -445,7 +432,7 @@ private final class BubbleView: NSView {
     /// A VoiceOver action: what the camera's menu does.
     var onCommand: ((CameraBubbleCommand) -> Void)?
     private var lastDrag: CGPoint?
-    private var displayOptions: (any NSObjectProtocol)?
+    private let displayOptions = DisplayOptionsObserver()
     private var style = CameraStyle()
     private var fills = false
     /// Where the hint stands while the camera fills: under the head of the picture, which has no outside to stand on
@@ -555,21 +542,10 @@ private final class BubbleView: NSView {
     /// Increase Contrast switched while the bubble shows: its edge comes or goes at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.apply(self.style, fills: self.fills)
-            }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            guard let self else { return }
+            self.apply(self.style, fills: self.fills)
         }
-    }
-
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
     }
 
     func apply(_ style: CameraStyle, fills: Bool) {

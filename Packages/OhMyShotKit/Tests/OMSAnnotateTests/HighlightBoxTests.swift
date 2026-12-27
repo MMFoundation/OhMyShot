@@ -65,17 +65,12 @@ struct HighlightBoxTests {
         #expect(try JSONDecoder().decode(AnnotationDocument.self, from: JSONEncoder().encode(document)) == document)
     }
 
-    /// A 100 × 50 capture: white on the left half, black on the right, mid-gray along the bottom strip.
+    /// A 100 × 50 capture with a white left half and a black right half.
     private func makeCapture() -> CGImage {
-        let context = CGContext(
-            data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        )!
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fill(CGRect(x: 50, y: 0, width: 50, height: 50))
-        return context.makeImage()!
+        ground(width: 100, height: 50, gray: 1) { context in
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(CGRect(x: 50, y: 0, width: 50, height: 50))
+        }
     }
 
     @Test func itMultipliesIntoTheLightPictureAndLeavesDarkTextDark() throws {

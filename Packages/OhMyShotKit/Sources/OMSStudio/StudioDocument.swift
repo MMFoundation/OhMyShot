@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import CoreImage
+import Darwin
 import Foundation
 import Observation
 import OMSProcessSupport
@@ -56,7 +57,18 @@ public final class StudioDocument {
     /// layout, or a stretch to cut: choosing one lets go of the others, so Delete takes away what is shown as
     /// chosen. The properties below only read it: written through them, letting go of a zoom (nil) right after
     /// choosing a cut did nothing, which read as though it did.
-    public var selection: StudioSelection = .none
+    public var selection: StudioSelection = .none {
+        didSet {
+            if selectionUnavailableInClipMode { selection = .none }
+        }
+    }
+
+    private var selectionUnavailableInClipMode: Bool {
+        switch selection {
+        case .range, .speed, .cut, .freezeFrame: isMultiClip
+        default: false
+        }
+    }
 
     /// The zoom chosen on the timeline, by its identifier.
     public var selectedZoom: UUID? {
@@ -95,7 +107,6 @@ public final class StudioDocument {
     }
     /// The movie the preview plays now; nil until it is first made.
     public private(set) var composition: StudioComposition?
-    /// The newest composition couldn't be made (the recording couldn't be read).
     public private(set) var previewState: PreviewState = .preparing
     public var compositionFailed: Bool {
         if case .failed = previewState { true } else { false }
@@ -106,7 +117,7 @@ public final class StudioDocument {
     public private(set) var compositionGeneration = 0
     /// Normalized peak amplitude bins (`0...1`) for the timeline audio waveform silhouette.
     public private(set) var waveform: [Float] = []
-    /// Where the preview is, in the recording's seconds.
+    /// Playhead in recording seconds, or movie seconds for an explicit clip timeline.
     public var time: Double = 0
     public var isPlaying = false
     /// Whether the project changed since it was last exported.
@@ -115,6 +126,8 @@ public final class StudioDocument {
     /// background was chosen.
     public private(set) var lastPicture: String?
 
+    /// Headless callers own the save transaction and must leave other editors' assets alone.
+    @ObservationIgnored private let managesProjectFiles: Bool
     @ObservationIgnored private let background: @Sendable (String, CGSize) -> CGImage?
     @ObservationIgnored private var rebuild: Task<Void, Never>?
     @ObservationIgnored private var waveformTask: Task<Void, Never>?
@@ -147,15 +160,16 @@ public final class StudioDocument {
     @ObservationIgnored private(set) var motionBuildCount = 0
     /// Tests can control completion order without requiring a media decoder or wall-clock delays.
     @ObservationIgnored var compositionLoader: (@Sendable (StudioProject, Double) async throws -> StudioComposition)?
+    @ObservationIgnored var videoClipImporter: (@Sendable (URL, URL) async throws -> Double)?
 
     /// - Parameter background: paints a built-in gradient, by name, at a size in pixels.
     public init(
         source: URL, telemetry: StudioTelemetry, project: StudioProject, duration: Double, recordingSize: CGSize, folder: URL,
-        hasBeenExported: Bool, background: @escaping @Sendable (String, CGSize) -> CGImage?
+        hasBeenExported: Bool, managesProjectFiles: Bool = true, background: @escaping @Sendable (String, CGSize) -> CGImage?
     ) {
         self.source = source
+        self.managesProjectFiles = managesProjectFiles
         self.telemetry = telemetry
-        // The times the camera filled what was recorded become stretches on the timeline; the movie is the same.
         var opened = project.opened(for: telemetry, duration: duration)
         // A background picture gone from the folder gives way to the default gradient in the project itself, so the
         // movie made with the picture is made again, and choosing the picture again is a change.
@@ -180,7 +194,7 @@ public final class StudioDocument {
         // with Undo any more: only the one in use stays, with any the project as saved names, in a form this
         // version may not read. Opened on defaults because the project couldn't be read, every picture stays.
         if case .picture(let name) = self.project.background { lastPicture = name }
-        if let saved = try? Data(contentsOf: folder.appending(path: StudioFiles.project)) {
+        if managesProjectFiles, let saved = try? Data(contentsOf: folder.appending(path: StudioFiles.project)) {
             let text = String(decoding: saved, as: UTF8.self)
             let kept = lastPicture
             StudioBackgroundPicture.removeUnused(in: folder) { $0 == kept || text.contains($0) }
@@ -324,7 +338,7 @@ public final class StudioDocument {
         try Task.checkCancellation()
         let exported = snapshot ?? project
         guard !exported.requiresRedactionReview, !project.requiresRedactionReview else { throw StudioRedactionReviewRequired() }
-        if exported.migratedRedactions == true, hasPendingSave { try await flushSave() }
+        if managesProjectFiles, exported.migratedRedactions == true, hasPendingSave { try await flushSave() }
         guard !project.requiresRedactionReview else { throw StudioRedactionReviewRequired() }
         let matte = exported.camera.background == .original ? nil : makeMatte(.export)
         return try await composition(project: exported, largestSide: exported.resolvedOutputMaxSide, cameraMatte: matte)
@@ -371,6 +385,7 @@ public final class StudioDocument {
 
     private func composition(project: StudioProject, largestSide: Double, cameraMatte: StudioCameraMatte?) async throws -> StudioComposition {
         try Task.checkCancellation()
+        guard StudioProject.normalizedClips(project.clips, primaryDuration: duration) != nil else { throw StudioError.noVideo }
         if let compositionLoader { return try await compositionLoader(project, largestSide) }
         let telemetry = drawnTelemetry
         let track = try await preparedMotion(for: project)
@@ -446,19 +461,23 @@ public final class StudioDocument {
 
     // MARK: Editing
 
+    func refreshAutomaticZooms(in changed: inout StudioProject) {
+        // Hand-placed zooms take priority and keep automatic spans on either side apart.
+        let hand = changed.zooms.filter { !$0.isAutomatic }
+        var zooms = hand
+        if changed.automaticZooms {
+            zooms += AutoZoom.zooms(for: telemetry, duration: duration, around: hand, crop: changed.crop, options: changed.autoZoomOptions)
+                .filter { auto in !hand.contains { $0.start < auto.end && auto.start < $0.end } }
+        }
+        changed.zooms = zooms.sorted { $0.start < $1.start }
+    }
+
     /// Zooms on the clicks and the typing, or none of them: placed again from what happened, keeping the
     /// zooms placed or changed by hand.
     public func setAutomaticZooms(_ on: Bool) {
         var changed = project
         changed.automaticZooms = on
-        var zooms = project.zooms.filter { !$0.isAutomatic }
-        if on {
-            // A zoom placed by hand wins where the two meet, and the automatic ones on either side of it stay apart.
-            let hand = zooms
-            zooms += AutoZoom.zooms(for: telemetry, duration: duration, around: hand, crop: project.crop, options: changed.autoZoomOptions)
-                .filter { auto in !hand.contains { $0.start < auto.end && auto.start < $0.end } }
-        }
-        changed.zooms = zooms.sorted { $0.start < $1.start }
+        refreshAutomaticZooms(in: &changed)
         change(named: on ? String(localized: "Zoom on Clicks", bundle: .module) : String(localized: "No Zoom on Clicks", bundle: .module)) {
             project = changed
         }
@@ -470,12 +489,7 @@ public final class StudioDocument {
         guard abs(project.clickZoomScale - clamped) > 1e-6 else { return }
         var changed = project
         changed.clickZoomScale = clamped
-        if changed.automaticZooms {
-            let hand = changed.zooms.filter { !$0.isAutomatic }
-            let auto = AutoZoom.zooms(for: telemetry, duration: duration, around: hand, crop: changed.crop, options: changed.autoZoomOptions)
-                .filter { auto in !hand.contains { $0.start < auto.end && auto.start < $0.end } }
-            changed.zooms = (hand + auto).sorted { $0.start < $1.start }
-        }
+        if changed.automaticZooms { refreshAutomaticZooms(in: &changed) }
         change(named: String(localized: "Click Zoom Level", bundle: .module)) {
             project = changed
         }
@@ -486,12 +500,7 @@ public final class StudioDocument {
         guard project.zoomsOnSingleClick != on else { return }
         var changed = project
         changed.zoomsOnSingleClick = on
-        if changed.automaticZooms {
-            let hand = changed.zooms.filter { !$0.isAutomatic }
-            let auto = AutoZoom.zooms(for: telemetry, duration: duration, around: hand, crop: changed.crop, options: changed.autoZoomOptions)
-                .filter { auto in !hand.contains { $0.start < auto.end && auto.start < $0.end } }
-            changed.zooms = (hand + auto).sorted { $0.start < $1.start }
-        }
+        if changed.automaticZooms { refreshAutomaticZooms(in: &changed) }
         change(named: String(localized: "Single-Click Zoom", bundle: .module)) {
             project = changed
         }
@@ -553,26 +562,37 @@ public final class StudioDocument {
     /// Sets the video crop rectangle (normalized `0...1`, top-left origin, or `nil` for full frame) as a named
     /// Undo step (coalescing when wrapped in `beginContinuousChange()` / `endContinuousChange()`).
     public func setCrop(_ rect: CGRect?) {
-        let normalized = StudioProject.normalizedCrop(rect)
-        guard project.crop != normalized else { return }
-        change(named: String(localized: "Crop Video", bundle: .module)) {
-            project.crop = normalized
-        }
+        applyCrop(StudioProject.normalizedCrop(rect), named: String(localized: "Crop Video", bundle: .module))
     }
 
     /// Clears any active video crop back to the full recording.
     public func resetCrop() {
-        guard project.crop != nil else { return }
-        change(named: String(localized: "Reset Crop", bundle: .module)) {
-            project.crop = nil
-        }
+        applyCrop(nil, named: String(localized: "Reset Crop", bundle: .module))
+    }
+
+    private func applyCrop(_ crop: CGRect?, named name: String) {
+        guard project.crop != crop else { return }
+        var changed = project
+        changed.crop = crop
+        if changed.automaticZooms { refreshAutomaticZooms(in: &changed) }
+        change(named: name) { project = changed }
     }
 
     /// Makes the picture at `url` the background, kept in the project's folder (read and, when it is larger than
     /// a background needs, made smaller off the main actor). Throws when it isn't a picture that can be read.
     public func choosePicture(at url: URL) async throws {
-        let folder = folder
-        let name = try await Self.keepPicture(url, in: folder)
+        try Task.checkCancellation()
+        let files = FileManager.default
+        // A content-based name may already belong to an earlier edit. Publish only after cancellation is checked.
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
+        defer { try? files.removeItem(at: staging) }
+        let name = try await Self.keepPicture(url, in: staging)
+        try Task.checkCancellation()
+        let destination = StudioBackgroundPicture.url(named: name, in: folder)
+        if !files.fileExists(atPath: destination.path(percentEncoded: false)) {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try files.moveItem(at: staging.appending(component: name), to: destination)
+        }
         lastPicture = name
         project.background = .picture(name)
     }
@@ -639,10 +659,9 @@ public final class StudioDocument {
     /// About how many bytes the movie will be as the project is now: its canvas at the export's size, the
     /// recording's cuts left out. Nil when the recording's size isn't known.
     public var estimatedMovieByteCount: Int? {
-        let kept = keptSegments.reduce(0) { $0 + $1.duration }
         return StudioExporter.estimatedByteCount(
             sourceByteCount: sourceByteCount, sourceSize: recordingSize, sourceDuration: duration,
-            canvas: movieLayout().canvas, keptDuration: kept, quality: project.quality
+            canvas: movieLayout().canvas, keptDuration: movieDuration, quality: project.quality
         )
     }
 
@@ -662,17 +681,33 @@ public final class StudioDocument {
         telemetry.keystrokeMode != nil
     }
 
-    /// A zoom at the playhead, two seconds long, at the standard scale, in the room the others leave.
+    /// Zooms and layouts belong to the primary recording even when the ruler is in movie seconds.
+    private var primaryPlacement: (time: Double, start: Double, end: Double)? {
+        guard time.isFinite else { return nil }
+        guard isMultiClip else { return (time, 0, duration) }
+        let segments = keptSegments
+        guard let segment = segments.last(where: { $0.movieStart <= time }), segment.isPrimarySource,
+              time <= segment.movieStart + segment.duration else { return nil }
+        return (segment.sourceTime(at: time), segment.sourceStart, segment.sourceStart + segment.sourceDuration)
+    }
+
+    private func freeSpan<Item>(
+        among items: [Item], length: Double, minimum: Double, interval: (Item) -> (start: Double, end: Double)
+    ) -> (start: Double, end: Double)? {
+        guard let spot = primaryPlacement else { return nil }
+        let spans = items.map(interval)
+        var start = min(max(spot.time, spot.start), max(spot.end - minimum, spot.start))
+        // Skip touching intervals too, even if a drag changed their order.
+        while let blocker = spans.first(where: { $0.start <= start && start < $0.end }) { start = blocker.end }
+        let next = spans.filter { $0.start >= start }.map(\.start).min() ?? spot.end
+        let end = min(start + length, next, spot.end)
+        return end - start >= minimum ? (start, end) : nil
+    }
+
     /// Where Add Zoom puts a zoom: at the playhead, past every zoom that holds its place, up to 2 seconds long and at
     /// least half a second; nil when there is no such room.
     private var roomForZoom: (start: Double, end: Double)? {
-        let length = 2.0
-        var start = min(max(time, 0), max(duration - 0.5, 0))
-        // Past every zoom that holds the playhead's place, those that touch included.
-        while let blocking = project.zooms.first(where: { $0.start <= start && start < $0.end }) { start = blocking.end }
-        let next = project.zooms.filter { $0.start >= start }.map(\.start).min() ?? duration
-        let end = min(start + length, next, duration)
-        return end - start >= 0.5 ? (start, end) : nil
+        freeSpan(among: project.zooms, length: 2, minimum: 0.5) { ($0.start, $0.end) }
     }
 
     /// Whether Add Zoom has room at the playhead.
@@ -728,19 +763,24 @@ public final class StudioDocument {
         guard let zoom = project.zooms.first(where: { $0.id == id }) else { return fallback }
         if let target = zoom.target { return target }
         guard let track = composition?.renderer.track, track.width > 0, track.height > 0 else { return fallback }
-        let frame = track.frame(at: isFullyIn(zoom) ? shownTime : (zoom.start + zoom.end) / 2)
+        let middle = (zoom.start + zoom.end) / 2
+        let frame = track.frame(at: isFullyIn(zoom) ? shownPrimaryTime ?? middle : middle)
         return StudioProject.Zoom.Spot(x: frame.centerX / track.width, y: frame.centerY / track.height).clamped
     }
 
-    /// The recording's time of the frame the preview shows: the playhead's, or, inside a cut, the cut's end.
+    /// The preview frame on the current ruler. Inside a recording cut, this is the cut's end.
     public var shownTime: Double {
         recordingTime(movieTime(time))
     }
 
+    /// Source time for the primary recording's camera and motion track, absent on imported clips.
+    @_spi(StudioUI) public var shownPrimaryTime: Double? {
+        isMultiClip ? primaryPlacement?.time : shownTime
+    }
+
     /// Whether `zoom` is fully in in the frame the preview shows: there, done coming in, and not under a stronger one.
     @_spi(StudioUI) public func isFullyIn(_ zoom: StudioProject.Zoom) -> Bool {
-        guard let track = composition?.renderer.track else { return false }
-        let time = shownTime
+        guard let track = composition?.renderer.track, let time = shownPrimaryTime else { return false }
         return time >= zoom.start && time <= zoom.end && abs(track.frame(at: time).zoom - zoom.scale) < 0.01
     }
 
@@ -766,25 +806,88 @@ public final class StudioDocument {
     /// Whether this project uses explicit multi-clip editing (`project.clips` non-empty).
     public var isMultiClip: Bool { !project.clips.isEmpty }
 
-    /// Total timeline span in seconds: recording duration in single-clip mode, or total movie duration in multi-clip mode.
-    public var timelineDuration: Double {
-        guard isMultiClip else { return duration }
-        let segments = StudioComposition.clipSegments(clips: project.clips, primaryDuration: duration)
-        return max(0.1, segments.map { $0.movieStart + $0.duration }.max() ?? duration)
+    /// The ruler shows the original recording until the first split or import.
+    public var timelineDuration: Double { isMultiClip ? movieDuration : duration }
+
+    /// The current edit, including holds, speed changes and overlapping dissolves, even before preview rebuilds.
+    public var movieDuration: Double {
+        keptSegments.last.map { $0.movieStart + $0.duration } ?? 0
     }
 
-    /// Materializes the current single-clip cuts + speeds into explicit `TimelineClip` segments.
-    public func materializeClips() -> [StudioProject.TimelineClip] {
-        if !project.clips.isEmpty { return project.clips }
-        let kept = StudioComposition.keptSegments(duration: duration, cuts: project.cuts, speeds: project.speeds)
-        return kept.compactMap { seg in
-            guard seg.sourceDuration >= StudioProject.TimelineClip.minimumDuration else { return nil }
-            return StudioProject.TimelineClip(
-                sourceStart: seg.sourceStart,
-                sourceEnd: seg.sourceStart + seg.sourceDuration,
-                speed: seg.speed
-            )
+    nonisolated private enum ClipConversionError: LocalizedError {
+        case freeze, shortSlice, invalidClip
+
+        var errorDescription: String? {
+            switch self {
+            case .freeze:
+                String(localized: "Remove freeze frames before splitting or adding video clips.", bundle: .module)
+            case .shortSlice:
+                String(localized: "Adjust cuts or speed changes to leave at least 0.05 seconds in each clip.", bundle: .module)
+            case .invalidClip:
+                String(localized: "A timeline clip has an invalid source or time range.", bundle: .module)
+            }
         }
+    }
+
+    /// The editor and automation must refuse the whole conversion if it would discard footage or a hold.
+    private func clipsForEditing() throws(ClipConversionError) -> [StudioProject.TimelineClip] {
+        if isMultiClip {
+            guard let clips = StudioProject.normalizedClips(project.clips, primaryDuration: duration) else {
+                throw .invalidClip
+            }
+            return clips
+        }
+        guard project.freezeFrames.isEmpty else { throw .freeze }
+        let segments = keptSegments
+        guard !segments.isEmpty else { throw .shortSlice }
+        var clips: [StudioProject.TimelineClip] = []
+        for segment in segments {
+            let clip = StudioProject.TimelineClip(
+                sourceStart: segment.sourceStart, sourceEnd: segment.sourceStart + segment.sourceDuration, speed: segment.speed
+            )
+            guard let valid = clip.normalized(primaryDuration: duration) else { throw .shortSlice }
+            clips.append(valid)
+        }
+        return clips
+    }
+
+    @_spi(StudioUI) public var clipConversionIssue: String? {
+        do {
+            _ = try clipsForEditing()
+            return nil
+        } catch {
+            return error.errorDescription
+        }
+    }
+
+    /// Returns no clips when converting would be lossy. See `clipConversionIssue` for the reason.
+    public func materializeClips() -> [StudioProject.TimelineClip] {
+        (try? clipsForEditing()) ?? []
+    }
+
+    private func commitClips(_ clips: [StudioProject.TimelineClip], named name: String) {
+        var changed = project
+        if !isMultiClip {
+            // Titles use the ruler's clock. Zooms, layouts and masks stay attached to their source.
+            let segments = keptSegments
+            changed.textOverlays = project.textOverlays.compactMap { title in
+                var converted = title
+                converted.start = StudioComposition.movieTime(forSource: title.start, in: segments)
+                converted.end = StudioComposition.movieTime(forSource: title.end, in: segments)
+                return converted.start < converted.end ? converted : nil
+            }
+            changed.cuts = []
+            changed.speeds = []
+        }
+        changed.clips = clips
+        change(named: name) { project = changed }
+    }
+
+    private func copyClip(_ clip: StudioProject.TimelineClip, startingAt start: Double) -> StudioProject.TimelineClip {
+        StudioProject.TimelineClip(
+            mediaAsset: clip.mediaAsset, sourceStart: start, sourceEnd: clip.sourceEnd, speed: clip.speed,
+            isMuted: clip.isMuted, volume: clip.volume, transitionIn: .none, transitionDuration: clip.transitionDuration
+        )
     }
 
     /// Splits the clip at `splitTime` (recording seconds in single-clip mode; movie seconds in multi-clip mode)
@@ -795,47 +898,29 @@ public final class StudioDocument {
         guard target.isFinite else { return nil }
         var clips = materializeClips()
         guard !clips.isEmpty else { return nil }
+        let lookup = isMultiClip ? target : movieTime(target)
         let segments = StudioComposition.clipSegments(clips: clips, primaryDuration: duration)
-        let lookupMovieTime = isMultiClip ? target : movieTime(target)
-        guard let segIndex = segments.indices.first(where: { index in
-            let seg = segments[index]
-            return lookupMovieTime > seg.movieStart + 0.05 && lookupMovieTime < seg.movieStart + seg.duration - 0.05
-        }), clips.indices.contains(segIndex) else { return nil }
+        guard let segment = segments.last(where: { $0.movieStart <= lookup }),
+              let index = clips.firstIndex(where: { $0.id == segment.clipID }) else { return nil }
 
-        let seg = segments[segIndex]
-        let clip = clips[segIndex]
-        let splitSource = clip.sourceStart + (lookupMovieTime - seg.movieStart) * clip.speed
-        guard splitSource - clip.sourceStart >= StudioProject.TimelineClip.minimumDuration,
-              clip.sourceEnd - splitSource >= StudioProject.TimelineClip.minimumDuration else { return nil }
-
-        var first = clip
+        var first = clips[index]
+        let splitSource = segment.sourceTime(at: lookup)
+        guard StudioProject.TimelineClip.hasMinimumDuration(from: first.sourceStart, to: splitSource),
+              StudioProject.TimelineClip.hasMinimumDuration(from: splitSource, to: first.sourceEnd) else { return nil }
+        let second = copyClip(first, startingAt: splitSource)
         first.sourceEnd = splitSource
-        let second = StudioProject.TimelineClip(
-            mediaAsset: clip.mediaAsset,
-            sourceStart: splitSource,
-            sourceEnd: clip.sourceEnd,
-            speed: clip.speed,
-            isMuted: clip.isMuted,
-            volume: clip.volume,
-            transitionIn: .none,
-            transitionDuration: clip.transitionDuration
-        )
-        clips.replaceSubrange(segIndex...segIndex, with: [first, second])
-        change(named: String(localized: "Split Clip", bundle: .module)) {
-            project.clips = clips
-            project.cuts = []
-            project.speeds = []
-        }
+        clips.replaceSubrange(index...index, with: [first, second])
+        commitClips(clips, named: String(localized: "Split Clip", bundle: .module))
         selection = .clip(second.id)
         return second.id
     }
 
     /// Moves clip `id` earlier (`offset < 0`) or later (`offset > 0`) in the clip sequence.
     public func moveClip(_ id: UUID, by offset: Int) {
-        guard let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
-        let target = min(max(index + offset, 0), project.clips.count - 1)
+        guard var clips = StudioProject.normalizedClips(project.clips, primaryDuration: duration),
+              let index = clips.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + min(max(offset, -index), clips.count - 1 - index)
         guard target != index else { return }
-        var clips = project.clips
         let moved = clips.remove(at: index)
         clips.insert(moved, at: target)
         if !clips.isEmpty { clips[0].transitionIn = .none }
@@ -848,19 +933,10 @@ public final class StudioDocument {
     /// Duplicates clip `id` right after itself.
     @discardableResult
     public func duplicateClip(_ id: UUID) -> UUID? {
-        guard let index = project.clips.firstIndex(where: { $0.id == id }) else { return nil }
-        let original = project.clips[index]
-        let copy = StudioProject.TimelineClip(
-            mediaAsset: original.mediaAsset,
-            sourceStart: original.sourceStart,
-            sourceEnd: original.sourceEnd,
-            speed: original.speed,
-            isMuted: original.isMuted,
-            volume: original.volume,
-            transitionIn: .none,
-            transitionDuration: original.transitionDuration
-        )
-        var clips = project.clips
+        guard var clips = StudioProject.normalizedClips(project.clips, primaryDuration: duration),
+              let index = clips.firstIndex(where: { $0.id == id }) else { return nil }
+        let original = clips[index]
+        let copy = copyClip(original, startingAt: original.sourceStart)
         clips.insert(copy, at: index + 1)
         change(named: String(localized: "Duplicate Clip", bundle: .module)) {
             project.clips = clips
@@ -874,11 +950,11 @@ public final class StudioDocument {
         guard project.clips.count > 1, project.clips.contains(where: { $0.id == id }) else { return }
         var clips = project.clips
         clips.removeAll { $0.id == id }
-        if !clips.isEmpty { clips[0].transitionIn = .none }
+        guard !clips.isEmpty, StudioProject.normalizedClips(clips, primaryDuration: duration) != nil else { return }
+        clips[0].transitionIn = .none
         change(named: String(localized: "Delete Clip", bundle: .module)) {
             project.clips = clips
         }
-        if selection == .clip(id) { selection = .none }
     }
 
     /// Updates properties of clip `id` (trim edges, speed, mute, volume, transition) as a single undoable edit.
@@ -886,18 +962,18 @@ public final class StudioDocument {
         guard let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
         var updated = project.clips[index]
         mutate(&updated)
-        updated.speed = StudioProject.TimelineClip.clampedSpeed(updated.speed)
-        updated.volume = min(max(updated.volume, 0), 1)
-        updated.transitionDuration = StudioProject.TimelineClip.clampedTransitionDuration(updated.transitionDuration)
+        guard updated.id == id, updated.mediaAsset == project.clips[index].mediaAsset,
+              updated.sourceStart.isFinite, updated.sourceEnd.isFinite else { return }
         if index == 0 { updated.transitionIn = .none }
-        if updated.mediaAsset == nil {
-            updated.sourceStart = max(0, min(updated.sourceStart, duration - StudioProject.TimelineClip.minimumDuration))
-            updated.sourceEnd = min(duration, max(updated.sourceEnd, updated.sourceStart + StudioProject.TimelineClip.minimumDuration))
-        } else {
-            updated.sourceStart = max(0, updated.sourceStart)
-            updated.sourceEnd = max(updated.sourceStart + StudioProject.TimelineClip.minimumDuration, updated.sourceEnd)
+        let limit = updated.isPrimarySource ? duration : Double.greatestFiniteMagnitude
+        updated.sourceStart = max(0, updated.sourceStart)
+        if !StudioProject.TimelineClip.hasMinimumDuration(from: updated.sourceStart, to: min(limit, updated.sourceEnd)) {
+            let minimum = StudioProject.TimelineClip.minimumDuration
+            let upper = updated.sourceEnd == project.clips[index].sourceEnd ? min(limit, updated.sourceEnd) : limit
+            updated.sourceStart = max(0, min(updated.sourceStart, upper - minimum))
+            updated.sourceEnd = max(updated.sourceEnd, updated.sourceStart + minimum)
         }
-        guard updated != project.clips[index] else { return }
+        guard let updated = updated.normalized(primaryDuration: duration), updated != project.clips[index] else { return }
         if let actionName {
             change(named: actionName) { project.clips[index] = updated }
         } else {
@@ -908,44 +984,63 @@ public final class StudioDocument {
     /// Imports an external video file into the project folder and appends it to the multi-clip timeline.
     @discardableResult
     public func appendVideoClip(from url: URL) async throws -> UUID {
+        try Task.checkCancellation()
+        _ = try clipsForEditing()
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension.lowercased()
+        let assetName = "clip-\(UUID().uuidString.lowercased()).\(ext)"
+        guard StudioFiles.isValidAssetName(assetName) else { throw StudioError.noVideo }
+        let destination = folder.appending(path: assetName)
+        let clipDuration = if let videoClipImporter {
+            try await videoClipImporter(url, destination)
+        } else {
+            try await Self.importVideo(url, to: destination)
+        }
+        do {
+            try Task.checkCancellation()
+            // A cut, freeze or split may have changed the timeline while the copy was in flight.
+            var clips = try clipsForEditing()
+            guard StudioProject.TimelineClip.hasMinimumDuration(from: 0, to: clipDuration) else { throw StudioError.noVideo }
+            let appended = StudioProject.TimelineClip(
+                mediaAsset: assetName, sourceStart: 0, sourceEnd: clipDuration, transitionIn: .crossfade
+            )
+            clips.append(appended)
+            commitClips(clips, named: String(localized: "Add Video Clip", bundle: .module))
+            selection = .clip(appended.id)
+            return appended.id
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    @concurrent
+    private static func importVideo(_ url: URL, to destination: URL) async throws -> Double {
         let asset = AVURLAsset(url: url)
         let clipDuration = try await asset.load(.duration).seconds
+        try Task.checkCancellation()
         let hasVideo = !(try await asset.loadTracks(withMediaType: .video).isEmpty)
-        guard hasVideo, clipDuration.isFinite, clipDuration >= StudioProject.TimelineClip.minimumDuration else {
+        try Task.checkCancellation()
+        guard hasVideo, StudioProject.TimelineClip.hasMinimumDuration(from: 0, to: clipDuration) else {
             throw StudioError.noVideo
         }
-        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension.lowercased()
-        let assetName = "clip-\(UUID().uuidString.prefix(8).lowercased()).\(ext)"
-        let destination = folder.appending(path: assetName)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-            try FileManager.default.removeItem(at: destination)
-        }
-        try FileManager.default.copyItem(at: url, to: destination)
-
-        var clips = materializeClips()
-        let appended = StudioProject.TimelineClip(
-            mediaAsset: assetName,
-            sourceStart: 0,
-            sourceEnd: clipDuration,
-            transitionIn: .crossfade
-        )
-        clips.append(appended)
-        change(named: String(localized: "Add Video Clip", bundle: .module)) {
-            project.clips = clips
-            project.cuts = []
-            project.speeds = []
-        }
-        selection = .clip(appended.id)
-        return appended.id
+        let files = FileManager.default
+        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
+        defer { try? files.removeItem(at: staging) }
+        let copy = staging.appending(path: destination.lastPathComponent)
+        try files.copyItem(at: url, to: copy)
+        try Task.checkCancellation()
+        try files.moveItem(at: copy, to: destination)
+        return clipDuration
     }
 
     /// Trims the start of the recording up to `trimTime` (or trims the first clip in multi-clip mode).
     public func trimStart(to trimTime: Double? = nil) {
-        let target = min(max(trimTime ?? time, 0), duration)
+        guard (trimTime ?? time).isFinite else { return }
+        let target = min(max(trimTime ?? time, 0), timelineDuration)
         if isMultiClip, let first = project.clips.first {
             updateClip(first.id, named: String(localized: "Trim Start", bundle: .module)) { clip in
-                let offset = max(0, target) * clip.speed
+                let offset = target * clip.speed
                 clip.sourceStart = min(clip.sourceStart + offset, clip.sourceEnd - StudioProject.TimelineClip.minimumDuration)
             }
             return
@@ -956,10 +1051,11 @@ public final class StudioDocument {
 
     /// Trims the end of the recording starting from `trimTime` (or trims the last clip in multi-clip mode).
     public func trimEnd(to trimTime: Double? = nil) {
-        let target = min(max(trimTime ?? time, 0), duration)
+        guard (trimTime ?? time).isFinite else { return }
+        let total = timelineDuration
+        let target = min(max(trimTime ?? time, 0), total)
         if isMultiClip, let last = project.clips.last {
-            let total = timelineDuration
-            let trimTail = max(0, total - target)
+            let trimTail = total - target
             updateClip(last.id, named: String(localized: "Trim End", bundle: .module)) { clip in
                 clip.sourceEnd = max(clip.sourceStart + StudioProject.TimelineClip.minimumDuration, clip.sourceEnd - trimTail * clip.speed)
             }
@@ -1001,7 +1097,6 @@ public final class StudioDocument {
         change(named: String(localized: "Remove Title", bundle: .module)) {
             project.textOverlays.removeAll { $0.id == id }
         }
-        if selection == .textOverlay(id) { selection = .none }
     }
 
     /// Adds a freeze-frame hold at `atTime` (defaults to playhead) lasting `holdDuration` seconds.
@@ -1019,7 +1114,7 @@ public final class StudioDocument {
 
     /// Updates a freeze frame's timestamp or hold duration.
     public func updateFreezeFrame(_ freeze: StudioProject.FreezeFrame) {
-        guard let index = project.freezeFrames.firstIndex(where: { $0.id == freeze.id }),
+        guard !isMultiClip, let index = project.freezeFrames.firstIndex(where: { $0.id == freeze.id }),
               let normalized = freeze.normalized(recordingDuration: duration),
               normalized != project.freezeFrames[index] else { return }
         project.freezeFrames[index] = normalized
@@ -1027,11 +1122,10 @@ public final class StudioDocument {
 
     /// Removes a freeze frame in one named undo step.
     public func removeFreezeFrame(_ id: UUID) {
-        guard project.freezeFrames.contains(where: { $0.id == id }) else { return }
+        guard !isMultiClip, project.freezeFrames.contains(where: { $0.id == id }) else { return }
         change(named: String(localized: "Remove Freeze Frame", bundle: .module)) {
             project.freezeFrames.removeAll { $0.id == id }
         }
-        if selection == .freezeFrame(id) { selection = .none }
     }
 
     /// Detects silent pause intervals across the recording's audio tracks off the main actor.
@@ -1049,15 +1143,24 @@ public final class StudioDocument {
     public func removePauses(
         thresholdDB: Double = -40, minimumDuration: Double = 0.8, padding: Double = 0.15
     ) async -> Int {
+        guard !isMultiClip, !Task.isCancelled else { return 0 }
         let pauses = await detectPauses(thresholdDB: thresholdDB, minimumDuration: minimumDuration, padding: padding)
-        guard !pauses.isEmpty else { return 0 }
-        let merged = StudioProject.normalizedCuts(project.cuts + pauses, duration: duration)
-        guard merged != project.cuts else { return 0 }
+        guard !Task.isCancelled else { return 0 }
+        return applyDetectedPauses(pauses)
+    }
+
+    /// Recheck the current mode and cuts after detection. Never spend a cut budget by shortening an earlier edit.
+    func applyDetectedPauses(_ pauses: [ClosedRange<Double>]) -> Int {
+        guard !isMultiClip else { return 0 }
+        let new = StudioProject.mergedRanges(pauses, from: 0, to: duration).filter { pause in
+            !project.cuts.contains { $0.lowerBound <= pause.lowerBound && pause.upperBound <= $0.upperBound }
+        }
+        guard !new.isEmpty, let merged = cutsIncluding(new) else { return 0 }
         change(named: String(localized: "Remove Pauses", bundle: .module)) {
             project.cuts = merged
         }
         selection = .none
-        return pauses.count
+        return new.count
     }
 
     /// Executes a batch of mutations against this document inside a single named Undo step (ideal for AI/MCP workflows).
@@ -1093,9 +1196,11 @@ public final class StudioDocument {
         } else {
             rect = segment?.mediaAsset == nil ? project.effectiveCrop : CGRect(x: 0, y: 0, width: 1, height: 1)
         }
+        let displayed = rect.insetBy(dx: rect.width * 0.3, dy: rect.height * 0.35)
         let mask = StudioProject.RedactionMask(
             start: start, end: min(limit, start + 2 * (segment?.speed ?? 1)),
-            rect: rect.insetBy(dx: rect.width * 0.3, dy: rect.height * 0.35), mediaAsset: segment?.mediaAsset
+            rect: composition?.sourceRedactionRect(displayed, mediaAsset: segment?.mediaAsset) ?? displayed,
+            mediaAsset: segment?.mediaAsset
         )
         guard let mask = mask.normalized(duration: duration) else { return nil }
         change(named: String(localized: "Add Redaction", bundle: .module)) { project.redactions.append(mask) }
@@ -1125,14 +1230,13 @@ public final class StudioDocument {
     public func deleteRedaction(_ id: UUID) {
         guard project.redactions.contains(where: { $0.id == id && $0.binding != .review }) else { return }
         change(named: String(localized: "Remove Redaction", bundle: .module)) { project.redactions.removeAll { $0.id == id } }
-        if selection == .redaction(id) { selection = .none }
     }
 
     // MARK: Speed
 
     /// Whether Speed has a stretch to set: one chosen on the clip, or a speed chosen on the timeline.
     public var canSetSpeed: Bool {
-        selectedRange != nil || selectedSpeed != nil
+        !isMultiClip && (selectedRange != nil || selectedSpeed != nil)
     }
 
     /// The speed the chosen stretch plays at: the chosen speed's, or 1 for a stretch chosen on the clip.
@@ -1144,6 +1248,7 @@ public final class StudioDocument {
     /// Plays what is chosen, a stretch of the clip or a speed on the timeline, at `rate` (1 as recorded), as one
     /// step that Undo names. A stretch takes the speeds it overlaps out of where it is; the speed it becomes is chosen.
     public func setSpeed(_ rate: Double) {
+        guard !isMultiClip else { return }
         let range: ClosedRange<Double>
         if let start = selectedSpeed, let speed = project.speeds.first(where: { $0.start == start }) {
             range = speed.start...speed.end
@@ -1172,6 +1277,7 @@ public final class StudioDocument {
 
     /// Plays the stretch that starts at `start` as recorded again.
     public func removeSpeed(at start: Double) {
+        guard !isMultiClip else { return }
         change(named: String(localized: "Remove Speed", bundle: .module)) {
             project.speeds.removeAll { $0.start == start }
         }
@@ -1181,24 +1287,17 @@ public final class StudioDocument {
     /// Where Add Speed places a speed stretch: at the playhead, past any speed occupying that place, up to
     /// 2 seconds long and at least 0.25 s; nil when there is no room.
     private var roomForSpeed: (start: Double, end: Double)? {
-        let length = 2.0
-        let shortest = 0.25
-        var start = min(max(time, 0), max(duration - shortest, 0))
-        while let blocking = project.speeds.first(where: { $0.start <= start && start < $0.end }) {
-            start = blocking.end
-        }
-        let next = project.speeds.filter { $0.start >= start }.map(\.start).min() ?? duration
-        let end = min(start + length, next, duration)
-        return end - start >= shortest ? (start, end) : nil
+        freeSpan(among: project.speeds, length: 2, minimum: 0.25) { ($0.start, $0.end) }
     }
 
     /// Whether Add Speed has a stretch to take: the one chosen on the clip, or room at the playhead.
-    public var canAddSpeed: Bool { selectedRange != nil || roomForSpeed != nil }
+    public var canAddSpeed: Bool { !isMultiClip && (selectedRange != nil || roomForSpeed != nil) }
 
     /// Adds a speed stretch: over the stretch chosen on the clip when there is one, as the Speed menu sets it (choosing
     /// a stretch leaves the playhead at its end, where a new one would otherwise go), else at the playhead in the room
     /// adjacent speeds leave.
     public func addSpeed(rate: Double = 2) {
+        guard !isMultiClip else { return }
         let minRate = StudioProject.speedRates.min() ?? 0.5
         let maxRate = StudioProject.speedRates.max() ?? 4
         let clamped = rate.isFinite ? min(max(rate, minRate), maxRate) : 2
@@ -1228,38 +1327,35 @@ public final class StudioDocument {
     /// neighbor limits. Keeps the speed selected if it was selected before.
     @discardableResult
     public func moveSpeed(at speedStart: Double, to newStart: Double) -> ClosedRange<Double>? {
-        guard let index = project.speeds.firstIndex(where: { $0.start == speedStart }) else { return nil }
+        guard !isMultiClip, let index = project.speeds.firstIndex(where: { $0.start == speedStart }) else { return nil }
         let speed = project.speeds[index]
         let length = speed.end - speed.start
         let bounds = limits(ofSpeedAt: speedStart)
         let clampedStart = min(max(newStart, bounds.lowerBound), max(bounds.lowerBound, bounds.upperBound - length))
         let clampedEnd = min(bounds.upperBound, clampedStart + length)
-        let updated = StudioProject.Speed(start: clampedStart, end: clampedEnd, rate: speed.rate)
-        guard updated != speed else { return speed.start...speed.end }
-        let wasSelected = selection == .speed(speedStart)
-        change(named: String(localized: "Move Speed", bundle: .module)) {
-            project.speeds[index] = updated
-        }
-        if wasSelected { selection = .speed(updated.start) }
-        return updated.start...updated.end
+        return commitSpeed(speed, at: index, start: clampedStart, end: clampedEnd, named: String(localized: "Move Speed", bundle: .module))
     }
 
     /// Resizes the speed stretch starting at `speedStart` to `newStart...newEnd`, clamped within its neighbor limits
     /// and at least `StudioProject.shortestSpeed` long. Keeps the speed selected if it was selected before.
     @discardableResult
     public func resizeSpeed(at speedStart: Double, start newStart: Double, end newEnd: Double) -> ClosedRange<Double>? {
-        guard let index = project.speeds.firstIndex(where: { $0.start == speedStart }) else { return nil }
+        guard !isMultiClip, let index = project.speeds.firstIndex(where: { $0.start == speedStart }) else { return nil }
         let speed = project.speeds[index]
         let bounds = limits(ofSpeedAt: speedStart)
         let shortest = min(StudioProject.shortestSpeed, max(0, bounds.upperBound - bounds.lowerBound))
         let clampedStart = min(max(newStart, bounds.lowerBound), bounds.upperBound - shortest)
         let clampedEnd = min(max(newEnd, clampedStart + shortest), bounds.upperBound)
-        let updated = StudioProject.Speed(start: clampedStart, end: clampedEnd, rate: speed.rate)
+        return commitSpeed(speed, at: index, start: clampedStart, end: clampedEnd, named: String(localized: "Resize Speed", bundle: .module))
+    }
+
+    private func commitSpeed(
+        _ speed: StudioProject.Speed, at index: Int, start: Double, end: Double, named name: String
+    ) -> ClosedRange<Double> {
+        let updated = StudioProject.Speed(start: start, end: end, rate: speed.rate)
         guard updated != speed else { return speed.start...speed.end }
-        let wasSelected = selection == .speed(speedStart)
-        change(named: String(localized: "Resize Speed", bundle: .module)) {
-            project.speeds[index] = updated
-        }
+        let wasSelected = selection == .speed(speed.start)
+        change(named: name) { project.speeds[index] = updated }
         if wasSelected { selection = .speed(updated.start) }
         return updated.start...updated.end
     }
@@ -1309,13 +1405,7 @@ public final class StudioDocument {
     /// only, or the bubble where the layout is camera only already.
     private var roomForCameraSegment: (start: Double, end: Double)? {
         guard canChangeLayoutAlongTheTimeline else { return nil }
-        let length = 3.0
-        var start = min(max(time, 0), max(duration - StudioProject.shortestSegment, 0))
-        // Past every stretch that holds the playhead's place, those that touch included.
-        while let blocking = project.cameraSegments.first(where: { $0.start <= start && start < $0.end }) { start = blocking.end }
-        let next = project.cameraSegments.filter { $0.start >= start }.map(\.start).min() ?? duration
-        let end = min(start + length, next, duration)
-        return end - start >= StudioProject.shortestSegment ? (start, end) : nil
+        return freeSpan(among: project.cameraSegments, length: 3, minimum: StudioProject.shortestSegment) { ($0.start, $0.end) }
     }
 
     public var canAddCameraSegment: Bool { roomForCameraSegment != nil }
@@ -1392,6 +1482,7 @@ public final class StudioDocument {
 
     /// Takes back the cut that starts at `start`: that stretch is in the movie again.
     public func restoreCut(at start: Double) {
+        guard !isMultiClip else { return }
         change(named: String(localized: "Restore Cut", bundle: .module)) {
             project.cuts.removeAll { $0.lowerBound == start }
         }
@@ -1419,7 +1510,7 @@ public final class StudioDocument {
     /// at least `shortestCut` long. Keeps the cut selected if it was selected before.
     @discardableResult
     public func resizeCut(at cutStart: Double, start newStart: Double, end newEnd: Double) -> ClosedRange<Double>? {
-        guard let index = project.cuts.firstIndex(where: { $0.lowerBound == cutStart }) else { return nil }
+        guard !isMultiClip, let index = project.cuts.firstIndex(where: { $0.lowerBound == cutStart }) else { return nil }
         let cut = project.cuts[index]
         let bounds = limits(ofCutAt: cutStart)
         let shortest = min(Self.shortestCut, max(0, bounds.upperBound - bounds.lowerBound))
@@ -1469,25 +1560,30 @@ public final class StudioDocument {
         }
     }
 
+    private func cutsIncluding(_ additions: [ClosedRange<Double>]) -> [ClosedRange<Double>]? {
+        let cuts = StudioProject.mergedRanges(project.cuts + additions, from: 0, to: duration)
+        let removed = cuts.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+        guard duration - removed >= Self.shortestCut else { return nil }
+        return cuts
+    }
+
     /// Whether leaving `range` out, with the cuts already made, would leave nothing of the movie. Cut refuses that, and
     /// its buttons are dimmed and say so rather than doing nothing.
     public func cutWouldEmptyMovie(_ range: ClosedRange<Double>) -> Bool {
         let lower = max(0, range.lowerBound), upper = min(duration, range.upperBound)
         guard upper > lower else { return false }
-        let cuts = StudioProject.mergedCuts(project.cuts + [lower...upper], duration: duration)
-        return duration - cuts.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) } < Self.shortestCut
+        return cutsIncluding([lower...upper]) == nil
     }
 
     /// Whether the stretch chosen on the clip can be cut: Cut is dimmed, saying why, where it would leave nothing.
     public var canCutChosenRange: Bool {
-        selectedRange.map { !cutWouldEmptyMovie($0) } ?? false
+        !isMultiClip && (selectedRange.map { !cutWouldEmptyMovie($0) } ?? false)
     }
 
     /// Leaves `range` (the recording's seconds) out of the movie, joined with cuts it meets.
     public func cut(_ range: ClosedRange<Double>) {
         let lower = max(0, range.lowerBound), upper = min(duration, range.upperBound)
-        guard upper - lower >= Self.shortestCut, !cutWouldEmptyMovie(range) else { return }
-        let cuts = StudioProject.mergedCuts(project.cuts + [lower...upper], duration: duration)
+        guard !isMultiClip, upper - lower >= Self.shortestCut, let cuts = cutsIncluding([lower...upper]) else { return }
         // The cut it became, with those it met: the cuts are apart, so only that one holds its start.
         guard let merged = cuts.first(where: { $0.contains(lower) }) else { return }
         change(named: String(localized: "Cut", bundle: .module)) {
@@ -1499,6 +1595,7 @@ public final class StudioDocument {
     /// Keeps only `range` (the recording's seconds) by cutting everything before and after it in one undoable step,
     /// preserving any existing interior cuts while refusing a trim that would leave the movie completely empty.
     public func keepOnly(_ range: ClosedRange<Double>) {
+        guard !isMultiClip else { return }
         let lower = max(0, min(range.lowerBound, duration))
         let upper = max(lower, min(range.upperBound, duration))
         guard upper - lower >= Self.shortestCut else { return }
@@ -1509,9 +1606,7 @@ public final class StudioDocument {
             if selection == .range(range) { selection = .none }
             return
         }
-        let cuts = StudioProject.mergedCuts(project.cuts + additions, duration: duration)
-        let totalCut = cuts.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
-        guard duration - totalCut >= Self.shortestCut else { return }
+        guard let cuts = cutsIncluding(additions) else { return }
         guard cuts != project.cuts else {
             selection = .none
             return
@@ -1527,11 +1622,13 @@ public final class StudioDocument {
     /// Changes made from here until `endContinuousChange()` (a slider or a zoom being dragged) are taken
     /// back as one.
     public func beginContinuousChange() {
+        lastUnnamedChange = nil
         continuousRegistered = false
     }
 
     public func endContinuousChange() {
         continuousRegistered = nil
+        lastUnnamedChange = nil
         scheduleSave(immediately: true)
     }
 
@@ -1546,7 +1643,9 @@ public final class StudioDocument {
     private func registerUndo(back old: StudioProject) {
         guard let undoManager else { return }
         // Undoing and redoing register their way back as they are.
-        if !undoManager.isUndoing, !undoManager.isRedoing {
+        if undoManager.isUndoing || undoManager.isRedoing {
+            lastUnnamedChange = nil
+        } else {
             if let registered = continuousRegistered {
                 guard !registered else { return }
                 continuousRegistered = true
@@ -1599,6 +1698,7 @@ public final class StudioDocument {
     /// Waits for the newest revision, including edits made while an earlier snapshot was being written.
     /// Failed writes leave the document dirty and are surfaced to the window rather than merely logged.
     public func flushSave() async throws {
+        guard managesProjectFiles else { throw CocoaError(.fileWriteNoPermission) }
         pendingSave?.cancel()
         pendingSave = nil
         try await persistLatest()
@@ -1624,7 +1724,7 @@ public final class StudioDocument {
     }
 
     private func scheduleSave(immediately: Bool = false) {
-        guard hasPendingSave else { return }
+        guard managesProjectFiles, hasPendingSave else { return }
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             if !immediately {
@@ -1651,7 +1751,19 @@ public final class StudioDocument {
         scheduleSave()
         // What is chosen and gone is no longer chosen: a zoom or a cut taken back, or a layout taken back or made
         // side by side.
-        if selectionIsGone { selection = .none }
+        if selectionUnavailableInClipMode || selectionIsGone { selection = .none }
+        if old.clips.isEmpty != project.clips.isEmpty {
+            // The same observation path handles edits, undo and redo. Only the ruler changes clocks.
+            if isMultiClip {
+                let original = StudioComposition.keptSegments(
+                    duration: duration, cuts: old.cuts, speeds: old.speeds, freezeFrames: old.freezeFrames
+                )
+                time = StudioComposition.movieTime(forSource: time, in: original)
+            } else {
+                time = recordingTime(time)
+            }
+        }
+        if isMultiClip, old.clips != project.clips { time = min(time, timelineDuration) }
         // The preview isn't encoded, so the movie's quality is no reason to film it again, and the player sets how
         // loud each sound plays as it plays.
         var seen = project
@@ -1660,7 +1772,7 @@ public final class StudioDocument {
         if seen != old { scheduleComposition() }
     }
 
-    private var selectionIsGone: Bool {
+    var selectionIsGone: Bool {
         switch selection {
         case .redaction(let id): !project.redactions.contains { $0.id == id }
         case .textOverlay(let id): !project.textOverlays.contains { $0.id == id }
@@ -1694,6 +1806,15 @@ public final class StudioDocument {
 nonisolated public enum StudioFiles {
     public static let telemetry = "telemetry.json"
     public static let project = "project.json"
+    public static let exportedProject = "exported.json"
+    public static let pendingExport = ".studio-export.pending"
+
+    /// History renames this file to exported.json only after replacing the movie. During
+    /// publication or after an interruption, neither the old nor the new marker is proof.
+    public static func hasPendingExport(in folder: URL) -> Bool {
+        var info = stat()
+        return lstat(folder.appending(path: pendingExport).path(percentEncoded: false), &info) == 0 || errno != ENOENT
+    }
     /// The camera, recorded in a movie of its own while the screen was.
     public static let camera = "camera.mov"
     /// The system's sound and the microphone, each as recorded, in a file of its own (`StudioSound`).
@@ -1702,8 +1823,8 @@ nonisolated public enum StudioFiles {
 
     /// Reserved package and project filenames that a custom background asset must never collide with.
     public static let reservedFileNames: Set<String> = [
-        "movie.mp4", telemetry.lowercased(), project.lowercased(),
-        camera.lowercased(), systemAudio.lowercased(), microphone.lowercased(),
+        "movie.mp4", telemetry.lowercased(), project.lowercased(), exportedProject, pendingExport,
+        camera.lowercased(), systemAudio.lowercased(), microphone.lowercased(), StudioSound.pendingFileName,
     ]
 
     /// Verifies that an asset filename stored in `project.json` is a safe single path component (no slashes,

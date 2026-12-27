@@ -6,7 +6,7 @@ import Testing
 
 struct OCRTimeoutTests {
     /// Deliberately ignores task cancellation, as native work can; only the test can finish it.
-    private final class Gate: Sendable {
+    final class Gate: Sendable {
         private struct State {
             var open = false
             var waiting: [CheckedContinuation<Void, Never>] = []
@@ -46,9 +46,19 @@ struct OCRTimeoutTests {
         func finish() { counts.withLock { $0.running -= 1 } }
     }
 
-    private static func settle(_ condition: () -> Bool) async throws {
+    static func settle(_ condition: () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
         try #require(condition())
+    }
+
+    private static func holdSlot(in slots: RecognitionSlots, gate: Gate, runs: Runs) -> Task<Void, Error> {
+        Task {
+            try await slots.run {
+                runs.start()
+                await gate.wait()
+                runs.finish()
+            }
+        }
     }
 
     @Test func timedOutNativeWorkKeepsItsSlotsAndQueuedWorkHasABoundedDeadline() async throws {
@@ -95,13 +105,7 @@ struct OCRTimeoutTests {
         let gate = Gate()
         defer { gate.open() }
         let runs = Runs()
-        let holder = Task {
-            try await slots.run {
-                runs.start()
-                await gate.wait()
-                runs.finish()
-            }
-        }
+        let holder = Self.holdSlot(in: slots, gate: gate, runs: runs)
         try await Self.settle { runs.counts.withLock { $0.running == 1 } }
         let queued = Task {
             try await slots.run {
@@ -126,13 +130,7 @@ struct OCRTimeoutTests {
         let gate = Gate()
         defer { gate.open() }
         let runs = Runs()
-        let first = Task {
-            try await slots.run {
-                runs.start()
-                await gate.wait()
-                runs.finish()
-            }
-        }
+        let first = Self.holdSlot(in: slots, gate: gate, runs: runs)
         try await Self.settle { runs.counts.withLock { $0.running == 1 } }
         let second = Task {
             try await slots.run {
@@ -196,13 +194,7 @@ struct OCRTimeoutTests {
         let gate = Gate()
         defer { gate.open() }
         let runs = Runs()
-        let holder = Task {
-            try await slots.run {
-                runs.start()
-                await gate.wait()
-                runs.finish()
-            }
-        }
+        let holder = Self.holdSlot(in: slots, gate: gate, runs: runs)
         try await Self.settle { runs.counts.withLock { $0.running == 1 } }
         let context = try #require(CGContext(
             data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,

@@ -11,6 +11,15 @@ nonisolated struct ScrollStitcherTests {
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     static let white: UInt32 = 0xFFFF_FFFF
 
+    struct SeededSampler {
+        var state: UInt64
+
+        mutating func callAsFunction(_ range: ClosedRange<Int>) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return range.lowerBound + Int((state >> 33) % UInt64(range.count))
+        }
+    }
+
     /// A page of made-up text: lines of word-like marks on white, each row a little different, blank rows
     /// between the lines. Pixels are BGRA in memory, 0xAARRGGBB as numbers.
     struct Page {
@@ -22,11 +31,7 @@ nonisolated struct ScrollStitcherTests {
             self.width = width
             self.height = height
             pixels = [UInt32](repeating: ScrollStitcherTests.white, count: width * height)
-            var state = seed
-            func random(_ range: ClosedRange<Int>) -> Int {
-                state = state &* 6364136223846793005 &+ 1442695040888963407
-                return range.lowerBound + Int((state >> 33) % UInt64(range.count))
-            }
+            var random = SeededSampler(state: seed)
             var top = 6
             while top + 14 < height {
                 var x = random(4...24)
@@ -46,12 +51,17 @@ nonisolated struct ScrollStitcherTests {
             }
         }
 
-        func row(_ y: Int) -> ArraySlice<UInt32> {
-            pixels[y * width ..< (y + 1) * width]
+        init(transposing page: Page) {
+            width = page.height
+            height = page.width
+            pixels = [UInt32](repeating: 0, count: page.pixels.count)
+            for y in 0..<height {
+                for x in 0..<width { pixels[y * width + x] = page.pixels[x * page.width + y] }
+            }
         }
 
-        func column(_ x: Int, from: Int, to: Int) -> [UInt32] {
-            (from..<to).map { pixels[$0 * width + x] }
+        func row(_ y: Int) -> ArraySlice<UInt32> {
+            pixels[y * width ..< (y + 1) * width]
         }
     }
 
@@ -107,9 +117,20 @@ nonisolated struct ScrollStitcherTests {
         return pixels
     }
 
+    /// Check both dimensions against the input trace before masking rows or indexing the result.
+    private static func verticalPicture(_ stitcher: ScrollStitcher, height: Int) throws -> CGImage {
+        let picture = try #require(stitcher.picture())
+        try #require(picture.width == stitcher.width && picture.height == height,
+                     "expected \(stitcher.width) × \(height), got \(picture.width) × \(picture.height): \(stitcher.summary)")
+        return picture
+    }
+
     /// The rows of a picture `width` wide that differ from `expected`, ignoring the columns in `skipping`.
     static func differingRows(_ pixels: [UInt32], _ expected: [UInt32], width: Int, skipping: Range<Int>? = nil) -> [Int] {
-        guard pixels.count == expected.count else { return [-1] }
+        guard pixels.count == expected.count, width > 0, pixels.count.isMultiple(of: width) else {
+            Issue.record("Expected \(expected.count) pixels in rows of \(width), got \(pixels.count)")
+            return []
+        }
         return (0..<pixels.count / width).filter { y in
             (0..<width).contains { x in
                 skipping?.contains(x) != true && pixels[y * width + x] != expected[y * width + x]
@@ -189,9 +210,23 @@ nonisolated struct ScrollStitcherTests {
         #expect(Self.differingRows(Self.pixels(of: picture), expected, width: 400).isEmpty, "\(stitcher.summary)")
     }
 
-    @Test func aBarWithPlainBandsIsNeverTakenForContent() throws {
+    private static func checkToolbar(steps: [Int], draw: @escaping (inout [UInt32], Int, Int) -> Void) throws {
         let page = Page(width: 600, height: 3000)
         let stitcher = Self.stitcher(width: 600, height: 400)
+        var offset = 0
+        let first = Self.view(page, at: offset, size: 400, draw: draw)
+        #expect(Self.add(first, to: stitcher) == .started)
+        for step in steps {
+            offset += step
+            #expect(Self.add(Self.view(page, at: offset, size: 400, draw: draw), to: stitcher) == .scrolled(offset: step), "step \(step)")
+        }
+        let picture = try Self.verticalPicture(stitcher, height: offset + 400)
+        let expected = Array(first[0 ..< 88 * 600]) + Array(page.pixels[88 * 600 ..< (offset + 400) * 600])
+        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: 600)
+        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+    }
+
+    @Test func aBarWithPlainBandsIsNeverTakenForContent() throws {
         // A bar as a toolbar is: one color, a title in its middle rows, plain rows above and below it.
         func bar(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
             for y in 0..<88 {
@@ -201,42 +236,18 @@ nonisolated struct ScrollStitcherTests {
                 for x in 24..<220 where (x / 3 + y / 2) % 3 == 0 { pixels[y * width + x] = 0xFFFF_FFFF }
             }
         }
-        var offset = 0
-        let first = Self.view(page, at: offset, size: 400, draw: bar)
-        Self.add(first, to: stitcher)
         // Steady steps, then a shorter last one, as at the end of a page.
-        for step in [74, 74, 74, 74, 74, 64, 30, 10] {
-            offset += step
-            #expect(Self.add(Self.view(page, at: offset, size: 400, draw: bar), to: stitcher) == .scrolled(offset: step), "step \(step)")
-        }
-        let picture = try #require(stitcher.picture())
-        let expected = Array(first[0 ..< 88 * 600]) + Array(page.pixels[88 * 600 ..< (offset + 400) * 600])
-        #expect(picture.height == offset + 400, "\(stitcher.summary)")
-        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: 600)
-        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+        try Self.checkToolbar(steps: [74, 74, 74, 74, 74, 64, 30, 10], draw: bar)
     }
 
     @Test func aBarWhosePatternRepeatsIsNeverTakenForContent() throws {
         // A bar the window server dithers: a pattern that repeats every 64 rows, as the capture showed one do.
-        let page = Page(width: 600, height: 3000)
-        let stitcher = Self.stitcher(width: 600, height: 400)
         func bar(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
             for y in 0..<88 {
                 for x in 0..<width { pixels[y * width + x] = 0xFF41_69C6 &+ UInt32((x * 7 + (y % 64) * 13) % 3) }
             }
         }
-        var offset = 0
-        let first = Self.view(page, at: offset, size: 400, draw: bar)
-        Self.add(first, to: stitcher)
-        for step in [74, 74, 64, 74, 64] {
-            offset += step
-            #expect(Self.add(Self.view(page, at: offset, size: 400, draw: bar), to: stitcher) == .scrolled(offset: step), "step \(step)")
-        }
-        let picture = try #require(stitcher.picture())
-        let expected = Array(first[0 ..< 88 * 600]) + Array(page.pixels[88 * 600 ..< (offset + 400) * 600])
-        #expect(picture.height == offset + 400, "\(stitcher.summary)")
-        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: 600)
-        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+        try Self.checkToolbar(steps: [74, 74, 64, 74, 64], draw: bar)
     }
 
     /// A view of a page in a layout as a forum's: a sidebar on the left that never moves, the page beside it,
@@ -258,6 +269,22 @@ nonisolated struct ScrollStitcherTests {
         return pixels
     }
 
+    private static func checkLeftSidebar(
+        _ stitcher: ScrollStitcher, first: [UInt32], page: Page, offset: Int,
+        ground: UInt32 = white, skipping: Range<Int>? = nil
+    ) throws {
+        let height = stitcher.height
+        let picture = try verticalPicture(stitcher, height: offset + height)
+        let sidebar = [UInt32](repeating: ground, count: stitcher.width - page.width)
+        var expected = first
+        for y in height..<offset + height {
+            expected += sidebar
+            expected += page.row(y)
+        }
+        let rows = differingRows(pixels(of: picture), expected, width: stitcher.width, skipping: skipping)
+        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+    }
+
     @Test func aSidebarAndAStuckBadgeAppearOnce() throws {
         let page = Page(width: 400, height: 2400, seed: 11)
         let sidebar = 120, width = 520, height = 300
@@ -269,16 +296,8 @@ nonisolated struct ScrollStitcherTests {
             offset += step
             #expect(Self.add(Self.forumView(page, at: offset, height: height, sidebar: sidebar), to: stitcher) == .scrolled(offset: step), "step \(step)")
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == width && picture.height == offset + height, "\(stitcher.summary)")
         // The first view as it was; below it the sidebar's ground and the page, nothing of the badge.
-        var expected = first
-        for y in height..<offset + height {
-            expected += [UInt32](repeating: Self.white, count: sidebar)
-            expected += page.row(y)
-        }
-        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: width)
-        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+        try Self.checkLeftSidebar(stitcher, first: first, page: page, offset: offset)
     }
 
     @Test func aSidebarOfSolidIconsKeepsAWhiteGround() throws {
@@ -304,14 +323,7 @@ nonisolated struct ScrollStitcherTests {
             offset += step
             #expect(Self.add(view(at: offset), to: stitcher) == .scrolled(offset: step), "step \(step)")
         }
-        let picture = try #require(stitcher.picture())
-        var expected = first
-        for y in height..<offset + height {
-            expected += [UInt32](repeating: Self.white, count: sidebar)
-            expected += page.row(y)
-        }
-        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: width)
-        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+        try Self.checkLeftSidebar(stitcher, first: first, page: page, offset: offset)
     }
 
     @Test func aStickyCardWithABlankInsideLeavesNoStripDownThePicture() throws {
@@ -344,14 +356,38 @@ nonisolated struct ScrollStitcherTests {
             offset += step
             #expect(Self.add(view(at: offset), to: stitcher) == .scrolled(offset: step), "step \(step)")
         }
-        let picture = try #require(stitcher.picture())
-        var expected = first
-        for y in height..<offset + height {
-            expected += [UInt32](repeating: gray, count: sidebar)
-            expected += page.row(y)
+        try Self.checkLeftSidebar(stitcher, first: first, page: page, offset: offset, ground: gray, skipping: 0..<8)
+    }
+
+    private static func checkFootPinnedSidebar(
+        _ page: Page, panel: [UInt32], sidebar: Int, height: Int
+    ) throws -> [UInt32] {
+        let width = page.width + sidebar, sidebarHeight = panel.count / sidebar
+        func view(at offset: Int) -> [UInt32] {
+            let top = min(offset, sidebarHeight - height)
+            var pixels = [UInt32](repeating: Self.white, count: width * height)
+            for y in 0..<height {
+                for x in 0..<page.width { pixels[y * width + x] = page.pixels[(offset + y) * page.width + x] }
+                for x in 0..<sidebar { pixels[y * width + page.width + x] = panel[(top + y) * sidebar + x] }
+            }
+            return pixels
         }
-        let rows = Self.differingRows(Self.pixels(of: picture), expected, width: width, skipping: 0..<8)
-        #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
+        let stitcher = Self.stitcher(width: width, height: height)
+        var offset = 0
+        let first = view(at: offset)
+        #expect(Self.add(first, to: stitcher) == .started)
+        for step in Array(repeating: [17, 23, 19, 26, 21], count: 21).joined() where offset < 2200 {
+            offset += step
+            #expect(Self.add(view(at: offset), to: stitcher) == .scrolled(offset: step), "step \(step) to \(offset)")
+        }
+        let picture = try verticalPicture(stitcher, height: offset + height)
+        try #require(picture.height > sidebarHeight)
+        let pixels = Self.pixels(of: picture)
+        #expect(Array(pixels.prefix(first.count)) == first)
+        // Below the sidebar's foot, nothing of it.
+        let below = (sidebarHeight..<picture.height).filter { y in (page.width..<width).contains { pixels[y * width + $0] != Self.white } }
+        #expect(below.isEmpty, "\(below.count) rows below the sidebar show some of it, from \(below.first ?? -1): \(stitcher.summary)")
+        return pixels
     }
 
     @Test func aSidebarHeldByItsFootLeavesNothingDownThePicture() throws {
@@ -369,37 +405,14 @@ nonisolated struct ScrollStitcherTests {
                 for x in 56..<(120 + card * 3) where (x * 7 + y * 3 + card) % 5 < 3 { panel[y * sidebar + x] = 0xFF22_2833 }
             }
         }
-        func view(at offset: Int) -> [UInt32] {
-            let top = min(offset, sidebarHeight - height)
-            var pixels = [UInt32](repeating: Self.white, count: width * height)
-            for y in 0..<height {
-                for x in 0..<page.width { pixels[y * width + x] = page.pixels[(offset + y) * page.width + x] }
-                for x in 0..<sidebar { pixels[y * width + page.width + x] = panel[(top + y) * sidebar + x] }
-            }
-            return pixels
-        }
-        let stitcher = Self.stitcher(width: width, height: height)
-        var offset = 0
-        let first = view(at: offset)
-        Self.add(first, to: stitcher)
-        for step in Array(repeating: [17, 23, 19, 26, 21], count: 21).joined() where offset < 2200 {
-            offset += step
-            #expect(Self.add(view(at: offset), to: stitcher) == .scrolled(offset: step), "step \(step) to \(offset)")
-        }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == offset + height)
-        let pixels = Self.pixels(of: picture)
-        // The posts are the page's throughout; the first view is as it was.
-        let posts = (0..<picture.height).filter { y in (0..<page.width).contains { pixels[y * width + $0] != page.pixels[y * page.width + $0] } }
+        let pixels = try Self.checkFootPinnedSidebar(page, panel: panel, sidebar: sidebar, height: height)
+        // The posts are the page's throughout.
+        let posts = (0..<pixels.count / width).filter { y in (0..<page.width).contains { pixels[y * width + $0] != page.pixels[y * page.width + $0] } }
         #expect(posts.isEmpty, "\(posts.count) rows of posts off, from \(posts.first ?? -1)")
-        #expect(Array(pixels[0 ..< height * width]) == first)
         // The sidebar as it scrolled, once: the view where it stopped partway through the scroll and the views it stayed
         // put in leave no avatar or name of it a little off where it was, nor down its cards.
         let sidebarOff = (0..<sidebarHeight).filter { y in (0..<sidebar).contains { pixels[y * width + page.width + $0] != panel[y * sidebar + $0] } }
         #expect(sidebarOff.isEmpty, "\(sidebarOff.count) rows of the sidebar off, from \(sidebarOff.first ?? -1)")
-        // Below the sidebar's foot, nothing of it.
-        let below = (sidebarHeight..<picture.height).filter { y in (page.width..<width).contains { pixels[y * width + $0] != Self.white } }
-        #expect(below.isEmpty, "\(below.count) rows below the sidebar show some of it, from \(below.first ?? -1): \(stitcher.summary)")
     }
 
     @Test func aSidebarOfCardsHeldByItsFootLeavesThePagesBackgroundBelowIt() throws {
@@ -407,7 +420,7 @@ nonisolated struct ScrollStitcherTests {
         // the view's, then stays there. Its cards outnumber the page's white between them in every view, yet below its
         // foot the picture shows the page's white beside the posts, not a gray column down to the end.
         let page = Page(width: 400, height: 3000, seed: 31)
-        let sidebar = 160, width = 560, height = 300, sidebarHeight = 560
+        let sidebar = 160, height = 300, sidebarHeight = 560
         let card: UInt32 = 0xFFF7_F9F9
         var panel = [UInt32](repeating: Self.white, count: sidebar * sidebarHeight)
         for index in 0..<4 {
@@ -420,26 +433,7 @@ nonisolated struct ScrollStitcherTests {
                 for x in 56..<(120 + index * 5) where (x * 7 + y * 3 + index) % 5 < 3 { panel[y * sidebar + x] = 0xFF22_2833 }
             }
         }
-        func view(at offset: Int) -> [UInt32] {
-            let top = min(offset, sidebarHeight - height)
-            var pixels = [UInt32](repeating: Self.white, count: width * height)
-            for y in 0..<height {
-                for x in 0..<page.width { pixels[y * width + x] = page.pixels[(offset + y) * page.width + x] }
-                for x in 0..<sidebar { pixels[y * width + page.width + x] = panel[(top + y) * sidebar + x] }
-            }
-            return pixels
-        }
-        let stitcher = Self.stitcher(width: width, height: height)
-        var offset = 0
-        Self.add(view(at: offset), to: stitcher)
-        for step in Array(repeating: [17, 23, 19, 26, 21], count: 21).joined() where offset < 2200 {
-            offset += step
-            #expect(Self.add(view(at: offset), to: stitcher) == .scrolled(offset: step), "step \(step) to \(offset)")
-        }
-        let picture = try #require(stitcher.picture())
-        let pixels = Self.pixels(of: picture)
-        let below = (sidebarHeight..<picture.height).filter { y in (page.width..<width).contains { pixels[y * width + $0] != Self.white } }
-        #expect(below.isEmpty, "\(below.count) rows below the sidebar show something, from \(below.first ?? -1): \(stitcher.summary)")
+        _ = try Self.checkFootPinnedSidebar(page, panel: panel, sidebar: sidebar, height: height)
     }
 
     @Test func aNavigationColumnKeepsItsButtonAsTheFirstViewShowedIt() throws {
@@ -643,12 +637,17 @@ nonisolated struct ScrollStitcherTests {
         }
     }
 
-    @Test func stickyAvatarsAppearOnceWherePostsBegin() throws {
+    private static func startForum(at offset: Int) -> (Forum, Int, ScrollStitcher) {
         let forum = Forum()
         let height = 300
         let stitcher = Self.stitcher(width: forum.width, height: height)
+        #expect(add(forum.view(at: offset, height: height), to: stitcher) == .started)
+        return (forum, height, stitcher)
+    }
+
+    @Test func stickyAvatarsAppearOnceWherePostsBegin() throws {
         var offset = 0
-        Self.add(forum.view(at: offset, height: height), to: stitcher)
+        let (forum, height, stitcher) = Self.startForum(at: offset)
         let steps = [12, 30, 25, 41, 18, 63, 35, 22, 51, 15, 70, 28, 45, 33, 20, 57, 9, 38]
         var index = 0
         while offset + height < forum.page.height {
@@ -666,11 +665,8 @@ nonisolated struct ScrollStitcherTests {
     }
 
     @Test func takingThePictureMovesItOutWhole() throws {
-        let forum = Forum()
-        let height = 300
-        let stitcher = Self.stitcher(width: forum.width, height: height)
         var offset = 0
-        Self.add(forum.view(at: offset, height: height), to: stitcher)
+        let (forum, height, stitcher) = Self.startForum(at: offset)
         for step in [31, 54, 22, 68, 40, 17, 59, 36, 47, 25, 63, 38] {
             offset += step
             Self.add(forum.view(at: offset, height: height), to: stitcher)
@@ -684,20 +680,16 @@ nonisolated struct ScrollStitcherTests {
     }
 
     @Test func scrollingUpIntoAStuckAvatar() throws {
-        let forum = Forum()
-        let height = 300
-        let stitcher = Self.stitcher(width: forum.width, height: height)
         // Starts with the first post's avatar stuck below the header, then scrolls up to the top.
         let first = 520
         var offset = first
-        Self.add(forum.view(at: offset, height: height), to: stitcher)
+        let (forum, height, stitcher) = Self.startForum(at: offset)
         for step in [14, 33, 27, 45, 19, 52, 31, 24, 61, 17, 40, 36, 29, 48, 22, 43] where offset > 0 {
             let moved = min(step, offset)
             offset -= moved
             #expect(Self.add(forum.view(at: offset, height: height), to: stitcher) == .scrolled(offset: -moved), "step \(moved) to \(offset)")
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == forum.width && picture.height == first + height, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: first + height)
         let pixels = Self.pixels(of: picture)
         let expected = forum.picture(first: first, from: 0, rows: first + height, height: height)
         // The first view's own rows are as it showed them, stuck avatar and all; everything above them is the page.
@@ -706,17 +698,15 @@ nonisolated struct ScrollStitcherTests {
     }
 
     @Test func downThenUpThroughStickyAvatarsKeepsOnePicture() throws {
-        let forum = Forum()
-        let height = 300
-        let stitcher = Self.stitcher(width: forum.width, height: height)
-        var offset = 0
-        Self.add(forum.view(at: offset, height: height), to: stitcher)
+        var offset = 0, furthest = 0
+        let (forum, height, stitcher) = Self.startForum(at: offset)
         for step in [23, 41, 17, 56, 30, 12, 64, 38, 26, 47, 19, 33, 58, 21, 44, 29, 36, 52, 15, 40, -27, -44, -18, -60, -33, -25, -51, -16, 39, 22, 47, 31] {
             offset += step
+            furthest = max(furthest, offset)
             #expect(Self.add(forum.view(at: offset, height: height), to: stitcher) == .scrolled(offset: step), "step \(step) to \(offset)")
         }
-        let picture = try #require(stitcher.picture())
-        let expected = forum.picture(first: 0, from: 0, rows: picture.height, height: height)
+        let picture = try Self.verticalPicture(stitcher, height: furthest + height)
+        let expected = forum.picture(first: 0, from: 0, rows: furthest + height, height: height)
         // What the furthest view showed past its part that scrolls ends the picture as that view showed it.
         let rows = Self.differingRows(Self.pixels(of: picture), expected, width: forum.width).filter { $0 < picture.height - stitcher.tailLines }
         #expect(rows.isEmpty, "\(rows.count) rows: \(rows.prefix(4)) … \(rows.suffix(4)): \(stitcher.summary)")
@@ -744,33 +734,6 @@ nonisolated struct ScrollStitcherTests {
         #expect(rows.isEmpty, "\(rows.count) rows: \(rows.prefix(4)) … \(rows.suffix(4)): \(stitcher.summary)")
     }
 
-    @Test func aChatButtonInTheCornerIsLeftOut() throws {
-        let page = Page(width: 400, height: 2400, seed: 9)
-        let stitcher = Self.stitcher(width: 400, height: 300)
-        // A round button fixed in the bottom right corner: a plain disc with a mark.
-        func button(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
-            for y in height - 64 ..< height - 16 {
-                for x in width - 72 ..< width - 24 {
-                    let dx = Double(x - (width - 48)) + 0.5, dy = Double(y - (height - 40)) + 0.5
-                    guard dx * dx + dy * dy <= 24 * 24 else { continue }
-                    pixels[y * width + x] = abs(dx) < 8 && abs(dy) < 3 ? ScrollStitcherTests.white : 0xFF1F_A35C
-                }
-            }
-        }
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher)
-        for step in [21, 34, 47, 18, 29, 55, 26, 38, 13, 44, 31, 60, 23, 36, 49, 27, 17, 42] {
-            offset += step
-            #expect(Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher) == .scrolled(offset: step), "step \(step)")
-        }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == offset + 300, "\(stitcher.summary)")
-        // Between the first view's rows and the last view's, the page alone.
-        let pixels = Self.pixels(of: picture)
-        let rows = Self.differingRows(pixels, Array(page.pixels[0 ..< (offset + 300) * 400]), width: 400).filter { $0 >= 300 && $0 < offset }
-        #expect(rows.isEmpty, "\(rows.count) rows: \(rows.prefix(4)) … \(rows.suffix(4)): \(stitcher.summary)")
-    }
-
     @Test(arguments: [(40, 136), (37, 141)]) func aFlatButtonFixedMidViewIsNotStampedDownThePicture(left: Int, right: Int) throws {
         // A flat button with a mark, fixed a little above the middle of the view, where a line is clearer than any view
         // shows it again as it moves on: each view shows the lines under it as they never are. The content moves more
@@ -789,8 +752,7 @@ nonisolated struct ScrollStitcherTests {
             offset += step
             #expect(Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher) == .scrolled(offset: step), "step \(step)")
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == offset + 300, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: offset + 300)
         let pixels = Self.pixels(of: picture)
         let rows = Self.differingRows(pixels, Array(page.pixels[0 ..< (offset + 300) * 400]), width: 400).filter { $0 >= 300 }
         // Nothing of the button itself, its edges on the segments' grid or across them.
@@ -823,8 +785,14 @@ nonisolated struct ScrollStitcherTests {
             offset += step
             #expect(Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher) == .scrolled(offset: step), "step \(step)")
         }
-        let picture = try #require(stitcher.picture())
+        let picture = try Self.verticalPicture(stitcher, height: offset + 300)
         let pixels = Self.pixels(of: picture)
+        if !bigSteps {
+            // Between the first and last views, the small steps reveal the entire page beneath the button.
+            let expected = Array(page.pixels.prefix((offset + 300) * page.width))
+            let rows = Self.differingRows(pixels, expected, width: page.width).filter { $0 >= 300 && $0 < offset }
+            #expect(rows.isEmpty, "\(rows.count) rows: \(rows.prefix(4)) … \(rows.suffix(4)): \(stitcher.summary)")
+        }
         let left = (300 ..< picture.height).filter { y in (0..<400).contains { pixels[y * 400 + $0] == green } }
         // The rounded contour, its inside, and its mark form one screen-fixed object, even across
         // segment boundaries and when a large step puts the whole object in the newly arriving strip.
@@ -832,7 +800,8 @@ nonisolated struct ScrollStitcherTests {
         #expect(left.isEmpty, "\(left.count) rows show some of the button, from \(left.first ?? -1): \(stitcher.summary)")
     }
 
-    @Test func coloredCardsMovingWithThePageKeepTheirBackgroundColoredMarks() throws {
+    @Test(arguments: [[7, 61], [7, 23, 41, 61]])
+    func coloredCardsMovingWithThePageKeepTheirBackgroundColoredMarks(steps: [Int]) throws {
         var page = Page(width: 400, height: 1800, seed: 53)
         for (top, color) in [(360, UInt32(0xFF9A_3571)), (740, UInt32(0xFF28_7C63)), (1120, UInt32(0xFF37_5C91))] {
             for y in top..<top + 56 {
@@ -842,20 +811,36 @@ nonisolated struct ScrollStitcherTests {
             }
         }
         let stitcher = Self.stitcher(width: page.width, height: 300)
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300), to: stitcher)
+        var offset = 0, index = 0
+        #expect(Self.add(Self.view(page, at: offset, size: 300), to: stitcher) == .started)
         while offset < 1400 {
-            let step = min([7, 23, 41, 61][offset % 4], 1400 - offset)
+            let step = min(steps[index % steps.count], 1400 - offset)
+            index += 1
             offset += step
             #expect(Self.add(Self.view(page, at: offset, size: 300), to: stitcher) == .scrolled(offset: step))
         }
-        let output = Self.pixels(of: try #require(stitcher.picture()))
-        #expect(Self.differingRows(output, Array(page.pixels.prefix((offset + 300) * page.width)), width: page.width).isEmpty)
+        let picture = try Self.verticalPicture(stitcher, height: offset + 300)
+        let expected = Array(page.pixels.prefix((offset + 300) * page.width))
+        #expect(Self.differingRows(Self.pixels(of: picture), expected, width: page.width).isEmpty)
+    }
+
+    private static func checkFixedMask(_ page: Page, draw: @escaping (inout [UInt32], Int, Int) -> Void) throws {
+        let stitcher = Self.stitcher(width: page.width, height: 300)
+        var offset = 0
+        #expect(add(view(page, at: offset, size: 300, draw: draw), to: stitcher) == .started)
+        while offset < 1400 {
+            let step = min(37, 1400 - offset)
+            offset += step
+            #expect(add(view(page, at: offset, size: 300, draw: draw), to: stitcher) == .scrolled(offset: step))
+        }
+        let picture = try verticalPicture(stitcher, height: offset + 300)
+        let expected = Array(page.pixels.prefix((offset + 300) * page.width))
+        let differences = differingRows(pixels(of: picture), expected, width: page.width)
+        #expect(differences.filter { $0 >= 300 && $0 < offset }.isEmpty)
     }
 
     @Test func aFixedOutlineDoesNotEraseContentVisibleThroughItsCenter() throws {
         let page = Page(width: 400, height: 1800, seed: 57)
-        let stitcher = Self.stitcher(width: page.width, height: 300)
         func outline(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
             for y in 104..<152 {
                 for x in 41..<181 where y < 108 || y >= 148 || x < 45 || x >= 177 {
@@ -863,16 +848,7 @@ nonisolated struct ScrollStitcherTests {
                 }
             }
         }
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300, draw: outline), to: stitcher)
-        while offset < 1400 {
-            let step = min(37, 1400 - offset)
-            offset += step
-            #expect(Self.add(Self.view(page, at: offset, size: 300, draw: outline), to: stitcher) == .scrolled(offset: step))
-        }
-        let output = Self.pixels(of: try #require(stitcher.picture()))
-        let differences = Self.differingRows(output, Array(page.pixels.prefix((offset + 300) * page.width)), width: page.width)
-        #expect(differences.filter { $0 >= 300 && $0 < offset }.isEmpty)
+        try Self.checkFixedMask(page, draw: outline)
     }
 
     @Test(arguments: [false, true])
@@ -885,7 +861,6 @@ nonisolated struct ScrollStitcherTests {
                 page.pixels[y * page.width + x] = y % 23 < 5 && (80..<164).contains(x) ? Self.white : cardColor
             }
         }
-        let stitcher = Self.stitcher(width: page.width, height: 300)
         func button(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
             for y in 112..<144 {
                 for x in 40..<136 {
@@ -893,16 +868,7 @@ nonisolated struct ScrollStitcherTests {
                 }
             }
         }
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher)
-        while offset < 1400 {
-            let step = min(37, 1400 - offset)
-            offset += step
-            #expect(Self.add(Self.view(page, at: offset, size: 300, draw: button), to: stitcher) == .scrolled(offset: step))
-        }
-        let output = Self.pixels(of: try #require(stitcher.picture()))
-        let differences = Self.differingRows(output, Array(page.pixels.prefix((offset + 300) * page.width)), width: page.width)
-        #expect(differences.filter { $0 >= 300 && $0 < offset }.isEmpty)
+        try Self.checkFixedMask(page, draw: button)
     }
 
     @Test(arguments: 1...12) func forumScrolledEveryWhichWay(seed: Int) throws {
@@ -929,19 +895,12 @@ nonisolated struct ScrollStitcherTests {
     /// the rows past the content at the end, as the furthest view showed them, and avatars never seen at rest,
     /// which nothing showed where they belong. How many rows are otherwise.
     private static func scrollAround(seed: Int, backAndForth: Bool) throws -> Int {
-        let forum = Forum()
-        let height = 300
-        var state = UInt64(seed) &* 0x9E37_79B9_7F4A_7C15
-        func random(_ range: ClosedRange<Int>) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return range.lowerBound + Int((state >> 33) % UInt64(range.count))
-        }
+        var random = SeededSampler(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
         let upward = seed.isMultiple(of: 3), jumps = seed.isMultiple(of: 2)
-        let stitcher = Self.stitcher(width: forum.width, height: height)
         let start = upward ? random(100...900) : 0
+        let (forum, height, stitcher) = startForum(at: start)
         var offset = start, top = start
         var visited = [start]
-        Self.add(forum.view(at: offset, height: height), to: stitcher)
         for _ in 0 ..< (jumps ? 70 : 200) {
             let back = random(0...9) < (backAndForth ? 4 : 2)
             let up = upward != back
@@ -957,8 +916,9 @@ nonisolated struct ScrollStitcherTests {
             top = min(top, offset)
             visited.append(offset)
         }
-        let picture = try #require(stitcher.picture())
-        let expected = forum.picture(first: start, from: top, rows: picture.height, height: height)
+        let extent = (visited.max() ?? start) - top + height
+        let picture = try verticalPicture(stitcher, height: extent)
+        let expected = forum.picture(first: start, from: top, rows: extent, height: height)
         let unseen = forum.posts.indices.filter { index in
             !visited.contains { forum.avatarAtRest(index, at: $0, height: height) }
         }.map { forum.posts[$0].lowerBound + 8 ..< forum.posts[$0].lowerBound + 8 + Forum.avatarSize }
@@ -993,6 +953,23 @@ nonisolated struct ScrollStitcherTests {
         #expect(try #require(stitcher.picture()).height == 400)
     }
 
+    private static func checkFirstViewThenPage(
+        _ page: Page, height: Int, steps: [Int], frame: (Int) -> [UInt32]
+    ) throws {
+        let width = page.width
+        let stitcher = Self.stitcher(width: width, height: height)
+        let first = frame(0)
+        #expect(Self.add(first, to: stitcher) == .started)
+        var offset = 0
+        for step in Array(repeating: steps, count: 4).joined() {
+            offset += step
+            #expect(Self.add(frame(offset), to: stitcher) == .scrolled(offset: step))
+        }
+        let picture = try verticalPicture(stitcher, height: offset + height)
+        let expected = first + Array(page.pixels[height * width ..< (offset + height) * width])
+        #expect(Self.differingRows(Self.pixels(of: picture), expected, width: width).isEmpty)
+    }
+
     @Test func aTimelineWithAMovingHandleDoesNotRepeatDownThePicture() throws {
         let width = 1200, height = 500
         var page = Page(width: width, height: 3000)
@@ -1010,17 +987,7 @@ nonisolated struct ScrollStitcherTests {
                 }
             }
         }
-        let stitcher = Self.stitcher(width: width, height: height)
-        let first = frame(0)
-        Self.add(first, to: stitcher)
-        var offset = 0
-        for step in Array(repeating: [43, 87, 35, 120, 62, 19], count: 4).joined() {
-            offset += step
-            #expect(Self.add(frame(offset), to: stitcher) == .scrolled(offset: step))
-        }
-        let picture = try #require(stitcher.picture())
-        let expected = first + Array(page.pixels[height * width ..< (offset + height) * width])
-        #expect(Self.differingRows(Self.pixels(of: picture), expected, width: width).isEmpty)
+        try Self.checkFirstViewThenPage(page, height: height, steps: [43, 87, 35, 120, 62, 19], frame: frame)
     }
 
     @Test func flatBordersInAFixedSidebarDoNotLeaveHorizontalFragments() throws {
@@ -1048,17 +1015,7 @@ nonisolated struct ScrollStitcherTests {
                 }
             }
         }
-        let first = frame(0)
-        let stitcher = Self.stitcher(width: width, height: height)
-        Self.add(first, to: stitcher)
-        var offset = 0
-        for step in Array(repeating: [14, 48, 96, 31, 73, 42], count: 4).joined() {
-            offset += step
-            #expect(Self.add(frame(offset), to: stitcher) == .scrolled(offset: step))
-        }
-        let picture = try #require(stitcher.picture())
-        let expected = first + Array(page.pixels[height * width ..< (offset + height) * width])
-        #expect(Self.differingRows(Self.pixels(of: picture), expected, width: width).isEmpty)
+        try Self.checkFirstViewThenPage(page, height: height, steps: [14, 48, 96, 31, 73, 42], frame: frame)
     }
 
     @Test func aTemporaryShadowAtTheFirstViewportEdgeIsRepaired() throws {
@@ -1122,7 +1079,6 @@ nonisolated struct ScrollStitcherTests {
         let stitcher = Self.stitcher(width: 400, height: 300)
         var offset = 0
         var frame = 0
-        // A spinner fixed on screen, a new picture in every view; and a caret blinking in the content.
         func spinning(_ pixels: inout [UInt32], _ width: Int, _ height: Int) {
             frame += 1
             for y in 120..<160 {
@@ -1326,13 +1282,43 @@ nonisolated struct ScrollStitcherTests {
         var at = header
         for start in [0, block + blank, 2 * (block + blank)] {
             let rows = max(start, header) ..< start + block
-            let found = Self.find(rows, of: page, in: picture, from: at, skipping: button ? corner : nil)
-            #expect(found != nil, "the block at \(start) is not there whole past row \(at): \(stitcher.summary)")
-            guard let found else { return }
+            let location = Self.find(rows, of: page, in: picture, from: at, skipping: button ? corner : nil)
+            let found = try #require(location, "the block at \(start) is not there whole past row \(at): \(stitcher.summary)")
             if start > 0 { #expect(found > at && found - at < blank, "\(found - at) rows of blank before the block at \(start)") }
             at = found + rows.count
         }
         #expect(picture.count / width == at, "\(picture.count / width) rows, the last block ending at \(at)")
+    }
+
+    private static func checkPausedCrossing(incoming: Bool) throws {
+        let width = 400, size = 300, block = 600, blank = 700
+        let page = blankStretches(width: width, block: block, blank: blank)
+        let stitcher = Self.stitcher(width: width, height: size)
+        let next = block + blank
+        let edge: Int
+        if incoming {
+            let first = try #require((next..<next + block).first { y in page.row(y).contains { $0 != white } })
+            edge = first + 8 - size
+        } else {
+            let last = try #require((0..<block).last { y in page.row(y).contains { $0 != white } })
+            edge = last - 2
+        }
+        var offset = 0
+        var steps = [add(view(page, at: offset, size: size), to: stitcher)]
+        while offset < edge {
+            offset = min(offset + 20, edge)
+            steps.append(add(view(page, at: offset, size: size), to: stitcher))
+        }
+        for _ in 0..<3 {
+            #expect(add(view(page, at: edge, size: size), to: stitcher) == .unchanged, "paused at \(edge)")
+        }
+        while offset < (incoming ? next : next + 200) {
+            offset += 20
+            steps.append(add(view(page, at: offset, size: size), to: stitcher))
+        }
+        #expect(!steps.contains(.lost), "\(steps)")
+        let picture = pixels(of: try #require(stitcher.picture()))
+        #expect(find(next..<next + 200, of: page, in: picture, from: block) != nil, "the next block is not there: \(stitcher.summary)")
     }
 
     @Test func aLineOrTwoOfWhatFollowsTheStretchIsWaitedOutHoweverManyViewsShowIt() throws {
@@ -1340,52 +1326,14 @@ nonisolated struct ScrollStitcherTests {
         // (a scroll bar's knob redrawn meanwhile, live): each of those views shows the stretch and a line or two of the
         // block, too little to line up with. Unchanged, never lost (two lost in a row stop Auto-scroll), and the block
         // is taken in once enough of it has come in.
-        let width = 400, size = 300, block = 600, blank = 700
-        let page = Self.blankStretches(width: width, block: block, blank: blank)
-        let stitcher = Self.stitcher(width: width, height: size)
-        var offset = 0
-        var steps = [Self.add(Self.view(page, at: 0, size: size), to: stitcher)]
-        // On until a few lines of the next block show at the view's foot: the block's first marks begin 6 rows in.
-        let edge = block + blank - size + 6 + 4
-        while offset < edge {
-            offset = min(offset + 20, edge)
-            steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher))
-        }
-        for _ in 0..<3 { steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher)) }
-        while offset < block + blank {
-            offset += 20
-            steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher))
-        }
-        #expect(!steps.contains(.lost), "\(steps)")
-        let picture = Self.pixels(of: try #require(stitcher.picture()))
-        let found = Self.find(block + blank ..< block + blank + 200, of: page, in: picture, from: block)
-        #expect(found != nil, "the next block is not there: \(stitcher.summary)")
+        try Self.checkPausedCrossing(incoming: true)
     }
 
     @Test func theLastLinesOfTheBlockBeforeTheStretchLeavingAreNothingLost() throws {
         // Into a blank stretch, the page standing still a few frames just as the block before it has all but left the
         // view: each of those views shows a few of its last lines at the top, too few to line up with, and the stretch
         // below (live: 4 rows of a picture's foot, twice). Unchanged, never lost, and what follows the stretch comes in.
-        let width = 400, size = 300, block = 600, blank = 700
-        let page = Self.blankStretches(width: width, block: block, blank: blank)
-        let stitcher = Self.stitcher(width: width, height: size)
-        // The block's last marks: where its last line of text ends.
-        let last = try #require((0..<block).last { y in page.row(y).contains { $0 != Self.white } })
-        var offset = 0
-        var steps = [Self.add(Self.view(page, at: 0, size: size), to: stitcher)]
-        let edge = last + 1 - 3
-        while offset < edge {
-            offset = min(offset + 20, edge)
-            steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher))
-        }
-        for _ in 0..<3 { steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher)) }
-        while offset < block + blank + 200 {
-            offset += 20
-            steps.append(Self.add(Self.view(page, at: offset, size: size), to: stitcher))
-        }
-        #expect(!steps.contains(.lost), "\(steps)")
-        let picture = Self.pixels(of: try #require(stitcher.picture()))
-        #expect(Self.find(block + blank ..< block + blank + 200, of: page, in: picture, from: block) != nil, "\(stitcher.summary)")
+        try Self.checkPausedCrossing(incoming: false)
     }
 
     @Test func whatCouldNotBePlacedIsNeverPassedOverForTheBlankStretchAfterIt() throws {
@@ -1488,18 +1436,21 @@ nonisolated struct ScrollStitcherTests {
         return page
     }
 
+    private static func beforeHeadingJump() -> (Page, ScrollStitcher) {
+        let page = Self.repeatingHeading(width: 400, height: 3000, rows: [400, 1300])
+        let stitcher = Self.stitcher(width: 400, height: 300)
+        #expect(add(view(page, at: 0, size: 300), to: stitcher) == .started)
+        for offset in stride(from: 20, through: 260, by: 20) {
+            #expect(add(view(page, at: offset, size: 300), to: stitcher) == .scrolled(offset: 20))
+        }
+        return (page, stitcher)
+    }
+
     @Test func aJumpFurtherThanTheViewIsLostRatherThanLinedUpWithWhatRepeats() throws {
         // Scrolled 20 rows at a time, then on 1000 at once (an anchor followed, a key pressed): the view shows nothing it
         // showed before but the heading the page repeats, which lines up with its other copy. Taken in there, what comes
         // after would be written over what was taken in. Lost instead, and the picture as it was.
-        let page = Self.repeatingHeading(width: 400, height: 3000, rows: [400, 1300])
-        let stitcher = Self.stitcher(width: 400, height: 300)
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300), to: stitcher)
-        while offset < 260 {
-            offset += 20
-            #expect(Self.add(Self.view(page, at: offset, size: 300), to: stitcher) == .scrolled(offset: 20))
-        }
+        let (page, stitcher) = Self.beforeHeadingJump()
         let before = Self.pixels(of: try #require(stitcher.picture()))
         for at in [1260, 1280, 1300] {
             #expect(Self.add(Self.view(page, at: at, size: 300), to: stitcher) == .lost, "at \(at)")
@@ -1510,14 +1461,7 @@ nonisolated struct ScrollStitcherTests {
     @Test func aJumpAndBackComesOutInOrder() throws {
         // On past the view at once, a few views there, then back up to where the views overlap what was taken in: the
         // picture is the page, in order, from its start to the furthest view that lined up.
-        let page = Self.repeatingHeading(width: 400, height: 3000, rows: [400, 1300])
-        let stitcher = Self.stitcher(width: 400, height: 300)
-        var offset = 0
-        Self.add(Self.view(page, at: offset, size: 300), to: stitcher)
-        while offset < 260 {
-            offset += 20
-            Self.add(Self.view(page, at: offset, size: 300), to: stitcher)
-        }
+        let (page, stitcher) = Self.beforeHeadingJump()
         for at in [1260, 1280, 1300, 1100, 900, 700, 500, 450] { Self.add(Self.view(page, at: at, size: 300), to: stitcher) }
         let picture = try #require(stitcher.picture())
         let rows = Self.differingRows(Self.pixels(of: picture), Array(page.pixels[0 ..< picture.height * 400]), width: 400)
@@ -1660,8 +1604,7 @@ nonisolated struct ScrollStitcherTests {
             offset += 25
             #expect(Self.add(Self.view(page, at: offset, size: 400, draw: playing(at: offset)), to: stitcher) == .scrolled(offset: 25), "at \(offset)")
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == offset + 400, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: offset + 400)
         // Above and below the video, the page as it is.
         let pixels = Self.pixels(of: picture)
         let rows = Self.differingRows(pixels, Array(page.pixels[0 ..< (offset + 400) * 1200]), width: 1200).filter { !video.contains($0) }
@@ -1693,15 +1636,21 @@ nonisolated struct ScrollStitcherTests {
         }
     }
 
-    @Test func pullingPastTheEndLeavesNothingBehind() throws {
+    private static func settledPage() -> (Page, ScrollStitcher) {
         let page = Page(width: 600, height: 1000)
         let stitcher = Self.stitcher(width: 600, height: 300)
-        Self.add(Self.view(page, at: 0, size: 300, header: 30), to: stitcher)
+        #expect(add(view(page, at: 0, size: 300, header: 30), to: stitcher) == .started)
         var offset = 0
         while offset < 700 {
-            offset = min(700, offset + 40)
-            Self.add(Self.view(page, at: offset, size: 300, header: 30), to: stitcher)
+            let step = min(40, 700 - offset)
+            offset += step
+            #expect(add(view(page, at: offset, size: 300, header: 30), to: stitcher) == .scrolled(offset: step))
         }
+        return (page, stitcher)
+    }
+
+    @Test func pullingPastTheEndLeavesNothingBehind() throws {
+        let (page, stitcher) = Self.settledPage()
         let settled = stitcher.pictureSize.height
         #expect(settled == 1000, "\(stitcher.summary)")
         // Pushed on by Auto-scroll: pulled on a pixel or two at a time, then springing back.
@@ -1709,22 +1658,14 @@ nonisolated struct ScrollStitcherTests {
         for pull in [1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 9, 5, 2, 0] {
             Self.add(Self.pulled(page, at: 700, size: 300, by: pull), to: stitcher)
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == settled, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: settled)
         let rows = Self.differingRows(Self.pixels(of: picture), Array(page.pixels.prefix(1000 * 600)), width: 600).filter { $0 >= 30 }
         #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
     }
 
     @Test func pullingPastTheEndThenTrimmedLeavesNothingBehind() throws {
         // Still pulled when the capture ends, as Auto-scroll leaves it when it finds the end: trimmed.
-        let page = Page(width: 600, height: 1000)
-        let stitcher = Self.stitcher(width: 600, height: 300)
-        Self.add(Self.view(page, at: 0, size: 300, header: 30), to: stitcher)
-        var offset = 0
-        while offset < 700 {
-            offset = min(700, offset + 40)
-            Self.add(Self.view(page, at: offset, size: 300, header: 30), to: stitcher)
-        }
+        let (page, stitcher) = Self.settledPage()
         stitcher.isDriven = true
         for pull in 1...12 { Self.add(Self.pulled(page, at: 700, size: 300, by: pull), to: stitcher) }
         #expect(stitcher.isPulled)
@@ -1737,14 +1678,7 @@ nonisolated struct ScrollStitcherTests {
         // Pulled on, the header goes along with the content: views no longer taken in, the last one taken in left
         // further and further behind. Auto-scroll stops there and the pull is trimmed; a view pulled on still, against
         // that old one, must not take the background back into the picture, nor the views springing back.
-        let page = Page(width: 600, height: 1000)
-        let stitcher = Self.stitcher(width: 600, height: 300)
-        Self.add(Self.view(page, at: 0, size: 300, header: 30), to: stitcher)
-        var offset = 0
-        while offset < 700 {
-            offset = min(700, offset + 40)
-            Self.add(Self.view(page, at: offset, size: 300, header: 30), to: stitcher)
-        }
+        let (page, stitcher) = Self.settledPage()
         stitcher.isDriven = true
         for pull in 1...12 { Self.add(Self.pulled(page, at: 700, size: 300, by: pull), to: stitcher) }
         for pull in 13...40 { Self.add(Self.pulled(page, at: 700, size: 300, by: pull, bar: pull - 12), to: stitcher) }
@@ -1755,8 +1689,7 @@ nonisolated struct ScrollStitcherTests {
         Self.add(Self.pulled(page, at: 700, size: 300, by: 41, bar: 29), to: stitcher)
         #expect(stitcher.pictureSize.height == 1000, "\(stitcher.summary)")
         for pull in [30, 20, 12, 6, 2, 0] { Self.add(Self.pulled(page, at: 700, size: 300, by: pull, bar: max(0, pull - 12)), to: stitcher) }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == 1000, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: 1000)
         let rows = Self.differingRows(Self.pixels(of: picture), Array(page.pixels.prefix(1000 * 600)), width: 600).filter { $0 >= 30 }
         #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
         // Taken in again afterwards, scrolling back up.
@@ -1998,8 +1931,7 @@ nonisolated struct ScrollStitcherTests {
             Self.add(view(at: offset), to: stitcher)
         }
         for _ in 0..<6 { Self.add(view(at: 900), to: stitcher) }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == 1400, "\(stitcher.summary)")
+        let picture = try Self.verticalPicture(stitcher, height: 1400)
         let rows = Self.differingRows(Self.pixels(of: picture), page.pixels, width: 800).filter { !banner.contains($0) }
         #expect(rows.isEmpty, "\(rows.count) rows from \(rows.first ?? -1): \(stitcher.summary)")
         let pixels = Self.pixels(of: picture)
@@ -2007,11 +1939,7 @@ nonisolated struct ScrollStitcherTests {
         #expect(blank.isEmpty, "\(blank.count) banner rows blank from \(blank.first ?? -1)")
     }
 
-    @Test func aPictureThatLoadsOnceScrollingStartsIsTakenEndsAndAll() throws {
-        // A hero across the whole width shows a placeholder until the page first scrolls, then its picture: every
-        // row of it is seen loaded in many views after that, away from where bars stick, so it must come out loaded
-        // to its very ends. (Rows seen loaded only right below the view's top, where sticky things are pushed out,
-        // keep what the first view showed.)
+    private static func loadedHero(step: Int) throws -> (Page, Range<Int>, [UInt32], ScrollStitcher) {
         let page = Page(width: 800, height: 2400)
         let hero = Page(width: 800, height: 300, seed: 51)
         let rows = 120..<420
@@ -2025,50 +1953,41 @@ nonisolated struct ScrollStitcherTests {
             }
         }
         let stitcher = Self.stitcher(width: 800, height: 500)
-        Self.add(view(at: 0, loaded: false), to: stitcher)
+        #expect(add(view(at: 0, loaded: false), to: stitcher) == .started)
         var offset = 0
         while offset < 1200 {
-            offset += 20
-            Self.add(view(at: offset, loaded: true), to: stitcher)
+            offset += step
+            #expect(add(view(at: offset, loaded: true), to: stitcher) == .scrolled(offset: step), "to \(offset)")
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.height == offset + 500, "\(stitcher.summary)")
-        let pixels = Self.pixels(of: picture)
-        var placeholder = 0
-        for y in rows {
-            for x in 0..<800 where pixels[y * 800 + x] == 0xFFE5_E7EB { placeholder += 1 }
-        }
-        #expect(placeholder == 0, "\(placeholder) pixels of the placeholder left: \(stitcher.summary)")
+        let picture = try verticalPicture(stitcher, height: offset + 500)
+        return (hero, rows, pixels(of: picture), stitcher)
+    }
+
+    @Test func aPictureThatLoadsOnceScrollingStartsIsTakenEndsAndAll() throws {
+        // A hero across the whole width shows a placeholder until the page first scrolls, then its picture: every
+        // row of it is seen loaded in many views after that, away from where bars stick, so it must come out loaded
+        // to its very ends. (Rows seen loaded only right below the view's top, where sticky things are pushed out,
+        // keep what the first view showed.)
+        let (hero, rows, pixels, stitcher) = try Self.loadedHero(step: 20)
+        let actual = Array(pixels[rows.lowerBound * hero.width ..< rows.upperBound * hero.width])
+        let expected = hero.pixels.map { $0 | 0xFF20_0000 }
+        let off = Self.differingRows(actual, expected, width: hero.width)
+        #expect(off.isEmpty, "\(off.count) rows of the loaded picture differ, from \(off.first ?? -1): \(stitcher.summary)")
     }
 
     @Test func aPictureThatLoadsAfterTheFirstViewTakesItsEndsWithIt() throws {
         // The same hero, scrolled past in long steps: each row of it is seen loaded in a few views only, too few to
         // outweigh the still first view's ends by count. Where the picture shows it loaded between the ends, it shows it
         // loaded at the ends too, not the placeholder in a strip down each side.
-        let page = Page(width: 800, height: 2400)
-        let hero = Page(width: 800, height: 300, seed: 51)
-        let rows = 120..<420
-        func view(at offset: Int, loaded: Bool) -> [UInt32] {
-            Self.view(page, at: offset, size: 500) { pixels, width, height in
-                for y in 0..<height where rows.contains(offset + y) {
-                    for x in 0..<width {
-                        pixels[y * width + x] = loaded ? hero.pixels[(offset + y - rows.lowerBound) * 800 + x] | 0xFF20_0000 : 0xFFE5_E7EB
-                    }
-                }
+        let (hero, rows, pixels, stitcher) = try Self.loadedHero(step: 80)
+        let loaded = rows.filter { y in !(100..<700).contains { pixels[y * hero.width + $0] == 0xFFE5_E7EB } }
+        #expect(!loaded.isEmpty, "no loaded rows: \(stitcher.summary)")
+        let strips = loaded.filter { y in
+            let expected = hero.row(y - rows.lowerBound)
+            return (0..<8).contains { x in
+                pixels[y * hero.width + x] != (expected[expected.startIndex + x] | 0xFF20_0000)
+                    || pixels[(y + 1) * hero.width - x - 1] != (expected[expected.endIndex - x - 1] | 0xFF20_0000)
             }
-        }
-        let stitcher = Self.stitcher(width: 800, height: 500)
-        Self.add(view(at: 0, loaded: false), to: stitcher)
-        var offset = 0
-        while offset < 1200 {
-            offset += 80
-            #expect(Self.add(view(at: offset, loaded: true), to: stitcher) == .scrolled(offset: 80), "to \(offset)")
-        }
-        let picture = try #require(stitcher.picture())
-        let pixels = Self.pixels(of: picture)
-        let strips = rows.filter { y in
-            (0..<8).contains { pixels[y * 800 + $0] == 0xFFE5_E7EB || pixels[y * 800 + 792 + $0] == 0xFFE5_E7EB }
-                && !(100..<700).contains { pixels[y * 800 + $0] == 0xFFE5_E7EB }
         }
         #expect(strips.isEmpty, "\(strips.count) rows loaded but at their ends, from \(strips.first ?? -1): \(stitcher.summary)")
     }
@@ -2137,11 +2056,7 @@ nonisolated struct ScrollStitcherTests {
 
     @Test func scrollingSidewaysGivesTheWidePage() throws {
         // A wide page: the made-up text turned on its side, so its columns differ as rows do.
-        let tall = Page(width: 240, height: 2400)
-        var wide = Page(width: 2400, height: 240)
-        for y in 0..<240 {
-            for x in 0..<2400 { wide.pixels[y * 2400 + x] = tall.pixels[x * 240 + y] }
-        }
+        let wide = Page(transposing: Page(width: 240, height: 2400))
         let stitcher = Self.stitcher(width: 360, height: 240)
         var offset = 0
         #expect(Self.add(Self.view(wide, at: offset, size: 360, sideways: true), to: stitcher) == .started)
@@ -2158,11 +2073,7 @@ nonisolated struct ScrollStitcherTests {
     }
 
     @Test func sidewaysWithAColumnThatStaysPut() throws {
-        let tall = Page(width: 240, height: 2400, seed: 3)
-        var wide = Page(width: 2400, height: 240)
-        for y in 0..<240 {
-            for x in 0..<2400 { wide.pixels[y * 2400 + x] = tall.pixels[x * 240 + y] }
-        }
+        let wide = Page(transposing: Page(width: 240, height: 2400, seed: 3))
         // A frozen first column, as a spreadsheet keeps its row titles.
         let stitcher = Self.stitcher(width: 360, height: 240)
         var offset = 0
@@ -2236,9 +2147,7 @@ nonisolated struct ScrollStitcherTests {
         let preview = try #require(stitcher.preview(across: 200, along: 400))
         #expect(preview.width == 200 && preview.height == 400)
         let sideways = Self.stitcher(width: 300, height: 200)
-        let tall = Page(width: 200, height: 1600)
-        var wide = Page(width: 1600, height: 200)
-        for y in 0..<200 { for x in 0..<1600 { wide.pixels[y * 1600 + x] = tall.pixels[x * 200 + y] } }
+        let wide = Page(transposing: Page(width: 200, height: 1600))
         Self.add(Self.view(wide, at: 0, size: 300, sideways: true), to: sideways)
         Self.add(Self.view(wide, at: 120, size: 300, sideways: true), to: sideways)
         let widePreview = try #require(sideways.preview(across: 100, along: 600))

@@ -31,18 +31,7 @@ struct AcknowledgmentsSheet: View {
             }
             .frame(height: 400)
             .settingsWell(clipped: true)
-            HStack {
-                Spacer()
-                Button(action: done) { Text("Done", bundle: .module) }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .background {
-            Button(action: done) { EmptyView() }
-                .keyboardShortcut(.cancelAction)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
+            SettingsDocumentFooter(done: done)
         }
         .padding(20)
         .frame(width: 620)

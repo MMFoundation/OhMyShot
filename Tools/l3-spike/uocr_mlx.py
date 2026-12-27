@@ -10,14 +10,30 @@ tokens, generated tokens, prefill and decode speed, wall time, MLX peak.
 """
 import json, re, sys, time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from l3_corpus import check_images
+
+args, images = sys.argv[1:], []
+model_path, out = args.pop(0), Path(args.pop(0))
+use_guard, band_height, max_tokens = True, 0, 8192
+while args:
+    a = args.pop(0)
+    if a == "--no-guard": use_guard = False
+    elif a == "--bands":
+        band_height = int(args.pop(0))
+        if band_height < 1:
+            raise SystemExit("--bands needs a positive height")
+    elif a == "--max-tokens": max_tokens = int(args.pop(0))
+    else: images.append(a)
+check_images(images)
+
 import mlx.core as mx
 import numpy as np
 from PIL import Image
 from mlx_vlm import load, generate
 from mlx_vlm.prompt_utils import apply_chat_template
-
-sys.path.insert(0, str(Path(__file__).parent))
-from usage import usage
+from usage import report_mlx
 
 PROMPT = "Multi page parsing."
 BLOCK = re.compile(r"<BLOCK>\s*([a-zA-Z_]+)\s*(?:<LEVEL\d*>)?\s*(?:\[[-\d,\s，]+\])?\s*(?:<LEVEL\d*>)?\s*(?:<FORK>)?")
@@ -63,21 +79,12 @@ def bands(image, height):
     ink = np.abs(gray - np.median(gray, axis=1, keepdims=True)).sum(axis=1)
     cuts, top = [0], 0
     while image.height - top > height * 1.25:
-        lo, hi = top + int(height * 0.8), min(image.height - 1, top + int(height * 1.2))
+        lo = top + max(1, int(height * 0.8))
+        hi = max(lo + 1, top + int(height * 1.2))
         top = lo + int(np.argmin(ink[lo:hi]))
         cuts.append(top)
     cuts.append(image.height)
     return [image.crop((0, a, image.width, b)) for a, b in zip(cuts, cuts[1:])]
-
-args, images = sys.argv[1:], []
-model_path, out = args.pop(0), Path(args.pop(0))
-use_guard, band_height, max_tokens = True, 0, 8192
-while args:
-    a = args.pop(0)
-    if a == "--no-guard": use_guard = False
-    elif a == "--bands": band_height = int(args.pop(0))
-    elif a == "--max-tokens": max_tokens = int(args.pop(0))
-    else: images.append(a)
 
 t = time.perf_counter()
 model, processor = load(model_path)
@@ -97,6 +104,7 @@ def read(pages, warm=False):
 # One unscored warm-up so the first image doesn't carry Metal's kernel compilation.
 read([Image.open(images[0]).convert("RGB")], warm=True)
 results = {}
+peak_bytes = 0
 for path in images:
     picture = Image.open(path).convert("RGB")
     pages = bands(picture, band_height) if band_height else [picture]
@@ -104,16 +112,13 @@ for path in images:
     t = time.perf_counter()
     r = read(pages)
     wall = time.perf_counter() - t
+    peak = mx.get_peak_memory()
+    peak_bytes = max(peak_bytes, peak)
     results[Path(path).stem] = {"text": plain(r.text), "raw": r.text, "pages": len(pages), "prompt_tokens": r.prompt_tokens,
                                 "tokens": r.generation_tokens, "prefill_tps": r.prompt_tps, "decode_tps": r.generation_tps,
-                                "wall": wall, "peak_gb": r.peak_memory}
+                                "wall": wall, "peak_gb": peak / 1e9}
     print(f"{Path(path).stem}: {len(pages)} page(s), {wall:.2f} s, prompt {r.prompt_tokens} tok at {r.prompt_tps:.0f}/s, "
           f"{r.generation_tokens} tok at {r.generation_tps:.0f}/s: {plain(r.text)[:120]!r}", flush=True)
 out.write_text(json.dumps(results, ensure_ascii=False, indent=0))
-u = usage()
-walls = sorted(v["wall"] for v in results.values())
-print(f"[{Path(model_path).name} {'guard' if use_guard else 'no guard'}{f' bands {band_height}' if band_height else ''}] "
-      f"load {load_s:.1f} s; wall p50 {walls[len(walls)//2]:.2f} s p95 {walls[int(len(walls)*0.95)]:.2f} s; "
-      f"decode {sum(v['tokens'] for v in results.values())/sum(v['tokens']/max(v['decode_tps'],1e-9) for v in results.values()):.0f} tok/s; "
-      f"mlx peak {mx.get_peak_memory()/2**30:.2f} GB; footprint peak {u['peak_footprint_mb']:.0f} MB; cpu {u['cpu_s']:.1f} s, "
-      f"cpu energy {u['cpu_energy_j']:.0f} J")
+label = f"{Path(model_path).name} {'guard' if use_guard else 'no guard'}"
+report_mlx(label + (f" bands {band_height}" if band_height else ""), results, load_s, peak_bytes)

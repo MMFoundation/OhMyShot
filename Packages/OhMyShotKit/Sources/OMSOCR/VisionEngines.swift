@@ -23,6 +23,15 @@ extension RecognizeTextRequest {
     }
 }
 
+extension RecognizedTextObservation {
+    var lineLayout: (direction: OCRLine.Direction?, wrapsToNextLine: Bool?) {
+        if #available(macOS 26, *) {
+            return (OCRLine.Direction(textDirection), shouldWrapToNextLine)
+        }
+        return (nil, nil)
+    }
+}
+
 /// Apple Vision's line recognizer (`RecognizeTextRequest`): lines with boxes, no document structure.
 public struct VisionTextEngine: OCREngine {
     public struct Configuration: Sendable {
@@ -76,15 +85,7 @@ public struct VisionTextEngine: OCREngine {
         let size = CGSize(width: image.width, height: image.height)
         let lines = observations.compactMap { observation -> OCRLine? in
             guard let candidate = observation.topCandidates(1).first else { return nil }
-            let direction: OCRLine.Direction?
-            let wrapsToNextLine: Bool?
-            if #available(macOS 26, *) {
-                direction = OCRLine.Direction(observation.textDirection)
-                wrapsToNextLine = observation.shouldWrapToNextLine
-            } else {
-                direction = nil
-                wrapsToNextLine = nil
-            }
+            let (direction, wrapsToNextLine) = observation.lineLayout
             return OCRLine(
                 text: candidate.string,
                 box: observation.boundingBox.toImageCoordinates(size, origin: .upperLeft),

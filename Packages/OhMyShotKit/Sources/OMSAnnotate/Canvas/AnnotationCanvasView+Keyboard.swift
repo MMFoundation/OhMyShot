@@ -45,6 +45,8 @@ extension AnnotationCanvasView {
     }
 
     private func handleEscape() -> Bool {
+        // The in-place host owns a drag of the capture frame, even while the canvas has the keys.
+        if isInPlace, session.isInLiveChange, !isDragging, !isEditingText { return false }
         if isPickingColor {
             cancelColorPicker()
         } else if keyboardPlacement != nil {
@@ -72,12 +74,8 @@ extension AnnotationCanvasView {
             cancelColorPicker()
             return true
         }
-        if session.tool == .crop {
-            commitCrop()
-            session.leavePictureMode()
-            return true
-        }
-        if session.tool == .background {
+        if session.tool.isPictureMode {
+            if session.tool == .crop { commitCrop() }
             session.leavePictureMode()
             return true
         }
@@ -191,8 +189,8 @@ extension AnnotationCanvasView {
         case ("d", .command): duplicateSelection(nil)
         case ("]", .command): bringForward(nil)
         case ("[", .command): sendBackward(nil)
-        case ("]", [.command, .shift]): bringToFront(nil)
-        case ("[", [.command, .shift]): sendToBack(nil)
+        case ("]", [.command, .shift]), ("}", [.command, .shift]): bringToFront(nil)
+        case ("[", [.command, .shift]), ("{", [.command, .shift]): sendToBack(nil)
         default: return false
         }
         return true

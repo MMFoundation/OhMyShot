@@ -14,33 +14,34 @@ public struct UploadTarget: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What a capture's menu offers for uploading, decided from the destinations alone.
+/// The configured destinations determine how a capture can start a new upload.
 ///
-/// With no destination set up nothing is offered anywhere in the capture interface: uploads are visible in
-/// Settings only. The menus and the accessibility actions of cards and History all ask this one rule.
+/// Quick Access and History can still offer Cancel or Copy Error for an existing upload when no
+/// destinations remain. The caller decides whether a link or a deletion is available.
 public enum UploadMenu: Equatable, Sendable {
-    /// No destination: no Upload entry of any kind.
+    /// No destination is available for a new upload or a retry.
     case hidden
     /// One destination: an Upload that goes to it.
     case upload
-    /// Several: Upload, to the default, and Upload To with every destination listed.
+    /// Choose by name. A plain Upload is also available when the default is known.
     case uploadWithChoice([UploadTarget])
 
     public init(targets: [UploadTarget]) {
         switch targets.count {
         case 0: self = .hidden
-        case 1: self = .upload
+        case 1 where targets[0].isDefault: self = .upload
         default: self = .uploadWithChoice(targets)
         }
     }
 
     public var isHidden: Bool { self == .hidden }
 
-    /// Where a plain Upload goes with several destinations: the default, else the first. Nil with one, which a plain
-    /// Upload goes to without naming it, or none.
+    public var hasDefault: Bool { self == .upload || defaultTarget != nil }
+
+    /// The name for the default action in a menu with explicit destination choices.
     public var defaultTarget: UploadTarget? {
         guard case .uploadWithChoice(let targets) = self else { return nil }
-        return targets.first(where: \.isDefault) ?? targets.first
+        return targets.first(where: \.isDefault)
     }
 
     /// The sharing entries of a capture's menu, and of its actions for VoiceOver, in the order they show: what a
@@ -49,6 +50,7 @@ public enum UploadMenu: Equatable, Sendable {
     ///   - state: where the capture's upload stands.
     ///   - hasLink: whether an upload left a link to copy.
     ///   - canDelete: whether the upload can be removed from its storage.
+    ///   - offersCurrentVersion: whether to label the action as uploading the current version.
     public func entries(state: UploadState, hasLink: Bool, canDelete: Bool, offersCurrentVersion: Bool = false) -> [SharingEntry] {
         var entries: [SharingEntry] = []
         switch state {
@@ -65,8 +67,9 @@ public enum UploadMenu: Equatable, Sendable {
             case .upload:
                 entries.append(offersCurrentVersion ? .uploadCurrentVersion(named: nil) : .upload(named: nil))
             case .uploadWithChoice(let targets):
-                // With several destinations the plain Upload says which one it goes to.
-                entries.append(offersCurrentVersion ? .uploadCurrentVersion(named: defaultTarget?.name) : .upload(named: defaultTarget?.name))
+                if let target = defaultTarget {
+                    entries.append(offersCurrentVersion ? .uploadCurrentVersion(named: target.name) : .upload(named: target.name))
+                }
                 entries.append(.uploadTo(targets))
             }
         }
@@ -81,13 +84,13 @@ public enum UploadState: Equatable, Sendable {
     /// None going: none began, or the last one finished.
     case idle
     case uploading
-    /// The last one failed and its card waits on Retry. (History shows no failure: it is the card's.)
+    /// Quick Access and History can show the last error and offer Retry when available.
     case failed
 }
 
 /// One sharing entry of a capture's menu or VoiceOver actions. What it is called and the symbol it draws are the
 /// interface's, which has the words in its languages; which entries there are, and in what order, is
-/// `UploadMenu.entries(state:hasLink:canDelete:)`.
+/// `UploadMenu.entries(state:hasLink:canDelete:offersCurrentVersion:)`.
 public enum SharingEntry: Equatable, Sendable {
     case cancelUpload
     case retryUpload

@@ -14,7 +14,7 @@ extension StudioWindowController {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers.contains(.command) {
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "b" {
-                if !event.isARepeat { _ = studio.splitAt() }
+                if !event.isARepeat, studio.clipConversionIssue == nil { _ = studio.splitAt() }
                 return true
             }
             return nudgeRedactionStart(event, modifiers: modifiers) || handleZoomKey(event, modifiers: modifiers)
@@ -40,10 +40,17 @@ extension StudioWindowController {
     /// ⌘← and ⌘→ move the start of the redaction whose segment has the keys by a frame. Control, which the segment
     /// takes too, is the system's for changing Spaces unless that is turned off, so it seldom arrives.
     private func nudgeRedactionStart(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard modifiers == .command, event.keyCode == 123 || event.keyCode == 124, model.redactionSegmentFocused,
-              let id = studio.selectedRedaction, let span = studio.redactionSpan(for: id) else { return false }
+        guard modifiers == .command, event.keyCode == 123 || event.keyCode == 124,
+              let focused = model.focusedRedactionSpan, studio.selectedRedaction == focused.mask,
+              let span = studio.redactionSpans.first(where: { $0.id == focused }) else { return false }
         let frame = 1 / Double(studio.project.resolvedFramesPerSecond)
-        studio.editRedaction(span, edge: .start, shift: event.keyCode == 123 ? -frame : frame)
+        if let edited = studio.editRedaction(span, edge: .start, shift: event.keyCode == 123 ? -frame : frame) {
+            model.focusedRedactionSpan = edited.id
+            if !edited.contains(studio.shownTime) {
+                seek(toRecordingTime: edited.start)
+                model.reveal(edited.start)
+            }
+        }
         return true
     }
 
@@ -77,14 +84,12 @@ extension StudioWindowController {
         }
         guard modifiers.isEmpty || modifiers == .shift else { return false }
         // Yield plain/Shift arrow keys to the zoom target overlay or active inspector controls (sliders, segmented controls, steppers).
-        guard !model.isAimingFocused, !model.redactionCanvasFocused, !model.redactionSegmentFocused,
+        guard !model.isAimingFocused, !model.redactionCanvasFocused, model.focusedRedactionSpan == nil,
               !(window.firstResponder is NSSlider),
               !(window.firstResponder is NSSegmentedControl),
               !(window.firstResponder is NSStepper) else { return false }
         let step = modifiers.contains(.shift) ? 1.0 : 0.1
-        let maxMovie = studio.composition?.duration ?? studio.movieTime(studio.duration)
-        let targetMovie = min(max(loadedMovieTime(studio.time) + (forward ? step : -step), 0), max(0, maxMovie))
-        seek(toRecordingTime: loadedRecordingTime(targetMovie))
+        seek(toMovieTime: currentMovieTime + (forward ? step : -step))
         model.reveal(studio.time)
         return true
     }
@@ -92,6 +97,7 @@ extension StudioWindowController {
     private func handleTransportKey(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard modifiers.isEmpty || modifiers == .shift, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
         if key == "i" || key == "o" {
+            guard !studio.isMultiClip else { return false }
             if !event.isARepeat { mark(start: key == "i") }
             return true
         }
@@ -126,22 +132,19 @@ extension StudioWindowController {
 
     /// Option-arrows reach every edit, including edits outside the current viewport, without using a mouse.
     func chooseAdjacent(forward: Bool) {
-        let items = StudioTimelineNavigation.items(
-            zooms: studio.project.zooms, cuts: studio.project.cuts,
-            layouts: studio.canChangeLayoutAlongTheTimeline ? studio.project.cameraSegments : [],
-            speeds: studio.project.speeds, redactions: studio.redactionSpans.map(\.timelineMask),
-            textOverlays: studio.project.textOverlays, freezeFrames: studio.project.freezeFrames
-        )
+        let items = StudioTimelineNavigation.items(for: studio)
         guard let chosen = StudioTimelineNavigation.adjacent(
-            in: items, selection: studio.selection, time: studio.time, forward: forward
+            in: items, selection: studio.selection, time: studio.time, forward: forward, focusedRedactionSpan: model.focusedRedactionSpan
         ) else { return }
         studio.selection = chosen.selection
+        if model.focusedRedactionSpan != nil { model.focusedRedactionSpan = chosen.redactionSpanID }
         seek(toRecordingTime: chosen.start)
         model.reveal(chosen.start)
     }
 
     /// I chooses a stretch from the playhead (to the end of the one chosen, or of the recording); O to it.
     func mark(start: Bool) {
+        guard !studio.isMultiClip else { return }
         let now = studio.time
         let range = studio.selectedRange
         let lower = start ? now : (range?.lowerBound ?? 0)
@@ -153,8 +156,8 @@ extension StudioWindowController {
     func shuttleForward() {
         guard !studio.compositionFailed, let composition = studio.composition else { return }
         let next = StudioShuttle.nextForwardRate(from: player.rate)
-        if player.rate <= 0, loadedMovieTime(studio.time) >= composition.duration - 0.05 {
-            seek(toRecordingTime: 0)
+        if player.rate <= 0, currentMovieTime >= composition.duration - 0.05 {
+            seek(toMovieTime: 0)
         }
         player.rate = next
         studio.isPlaying = true
@@ -170,7 +173,7 @@ extension StudioWindowController {
             canPlayReverse: item?.canPlayReverse ?? false,
             canPlayFastReverse: item?.canPlayFastReverse ?? false
         ) {
-            if loadedMovieTime(studio.time) <= 0.02 {
+            if currentMovieTime <= 0.02 {
                 pausePlayback()
                 return
             }
@@ -180,7 +183,7 @@ extension StudioWindowController {
         } else {
             pausePlayback()
             let step = max(0.25, 1.0 / Double(studio.project.resolvedFramesPerSecond))
-            seek(toRecordingTime: studio.time - step)
+            seek(toMovieTime: currentMovieTime - step)
             model.reveal(studio.time)
         }
     }
@@ -188,11 +191,10 @@ extension StudioWindowController {
     /// `,` / `.` single-frame step, pausing playback first. Steps in output movie time so cuts are jumped cleanly
     /// and speed stretches step by actual output frames.
     func stepFrame(forward: Bool) {
-        guard !studio.compositionFailed, let composition = studio.composition else { return }
+        guard !studio.compositionFailed else { return }
         pausePlayback()
         let delta = 1.0 / Double(studio.project.resolvedFramesPerSecond)
-        let targetMovie = min(max(loadedMovieTime(studio.time) + (forward ? delta : -delta), 0), max(0, composition.duration))
-        seek(toRecordingTime: loadedRecordingTime(targetMovie))
+        seek(toMovieTime: currentMovieTime + (forward ? delta : -delta))
         model.reveal(studio.time)
     }
 }

@@ -112,8 +112,7 @@ struct PostCaptureAuditTests {
     @Test func voiceOverOffersTheSameMediaCommandsAsTheCardMenu() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let event = try rightClick()
         for ext in ["mp4", "gif", "png"] {
             let capture = try item(in: folder, ext: ext), card = CaptureCardView(item: capture, size: .small)
             let menu = try #require(card.menu(for: event))
@@ -243,9 +242,7 @@ struct PostCaptureAuditTests {
             window.copyPin()
             #expect(!texts(layer).contains(label))
             writer.yield(result)
-            let deadline = ContinuousClock.now + .seconds(3)
-            while !texts(layer).contains(label), ContinuousClock.now < deadline { await Task.yield() }
-            #expect(texts(layer).contains(label))
+            try await requireEventually { texts(layer).contains(label) }
         }
     }
 

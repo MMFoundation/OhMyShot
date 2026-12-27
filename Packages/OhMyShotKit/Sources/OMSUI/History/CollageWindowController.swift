@@ -52,39 +52,9 @@ public final class CollageWindowController: NSWindowController, NSWindowDelegate
         let model = model
         let controller = NSHostingController(rootView: CollageView(
             model: model,
-            onCopy: { [weak self] in
-                guard let self, !model.isBusy else { return }
-                model.isExporting = true
-                Task {
-                    defer { model.isExporting = false }
-                    guard let image = await model.render() else { return NSSound.beep() }
-                    if await actions.copy(image, model.scale) {
-                        VoiceOver.announce(String(localized: "Copied", bundle: .module), from: self.window)
-                        self.close()
-                    }
-                }
-            },
-            onSave: { [weak self] in
-                guard let self, !model.isBusy else { return }
-                model.isExporting = true
-                Task {
-                    defer { model.isExporting = false }
-                    guard let image = await model.render() else { return NSSound.beep() }
-                    if await actions.save(image, model.scale) {
-                        self.close()
-                    }
-                }
-            },
-            onEdit: { [weak self] in
-                guard let self, !model.isBusy else { return }
-                model.isExporting = true
-                Task {
-                    defer { model.isExporting = false }
-                    guard let image = await model.render() else { return NSSound.beep() }
-                    actions.edit(image, model.scale)
-                    self.close()
-                }
-            },
+            onCopy: { [weak self] in self?.export(.copy, actions: actions) },
+            onSave: { [weak self] in self?.export(.save, actions: actions) },
+            onEdit: { [weak self] in self?.export(.edit, actions: actions) },
             cancel: { [weak self] in self?.close() }
         ))
         window.contentViewController = controller
@@ -125,14 +95,23 @@ public final class CollageWindowController: NSWindowController, NSWindowDelegate
         AppActivation.bringForward(window)
     }
 
+    private func export(_ output: CollageModel.Output, actions: Actions) {
+        model.export(output, actions: actions) { [weak self] in
+            if output == .copy {
+                VoiceOver.announce(String(localized: "Copied", bundle: .module), from: self?.window)
+            }
+            self?.close()
+        }
+    }
+
     public func windowWillClose(_ notification: Notification) {
-        CollageColorPanelLink.detachIfMatching(model: model)
+        SharedColorPanel.dismiss(for: model)
         window?.animationBehavior = .none
-        model.release()
         window?.contentViewController = nil
         windowLease?.end()
         windowLease = nil
-        onClose?()
+        model.release(afterRendering: onClose)
+        onClose = nil
     }
 }
 
@@ -279,9 +258,9 @@ final class CollageModel {
         }
     }
     private(set) var preview: CGImage?
-    private(set) var isRendering = false
-    var isExporting = false
-    var isBusy: Bool { isRendering || isExporting }
+    enum Output { case copy, save, edit }
+    private(set) var exportTask: Task<Void, Never>?
+    var isBusy: Bool { exportTask != nil }
 
     static let widthRange: ClosedRange<CGFloat> = CollageLayout.leastWidth...3200
 
@@ -378,10 +357,18 @@ final class CollageModel {
         orderRevision &+= 1
     }
 
-    /// Releases decoded full-resolution images and preview once the window closes.
-    func release() {
+    /// The app may remove the snapshot files only after the renderer has stopped reading them.
+    func release(afterRendering cleanup: (() -> Void)? = nil) {
         entries = []
         preview = nil
+        guard let exportTask else { cleanup?(); return }
+        exportTask.cancel()
+        if let cleanup {
+            Task {
+                await exportTask.value
+                cleanup()
+            }
+        }
     }
 
     /// The preview again, about 900 pixels wide, from the small pictures.
@@ -397,14 +384,30 @@ final class CollageModel {
         )
     }
 
-    /// The collage at full size, made off the main actor.
-    func render() async -> CGImage? {
-        isRendering = true
-        defer { isRendering = false }
-        let pictures = pictures, layout = layout, fitting = fitting, radius = cornerRadius, color = background.color, scale = scale
-        return await Task.detached(priority: .userInitiated) {
-            CollageRenderer.render(pictures, layout: layout, fitting: fitting, cornerRadius: radius, background: color, scale: scale)
-        }.value
+    func export(_ output: Output, actions: CollageWindowController.Actions, onSuccess: @escaping () -> Void) {
+        guard !isBusy, !entries.isEmpty else { return }
+        let pictures = pictures, layout = layout, fitting = fitting, radius = cornerRadius, color = background.color
+        exportTask = Task {
+            defer { exportTask = nil }
+            guard !Task.isCancelled else { return }
+            let image = await Self.render(pictures, layout: layout, fitting: fitting, radius: radius, color: color, scale: scale)
+            guard !Task.isCancelled else { return }
+            guard let image else { return NSSound.beep() }
+            switch output {
+            case .copy: guard await actions.copy(image, scale) else { return }
+            case .save: guard await actions.save(image, scale) else { return }
+            case .edit: actions.edit(image, scale)
+            }
+            guard !Task.isCancelled else { return }
+            onSuccess()
+        }
+    }
+
+    @concurrent private nonisolated static func render(
+        _ pictures: [CollageRenderer.Picture], layout: CollageLayout, fitting: CollageLayout.Fitting,
+        radius: CGFloat, color: CGColor?, scale: CGFloat
+    ) async -> CGImage? {
+        CollageRenderer.render(pictures, layout: layout, fitting: fitting, cornerRadius: radius, background: color, scale: scale)
     }
 
     private func savePreferences() {
@@ -702,7 +705,7 @@ struct CollageView: View {
                 LabeledContent {
                     CollageCustomColorTile(
                         color: model.customColor,
-                        isSelected: isCustomBackgroundSelected
+                        isSelected: model.background.isCustom
                     ) {
                         chooseCustomColor()
                     }
@@ -747,25 +750,14 @@ struct CollageView: View {
         .background(.background)
     }
 
-    private var isCustomBackgroundSelected: Bool {
-        if case .custom = model.background { return true }
-        return false
-    }
-
     private func chooseCustomColor() {
         model.background = .custom(model.customColor)
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.color = NSColor(cgColor: model.customColor.cgColor) ?? .white
-        let link = CollageColorPanelLink(model: model) { [weak model] color in
+        let color = NSColor(cgColor: model.customColor.cgColor) ?? .white
+        SharedColorPanel.present(for: model, color: color) { [weak model] color in
             guard let model, let parsed = CollageColor(cgColor: color.cgColor) else { return }
             model.customColor = parsed
             model.background = .custom(parsed)
         }
-        CollageColorPanelLink.current = link
-        panel.setTarget(link)
-        panel.setAction(#selector(CollageColorPanelLink.changed(_:)))
-        panel.orderFront(nil)
     }
 
     private var sizeDescription: String {
@@ -881,13 +873,7 @@ private struct CollageBackgroundSwatch: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var isDarkFill: Bool {
-        switch background {
-        case .dark, .black: true
-        case .custom(let color): color.red < 0.22 && color.green < 0.22 && color.blue < 0.22
-        case .white, .light, .clear: false
-        }
-    }
+    private var isDarkFill: Bool { background == .dark || background == .black }
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -977,32 +963,5 @@ private struct CollageCustomColorTile: View {
         .help(Text("Custom Color", bundle: .module))
         .accessibilityLabel(Text("Custom Color", bundle: .module))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// Keeps `NSColorPanel`'s target/action alive while a Collage window edits its custom background color.
-@MainActor
-private final class CollageColorPanelLink: NSObject {
-    static var current: CollageColorPanelLink?
-    private weak var model: CollageModel?
-    private let apply: (NSColor) -> Void
-
-    init(model: CollageModel, apply: @escaping (NSColor) -> Void) {
-        self.model = model
-        self.apply = apply
-    }
-
-    static func detachIfMatching(model: CollageModel) {
-        guard current?.model === model else { return }
-        if NSColorPanel.sharedColorPanelExists {
-            let panel = NSColorPanel.shared
-            panel.setTarget(nil)
-            panel.setAction(nil)
-        }
-        current = nil
-    }
-
-    @objc func changed(_ sender: NSColorPanel) {
-        apply(sender.color)
     }
 }

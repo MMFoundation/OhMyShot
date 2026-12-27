@@ -35,8 +35,8 @@ struct RecordingVolumeQualityTests {
     // MARK: Volume
 
     @Test func aQuieterRecordingKeepsItsPictureAsItIs() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let result = try await RecordingFinisher.export(movie, to: edited, edits: .init(volume: 0.5))
@@ -52,8 +52,8 @@ struct RecordingVolumeQualityTests {
     }
 
     @Test func aQuieterTrimmedRecordingIsQuieterToo() async throws {
-        let movie = try await Self.recording(seconds: 4, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 4, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let range = CMTimeRange(start: CMTime(seconds: 1, preferredTimescale: 600), end: CMTime(seconds: 3, preferredTimescale: 600))
@@ -65,8 +65,8 @@ struct RecordingVolumeQualityTests {
     }
 
     @Test func fullVolumeCopiesTheSoundAsItWas() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         _ = try await RecordingFinisher.export(movie, to: edited, edits: .init(volume: 1))
@@ -78,8 +78,8 @@ struct RecordingVolumeQualityTests {
     }
 
     @Test func soundLeftOutStaysOutWhateverItsVolume() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let result = try await RecordingFinisher.export(movie, to: edited, edits: .init(keepsAudio: false, volume: 0.5))
@@ -88,8 +88,8 @@ struct RecordingVolumeQualityTests {
     }
 
     @Test func aQuieterRecordingWithoutSoundIsStillMade() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: false)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: false)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let result = try await RecordingFinisher.export(movie, to: edited, edits: .init(volume: 0.5))
@@ -101,8 +101,8 @@ struct RecordingVolumeQualityTests {
 
     @Test func aLowerQualityMakesASmallerFileOfTheSameSize() async throws {
         let movie = try await Self.noisyRecording(seconds: 2)
-        let high = Self.temporaryMP4()
-        let low = Self.temporaryMP4()
+        let high = TestMedia.temporaryMP4()
+        let low = TestMedia.temporaryMP4()
         defer { [movie, high, low].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let sharp = try await RecordingFinisher.export(movie, to: high, edits: .init(quality: .high))
@@ -117,27 +117,6 @@ struct RecordingVolumeQualityTests {
     }
 
     // MARK: Helpers
-
-    private static func temporaryMP4() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "OMSRecordingTests-\(UUID().uuidString).mp4")
-    }
-
-    /// A recording of `seconds` whose gray steps every half second, with a tone when `audio`.
-    private static func recording(seconds: Int, audio: Bool) async throws -> URL {
-        let url = TestMedia.temporaryMovie()
-        let writer = try TestMedia.writer(url: url, audio: audio ? RecordingAudio(system: true, microphone: nil) : .none)
-        var audioTime = 0.0
-        for step in 0..<(seconds * 2) {
-            let time = Double(step) / 2
-            nonisolated(unsafe) let frame = TestMedia.frame(at: time, gray: UInt8(40 + step * 30))
-            try await TestMedia.append(frame, to: writer)
-            while audio, audioTime < time + 0.5 {
-                await writer.appendAudio(TestMedia.audio(at: audioTime), to: .systemAudio)
-                audioTime += 0.02
-            }
-        }
-        return try await finished(writer, at: url, seconds: seconds)
-    }
 
     /// A recording of `seconds` of blocks of gray that change at random every frame, which an encoder spends
     /// more bytes on the closer it keeps them.
@@ -156,15 +135,7 @@ struct RecordingVolumeQualityTests {
             nonisolated(unsafe) let frame = TestMedia.frame(at: Double(step) / 10, squares: squares)
             try await TestMedia.append(frame, to: writer)
         }
-        return try await finished(writer, at: url, seconds: seconds)
-    }
-
-    private static func finished(_ writer: RecordingWriter, at url: URL, seconds: Int) async throws -> URL {
-        try await writer.finish(at: TestMedia.time(Double(seconds)))
-        let finished = url.deletingPathExtension().appendingPathExtension("mp4")
-        _ = try await RecordingFinisher.finish(url, to: finished)
-        try? FileManager.default.removeItem(at: url)
-        return finished
+        return try await TestMedia.finished(writer, seconds: seconds)
     }
 
     /// What a movie's first track of `mediaType` stores, as it is stored: how many samples and a hash of their
@@ -177,28 +148,22 @@ struct RecordingVolumeQualityTests {
     private static func storedSamples(of url: URL, _ mediaType: AVMediaType) async throws -> StoredSamples {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: mediaType).first)
-        let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        reader.add(output)
-        #expect(reader.startReading())
-        var stored = StoredSamples(count: 0, hash: 0xcbf2_9ce4_8422_2325)
-        while let sample = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        let count = try TestMedia.readSamples(of: asset, from: output) { _, block in
             let length = CMBlockBufferGetDataLength(block)
             var bytes = [UInt8](repeating: 0, count: length)
-            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &bytes) == kCMBlockBufferNoErr else { continue }
-            for byte in bytes { stored.hash = (stored.hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
-            stored.count += 1
+            let result = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &bytes)
+            try #require(result == kCMBlockBufferNoErr)
+            for byte in bytes { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
         }
-        try #require(stored.count > 0)
-        return stored
+        return StoredSamples(count: count, hash: hash)
     }
 
     /// The root mean square of the movie's first audio track, decoded.
     private static func loudness(of url: URL) async throws -> Double {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: .audio).first)
-        let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 32,
@@ -206,16 +171,14 @@ struct RecordingVolumeQualityTests {
             AVLinearPCMIsNonInterleaved: false,
             AVLinearPCMIsBigEndianKey: false,
         ])
-        reader.add(output)
-        #expect(reader.startReading())
         var sum = 0.0
         var count = 0
-        while let sample = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+        try TestMedia.readSamples(of: asset, from: output) { _, block in
             let length = CMBlockBufferGetDataLength(block)
+            try #require(length.isMultiple(of: MemoryLayout<Float>.size))
             var values = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
-            let copied = values.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
-            guard copied == kCMBlockBufferNoErr else { continue }
+            let copied = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &values)
+            try #require(copied == kCMBlockBufferNoErr)
             for value in values { sum += Double(value) * Double(value) }
             count += values.count
         }

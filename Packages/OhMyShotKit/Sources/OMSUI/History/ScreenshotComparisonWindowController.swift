@@ -16,7 +16,8 @@ public final class ScreenshotComparisonWindowController: NSWindowController, NSW
     private var watches: [FolderWatch] = []
     private var windowLease: ActiveResources.Lease?
     private(set) var loading: Task<Void, Never>?
-    private var readingDetails: Task<Void, Never>?
+    private(set) var readingDetails: Task<Void, Never>?
+    private var previewOnly: Set<Int> = []
     private var release: (() -> Void)?
     private var onFailure: ((String) -> Void)?
     private var chosen = 0
@@ -96,11 +97,13 @@ public final class ScreenshotComparisonWindowController: NSWindowController, NSW
         let viewport = canvas.viewport
         let percentage = Double(viewport.zoom * 100).formatted(.number.precision(.fractionLength(0...1)))
         zoomLabel.stringValue = "\(percentage)%"
+        if previewOnly.contains(canvas.displayedIndex) { updateHint() }
         readingDetails?.cancel()
         readingDetails = nil
         guard let batch else { return }
         let requests = canvas.pictures.map { viewport.detail(for: $0) }
         let missing = requests.indices.filter { index in
+            guard !previewOnly.contains(index) else { return false }
             if requests[index] == nil { canvas.details[index] = nil }
             return requests[index] != canvas.details[index]?.request
         }
@@ -110,7 +113,17 @@ public final class ScreenshotComparisonWindowController: NSWindowController, NSW
                 try await Task.sleep(for: .milliseconds(100))
                 for index in missing {
                     guard let request = requests[index] else { continue }
-                    let image = try await ComparisonPicture.detail(request, index: index, batch: batch)
+                    let image: CGImage
+                    do {
+                        image = try await ComparisonPicture.detail(request, index: index, batch: batch)
+                    } catch ComparisonPicture.DetailError.exceedsDecodeLimit {
+                        // The original is unchanged. Keep its bounded overview and still decode the other side.
+                        try Task.checkCancellation()
+                        try batch.validate()
+                        self?.previewOnly.insert(index)
+                        self?.updateHint()
+                        continue
+                    }
                     try Task.checkCancellation()
                     try batch.validate()
                     self?.canvas.details[index] = .init(request: request, image: image)
@@ -247,9 +260,23 @@ public final class ScreenshotComparisonWindowController: NSWindowController, NSW
         }
         sides.selectedSegment = visibleSide
         canvas.displayedIndex = swapped ? 1 - visibleSide : visibleSide
-        let label = sides.label(forSegment: visibleSide) ?? ""
-        canvas.setAccessibilityLabel(label)
+        let label = updateHint()
         if announce { VoiceOver.announce(label, from: canvas, priority: .medium) }
+    }
+
+    @discardableResult
+    private func updateHint() -> String {
+        let index = canvas.displayedIndex
+        let limited = previewOnly.contains(index) && canvas.pictures.indices.contains(index)
+            && canvas.viewport.zoom > canvas.pictures[index].previewScale
+        let message = limited
+            ? String(localized: "Reduced-resolution preview", bundle: .module)
+            : String(localized: "Hold Space to compare", bundle: .module)
+        if hint.stringValue != message { hint.stringValue = message }
+        var label = sides.label(forSegment: visibleSide) ?? ""
+        if limited { label += " · " + message }
+        if canvas.accessibilityLabel() != label { canvas.setAccessibilityLabel(label) }
+        return label
     }
 
     @objc private func fit() { canvas.fit() }

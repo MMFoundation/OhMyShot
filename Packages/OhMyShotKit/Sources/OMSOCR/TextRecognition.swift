@@ -56,14 +56,10 @@ public final class TextRecognition: Sendable {
         try await readings.value(for: model)
     }
 
-    static func recognize(_ image: CGImage, by model: Model, timeout: Duration) async throws -> [RecognizedTextObservation] {
-        try await recognize(image, by: model, configuredLanguages: [], timeout: timeout)
-    }
-
     static func recognize(
         _ image: CGImage,
         by model: Model,
-        configuredLanguages: [Locale.Language],
+        configuredLanguages: [Locale.Language] = [],
         timeout: Duration
     ) async throws -> [RecognizedTextObservation] {
         var request = RecognizeTextRequest()

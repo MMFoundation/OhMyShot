@@ -63,6 +63,8 @@ struct ShareXTemplateTests {
 
     @Test func syntaxErrorsAndUnsupportedPathsAreReported() {
         #expect(throws: ShareXTemplateError.unterminated) { try ShareXTemplate("{json:a", scope: .response) }
+        #expect(throws: ShareXTemplateError.unterminated) { try ShareXTemplate("{json:{response}|a", scope: .response) }
+        #expect(throws: ShareXTemplateError.strayCharacter("{")) { try ShareXTemplate("{file{response}filename}", scope: .response) }
         #expect(throws: ShareXTemplateError.self) { try ShareXTemplate("a } b", scope: .response) }
         #expect(throws: ShareXTemplateError.self) { try ShareXTemplate("a | b", scope: .response) }
         #expect(throws: ShareXTemplateError.unsupportedJSONPath("items[*].url")) { try ShareXTemplate("{json:items[*].url}", scope: .response) }
@@ -77,12 +79,16 @@ struct ShareXTemplateTests {
     }
 
     @Test func xmlRejectsExternalEntitiesAndNegativeRegexGroupIndexIsRefused() throws {
+        let fixture = URL.temporaryDirectory.appending(path: "OMSShareX-\(UUID()).txt")
+        let sentinel = UUID().uuidString
+        try Data(sentinel.utf8).write(to: fixture, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: fixture) }
         let xxe = UploadResponse(
             status: 200,
-            text: #"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/hosts">]><r>&xxe;</r>"#
+            text: #"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "\#(fixture.absoluteString)">]><r>&xxe;</r>"#
         )
         let rendered = (try? evaluate("{xml:/r}", response: xxe)) ?? ""
-        #expect(!rendered.contains("localhost"))
+        #expect(!rendered.contains(sentinel))
         let page = UploadResponse(status: 200, text: "abc")
         #expect(throws: ShareXTemplateError.self) {
             _ = try evaluate("{regex:(a)|-1}", response: page)
@@ -91,6 +97,59 @@ struct ShareXTemplateTests {
 }
 
 struct ShareXImporterTests {
+    @Test(arguments: ["RequestURL", "URL"])
+    func callsInsideFunctionNamesAreRejectedInBothScopes(field: String) throws {
+        var fields = ["Version": "16.0", "RequestURL": "https://up.test", "Body": "Binary"]
+        fields[field] = "https://up.test/{{input}filename}"
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        #expect(throws: ShareXImportError.template(field: field, error: .strayCharacter("{"))) {
+            try ShareXImporter.importUploader(from: data)
+        }
+    }
+
+    @Test func duplicateQueryOrHeaderNamesAreRefusedAndExplicitParametersWin() throws {
+        var fields: [String: Any] = ["Version": "16", "Body": "Binary", "RequestURL": "https://up.test?tag=a&t%61g=b&Tag=c"]
+        let repeated = try JSONSerialization.data(withJSONObject: fields)
+        #expect(throws: ShareXImportError.duplicateQueryParameter) { try ShareXImporter.importUploader(from: repeated) }
+        fields["Parameters"] = ["tag": 12]
+        let explicit = try ShareXImporter.importUploader(from: JSONSerialization.data(withJSONObject: fields))
+        #expect(explicit.secrets == [SecretField.parameter("tag"): "12", SecretField.parameter("Tag"): "c"])
+        fields["Headers"] = ["X-Label": "A", " x-LABEL ": "B"]
+        let badHeaders = try JSONSerialization.data(withJSONObject: fields)
+        #expect(throws: ShareXImportError.duplicateRow(field: "Headers")) { try ShareXImporter.importUploader(from: badHeaders) }
+    }
+
+    @Test(arguments: ["", "12.3.1", "13.7.1", "13.7.2"])
+    func legacyMethodBodyAndConversionNotice(version: String) throws {
+        let legacy = version.isEmpty || version == "12.3.1"
+        for method in ["POST", "PUT", "PATCH", "GET"] {
+            for body in ["", "Binary", "MultipartFormData"] {
+                var fields = ["RequestURL": "https://up.test", "RequestMethod": method, "FileFormName": "file"]
+                if !version.isEmpty { fields["Version"] = version }
+                if !body.isEmpty { fields["Body"] = body }
+                let data = try JSONSerialization.data(withJSONObject: fields)
+                if method == "GET" {
+                    #expect(throws: ShareXImportError.unsupportedMethod("GET")) { try ShareXImporter.importUploader(from: data) }
+                } else if body.isEmpty && !(legacy && method == "POST") {
+                    #expect(throws: ShareXImportError.unsupportedBody("None")) { try ShareXImporter.importUploader(from: data) }
+                } else {
+                    let imported = try ShareXImporter.importUploader(from: data)
+                    #expect(imported.notes.count == (version == "13.7.2" ? 0 : 1))
+                    guard case .customHTTP(let settings) = imported.destination.configuration else { Issue.record("Wrong kind"); return }
+                    #expect(settings.bodyType == (body == "Binary" ? .binary : .multipartFormData))
+                }
+            }
+        }
+    }
+
+    @Test func nonStringRootFieldsFallBackAndLegacyHeadersAreRejectedBeforeMethodAndBody() throws {
+        let badTypes = Data(#"{"Version":null,"RequestURL":"https://up.test","Body":4,"RequestMethod":{},"FileFormName":"file"}"#.utf8)
+        let imported = try ShareXImporter.importUploader(from: badTypes)
+        #expect(imported.notes.count == 1)
+        let old = Data(#"{"RequestMethod":"GET","RequestURL":"https://up.test","ResponseType":"Headers"}"#.utf8)
+        #expect(throws: ShareXImportError.deprecatedResponseType) { try ShareXImporter.importUploader(from: old) }
+    }
+
     /// An Imgur-style uploader in the current format.
     static let imgur = #"""
     {
@@ -182,14 +241,20 @@ struct ShareXImporterTests {
         #expect(!imported.notes.isEmpty)
     }
 
-    @Test func oldRedirectResponseTypesFoldIntoTheUrls() throws {
-        let file = #"{"RequestType":"POST","RequestURL":"https://h/up","FileFormName":"f","ResponseType":"RedirectionURL"}"#
-        let imported = try ShareXImporter.importUploader(from: Data(file.utf8))
-        guard case .customHTTP(let settings) = imported.destination.configuration else { return }
-        #expect(settings.urlTemplate == "{responseurl}")
-        let location = #"{"RequestType":"POST","RequestURL":"https://h/up","FileFormName":"f","ResponseType":"LocationHeader","URL":"$response$/x"}"#
-        guard case .customHTTP(let second) = try ShareXImporter.importUploader(from: Data(location.utf8)).destination.configuration else { return }
-        #expect(second.urlTemplate == "{header:Location}/x")
+    @Test(arguments: ["RedirectionURL", "LocationHeader"])
+    func oldRedirectResponseTypesFoldIntoTheUrls(type: String) throws {
+        let token = type == "RedirectionURL" ? "{responseurl}" : "{header:Location}"
+        for url in ["", "$response$/x"] {
+            let fields = [
+                "RequestType": "POST", "RequestURL": "https://h/up", "FileFormName": "f", "ResponseType": type,
+                "URL": url, "ThumbnailURL": "$response$/thumb", "DeletionURL": "$response$/remove"
+            ]
+            let imported = try ShareXImporter.importUploader(from: JSONSerialization.data(withJSONObject: fields))
+            guard case .customHTTP(let settings) = imported.destination.configuration else { Issue.record("Wrong kind"); return }
+            #expect(settings.urlTemplate == (url.isEmpty ? token : "\(token)/x"))
+            #expect(settings.thumbnailURLTemplate == "\(token)/thumb")
+            #expect(settings.deletionURLTemplate == "\(token)/remove")
+        }
     }
 
     @Test func oldSyntaxEscapesBracesAndKeepsEscapedText() {

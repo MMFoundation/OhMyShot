@@ -57,7 +57,7 @@ public nonisolated enum MCPJSONValue: Equatable, Sendable, Codable {
     public var intValue: Int? {
         switch self {
         case .int(let value): return value
-        case .double(let value) where value.isFinite: return Int(value)
+        case .double(let value): return Int(exactly: value)
         default: return nil
         }
     }
@@ -126,6 +126,15 @@ public nonisolated struct MCPRequest: Equatable, Sendable, Codable {
         self.id = id
         self.method = method
         self.params = params
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        jsonrpc = try values.decode(String.self, forKey: .jsonrpc)
+        // Only a missing ID denotes a notification. An explicit null needs an error reply.
+        id = values.contains(.id) ? try values.decodeIfPresent(MCPRequestID.self, forKey: .id) ?? .null : nil
+        method = try values.decode(String.self, forKey: .method)
+        params = try values.decodeIfPresent(MCPJSONValue.self, forKey: .params)
     }
 }
 

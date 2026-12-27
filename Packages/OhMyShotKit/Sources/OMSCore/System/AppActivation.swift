@@ -69,9 +69,8 @@ public enum AppActivation {
         ) { notification in
             let closing = notification.object as? NSWindow
             MainActor.assumeIsolated {
-                if let closing { trackedWindows.remove(closing) }
+                windowWillClose(closing)
                 // Check on the next turn too in case `isVisible` clears after `willCloseNotification`.
-                reconcilePolicy(closing: closing)
                 DispatchQueue.main.async {
                     reconcilePolicy(closing: nil)
                 }

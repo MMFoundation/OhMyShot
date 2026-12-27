@@ -54,8 +54,7 @@ final class StyleCapsule: NSView {
     private var kind: AnnotationTool = .arrow
     private var settings = ToolSettings()
     private var hasSelection = false
-    /// Distinct kinds in the current selection; when `count > 1`, the capsule shows the shared union.
-    private var selectedKinds: Set<AnnotationTool> = []
+    /// Nil unless the controls apply to a mixture of different mark kinds.
     private var mixedCapabilities: (color: Bool, lineWidth: Bool, shadow: Bool)?
     /// Next badge number displayed by the counter stepper when `.counter` tool is active.
     private var nextCounterValue = 1
@@ -71,11 +70,11 @@ final class StyleCapsule: NSView {
     /// Active continuous color-panel drag action name, while the user drags in `NSColorPanel`.
     private var colorDragAction: String?
     private var colorDragMonitor: Any?
-    private var colorPanelCloseObserver: NSObjectProtocol?
     /// What the background controls show, when the background is in hand.
     private var background: BackgroundState?
     /// The chip that opens the background's adjustments, while it is shown.
     private(set) weak var adjustChip: NSView?
+    private weak var backgroundEyedropper: CapsuleChip?
 
     struct BackgroundState: Equatable {
         var backdrop: Backdrop?
@@ -99,7 +98,6 @@ final class StyleCapsule: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
         layer?.shadowColor = .black
         layer?.shadowOpacity = 0.18
         layer?.shadowRadius = 8
@@ -140,46 +138,23 @@ final class StyleCapsule: NSView {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         if let savedColorsObserver { NotificationCenter.default.removeObserver(savedColorsObserver) }
         if let shortcutsObserver { NotificationCenter.default.removeObserver(shortcutsObserver) }
-        if let colorDragMonitor { NSEvent.removeMonitor(colorDragMonitor) }
-        if let colorPanelCloseObserver { NotificationCenter.default.removeObserver(colorPanelCloseObserver) }
         releaseColorPanel()
     }
 
-    /// The shared color panel's original window level and deactivation hiding, saved while a capsule in an
-    /// elevated host window (such as the in-place capture overlay) lifts the panel above its host.
-    private struct SavedColorPanelState {
-        let level: NSWindow.Level
-        let hidesOnDeactivate: Bool
-    }
-
-    private static var savedColorPanelState: SavedColorPanelState?
-    /// The capsule the shared color panel reports to; it cannot be asked for its target.
-    private static weak var colorPanelOwner: StyleCapsule?
-
-    /// Lets go of the shared color panel, which does not retain its target: a panel left pointing at a
-    /// freed capsule would send its next color there, and one lifted over an overlay would stay above
-    /// every other window.
+    /// The stack identifies this capsule even during deinit, when weak references to self have cleared.
     func releaseColorPanel() {
+        SharedColorPanel.dismiss(for: stack)
         finishColorPanelDrag()
-        if let colorPanelCloseObserver { NotificationCenter.default.removeObserver(colorPanelCloseObserver) }
-        colorPanelCloseObserver = nil
-        guard Self.colorPanelOwner === self, NSColorPanel.sharedColorPanelExists else { return }
-        Self.colorPanelOwner = nil
-        let panel = NSColorPanel.shared
-        panel.setTarget(nil)
-        panel.setAction(nil)
-        panel.orderOut(nil)
-        Self.restoreColorPanelStateIfNeeded()
     }
 
     private func beginColorPanelDrag(actionName: String) {
         guard colorDragAction == nil else { return }
         colorDragAction = actionName
-        onBeginLiveChange?()
         colorDragMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             self?.finishColorPanelDrag()
             return event
         }
+        onBeginLiveChange?()
     }
 
     func finishColorPanelDrag() {
@@ -190,45 +165,15 @@ final class StyleCapsule: NSView {
         onEndLiveChange?(actionName)
     }
 
-    private static func restoreColorPanelStateIfNeeded() {
-        guard let saved = savedColorPanelState, NSColorPanel.sharedColorPanelExists else {
-            savedColorPanelState = nil
-            return
-        }
-        let panel = NSColorPanel.shared
-        panel.level = saved.level
-        panel.hidesOnDeactivate = saved.hidesOnDeactivate
-        savedColorPanelState = nil
-    }
-
-    private func presentColorPanel(color: NSColor, action: Selector) {
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.isContinuous = true
-        // Setting the panel's color sends its action: aimed at nothing first, so this color never reaches the
-        // Studio or the other editor that used the panel last.
-        panel.setTarget(nil)
-        panel.setAction(nil)
-        panel.color = color
-        panel.setTarget(self)
-        panel.setAction(action)
-        Self.colorPanelOwner = self
-        if let colorPanelCloseObserver { NotificationCenter.default.removeObserver(colorPanelCloseObserver) }
-        colorPanelCloseObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: panel, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finishColorPanelDrag() }
-        }
-        if let hostLevel = window?.level, hostLevel > .floating {
-            if Self.savedColorPanelState == nil {
-                Self.savedColorPanelState = SavedColorPanelState(level: panel.level, hidesOnDeactivate: panel.hidesOnDeactivate)
-            }
-            panel.level = NSWindow.Level(rawValue: hostLevel.rawValue + 1)
-            panel.hidesOnDeactivate = false
-            panel.orderFrontRegardless()
-        } else {
-            Self.restoreColorPanelStateIfNeeded()
-            panel.orderFront(nil)
+    private func presentColorPanel(color: NSColor, actionName: String, apply: @escaping (StyleCapsule, RGBA) -> Void) {
+        SharedColorPanel.present(for: stack, color: color, above: window, onDismiss: { [weak self] in
+            self?.finishColorPanelDrag()
+        }) { [weak self] picked in
+            guard let self, let color = RGBA(picked.cgColor) else { return }
+            let dragging = (NSEvent.pressedMouseButtons & 1) != 0
+            if dragging { beginColorPanelDrag(actionName: actionName) }
+            apply(self, color.withAlpha(1))
+            if !dragging { finishColorPanelDrag() }
         }
     }
 
@@ -268,13 +213,11 @@ final class StyleCapsule: NSView {
     ///     of text the highlighter snaps to): under way, or failed and offered again with Try Again.
     ///   - sized: false leaves out the sizes, for highlights snapped to text.
     ///   - cropRatio: the shape the crop frame keeps, shown while the crop is in hand.
-    ///   - selectedKinds: distinct tool kinds in the selection (when > 1, shows the shared union of controls).
     ///   - mixedCapabilities: applicable property flags for a mixed multi-selection.
     ///   - nextCounterValue: next counter badge number shown when `.counter` is active.
     func show(
         kind: AnnotationTool, settings: ToolSettings, hasSelection: Bool, suggestions: Int = 0,
         reading: ReadingStatus = .resting, sized: Bool = true, cropRatio: CropRatio = .free,
-        selectedKinds: Set<AnnotationTool> = [],
         mixedCapabilities: (color: Bool, lineWidth: Bool, shadow: Bool)? = nil,
         nextCounterValue: Int = 1
     ) {
@@ -282,7 +225,6 @@ final class StyleCapsule: NSView {
         self.kind = kind
         self.settings = settings
         self.hasSelection = hasSelection
-        self.selectedKinds = selectedKinds
         self.mixedCapabilities = mixedCapabilities
         self.nextCounterValue = nextCounterValue
         self.suggestions = suggestions
@@ -299,6 +241,8 @@ final class StyleCapsule: NSView {
     /// capsule, so colors kept in one editor show in every other, and when Settings change the keys the
     /// chips' tags name.
     func bind(to session: AnnotationSession, canvas: AnnotationCanvasView, refresh: @escaping @MainActor () -> Void) {
+        releaseColorPanel()
+        canvas.savedColors = savedColors
         var ownsLiveChange = false
         onBeginLiveChange = { [weak session] in
             guard let session, !session.isInLiveChange else { return }
@@ -357,7 +301,6 @@ final class StyleCapsule: NSView {
             reading: showsReading ? session.readingStatus(for: kind) : .resting,
             sized: session.sizeApplies,
             cropRatio: session.cropRatio,
-            selectedKinds: session.selectedKinds,
             mixedCapabilities: mixed ? (session.selectionSupportsColor, session.selectionSupportsLineWidth, session.selectionSupportsShadow) : nil,
             nextCounterValue: session.nextCounterValue(for: current.numbering)
         )
@@ -372,9 +315,20 @@ final class StyleCapsule: NSView {
     /// Shows the background's fills, its adjustments, and its presets. Rebuilt only when what the chips
     /// show changes, so the adjustments' popover keeps its chip while a slider moves.
     func showBackground(_ state: BackgroundState) {
-        guard kind != .background || background != state else { return }
+        if kind == .background, background == state {
+            // Keep Adjust anchored while a slider moves or Settings remaps the eyedropper.
+            if let backgroundEyedropper {
+                let name = Self.pickColorName(key: shortcuts.key(for: .pickColor))
+                if backgroundEyedropper.toolTip != name {
+                    backgroundEyedropper.setAccessibilityLabel(name)
+                    backgroundEyedropper.toolTip = name
+                }
+            }
+            return
+        }
         kind = .background
         hasSelection = false
+        mixedCapabilities = nil
         background = state
         rebuild()
     }
@@ -385,7 +339,7 @@ final class StyleCapsule: NSView {
     }
 
     private var isMixedSelection: Bool {
-        selectedKinds.count > 1
+        mixedCapabilities != nil
     }
 
     private func rebuildChips() {
@@ -402,7 +356,7 @@ final class StyleCapsule: NSView {
             stack.edgeInsets.left = Self.inset
             stack.edgeInsets.right = Self.inset
             add(ratioChip())
-            addDivider()
+            stack.addCapsuleDivider()
             add(textChip(String(localized: "Reset", bundle: .module)) { [weak self] in self?.onCropReset?() })
             add(textChip(String(localized: "Cancel", bundle: .module)) { [weak self] in self?.onCropCancel?() })
             add(textChip(String(localized: "Done", bundle: .module), prominent: true) { [weak self] in self?.onCropDone?() })
@@ -410,7 +364,7 @@ final class StyleCapsule: NSView {
         }
         stack.edgeInsets.left = Self.endInset
         stack.edgeInsets.right = Self.endInset
-        if kind == .background, !isMixedSelection, let background {
+        if let background {
             buildBackground(background)
             return
         }
@@ -430,7 +384,7 @@ final class StyleCapsule: NSView {
         let status = readingSection()
         if !status.isEmpty { sections.append(status) }
         for (index, section) in sections.enumerated() {
-            if index > 0 { addDivider() }
+            if index > 0 { stack.addCapsuleDivider() }
             section.forEach(add)
         }
     }
@@ -438,7 +392,9 @@ final class StyleCapsule: NSView {
     private func colorSections() -> [[NSView]] {
         guard usesColor else { return [] }
         // Numbered as 1 to 9 choose them: the inks, then the kept colors.
-        let inkChips = inks.enumerated().map { colorChip($1, key: $0 + 1) }
+        let inkChips = inks.enumerated().map { index, color in
+            colorChip(color, selected: settings.color.withAlpha(1) == color, name: Self.colorName(color), key: index + 1)
+        }
         let keptChips = savedColors.colors.enumerated().map { index, color in
             savedColorChip(color, key: inks.count + index < 9 ? inks.count + index + 1 : nil)
         }
@@ -488,11 +444,7 @@ final class StyleCapsule: NSView {
     }
 
     private var usesColor: Bool {
-        if isMixedSelection {
-            if let mixedCapabilities { return mixedCapabilities.color }
-            return selectedKinds.contains { Self.usesColor($0, settings: settings) }
-        }
-        return Self.usesColor(kind, settings: settings)
+        mixedCapabilities?.color ?? Self.usesColor(kind, settings: settings)
     }
 
     static func usesColor(_ kind: AnnotationTool, settings: ToolSettings) -> Bool {
@@ -504,15 +456,7 @@ final class StyleCapsule: NSView {
     }
 
     private var castsShadow: Bool {
-        if isMixedSelection {
-            if let mixedCapabilities { return mixedCapabilities.shadow }
-            return selectedKinds.contains {
-                switch $0 {
-                case .arrow, .line, .rectangle, .ellipse, .pen, .text, .counter, .select: true
-                case .highlighter, .highlightBox, .redact, .spotlight, .magnifier, .crop, .background: false
-                }
-            }
-        }
+        if let mixedCapabilities { return mixedCapabilities.shadow }
         return switch kind {
         case .arrow, .line, .rectangle, .ellipse, .pen, .text, .counter: true
         // Selected marks show the select kind only when they belong to no tool: combined images.
@@ -544,43 +488,25 @@ final class StyleCapsule: NSView {
         }
     }
 
-    private func addDivider() {
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(6, after: last) }
-        stack.addArrangedSubview(divider)
-        stack.setCustomSpacing(6, after: divider)
-    }
-
     private func change(_ name: String, _ body: @escaping (inout ToolSettings) -> Void) {
         onChange?(name, body)
     }
 
     // MARK: Chips
 
-    private func colorChip(_ color: RGBA, key: Int?) -> NSView {
-        let selected = settings.color.withAlpha(1) == color
-        let chip = CapsuleChip(swatch: Self.dot(color, selected: selected)) { [weak self] in
-            self?.change(String(localized: "Color", bundle: .module)) { $0.color = color }
-        }
-        chip.isSelected = selected
-        chip.setAccessibilityLabel(Self.colorName(color))
-        chip.toolTip = Self.named(Self.colorName(color), key: key)
-        return chip
-    }
-
-    /// A color the person kept, among the inks: chosen again in one click, removed from its menu.
-    private func savedColorChip(_ color: RGBA, key: Int?) -> NSView {
-        let selected = SavedColors.stored(settings.color) == color
-        let name = String(localized: "Saved Color", bundle: .module)
+    private func colorChip(_ color: RGBA, selected: Bool, name: String, key: Int?) -> CapsuleChip {
         let chip = CapsuleChip(swatch: Self.dot(color, selected: selected)) { [weak self] in
             self?.change(String(localized: "Color", bundle: .module)) { $0.color = color }
         }
         chip.isSelected = selected
         chip.setAccessibilityLabel(name)
         chip.toolTip = Self.named(name, key: key)
+        return chip
+    }
+
+    /// A color the person kept, among the inks: chosen again in one click, removed from its menu.
+    private func savedColorChip(_ color: RGBA, key: Int?) -> NSView {
+        let chip = colorChip(color, selected: SavedColors.stored(settings.color) == color, name: String(localized: "Saved Color", bundle: .module), key: key)
         let remove = String(localized: "Remove Saved Color", bundle: .module)
         let menu = NSMenu()
         let item = NSMenuItem(title: remove, action: #selector(removeSavedColor(_:)), keyEquivalent: "")
@@ -610,8 +536,9 @@ final class StyleCapsule: NSView {
 
     /// The colors 1 to 9 choose for `kind`: the inks and then the kept colors, as the capsule shows them, or none
     /// where the kind takes no color.
-    static func keyedColors(for kind: AnnotationTool, settings: ToolSettings, saved: [RGBA]) -> [RGBA] {
-        usesColor(kind, settings: settings) ? Array((inks(for: kind) + saved).prefix(9)) : []
+    static func keyedColors(for kind: AnnotationTool, settings: ToolSettings, saved: [RGBA], mixedSupportsColor: Bool? = nil) -> [RGBA] {
+        guard mixedSupportsColor ?? usesColor(kind, settings: settings) else { return [] }
+        return Array((inks(for: kind) + saved).prefix(9))
     }
 
     /// A chip's tooltip with the key that chooses it, as the tools' name theirs: "Red (1)".
@@ -685,26 +612,17 @@ final class StyleCapsule: NSView {
     }
 
     private func pickColor() {
-        presentColorPanel(color: NSColor(cgColor: settings.color.cgColor) ?? .systemRed, action: #selector(colorPicked(_:)))
-    }
-
-    @objc private func colorPicked(_ sender: NSColorPanel) {
-        guard let color = RGBA(sender.color.cgColor) else { return }
-        let actionName = String(localized: "Color", bundle: .module)
-        let dragging = (NSEvent.pressedMouseButtons & 1) != 0
-        if dragging {
-            beginColorPanelDrag(actionName: actionName)
-        }
-        change(actionName) { $0.color = color.withAlpha(1) }
-        if !dragging, colorDragAction != nil {
-            finishColorPanelDrag()
+        let name = String(localized: "Color", bundle: .module)
+        presentColorPanel(color: NSColor(cgColor: settings.color.cgColor) ?? .systemRed, actionName: name) { capsule, color in
+            capsule.change(name) { $0.color = color }
         }
     }
 
     /// The steps the size chips offer for `kind`, which [ and ] step through: type sizes for Text, widths for the
     /// stroked marks, and none for the rest.
-    static func sizes(for kind: AnnotationTool) -> [CGFloat] {
-        switch kind {
+    static func sizes(for kind: AnnotationTool, mixedSupportsLineWidth: Bool? = nil) -> [CGFloat] {
+        if let mixedSupportsLineWidth { return mixedSupportsLineWidth ? sizes(for: .arrow) : [] }
+        return switch kind {
         case .text: [14, 20, 28, 40]
         case .highlighter: [10, 18, 28]
         case .counter: [2, 4, 7]
@@ -715,63 +633,30 @@ final class StyleCapsule: NSView {
 
     private func sizeChips() -> [NSView] {
         guard sized else { return [] }
+        let sizes = Self.sizes(for: kind, mixedSupportsLineWidth: mixedCapabilities?.lineWidth)
+        guard !sizes.isEmpty else { return [] }
+        // Mixed selections always use stroke widths, even if a text mark or highlighter was selected first.
+        let text = !isMixedSelection && kind == .text
+        let highlighter = !isMixedSelection && kind == .highlighter
+        let nearest = Self.nearest(text ? settings.fontSize : settings.lineWidth, in: sizes)
         let keys = Self.sizeKeys(smaller: shortcuts.key(for: .smaller), larger: shortcuts.key(for: .larger)).map { "\n" + $0 } ?? ""
-        if isMixedSelection {
-            let supportsLineWidth = mixedCapabilities?.lineWidth ?? selectedKinds.contains {
-                switch $0 {
-                case .arrow, .line, .rectangle, .ellipse, .pen, .highlighter, .counter: true
-                case .text, .redact, .spotlight, .magnifier, .highlightBox, .crop, .select, .background: false
-                }
-            }
-            guard supportsLineWidth else { return [] }
-            let widths: [CGFloat] = [2, 4, 6, 10]
-            let nearest = Self.nearest(settings.lineWidth, in: widths)
-            return widths.enumerated().map { index, width in
-                let selected = width == nearest
-                let chip = CapsuleChip(image: Self.sizeDot(diameter: 4 + CGFloat(index) * 3)) { [weak self] in
-                    self?.change(String(localized: "Size", bundle: .module)) { $0.lineWidth = width }
-                }
-                chip.isSelected = selected
-                chip.setAccessibilityLabel(String(localized: "\(Int(width)) points", bundle: .module))
-                chip.toolTip = String(localized: "\(Int(width)) pt", bundle: .module) + keys
-                return chip
-            }
-        }
-        switch kind {
-        case .text:
-            let sizes = Self.sizes(for: kind)
-            // A size set some other way shows as the nearest step.
-            let nearest = Self.nearest(settings.fontSize, in: sizes)
-            return sizes.enumerated().map { index, size in
-                let selected = size == nearest
-                let chip = CapsuleChip(image: Self.letter(size: 9 + CGFloat(index) * 3)) { [weak self] in
+        return sizes.enumerated().map { index, size in
+            let image = text ? Self.glyph("A", size: 9 + CGFloat(index) * 3) : Self.sizeDot(diameter: 4 + CGFloat(index) * 3)
+            let chip = CapsuleChip(image: image) { [weak self] in
+                if text {
                     self?.change(String(localized: "Text Size", bundle: .module)) { $0.fontSize = size }
+                } else {
+                    self?.change(String(localized: "Size", bundle: .module)) { $0.lineWidth = size }
                 }
-                chip.isSelected = selected
-                chip.setAccessibilityLabel(String(localized: "\(Int(size)) points", bundle: .module))
-                chip.toolTip = String(localized: "\(Int(size)) pt", bundle: .module) + keys
-                return chip
             }
-        case .redact, .spotlight, .magnifier, .highlightBox, .crop, .select, .background:
-            return []
-        case .arrow, .line, .rectangle, .ellipse, .pen, .highlighter, .counter:
-            let widths = Self.sizes(for: kind)
-            let nearest = Self.nearest(settings.lineWidth, in: widths)
-            return widths.enumerated().map { index, width in
-                let selected = width == nearest
-                let chip = CapsuleChip(image: Self.sizeDot(diameter: 4 + CGFloat(index) * 3)) { [weak self] in
-                    self?.change(String(localized: "Size", bundle: .module)) { $0.lineWidth = width }
-                }
-                chip.isSelected = selected
-                chip.setAccessibilityLabel(String(localized: "\(Int(width)) points", bundle: .module))
-                // A highlight snapped to text is as tall as its letters: the size is for one drawn freely.
-                let size = kind == .highlighter
-                    ? String(localized: "\(Int(width)) pt, for strokes drawn freely (hold Command). Over text, a highlight is as tall as the letters.", bundle: .module)
-                    : String(localized: "\(Int(width)) pt", bundle: .module)
-                if kind == .highlighter { chip.setAccessibilityHelp(size) }
-                chip.toolTip = size + keys
-                return chip
-            }
+            chip.isSelected = size == nearest
+            chip.setAccessibilityLabel(String(localized: "\(Int(size)) points", bundle: .module))
+            let help = highlighter
+                ? String(localized: "\(Int(size)) pt, for strokes drawn freely (hold Command). Over text, a highlight is as tall as the letters.", bundle: .module)
+                : String(localized: "\(Int(size)) pt", bundle: .module)
+            if highlighter { chip.setAccessibilityHelp(help) }
+            chip.toolTip = help + keys
+            return chip
         }
     }
 
@@ -799,19 +684,16 @@ final class StyleCapsule: NSView {
                 chip.toolTip = name
                 return chip
             }]
-        case .rectangle:
-            let fills: [NSView] = [false, true].map { filled in
-                symbolChip(filled ? "rectangle.fill" : "rectangle", name: filled ? String(localized: "Filled", bundle: .module) : String(localized: "Outline", bundle: .module), selected: settings.filled == filled) { [weak self] in
+        case .rectangle, .ellipse:
+            let symbol = kind == .rectangle ? "rectangle" : "circle"
+            var fills: [NSView] = [false, true].map { filled in
+                let name = filled ? String(localized: "Filled", bundle: .module) : String(localized: "Outline", bundle: .module)
+                return symbolChip(filled ? symbol + ".fill" : symbol, name: name, selected: settings.filled == filled) { [weak self] in
                     self?.change(String(localized: "Fill", bundle: .module)) { $0.filled = filled }
                 }
             }
-            return [fills + [cornerRadiusChip()]]
-        case .ellipse:
-            return [[false, true].map { filled in
-                symbolChip(filled ? "circle.fill" : "circle", name: filled ? String(localized: "Filled", bundle: .module) : String(localized: "Outline", bundle: .module), selected: settings.filled == filled) { [weak self] in
-                    self?.change(String(localized: "Fill", bundle: .module)) { $0.filled = filled }
-                }
-            }]
+            if kind == .rectangle { fills.append(cornerRadiusChip()) }
+            return [fills]
         case .highlightBox:
             return [[cornerRadiusChip()]]
         case .text:
@@ -915,7 +797,7 @@ final class StyleCapsule: NSView {
         return chip
     }
 
-    private func showCornerRadii(from chip: NSView) {
+    private func showCornerRadii(from chip: CapsuleChip) {
         let menu = NSMenu()
         let current = settings.cornerRadius
         for radius in Box.cornerRadiusPresets {
@@ -929,15 +811,7 @@ final class StyleCapsule: NSView {
             item.state = abs(radius - current) < 0.5 ? .on : .off
             menu.addItem(item)
         }
-        let point = CGPoint(x: 0, y: chip.isFlipped ? chip.bounds.maxY + 4 : -4)
-        if let window = chip.window, window.level >= .popUpMenu {
-            let level = window.level
-            window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
-            menu.popUp(positioning: nil, at: point, in: chip)
-            window.level = level
-        } else {
-            menu.popUp(positioning: nil, at: point, in: chip)
-        }
+        chip.showMenu(menu)
     }
 
     @objc private func cornerRadiusChosen(_ sender: NSMenuItem) {
@@ -978,10 +852,6 @@ final class StyleCapsule: NSView {
         return container
     }
 
-    private static func nearest(_ value: Double, in steps: [Double]) -> Double {
-        steps.min { abs($0 - value) < abs($1 - value) } ?? value
-    }
-
     static func name(of strength: Redaction.Strength) -> String {
         switch strength {
         case .low: String(localized: "Low", bundle: .module)
@@ -1013,7 +883,7 @@ final class StyleCapsule: NSView {
         return chip
     }
 
-    private func showRatios(from chip: NSView) {
+    private func showRatios(from chip: CapsuleChip) {
         let menu = NSMenu()
         for ratio in CropRatio.presets {
             let item = NSMenuItem(title: Self.name(of: ratio), action: #selector(ratioChosen(_:)), keyEquivalent: "")
@@ -1024,15 +894,7 @@ final class StyleCapsule: NSView {
             // Free and the picture's own shape, then the fixed ones.
             if ratio == .original { menu.addItem(.separator()) }
         }
-        let point = CGPoint(x: 0, y: chip.isFlipped ? chip.bounds.maxY + 4 : -4)
-        if let window = chip.window, window.level >= .popUpMenu {
-            let level = window.level
-            window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
-            menu.popUp(positioning: nil, at: point, in: chip)
-            window.level = level
-        } else {
-            menu.popUp(positioning: nil, at: point, in: chip)
-        }
+        chip.showMenu(menu)
     }
 
     @objc private func ratioChosen(_ sender: NSMenuItem) {
@@ -1061,7 +923,7 @@ final class StyleCapsule: NSView {
             self?.onBackdropFill?(.clear)
         })
         for gradient in BackdropGradient.allCases {
-            fills.append(fillChip(Self.gradientDot(gradient), name: Self.name(of: gradient), selected: fill == .gradient(gradient)) { [weak self] in
+            fills.append(fillChip(Self.gradientDot(gradient), name: gradient.title, selected: fill == .gradient(gradient)) { [weak self] in
                 self?.onBackdropFill?(.gradient(gradient))
             })
         }
@@ -1081,9 +943,11 @@ final class StyleCapsule: NSView {
         }
         if onPickCanvasColor != nil {
             let label = Self.pickColorName(key: shortcuts.key(for: .pickColor))
-            fills.append(symbolChip("eyedropper", name: label, selected: state.isPickingColor) { [weak self] in
+            let chip = symbolChip("eyedropper", name: label, selected: state.isPickingColor) { [weak self] in
                 self?.onPickCanvasColor?()
-            })
+            }
+            fills.append(chip)
+            backgroundEyedropper = chip
         }
         // A picture: the one in use (choosing again opens the panel), the last one used, or a new one.
         if case .picture(let name) = fill {
@@ -1101,7 +965,7 @@ final class StyleCapsule: NSView {
             })
         }
         fills.forEach(add)
-        addDivider()
+        stack.addCapsuleDivider()
         let adjust = symbolChip("slider.horizontal.3", name: String(localized: "Adjust Background", bundle: .module), selected: false) {}
         adjust.handlerOverride = { [weak self, weak adjust] in
             guard let adjust else { return }
@@ -1126,24 +990,10 @@ final class StyleCapsule: NSView {
     }
 
     private func pickBackdropColor(_ current: RGBA?) {
-        presentColorPanel(color: current.flatMap { NSColor(cgColor: $0.cgColor) } ?? .white, action: #selector(backdropColorPicked(_:)))
-    }
-
-    @objc private func backdropColorPicked(_ sender: NSColorPanel) {
-        guard let color = RGBA(sender.color.cgColor) else { return }
-        let actionName = String(localized: "Background", bundle: .module)
-        let dragging = (NSEvent.pressedMouseButtons & 1) != 0
-        if dragging {
-            beginColorPanelDrag(actionName: actionName)
+        let color = current.flatMap { NSColor(cgColor: $0.cgColor) } ?? .white
+        presentColorPanel(color: color, actionName: String(localized: "Background", bundle: .module)) { capsule, color in
+            capsule.onBackdropFill?(.color(color))
         }
-        onBackdropFill?(.color(color.withAlpha(1)))
-        if !dragging, colorDragAction != nil {
-            finishColorPanelDrag()
-        }
-    }
-
-    static func name(of gradient: BackdropGradient) -> String {
-        gradient.title
     }
 
     /// A fill chip's swatch, drawn as an ink's dot: a 16 pt disc in a 24 pt image, room left for the ring.
@@ -1260,7 +1110,7 @@ final class StyleCapsule: NSView {
         return chip
     }
 
-    static func nearest(_ value: CGFloat, in steps: [CGFloat]) -> CGFloat {
+    static func nearest<Value: BinaryFloatingPoint>(_ value: Value, in steps: [Value]) -> Value {
         steps.min { abs($0 - value) < abs($1 - value) } ?? value
     }
 
@@ -1346,7 +1196,7 @@ final class StyleCapsule: NSView {
         }
     }
 
-    private static func sizeDot(diameter: CGFloat) -> NSImage {
+    static func sizeDot(diameter: CGFloat) -> NSImage {
         let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { rect in
             NSColor.black.setFill()
             NSBezierPath(ovalIn: CGRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2, width: diameter, height: diameter)).fill()
@@ -1354,10 +1204,6 @@ final class StyleCapsule: NSView {
         }
         image.isTemplate = true
         return image
-    }
-
-    private static func letter(size: CGFloat) -> NSImage {
-        glyph("A", size: size)
     }
 
     private static func glyph(_ text: String, size: CGFloat = 12) -> NSImage {
@@ -1530,7 +1376,7 @@ final class StyleCapsule: NSView {
 
     static func name(of method: Redaction.Method) -> String {
         switch method {
-        case .solid: String(localized: "Solid", bundle: .module)
+        case .solid: String(localized: "Solid Fill", bundle: .module, comment: "Cover the redacted area with a solid color.")
         case .blur: String(localized: "Blur", bundle: .module)
         case .pixelate: String(localized: "Pixelate", bundle: .module)
         case .erase: String(localized: "Erase", bundle: .module)

@@ -27,8 +27,7 @@ struct PaddleOCRVLTests {
         #expect(PaddleOCRVLPicture.normalized[0] == -1)
         #expect(PaddleOCRVLPicture.normalized[255] == 1)
         #expect(PaddleOCRVLPicture.normalized[128] == Float((128.0 / 255 - 0.5) / 0.5))
-        // A picture already of the size it is scaled to (one patch down, two across, 28 × 28 the smallest scaling),
-        // left half black and right half white, red only in its top-left pixel.
+        // Already scaled square with a black left half, a white right half and a red top-left pixel.
         let width = 336, height = 336
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         for y in 0..<height {

@@ -36,32 +36,18 @@ public struct QuickAccessItem: Identifiable, Sendable {
     package var savedFile: SavedFile?
     package var ownedFile: SavedFile?
 
-    package struct SavedFile: @unchecked Sendable {
+    package struct SavedFile: Sendable {
         package let url: URL
-        private let identifier: (any NSObjectProtocol)?
-        private let modified: Date?
-        private let size: Int?
+        private let stamp: RegularFileStamp?
 
         package init(_ url: URL) {
             self.url = url
-            let values = Self.values(at: url)
-            identifier = values?.fileResourceIdentifier
-            modified = values?.contentModificationDate
-            size = values?.fileSize
+            stamp = RegularFileStamp(url)
         }
 
         package var validatedURL: URL? {
-            guard let identifier, let modified, let size, let current = Self.values(at: url),
-                  let currentID = current.fileResourceIdentifier, identifier.isEqual(currentID),
-                  current.contentModificationDate == modified, current.fileSize == size else { return nil }
+            guard let stamp, RegularFileStamp(url) == stamp else { return nil }
             return url
-        }
-
-        private static func values(at url: URL) -> URLResourceValues? {
-            guard url.isFileURL else { return nil }
-            let fresh = URL(fileURLWithPath: url.path(percentEncoded: false))
-            let values = try? fresh.resourceValues(forKeys: [.fileResourceIdentifierKey, .contentModificationDateKey, .fileSizeKey, .isRegularFileKey])
-            return values?.isRegularFile == true ? values : nil
         }
     }
 

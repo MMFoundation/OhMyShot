@@ -42,10 +42,12 @@ struct ReleaseNotesTests {
         #expect(!ReleaseNotes.shouldShow(previousBuild: nil, currentBuild: "2", onboardingPending: true))
         // Existing users upgrading from a pre-seenBuild release still see What's New once.
         #expect(ReleaseNotes.shouldShow(previousBuild: nil, currentBuild: "2", onboardingPending: false))
-        // Updates from an older build show What's New only after onboarding.
-        #expect(!ReleaseNotes.shouldShow(previousBuild: "2", currentBuild: "10", onboardingPending: true))
+        for previous in [nil, "2", "10", "11"] as [String?] {
+            #expect(!ReleaseNotes.shouldShow(previousBuild: previous, currentBuild: "10", onboardingPending: true))
+        }
         #expect(ReleaseNotes.shouldShow(previousBuild: "2", currentBuild: "10", onboardingPending: false))
         #expect(!ReleaseNotes.shouldShow(previousBuild: "10", currentBuild: "10", onboardingPending: false))
+        #expect(!ReleaseNotes.shouldShow(previousBuild: "10", currentBuild: "10"))
     }
 
     @Test func mirrorOnlyKnownReleaseArchives() {

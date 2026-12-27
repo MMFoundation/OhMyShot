@@ -13,7 +13,7 @@ struct TranslatorSessionTests {
     private let hans = Locale.Language(identifier: "zh-Hans")
 
     /// A host that writes down what it is asked and answers each text as `answers` has it, else in brackets.
-    private final class Host: Sendable {
+    final class Host: Sendable {
         let asked = Mutex<[(ids: [String], source: Locale.Language, target: Locale.Language)]>([])
         let releases = Mutex(0)
         let answers: [String: String]

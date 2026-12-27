@@ -154,15 +154,13 @@ nonisolated public enum AnnotationRenderer {
             context.addPath(layout.glyphPath(at: block.origin))
             context.strokePath()
             context.setFillColor(color.cgColor)
-        case .label:
+        case .label, .bubble:
             let frame = CGRect(origin: block.origin, size: layout.size)
+            let plate = block.look == .bubble
+                ? layout.bubblePath(of: block)
+                : CGPath(roundedRect: frame, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
             context.setFillColor(color.cgColor)
-            context.addPath(CGPath(roundedRect: frame, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil))
-            context.fillPath()
-            context.setFillColor(color.prefersDarkInk ? CGColor(gray: 0, alpha: 0.88) : CGColor(gray: 1, alpha: 1))
-        case .bubble:
-            context.setFillColor(color.cgColor)
-            context.addPath(layout.bubblePath(of: block))
+            context.addPath(plate)
             context.fillPath()
             context.setFillColor(color.prefersDarkInk ? CGColor(gray: 0, alpha: 0.88) : CGColor(gray: 1, alpha: 1))
         }
@@ -209,9 +207,8 @@ nonisolated public enum AnnotationRenderer {
         }
     }
 
-    /// The finished picture at the capture's resolution: the background if there is one, the canvas
-    /// and the capture in it, every mark. Canvas beyond the capture's edges takes the capture's edge
-    /// color (white when its edge has no one color), except around a window captured with its shadow.
+    /// The finished picture with its background, canvas, capture and marks. `canvasMatte(edges:)`
+    /// and `backdropLayout(edges:)` determine the color and transparency beyond the capture.
     @concurrent
     public static func render(_ document: AnnotationDocument, base: CGImage) async -> CGImage? {
         flatten(document, base: base)
@@ -240,6 +237,15 @@ nonisolated public enum AnnotationRenderer {
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         )
+    }
+
+    /// Document pixels, y down, with the area's top-left corner at the bitmap's origin.
+    static func bitmapContext(in area: CGRect, space: CGColorSpace) -> CGContext? {
+        guard let context = bitmapContext(for: area.size, space: space) else { return nil }
+        context.translateBy(x: 0, y: area.height)
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -area.minX, y: -area.minY)
+        return context
     }
 
     static func flatten(
@@ -342,11 +348,8 @@ nonisolated public enum AnnotationRenderer {
 
     private static func combinedPicture(_ document: AnnotationDocument, base: CGImage, area: CGRect) -> CGImage? {
         let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = bitmapContext(for: area.size, space: space) else { return nil }
+        guard let context = bitmapContext(in: area, space: space) else { return nil }
         context.interpolationQuality = .high
-        context.translateBy(x: 0, y: area.height)
-        context.scaleBy(x: 1, y: -1)
-        context.translateBy(x: -area.minX, y: -area.minY)
         drawPicture(document, base: base, in: context)
         return context.makeImage()
     }
@@ -393,11 +396,14 @@ nonisolated public enum AnnotationRenderer {
     /// The mark shadow, sized for the context. Shadow offsets and blurs are in the context's base space:
     /// device pixels with y up, whatever the current transform, so the drop is negative to fall down,
     /// unless the pixels are shown flipped.
-    static func applyShadow(to context: CGContext, scale: CGFloat, flippedBacking: Bool) {
+    static func applyShadow(
+        to context: CGContext, scale: CGFloat, flippedBacking: Bool,
+        drop: CGFloat = shadowDrop, blur: CGFloat = shadowBlur, opacity: CGFloat = shadowOpacity
+    ) {
         let toDevice = context.userSpaceToDeviceSpaceTransform
         let factor = sqrt(abs(toDevice.a * toDevice.d - toDevice.b * toDevice.c))
-        let drop = shadowDrop * scale * factor
-        context.setShadow(offset: CGSize(width: 0, height: flippedBacking ? drop : -drop), blur: shadowBlur * scale * factor, color: CGColor(gray: 0, alpha: shadowOpacity))
+        let offset = CGSize(width: 0, height: (flippedBacking ? drop : -drop) * scale * factor)
+        context.setShadow(offset: offset, blur: blur * scale * factor, color: CGColor(gray: 0, alpha: opacity))
     }
 }
 

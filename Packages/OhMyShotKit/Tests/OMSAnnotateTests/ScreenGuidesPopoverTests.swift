@@ -6,6 +6,12 @@ import Testing
 @testable import OMSAnnotate
 
 @MainActor
+private func modePicker(in view: NSView) -> NSSegmentedControl? {
+    if let picker = view as? NSSegmentedControl { return picker }
+    return view.subviews.lazy.compactMap(modePicker(in:)).first
+}
+
+@MainActor
 private struct LiveLayoutPopoverFixture {
     let visibleFrame: CGRect
     let popoverWindow: NSWindow
@@ -54,11 +60,6 @@ private struct LiveLayoutPopoverFixture {
         #expect(model.config.isEnabled)
     }
 
-    private func modePicker(in view: NSView) -> NSSegmentedControl? {
-        if let picker = view as? NSSegmentedControl { return picker }
-        return view.subviews.lazy.compactMap(modePicker(in:)).first
-    }
-
     func toggleOverlay() async throws {
         let wasEnabled = model.config.isEnabled
         try await press(label: String(localized: "Show Layout Overlay", bundle: .module), role: .checkBox)
@@ -77,7 +78,7 @@ private struct LiveLayoutPopoverFixture {
         #expect(visibleFrame.contains(popoverWindow.frame))
         let visibleContent = hostingView.visibleRect.intersection(hostingView.bounds)
         let viewport = popoverWindow.convertToScreen(hostingView.convert(visibleContent, to: nil))
-        let elements = accessibilityElements()
+        let elements = Self.accessibilityElements(in: hostingView)
         let controls: [(String, NSAccessibility.Role)] = [
             (String(localized: "Layout Overlay", bundle: .module), .staticText),
             (String(localized: "Presets", bundle: .module), .staticText),
@@ -96,7 +97,7 @@ private struct LiveLayoutPopoverFixture {
     }
 
     private func press(label: String, role: NSAccessibility.Role) async throws {
-        let item = try element(in: accessibilityElements(), labeled: label, role: role)
+        let item = try element(in: Self.accessibilityElements(in: hostingView), labeled: label, role: role)
         try #require(item.accessibilityPerformPress?() == true, "Cannot press \(label)")
         await settleLayout()
     }
@@ -113,7 +114,7 @@ private struct LiveLayoutPopoverFixture {
         return try #require(matches.first)
     }
 
-    private func accessibilityElements() -> [AnyObject] {
+    static func accessibilityElements(in hostingView: NSView) -> [AnyObject] {
         var pending: [AnyObject] = [hostingView]
         var visited = Set<ObjectIdentifier>()
         var elements: [AnyObject] = []
@@ -233,6 +234,57 @@ struct ScreenGuidesPopoverTests {
         }
     }
 
+    @Test(arguments: ["en", "zh-Hans"], [1, 2])
+    func hiddenPopoverChoicesAndSteppersFollowTheDisplayedUnits(language: String, scale: Int) throws {
+        let locale = Locale(identifier: language)
+        let model = LayoutPopoverModel(config: LiveLayoutPopoverFixture.configuration(for: .columnsAndGrid))
+        model.backingScale = CGFloat(scale)
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 336, height: 760),
+            styleMask: .borderless, backing: .buffered, defer: true
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for unit in MeasureUnit.allCases {
+            model.unit = unit
+            let host = NSHostingView(rootView: ScreenGuidesLayoutPopoverView(model: model)
+                .environment(\.locale, locale)
+                .environment(\.colorScheme, unit == .pixels ? .dark : .light)
+                .environment(\.accessibilityEnabled, true))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try #require(!window.isVisible)
+            let elements = LiveLayoutPopoverFixture.accessibilityElements(in: host)
+            let buttons = elements.filter { $0.accessibilityRole?() == .button }
+            let titles = Set(buttons.compactMap { $0.accessibilityLabel?() })
+            for preset in LayoutPreset.allCases {
+                #expect(titles.contains(preset.title(locale: locale)))
+            }
+            func reading(_ points: Int) -> String {
+                unit == .pixels ? "\(points * scale) px" : "\(points) pt"
+            }
+            for length in [4, 8, 12, 16, 24, 32, 64, 390, 768, 1024, 1280, 1440] {
+                #expect(titles.contains(reading(length)))
+            }
+            let steppers = elements.filter { $0.accessibilityRole?() == .incrementor }
+            let stringsURL = try #require(Bundle.module.url(forResource: language, withExtension: "lproj"))
+            let strings = try #require(Bundle(url: stringsURL))
+            for key in ["Columns", "Gutter", "Margin", "Rows", "Major line", "Spacing"] {
+                let title = strings.localizedString(forKey: key, value: key, table: nil)
+                let stepper = try #require(steppers.first { $0.accessibilityLabel?() == title })
+                if key == "Spacing" { #expect(stepper.accessibilityValueDescription?() == reading(8)) }
+                if key == "Gutter" || key == "Margin" { #expect(stepper.accessibilityValueDescription?() == reading(16)) }
+            }
+
+            let width = try #require(buttons.first { $0.accessibilityLabel?() == reading(390) })
+            let spacing = try #require(buttons.first { $0.accessibilityLabel?() == reading(16) })
+            #expect(width.accessibilityPerformPress?() == true)
+            #expect(spacing.accessibilityPerformPress?() == true)
+            #expect(model.config.maxContainerWidth == 390 && model.config.gridSpacing == 16)
+            model.config = LiveLayoutPopoverFixture.configuration(for: .columnsAndGrid)
+        }
+    }
+
     @Test func activePresetTracksMatchingConfigAndIgnoresColorAndOpacity() {
         let model = LayoutPopoverModel(config: LayoutPreset.columns12Web1280.apply(preservingColor: .red, opacity: 0.16))
         #expect(model.activePreset == .columns12Web1280)
@@ -269,11 +321,7 @@ struct ScreenGuidesPopoverTests {
             defer { popover.close() }
             hosting.view.layoutSubtreeIfNeeded()
 
-            func findSegmented(in view: NSView) -> NSSegmentedControl? {
-                if let control = view as? NSSegmentedControl { return control }
-                return view.subviews.lazy.compactMap(findSegmented(in:)).first
-            }
-            let picker = try #require(findSegmented(in: hosting.view))
+            let picker = try #require(modePicker(in: hosting.view))
             #expect(picker.segmentDistribution == .fillProportionally)
             // Content width is 336 - 32 = 304 pt; ensure short locales like zh-Hans still span edge-to-edge.
             #expect(picker.frame.width >= 296, "Locale \(identifier) segmented width was \(picker.frame.width)")

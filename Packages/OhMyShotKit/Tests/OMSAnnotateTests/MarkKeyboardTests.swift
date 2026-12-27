@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSAnnotate
 
@@ -11,32 +12,12 @@ struct MarkKeyboardTests {
     private let scratch = ScratchDefaults()
 
     private func makeCanvas(tool: AnnotationTool? = .select, items: [Annotation] = [], defaults: UserDefaults? = nil) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: tool, defaults: defaults ?? scratch.make())
+        let session = AnnotationSession(image: try whiteCapture(), scale: 1, tool: tool, defaults: defaults ?? scratch.make())
         var document = session.document
         document.items = items
         session.commit(document, actionName: "Add")
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        window.makeFirstResponder(canvas)
-        canvas.layoutSubtreeIfNeeded()
+        let (canvas, window) = mountCanvas(session, focus: true)
         return (canvas, session, window)
-    }
-
-    private func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
     }
 
     private var tab: NSEvent { get throws { try key("\t", keyCode: 48) } }
@@ -187,6 +168,92 @@ struct MarkKeyboardTests {
         blur.redaction = .blur
         #expect(StyleCapsule.keyedColors(for: .redact, settings: blur, saved: [kept]).isEmpty)
         #expect(StyleCapsule.keyedColors(for: .spotlight, settings: .defaults(for: .spotlight), saved: []).isEmpty)
+    }
+
+    @Test func mixedSelectionDigitsAndRailMatchEveryNumberedChipInEitherOrder() throws {
+        let arrow = arrow(180)
+        let marker = Annotation(shape: .highlightBox(Box(rect: CGRect(x: 40, y: 40, width: 80, height: 30))), style: Style(color: .marker))
+        let (canvas, session, window) = try makeCanvas(items: [marker, arrow])
+        defer { window.close() }
+        let capsule = StyleCapsule()
+        capsule.savedColors = SavedColors(defaults: scratch.make())
+        capsule.savedColors.add(RGBA(red: 0.2, green: 0.4, blue: 0.6))
+        capsule.bind(to: session, canvas: canvas) {}
+        let rail = ToolRail()
+        rail.markTarget = canvas
+        rail.keyedColors = { canvas.keyedColors }
+        let rightClick = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        let keyCodes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+        for selection in [[marker.id, arrow.id], [arrow.id, marker.id]] {
+            session.select(selection)
+            capsule.refresh(from: session, canvas: canvas)
+            let colors = StyleCapsule.inks(for: session.currentKind) + capsule.savedColors.colors
+            #expect(colors.first == (selection.first == marker.id ? .marker : .red))
+            #expect(canvas.keyedColors == colors)
+            let menu = try #require(rail.menu(for: rightClick)?.items.compactMap(\.submenu).first)
+            #expect(menu.items.map(\.title) == colors.map(StyleCapsule.colorName))
+            for (index, color) in colors.enumerated() {
+                let chip = try #require(capsuleChips(in: capsule).first { $0.toolTip?.hasSuffix("(\(index + 1))") == true })
+                chip.performClick(nil)
+                #expect(session.selectedItems.map(\.style.color) == [color, color])
+            }
+            for (index, color) in colors.enumerated() {
+                let digit = try key(String(index + 1), keyCode: keyCodes[index])
+                #expect(canvas.handleKey(digit))
+                #expect(session.selectedItems.map(\.style.color) == [color, color])
+            }
+        }
+    }
+
+    @Test func mixedSelectionSizeValidationAndShortcutsUseOnlyWidthCapableMarks() throws {
+        let spot = Annotation(shape: .spotlight(Spot(rect: CGRect(x: 20, y: 60, width: 50, height: 40))), style: Style())
+        let line = arrow(120)
+        let text = Annotation(shape: .text(TextBlock(origin: CGPoint(x: 200, y: 40), string: "Title", fontSize: 20)), style: Style())
+        let (canvas, session, window) = try makeCanvas(items: [spot, line, text])
+        defer { window.close() }
+        canvas.shortcuts = EditorShortcuts(defaults: scratch.make())
+        let smaller = NSMenuItem(title: "", action: #selector(AnnotationCanvasView.makeSmaller(_:)), keyEquivalent: "[")
+        let larger = NSMenuItem(title: "", action: #selector(AnnotationCanvasView.makeLarger(_:)), keyEquivalent: "]")
+        let up = try key("]", keyCode: 30)
+        let down = try key("[", keyCode: 33)
+        for selection in [[spot.id, line.id], [line.id, spot.id]] {
+            session.select(selection)
+            #expect(canvas.validateMenuItem(smaller) && canvas.validateMenuItem(larger))
+            #expect(canvas.handleKey(up) && session.document.item(line.id)?.style.lineWidth == 6)
+            #expect(canvas.handleKey(down) && session.document.item(line.id)?.style.lineWidth == 4)
+        }
+        for selection in [[spot.id, text.id], [text.id, spot.id]] {
+            session.select(selection)
+            #expect(!canvas.validateMenuItem(smaller) && !canvas.validateMenuItem(larger))
+            #expect(!canvas.handleKey(up) && !canvas.handleKey(down))
+            #expect(session.document.item(text.id) == text)
+        }
+    }
+
+    @Test func commandShiftAcceptsBracesAndBracketsForOrdering() throws {
+        let (canvas, session, window) = try makeCanvas()
+        defer { window.close() }
+        let items = [arrow(20), arrow(120), arrow(220)]
+        session.undoManager.groupsByEvent = false
+        var document = session.document
+        document.items = items
+        session.undoManager.beginUndoGrouping()
+        session.commit(document, selecting: [items[1].id], actionName: "Add")
+        session.undoManager.endUndoGrouping()
+        for character in ["{", "[", "}", "]"] {
+            let front = character == "}" || character == "]"
+            let event = try key(character, keyCode: front ? 30 : 33, modifiers: [.command, .shift])
+            session.undoManager.beginUndoGrouping()
+            let handled = canvas.performKeyEquivalent(with: event)
+            session.undoManager.endUndoGrouping()
+            try #require(handled)
+            #expect(session.document.items == (front ? [items[0], items[2], items[1]] : [items[1], items[0], items[2]]))
+            canvas.undo(nil)
+            #expect(session.document == document)
+        }
     }
 
     /// [ and ] step through the capsule's sizes, the width or for text the type size, and stop at the ends.

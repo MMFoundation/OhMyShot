@@ -10,7 +10,7 @@ struct TableMergeTests {
     }
 
     /// A page as tests/page-table.png draws it: a paragraph, a table of four columns, a paragraph.
-    private static let page: [OCRLine] = [
+    static let page: [OCRLine] = [
         line("Revenue grew in every region but the South, where a supplier change", y: 85),
         line("delayed two large orders into the next quarter.", y: 115),
         line("Region Q1 Q2 Change", y: 182),
@@ -22,8 +22,8 @@ struct TableMergeTests {
         line("ships the backlog, which would put the total near 4,700.", y: 480),
     ]
 
-    private static let read = TableText.rows(otsl: "<fcel>Region<fcel>Q1<fcel>Q2<fcel>Change<nl><fcel>North<fcel>1,240<fcel>1,385<fcel>+11.7%<nl><fcel>South<fcel>980<fcel>912<fcel>-6.9%<nl><fcel>West<fcel>1,105<fcel>1,230<fcel>+11.3%<nl><fcel>East<fcel>860<fcel>940<fcel>+9.3%<nl>")
-    private static let box = CGRect(x: 37, y: 169, width: 785, height: 240)
+    static let read = TableText.rows(otsl: "<fcel>Region<fcel>Q1<fcel>Q2<fcel>Change<nl><fcel>North<fcel>1,240<fcel>1,385<fcel>+11.7%<nl><fcel>South<fcel>980<fcel>912<fcel>-6.9%<nl><fcel>West<fcel>1,105<fcel>1,230<fcel>+11.3%<nl><fcel>East<fcel>860<fcel>940<fcel>+9.3%<nl>")
+    static let box = CGRect(x: 37, y: 169, width: 785, height: 240)
 
     @Test func otslBecomesRowsOfCells() {
         #expect(Self.read.count == 5)
@@ -37,10 +37,26 @@ struct TableMergeTests {
         #expect(TableText.rows(otsl: #"<fcel>East<fcel>940\n(est.)<nl><fcel>\n<fcel>Line feed (\n)<nl>"#) == [["East", "940 (est.)"], [#"\n"#, #"Line feed (\n)"#]])
     }
 
+    @Test func comparisonsInOTSLStayInTheirOwnCells() {
+        let text = "<fcel>Condition<fcel>Status<nl><fcel>x < 5<fcel>Low<nl><fcel>10<fcel>Normal<nl>"
+            + "<fcel>15<fcel>Normal<nl><fcel>20<fcel>High<nl><fcel>25<fcel>High<nl>"
+        let lines = ["Condition Status", "x < 5 Low", "10 Normal", "15 Normal", "20 High", "25 High"]
+            .enumerated().map { Self.line($1, y: 180 + CGFloat($0) * 36) }
+        let rows = TableText.rows(otsl: text)
+        let table = TableMerge.Table(kind: .table, box: Self.box, rows: rows, isWhole: true)
+        let merge = TableMerge.merged(lines, with: [table])
+        #expect(merge.taken == [0])
+        #expect(merge.lines.map(\.text) == ["Condition\tStatus", "x < 5\tLow", "10\tNormal", "15\tNormal", "20\tHigh", "25\tHigh"])
+        #expect(TableText.rows(otsl: "<fcel>x<=2 && y>0<fcel>3 < 4 > 2<nl><fcel>x<y<fcel>z<")
+            == [["x<=2 && y>0", "3 < 4 > 2"], ["x<y", "z<"]])
+        #expect(TableText.rows(otsl: "<fcel>A<Br/>B<FCEL>C<fcel>>") == [["A B C", ">"]])
+    }
+
     @Test func chartDataBecomesRowsOfCells() {
         #expect(TableText.rows(chart: "Month | Users (thousands)\nJan | 42\nFeb | 55\n") == [["Month", "Users (thousands)"], ["Jan", "42"], ["Feb", "55"]])
         // A Markdown table, its rule line left out.
         #expect(TableText.rows(chart: "| Year | Sales |\n|---|:---:|\n| 2025 | 10 |") == [["Year", "Sales"], ["2025", "10"]])
+        #expect(TableText.rows(chart: "Year | Sales\n2025\n2026 | 10") == [["Year", "Sales"], ["2025", ""], ["2026", "10"]])
     }
 
     @Test func aTableTakesTheLinesInsideItsBox() {
@@ -119,6 +135,7 @@ struct TableMergeTests {
         // Names of the model's own over the chart's rows: left out, and the chart taken.
         let madeUp = merge([["Category", "Percentage"]] + data)
         #expect(madeUp.taken == [0] && madeUp.madeUpHeaders == [0])
+        #expect(madeUp.cutRows == 0)
         #expect(madeUp.lines.filter(\.isTableRow).map(\.text) == data.map { $0.joined(separator: "\t") })
         // Names the picture shows, and a legend's years, stay.
         let shown = merge([["Browser", "Share"]] + data)

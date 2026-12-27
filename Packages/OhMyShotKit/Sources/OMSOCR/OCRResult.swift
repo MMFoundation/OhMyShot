@@ -40,9 +40,6 @@ public struct OCRLine: Sendable, Equatable {
         var length: CGFloat { hypot(topRight.x - topLeft.x, topRight.y - topLeft.y) }
         /// Across the text.
         var height: CGFloat { hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y) }
-        var center: CGPoint {
-            CGPoint(x: (topLeft.x + topRight.x + bottomRight.x + bottomLeft.x) / 4, y: (topLeft.y + topRight.y + bottomRight.y + bottomLeft.y) / 4)
-        }
 
         /// The upright rectangle around them.
         public var bounds: CGRect {
@@ -132,10 +129,7 @@ public struct OCRTable: Sendable, Equatable {
                 }
                 guard !inside.isEmpty else { continue }
                 let ordered = ReadingOrder.sorted(inside, layout: .rows)
-                let text = ordered.map(\.text).reduce("") { text, next in
-                    guard let last = text.last, let first = next.first else { return text + next }
-                    return text + (Script.isCJK(last) || Script.isCJK(first) ? "" : " ") + next
-                }
+                let text = SecondReading.joined(ordered.map(\.text))
                 // The same characters with a space the lines lost ("1 TB" read as "1TB"): Vision drops
                 // spaces far more often than it invents them. Not in Japanese, where it does invent them.
                 let read = cells[column]

@@ -10,6 +10,11 @@ formulas. Needs Google Chrome (KaTeX comes from jsDelivr), xelatex, and pdftoppm
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "l3-spike"))
+from model_sources import publish  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 KATEX = "https://cdn.jsdelivr.net/npm/katex@0.16.22/dist"
@@ -70,9 +75,7 @@ $\sum_j \alpha_{ij} = 1$ for every query $i$. In all experiments we set $d = 512
 """
 
 
-def main(out):
-    out = os.path.abspath(out)
-    os.makedirs(out, exist_ok=True)
+def render(out):
     for name, (style, body) in PAGES.items():
         html = os.path.join(out, f"{name}.html")
         with open(html, "w", encoding="utf-8") as f:
@@ -81,15 +84,24 @@ def main(out):
         subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
                         "--window-size=820,560", "--virtual-time-budget=8000", f"--screenshot={png}", f"file://{html}"],
                        check=True, capture_output=True)
-        os.remove(html)
-        print(png)
     with open(os.path.join(out, "paper.tex"), "w", encoding="utf-8") as f:
         f.write(PAPER)
     subprocess.run(["xelatex", "-interaction=batchmode", "paper.tex"], cwd=out, check=True, capture_output=True)
     subprocess.run(["pdftoppm", "-r", "192", "-png", "-singlefile", "paper.pdf", "paper"], cwd=out, check=True)
-    for extension in ("tex", "pdf", "aux", "log"):
-        os.remove(os.path.join(out, f"paper.{extension}"))
-    print(os.path.join(out, "paper.png"))
+
+
+def main(out):
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as work:
+        render(work)
+        pictures = [Path(work) / f"{name}.png" for name in (*PAGES, "paper")]
+        for picture in pictures:
+            if not picture.is_file() or not picture.stat().st_size:
+                raise ValueError(f"Renderer produced no {picture.name}")
+        publish([(picture, out / picture.name) for picture in pictures])
+        for picture in pictures:
+            print(out / picture.name)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,6 @@ import OMSCore
 import Testing
 @testable import OMSAnnotate
 
-/// Unit tests for Guides & Layout (model geometry, layout grids & columns, snapping, spacing, persistence,
-/// saved Guide Sets, undo/redo, keyboard shortcuts, and toolbar state).
 @MainActor
 private struct ToolbarFrameFixture: ScreenCanvasToolbarFrameSource {
     let capsuleFrame: CGRect
@@ -13,11 +11,7 @@ private struct ToolbarFrameFixture: ScreenCanvasToolbarFrameSource {
 
 @MainActor
 struct ScreenGuidesTests {
-    private func makeController(suiteName: String? = nil) -> (controller: ScreenGuidesController, defaults: UserDefaults, suite: String) {
-        let suite = suiteName ?? "ohmyshot.tests.guides.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        return (ScreenGuidesController(defaults: defaults), defaults, suite)
-    }
+    private let scratch = ScratchDefaults()
 
     @Test func screenCanvasInputRoutingSwitchesOwnersAndRestoresOnExit() {
         var router = ScreenCanvasInputRouter()
@@ -69,7 +63,6 @@ struct ScreenGuidesTests {
         )
         #expect(movedBesideDragged.rect != defaultFrame)
         #expect(!movedBesideDragged.rect.intersects(draggedExisting))
-        #expect(draggedExisting == CGRect(x: 500, y: 716, width: 300, height: 40))
 
         let userPosition = CGRect(x: 20, y: 160, width: 300, height: 40)
         let userToolbar = ScreenCanvasToolbarFrame(from: ToolbarFrameFixture(capsuleFrame: userPosition), visibleFrames: [visibleFrame])
@@ -93,9 +86,11 @@ struct ScreenGuidesTests {
         #expect(!target.rect.intersects(capsule))
     }
 
+    // These tests attach synthetic displays through the headless board initializer.
+    #if DEBUG
     @Test func guideCanvasInputSuppressionPreservesClickThroughChoice() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
         let panel = try #require(view.window as? GuidesPanel)
         var toolSelections = 0
@@ -117,8 +112,8 @@ struct ScreenGuidesTests {
     }
 
     @Test func resumingSuppressedGuidesCanvasRequestsInputOwnership() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 300))
         let panel = try #require(view.window as? GuidesPanel)
         var ownershipRequests = 0
@@ -135,6 +130,7 @@ struct ScreenGuidesTests {
         #expect(!controller.clicksThrough)
         #expect(!panel.ignoresMouseEvents && panel.allowsKey)
     }
+    #endif
 
     // MARK: Geometry & Layout Calculations
 
@@ -259,9 +255,10 @@ struct ScreenGuidesTests {
         #expect(ScreenGuidesGeometry.format(30.5, unit: .pixels, backingScale: 2) == "61 px")
     }
 
+    #if DEBUG
     @Test func placementAndDraggingSnapToTheDrawnGridOrigin() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let safe = CGRect(x: 11, y: 27, width: 565, height: 365)
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 600, height: 400), safeArea: safe, display: 1)
         let config = LayoutOverlayConfig(isEnabled: true, kind: .grid, gridSpacing: 16, maxContainerWidth: 250)
@@ -289,8 +286,8 @@ struct ScreenGuidesTests {
 
     @Test(arguments: [UInt16(49), 36, 76])
     func placementFollowsThePreviewEvenWhenAnotherDisplayHasTheKeyboard(code: UInt16) throws {
-        let (controller, defaults, suite) = makeController()
-        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let first = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 500, height: 300), display: 1)
         let second = controller.debugAttachBoard(frame: CGRect(x: -8500, y: -9000, width: 500, height: 300), display: 2)
         controller.choose(.vertical)
@@ -308,8 +305,8 @@ struct ScreenGuidesTests {
     }
 
     @Test func accessibleGuideChildrenRetainIdentityAndReportLiveValuesAndFocus() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let view = controller.debugAttachBoard(frame: CGRect(x: -9000, y: -9000, width: 400, height: 250), backingScale: 2, display: 2)
         let window = try #require(view.window)
         window.makeFirstResponder(view)
@@ -340,44 +337,54 @@ struct ScreenGuidesTests {
         #expect(children.last?.accessibilityPerformPress() == true)
         #expect(!item.isAccessibilitySelected())
     }
+    #endif
 
     // MARK: Controller, Keyboard, Undo/Redo, Sets & Persistence
 
-    @Test func toolbarMatchesCapsuleHeightAndTracksState() {
-        let (controller, defaults, suite) = makeController()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    @Test func toolbarMatchesCapsuleHeightAndTracksState() throws {
+        let controller = ScreenGuidesController(defaults: scratch.make())
 
         controller.choose(.vertical)
         let bar = GuidesToolbarView(controller: controller)
         #expect(bar.fittingSize.height == 42)
-        let look = bar.debugLook
-        #expect(look.toolsOn == [.vertical])
-        #expect(!look.layoutOn && look.labelsOn && !look.snapOn && !look.dashedOn)
-        #expect(!look.undo && !look.redo && !look.clear && !look.clicksThrough)
-        #expect(!bar.debugHasCaptureChip)
+        func selectedTools() throws -> [ScreenGuidesController.Tool] {
+            try ScreenGuidesController.Tool.allCases.filter { try toolbarChip($0.name, in: bar).state == .on }
+        }
+        let through = try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar)
+        #expect(try selectedTools() == [.vertical])
+        #expect(try toolbarChip(String(localized: "Layout Overlay", bundle: .module), in: bar).state == .off)
+        #expect(try toolbarChip(String(localized: "Labels & Spacing", bundle: .module), in: bar).state == .on)
+        #expect(try toolbarChip(String(localized: "Snap to Grid", bundle: .module), in: bar).state == .off)
+        #expect(try toolbarChip(String(localized: "Line Style", bundle: .module), in: bar).state == .off)
+        #expect(try !toolbarChip(String(localized: "Undo", bundle: .module), in: bar).isEnabled)
+        #expect(try !toolbarChip(String(localized: "Redo", bundle: .module), in: bar).isEnabled)
+        #expect(try !toolbarChip(String(localized: "Clear Guides", bundle: .module), in: bar).isEnabled)
+        #expect(through.state == .off)
+        let capture = String(localized: "Capture", bundle: .module)
+        #expect(!buttons(in: bar).contains { $0.accessibilityLabel() == capture && !$0.isHidden })
 
         controller.setClicksThrough(true)
         bar.refresh()
-        #expect(bar.debugLook.toolsOn.isEmpty && bar.debugLook.clicksThrough)
-        #expect(bar.debugClickThroughTooltip == String(localized: "Click here to resume editing guides", bundle: .module))
+        #expect(try selectedTools().isEmpty && through.state == .on)
+        #expect(through.toolTip == String(localized: "Click here to resume editing guides", bundle: .module))
 
         controller.choose(.horizontal)
         bar.refresh()
-        #expect(bar.debugLook.toolsOn == [.horizontal] && !bar.debugLook.clicksThrough)
+        #expect(try selectedTools() == [.horizontal] && through.state == .off)
     }
 
     /// With Click Through on the canvas gives the keyboard up, so T and Escape cannot bring editing back: the toolbar
     /// says so in words under its capsule, with the way back, until a tool is chosen.
     @Test func clickingThroughSaysWhereClicksAndKeysGoUnderTheToolbar() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
         let toolbar = GuidesToolbar(controller: controller)
         defer { toolbar.close() }
         let bar = try #require(toolbar.contentView as? GuidesToolbarView)
         toolbar.refresh()
         #expect(toolbar.note.text == nil)
         #expect(bar.hoverTagGap == 12)
-        let help = try #require(bar.debugClickThroughTooltip)
+        let through = try toolbarChip(String(localized: "Click Through", bundle: .module), in: bar)
+        let help = try #require(through.toolTip)
         #expect(help.hasPrefix(String(localized: "Click Through", bundle: .module) + " (T)\n"))
 
         controller.setClicksThrough(true)
@@ -392,82 +399,71 @@ struct ScreenGuidesTests {
         #expect(bar.hoverTagGap == 12)
     }
 
+    #if DEBUG
     @Test func keyboardShortcutsControlToolsNudgingTogglesUndoAndDeletion() throws {
-        let (controller, defaults, suite) = makeController()
-        defer {
-            controller.stop()
-            defaults.removePersistentDomain(forName: suite)
-        }
+        let controller = ScreenGuidesController(defaults: scratch.make())
+        defer { controller.stop() }
         let view = controller.debugAttachBoard(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), backingScale: 2, display: 1)
 
-        func key(_ chars: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-            try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code
-            ))
-        }
-
         // Switch tools 1..4
-        #expect(controller.handle(try key("3", code: 20), onDisplay: 1))
+        #expect(controller.handle(try key("3", keyCode: 20), onDisplay: 1))
         #expect(controller.tool == .vertical)
-        #expect(controller.handle(try key("4", code: 21), onDisplay: 1))
+        #expect(controller.handle(try key("4", keyCode: 21), onDisplay: 1))
         #expect(controller.tool == .crosshair)
-        #expect(controller.handle(try key("2", code: 19), onDisplay: 1))
+        #expect(controller.handle(try key("2", keyCode: 19), onDisplay: 1))
         #expect(controller.tool == .horizontal)
 
         // Place guide with Space at default center preview (720, 450)
-        #expect(controller.handle(try key(" ", code: 49), onDisplay: 1))
+        #expect(controller.handle(try key(" ", keyCode: 49), onDisplay: 1))
         #expect(view.guides.count == 1)
         #expect(view.guides[0].axis == .horizontal)
         #expect(view.guides[0].position == 450)
 
         // Down arrow nudges 1 pt; Shift+Down nudges 10 pt; Option+Down nudges 0.5 pt (1 px on 2x)
-        #expect(controller.handle(try key("\u{F701}", code: 125), onDisplay: 1))
+        #expect(controller.handle(try key("\u{F701}", keyCode: 125), onDisplay: 1))
         #expect(view.guides[0].position == 451)
-        #expect(controller.handle(try key("\u{F701}", code: 125, modifiers: .shift), onDisplay: 1))
+        #expect(controller.handle(try key("\u{F701}", keyCode: 125, modifiers: .shift), onDisplay: 1))
         #expect(view.guides[0].position == 461)
-        #expect(controller.handle(try key("\u{F701}", code: 125, modifiers: .option), onDisplay: 1))
+        #expect(controller.handle(try key("\u{F701}", keyCode: 125, modifiers: .option), onDisplay: 1))
         #expect(view.guides[0].position == 461.5)
 
         // Command-D duplicates
-        #expect(controller.handle(try key("d", code: 2, modifiers: .command), onDisplay: 1))
+        #expect(controller.handle(try key("d", keyCode: 2, modifiers: .command), onDisplay: 1))
         #expect(view.guides.count == 2)
         #expect(view.guides[1].position == 477.5)
 
         // G toggles layout, L toggles labels, S toggles snap, D toggles dashed, U toggles units, [ / ] steps width
-        #expect(controller.handle(try key("g", code: 5), onDisplay: 1))
+        #expect(controller.handle(try key("g", keyCode: 5), onDisplay: 1))
         #expect(controller.layout.isEnabled)
-        #expect(controller.handle(try key("l", code: 37), onDisplay: 1))
+        #expect(controller.handle(try key("l", keyCode: 37), onDisplay: 1))
         #expect(!controller.showsLabels)
-        #expect(controller.handle(try key("s", code: 1), onDisplay: 1))
+        #expect(controller.handle(try key("s", keyCode: 1), onDisplay: 1))
         #expect(controller.snapsToGrid)
-        #expect(controller.handle(try key("d", code: 2), onDisplay: 1))
+        #expect(controller.handle(try key("d", keyCode: 2), onDisplay: 1))
         #expect(controller.dashed)
         #expect(view.guides[1].dashed) // also applies to selected unlocked guide
-        #expect(controller.handle(try key("u", code: 32), onDisplay: 1))
+        #expect(controller.handle(try key("u", keyCode: 32), onDisplay: 1))
         #expect(controller.unit == .pixels)
-        #expect(controller.handle(try key("]", code: 30), onDisplay: 1))
+        #expect(controller.handle(try key("]", keyCode: 30), onDisplay: 1))
         #expect(controller.lineWidth == .medium)
-        #expect(controller.handle(try key("[", code: 33), onDisplay: 1))
+        #expect(controller.handle(try key("[", keyCode: 33), onDisplay: 1))
         #expect(controller.lineWidth == .thin)
 
         // Delete removes selected guide, Command-Z restores it, Command-Delete clears all
-        #expect(controller.handle(try key("\u{7F}", code: 51), onDisplay: 1))
+        #expect(controller.handle(try key("\u{7F}", keyCode: 51), onDisplay: 1))
         #expect(view.guides.count == 1)
-        #expect(controller.handle(try key("z", code: 6, modifiers: .command), onDisplay: 1))
+        #expect(controller.handle(try key("z", keyCode: 6, modifiers: .command), onDisplay: 1))
         #expect(view.guides.count == 2)
-        #expect(controller.handle(try key("\u{7F}", code: 51, modifiers: .command), onDisplay: 1))
+        #expect(controller.handle(try key("\u{7F}", keyCode: 51, modifiers: .command), onDisplay: 1))
         #expect(view.guides.isEmpty)
-        #expect(controller.handle(try key("z", code: 6, modifiers: .command), onDisplay: 1))
+        #expect(controller.handle(try key("z", keyCode: 6, modifiers: .command), onDisplay: 1))
         #expect(view.guides.count == 2)
-        #expect(controller.handle(try key("z", code: 6, modifiers: [.command, .shift]), onDisplay: 1))
+        #expect(controller.handle(try key("z", keyCode: 6, modifiers: [.command, .shift]), onDisplay: 1))
         #expect(view.guides.isEmpty)
     }
 
     @Test func guideSetsAndWorkspacePersistAcrossReloads() throws {
-        let suite = "ohmyshot.tests.guides.persist.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratch.make()
 
         let first = ScreenGuidesController(defaults: defaults)
         let view1 = first.debugAttachBoard(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), display: 42)
@@ -506,9 +502,7 @@ struct ScreenGuidesTests {
     /// Clear Guides takes what is on screen: the guides kept for a display that is not connected now stay for when it
     /// is back, since nothing shows them and no Undo would bring them back once Guides closes.
     @Test func clearingGuidesLeavesThoseKeptForADisplayThatIsNotConnected() throws {
-        let suite = "ohmyshot.tests.guides.clear.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratch.make()
 
         let both = ScreenGuidesController(defaults: defaults)
         _ = both.debugAttachBoard(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), display: 42)
@@ -534,8 +528,7 @@ struct ScreenGuidesTests {
     /// The guide menu shows the keys the canvas answers, names Clear as the toolbar does, and leaves a locked guide
     /// alone, as the Delete key does.
     @Test func theGuideMenuShowsItsKeysAndLeavesALockedGuide() throws {
-        let (controller, defaults, suite) = makeController()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
         defer { controller.stop() }
         let view = controller.debugAttachBoard(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), display: 7)
         controller.addGuide(on: 7, axis: .horizontal, position: 400)
@@ -568,12 +561,12 @@ struct ScreenGuidesTests {
         #expect((try item(String(localized: "Show Layout Overlay", bundle: .module), in: onCanvas)).keyEquivalent == "g")
         #expect((try item(String(localized: "Show Labels & Spacing", bundle: .module), in: onCanvas)).keyEquivalent == "l")
     }
+    #endif
 
     /// A drag of the Opacity slider is one undo step, where it was none: its first change records it. A change outside
     /// a drag, as the arrow keys make, is a step each.
     @Test func aDragOfTheLayoutOpacitySliderIsOneUndoStep() {
-        let (controller, defaults, suite) = makeController()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
         let model = LayoutPopoverModel(config: controller.layout)
         var recorded: [Bool] = []
         model.onChange = { _, recordUndo in recorded.append(recordUndo) }
@@ -595,8 +588,7 @@ struct ScreenGuidesTests {
         let screen = try #require(NSScreen.screens.first)
         // Disjoint from ScreenSketchTests' (120..180) so parallel test suites never overlap on screen.
         let frame = CGRect(x: screen.frame.minX + 260, y: screen.frame.minY + 260, width: 60, height: 60)
-        let (controller, defaults, suite) = makeController()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ScreenGuidesController(defaults: scratch.make())
         let panel = GuidesPanel(frame: frame)
         panel.contentView = GuidesCanvasView(
             frame: CGRect(origin: .zero, size: frame.size),

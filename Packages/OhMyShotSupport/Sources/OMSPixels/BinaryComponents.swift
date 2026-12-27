@@ -35,10 +35,9 @@ public enum BinaryComponents {
                 let label = Int32(spans.count + 1)
                 labels[start] = label
                 stack.append(start)
-                var top = start / width, bottom = top, pixels = 0
+                var bottom = start / width, pixels = 0
                 while let index = stack.popLast() {
                     let row = index / width, column = index % width
-                    top = min(top, row)
                     bottom = max(bottom, row)
                     pixels += 1
                     for dy in -1...1 {
@@ -55,7 +54,7 @@ public enum BinaryComponents {
                         }
                     }
                 }
-                spans.append((top, bottom, pixels))
+                spans.append((start / width, bottom, pixels))
             }
         }
         // Then each row's extremes, region by region, in one pass. Pixels left unlabeled past `limit` stay -1.

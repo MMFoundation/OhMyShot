@@ -6,8 +6,7 @@ import Testing
 @MainActor
 struct TranslationLanguageTests {
     @Test func emptyIsAutomaticAndAnIdentifierIsItsLanguage() throws {
-        let name = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let (defaults, name) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.translationLanguage == nil)

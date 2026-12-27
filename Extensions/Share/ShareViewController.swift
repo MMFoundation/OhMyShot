@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import OMSProcessSupport
-import UniformTypeIdentifiers
 
 /// What OhMyShot offers in any app's Share menu: the pictures being shared go to the annotation editor,
 /// onto the screen as pins, or to text recognition.
@@ -54,10 +53,6 @@ final class ShareViewController: NSViewController {
 
     private var candidates: [NSItemProvider] {
         (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }.filter(\.mayHoldPicture)
-    }
-
-    private var appName: String {
-        AppIdentity.displayName
     }
 
     isolated deinit {
@@ -175,7 +170,7 @@ final class ShareViewController: NSViewController {
     /// The choice: what the pictures are to become. Only what is a picture is counted: a document shared
     /// with them is not handed over, so it is not offered.
     private func offer() {
-        titleLabel.stringValue = String(localized: "Send to \(appName)")
+        titleLabel.stringValue = String(localized: "Send to \(AppIdentity.displayName)")
         let candidates = candidates
         // Pictures say what they are. Files shared from Finder may be only an address, which takes a look.
         if candidates.allSatisfy(\.registersPictureType) { return show(candidates, announcing: false) }
@@ -198,7 +193,7 @@ final class ShareViewController: NSViewController {
         let limit = ShareInbox.maximumPictures
         pictures = Array(found.prefix(limit))
         guard !found.isEmpty else {
-            return fail(String(localized: "No readable pictures were shared. \(appName) takes pictures to mark up, pin, or recognize text from."))
+            return fail(String(localized: "No readable pictures were shared. \(AppIdentity.displayName) takes pictures to mark up, pin, or recognize text from."))
         }
         // String(localized:) leaves the inflection markup as it is; an attributed string applies it.
         let line: String
@@ -328,7 +323,7 @@ final class ShareViewController: NSViewController {
         handOverTask = Task {
             guard await open(handoff.url(scheme: urlScheme)) else {
                 inbox.discard(batch: handoff.batch)
-                return fail(String(localized: "Couldn’t reach \(appName). Open \(appName) once, then try again."), error: HandOverFailure.appNotOpened)
+                return fail(String(localized: "Couldn’t reach \(AppIdentity.displayName). Open \(AppIdentity.displayName) once, then try again."), error: HandOverFailure.appNotOpened)
             }
             state = .finished
             removeKeyMonitor()
@@ -375,7 +370,6 @@ final class ShareViewController: NSViewController {
         return Bundle(url: app)?.bundleIdentifier == hostBundleIdentifier ? app : nil
     }
 
-    /// Opens the app with the hand-over URL; whether the system could.
     private func open(_ url: URL) async -> Bool {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true

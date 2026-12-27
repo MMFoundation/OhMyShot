@@ -29,6 +29,24 @@ struct SecondReadingTests {
 
     // MARK: Which lines
 
+    @Test func aDelayedReadingPreservesVerifiedTextAndTableCells() {
+        let vision = line("订单 1234", 0, 0, 200)
+        let replacement = line("订单 1235", 0, 0, 200, confidence: 0.95)
+        let table = OCRTable(rows: [["old"]], cellBoxes: [[vision.box]])
+        let analysis = TextAnalysis(result: .init(lines: [vision], text: vision.text, duration: .zero), tables: [table], codes: [])
+        let app = [AppTextLine(box: vision.box, pieces: [vision.text], app: "Orders")]
+        let verified = analysis.withAppText(app, assembly: .init()).analysis
+        let refined = verified.withSecondReading([replacement], assembly: .init())
+        for reply in [[], app] {
+            let result = refined.withAppText(reply, assembly: .init()).analysis
+            #expect(result.result.lines == verified.result.lines)
+            #expect(result.result.text == "订单 1234")
+            #expect(result.tables.first?.rows == [["订单 1234"]])
+        }
+        // Before verification, the same second reading can still correct the initial line.
+        #expect(analysis.withSecondReading([replacement], assembly: .init()).result.text == "订单 1235")
+    }
+
     @Test func aChineseLineTakesTheSecondReadingAndKeepsItsPlace() {
         let first = [line("答：识别结果会按语言规则自动整理标点与问距。", 45, 232, 562, 37, confidence: 0.5, wraps: true)]
         let second = [line("答：识别结果会按语言规则自动整理标点与间距。", 45, 229, 557, 37, confidence: 0.99)]
@@ -121,6 +139,17 @@ struct SecondReadingTests {
     }
 
     // MARK: How the text is written
+
+    @Test func alignmentRetainsTieOrderAndTheAppsLookalikeWeights() {
+        func unit(_ a: String, _ b: String) -> [Int?] {
+            SecondReading.alignment(Array(a), Array(b), gap: 1) { $0 == $1 ? 0 : 1 }
+        }
+        #expect(unit("AAB", "AB") == [1, 2])
+        #expect(unit("AB", "AAB") == [nil, 0, 1])
+        #expect(unit("1x", "I") == [1])
+        #expect(SecondReading.alignment(Array("1x"), ["I"], gap: 4, substitution: AppTextMerge.substitution) == [0])
+        #expect(AppTextMerge.match("   “开   门”  ", in: ["\"开", "门\""]) == "\"开 门\"")
+    }
 
     @Test func punctuationTakesTheWidthTheFirstReadingSaw() {
         #expect(SecondReading.dressed("常见问题：为什么中文里会出现多余的空格?", like: "常见问题：为什么中文里会出现多余空格？") == "常见问题：为什么中文里会出现多余的空格？")

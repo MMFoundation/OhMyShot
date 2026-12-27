@@ -3,10 +3,6 @@ import Testing
 @testable import OMSCore
 
 struct LatestScreenshotTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "LatestScreenshotTests-\(UUID().uuidString)"))
-    }
-
     @Test func aStoreWithNothingInItHasNoLatestScreenshot() {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }

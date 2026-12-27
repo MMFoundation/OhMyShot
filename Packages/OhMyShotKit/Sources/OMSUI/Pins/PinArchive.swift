@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import OMSCore
 import OSLog
+import Synchronization
 
 /// The pins open now, kept on disk so they come back after the app quits, updates, or crashes: `Pins.json` holds each
 /// pin's kind, place, zoom, opacity, and lock, its text or color, when it was pinned, and whether the pins were hidden;
@@ -60,11 +61,24 @@ nonisolated final class PinArchive: Sendable {
     let folder: URL
     private let queue = DispatchQueue(label: "OhMyShot.pins.archive", qos: .utility)
 
+    /// A save can run before the main actor has opened the windows, or while some pictures still can't be read.
+    /// Keep both sets of records on the archive queue so a synchronous quit never has to wait for the main actor.
+    private struct Unopened {
+        var restoring: (id: UUID, manifest: Manifest)?
+        var unreadable: [(index: Int, record: Record)] = []
+        var canSave = true
+    }
+    private let unopened = Mutex(Unopened())
+
     init(folder: URL = AppFolders.support.appending(path: "Pins", directoryHint: .isDirectory)) {
         self.folder = folder
     }
 
     private var manifestURL: URL { folder.appending(path: "Pins.json") }
+
+    private static func missingFile(_ error: NSError) -> Bool {
+        error.domain == NSCocoaErrorDomain && (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError)
+    }
 
     private func pictureURL(_ id: UUID, revision: UInt64?) -> URL {
         let suffix = revision.flatMap { $0 == 0 ? nil : "-\($0)" } ?? ""
@@ -85,21 +99,20 @@ nonisolated final class PinArchive: Sendable {
     /// Writes a pin's picture, and its capture on its background when it has one (`PinController.Pin.onBackground`),
     /// once, as it opens or as keeping begins.
     func keepPicture(_ image: CGImage, onBackground: Data? = nil, id: UUID, revision: UInt64 = 0) {
-        queue.async { [self] in writePicture(image, onBackground: onBackground, id: id, revision: revision) }
+        queue.async { [self] in _ = writePicture(image, onBackground: onBackground, id: id, revision: revision) }
     }
 
     /// On the queue: writes a pin's picture, its capture on its background first, so a picture on disk has it beside it.
-    private func writePicture(_ image: CGImage, onBackground: Data?, id: UUID, revision: UInt64?) {
+    private func writePicture(_ image: CGImage, onBackground: Data?, id: UUID, revision: UInt64?) -> Bool {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if let onBackground {
-                writeBackground(onBackground, id: id)
-            } else {
-                try? FileManager.default.removeItem(at: backgroundURL(id))
-            }
+            // A replacement has no background, but the committed picture can still need its copy until save succeeds.
+            if let onBackground { writeBackground(onBackground, id: id) }
             try ImageExporter.write(ImageExporter.encoded(image, as: .png), to: pictureURL(id, revision: revision))
+            return true
         } catch {
             Log.app.error("Could not keep a pin's picture: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -115,8 +128,9 @@ nonisolated final class PinArchive: Sendable {
     /// Writes the list of pins, and each of `pictures` (the open picture pins', by pin) that isn't on disk, as one whose
     /// first write failed, with its capture on its background from `onBackground`; or with no pin removes everything
     /// kept. `waits` when the app is about to quit: until the list is written, and every picture asked for before it.
-    func save(_ manifest: Manifest, pictures: [UUID: CGImage] = [:], onBackground: [UUID: Data] = [:], waits: Bool = false) {
+    func save(_ current: Manifest, pictures: [UUID: CGImage] = [:], onBackground: [UUID: Data] = [:], waits: Bool = false) {
         let write: @Sendable () -> Void = { [self] in
+            guard let manifest = includingUnopenedPins(in: current) else { return }
             if manifest.pins.isEmpty {
                 try? FileManager.default.removeItem(at: folder)
                 return
@@ -136,11 +150,36 @@ nonisolated final class PinArchive: Sendable {
         if waits { queue.sync(execute: write) } else { queue.async(execute: write) }
     }
 
+    private func includingUnopenedPins(in current: Manifest) -> Manifest? {
+        let kept = unopened.withLock { $0 }
+        guard kept.canSave else { return nil }
+        guard kept.restoring != nil || !kept.unreadable.isEmpty else { return current }
+        var merged = current
+        var ids = Set(current.pins.map(\.id))
+        if let previous = kept.restoring?.manifest {
+            if current.pins.isEmpty { merged.hidden = previous.hidden }
+            merged.pins.insert(contentsOf: previous.pins.filter { ids.insert($0.id).inserted }, at: 0)
+            var groups = previous.groups ?? []
+            let newGroups = current.groups ?? []
+            groups.removeAll { old in newGroups.contains { $0.id == old.id } }
+            groups.append(contentsOf: newGroups)
+            merged.groups = groups.isEmpty ? nil : groups
+        }
+        for (index, record) in kept.unreadable where ids.insert(record.id).inserted {
+            merged.pins.insert(record, at: min(index, merged.pins.count))
+        }
+        return merged
+    }
+
     private func ensurePicture(_ image: CGImage, for record: Record, background: Data?) -> Bool {
-        let path = pictureURL(record.id, revision: record.imageRevision).path(percentEncoded: false)
-        guard FileManager.default.fileExists(atPath: path) else {
-            writePicture(image, onBackground: background, id: record.id, revision: record.imageRevision)
-            return FileManager.default.fileExists(atPath: path)
+        let url = pictureURL(record.id, revision: record.imageRevision)
+        do {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
+        } catch let error as NSError where Self.missingFile(error) {
+            return writePicture(image, onBackground: background, id: record.id, revision: record.imageRevision)
+        } catch {
+            Log.app.error("Could not check a pin's picture: \(error.localizedDescription, privacy: .public)")
+            return false
         }
         if let background, !hasReadableBackground(record.id) { writeBackground(background, id: record.id) }
         return true
@@ -158,18 +197,27 @@ nonisolated final class PinArchive: Sendable {
 
     /// Removes everything kept.
     func removeAll() {
-        queue.async { [folder] in try? FileManager.default.removeItem(at: folder) }
+        queue.async { [self] in
+            unopened.withLock { $0 = Unopened() }
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
-    /// Reads what was kept: the list, and each picture it names, decoded. A pin whose picture can't be read is left
-    /// out, and a picture no pin names (its pin closed as the app stopped) is removed, as are pictures with no list at
-    /// all (the app stopped before writing it). A list that is there but can't be read now is left for the next
-    /// launch. `done` runs on the main actor, only when a pin was kept; with nothing kept this does no more than find
-    /// that the list isn't there.
+    /// Completes on the main actor even when nothing was kept, so the controller can finish restoring.
     func load(_ done: @escaping @MainActor @Sendable (Manifest, [UUID: CGImage], [UUID: Data]) -> Void) {
         queue.async { [self] in
-            guard let (manifest, pictures, onBackground) = read() else { return }
-            Task { @MainActor in done(manifest, pictures, onBackground) }
+            let (manifest, pictures, onBackground) = read() ?? (Manifest(hidden: false, pins: []), [:], [:])
+            let request = UUID()
+            unopened.withLock { $0.restoring = (request, manifest) }
+            Task { @MainActor in
+                done(manifest, pictures, onBackground)
+                // Saves already enqueued were captured before the merge. Only later ones can omit the old pins.
+                queue.async { [self] in
+                    unopened.withLock { state in
+                        if state.restoring?.id == request { state.restoring = nil }
+                    }
+                }
+            }
         }
     }
 
@@ -186,14 +234,17 @@ nonisolated final class PinArchive: Sendable {
     /// On the queue: the list, its pictures, and the captures on their backgrounds kept beside them; nil when no pin was
     /// kept.
     private func read() -> (Manifest, [UUID: CGImage], [UUID: Data])? {
+        var state = Unopened()
+        defer { unopened.withLock { $0 = state } }
         let data: Data
         do {
             data = try Data(contentsOf: manifestURL)
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch let error as NSError where Self.missingFile(error) {
             try? FileManager.default.removeItem(at: folder)
             return nil
         } catch {
             Log.app.error("Could not read the kept pins: \(error.localizedDescription, privacy: .public)")
+            state.canSave = false
             return nil
         }
         guard var manifest = try? JSONDecoder.records.decode(Manifest.self, from: data) else {
@@ -202,21 +253,44 @@ nonisolated final class PinArchive: Sendable {
             return nil
         }
         var pictures: [UUID: CGImage] = [:], onBackground: [UUID: Data] = [:]
-        manifest.pins.removeAll { record in
-            guard case .picture = record.content else { return false }
-            guard let source = CGImageSourceCreateWithURL(pictureURL(record.id, revision: record.imageRevision) as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-            else { return true }
-            pictures[record.id] = image
-            onBackground[record.id] = try? Data(contentsOf: backgroundURL(record.id))
-            return false
+        var available: [Record] = []
+        for var record in manifest.pins {
+            if case .picture = record.content {
+                let url = pictureURL(record.id, revision: record.imageRevision)
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                else {
+                    // Only a known missing file is gone. A permissions or decode failure can recover on the next launch.
+                    do { _ = try url.resourceValues(forKeys: [.isRegularFileKey]) }
+                    catch let error as NSError where Self.missingFile(error) { continue }
+                    catch {}
+                    state.unreadable.append((available.count + state.unreadable.count, record))
+                    continue
+                }
+                pictures[record.id] = image
+                if record.requiresBackground != false {
+                    do { onBackground[record.id] = try Data(contentsOf: backgroundURL(record.id)) }
+                    catch let error as NSError where Self.missingFile(error) {}
+                    catch {
+                        // A legacy sidecar that is temporarily inaccessible still has to be used for handover.
+                        record.requiresBackground = true
+                    }
+                }
+            }
+            available.append(record)
         }
         removeUnreferencedPictures(in: manifest)
-        return manifest.pins.isEmpty ? nil : (manifest, pictures, onBackground)
+        manifest.pins = available
+        return available.isEmpty && state.unreadable.isEmpty ? nil : (manifest, pictures, onBackground)
     }
 
     private func removeUnreferencedPictures(in manifest: Manifest) {
-        let named = Set(manifest.pins.flatMap { [pictureURL($0.id, revision: $0.imageRevision).lastPathComponent, backgroundURL($0.id).lastPathComponent] })
+        var named: Set<String> = []
+        for record in manifest.pins {
+            guard case .picture = record.content else { continue }
+            named.insert(pictureURL(record.id, revision: record.imageRevision).lastPathComponent)
+            if record.requiresBackground != false { named.insert(backgroundURL(record.id).lastPathComponent) }
+        }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
         for file in files where file.hasSuffix(".png") && !named.contains(file) {
             try? FileManager.default.removeItem(at: folder.appending(path: file))
@@ -261,9 +335,9 @@ extension PinArchive.Record {
         guard let content = pinContent(picture: picture) else { return nil }
         let pinnedAt = pinnedAt.map(Date.init(timeIntervalSinceReferenceDate:)) ?? .distantPast
         return PinController.Pin(
-            id: id, content: content, origin: origin, pinnedAt: pinnedAt, onBackground: onBackground,
+            id: id, content: content, origin: origin, pinnedAt: pinnedAt, onBackground: requiresBackground == false ? nil : onBackground,
             requiresBackground: requiresBackground ?? (onBackground != nil),
-            imageRevision: imageRevision ?? (picture == nil ? 0 : UInt64.random(in: (1 << 63)...UInt64.max)),
+            imageRevision: imageRevision ?? (picture == nil ? 0 : PinController.Pin.newImageRevision()),
             sourceDigest: sourceDigest, output: output, clipboardFormat: clipboardFormat
         )
     }
@@ -272,7 +346,7 @@ extension PinArchive.Record {
     func pinContent(picture: CGImage?) -> PinController.Content? {
         switch content {
         case .picture(let scale):
-            return picture.map { .image($0, scale: scale) }
+            return picture.map { .image($0, scale: PinGeometry.pictureScale(scale, for: $0)) }
         case .text(let text):
             return .text(text)
         case .color(let space, let components):

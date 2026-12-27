@@ -50,18 +50,22 @@ public final class ReplaySaveToast {
     private let model = ReplaySaveToastModel()
     private var dismissTask: Task<Void, Never>?
     private var windowLease: ActiveResources.Lease?
-    private var currentHold: Duration = .milliseconds(4200)
 
     public init() {
-        model.onHoverChanged = { [weak self] hovering in
-            self?.handleHover(hovering)
+        model.onDismissDelayChanged = { [weak self] delay in
+            self?.scheduleDismiss(after: delay)
         }
         model.onOpen = { [weak self] id in
             self?.dismiss(animated: false)
             self?.onOpen?(id)
         }
         model.onCopy = { [weak self] id in
-            self?.onCopy?(id) ?? false
+            guard let self else { return false }
+            let copied = onCopy?(id) ?? false
+            if !copied, model.content.id == id {
+                VoiceOver.announce(String(localized: "Couldn’t copy", bundle: .module), from: panel?.contentView)
+            }
+            return copied
         }
         model.onReveal = { [weak self] id in
             self?.dismiss(animated: false)
@@ -77,9 +81,6 @@ public final class ReplaySaveToast {
         panel?.orderOut(nil)
     }
 
-    /// Exposed internally for UI tests and snapshot verification.
-    var previewContentView: NSView? { panel?.contentView }
-
     public var isVisible: Bool {
         panel?.isVisible == true
     }
@@ -93,30 +94,12 @@ public final class ReplaySaveToast {
         hudVisibleInSameCorner: Bool,
         inset: CGFloat = ReplayStatusHUD.edgeInset
     ) -> CGPoint {
-        let resolved = position == .off ? .topRight : position
-        let verticalOffset = hudVisibleInSameCorner ? ReplayStatusHUD.toastClearance : 0
-        switch resolved {
-        case .off, .topRight:
-            return CGPoint(
-                x: visibleFrame.maxX - inset - size.width,
-                y: visibleFrame.maxY - inset - verticalOffset - size.height
-            )
-        case .topLeft:
-            return CGPoint(
-                x: visibleFrame.minX + inset,
-                y: visibleFrame.maxY - inset - verticalOffset - size.height
-            )
-        case .bottomLeft:
-            return CGPoint(
-                x: visibleFrame.minX + inset,
-                y: visibleFrame.minY + inset + verticalOffset
-            )
-        case .bottomRight:
-            return CGPoint(
-                x: visibleFrame.maxX - inset - size.width,
-                y: visibleFrame.minY + inset + verticalOffset
-            )
+        var origin = ReplayStatusHUD.origin(for: size, in: visibleFrame, position: position, inset: inset)
+        if hudVisibleInSameCorner {
+            let bottom = position == .bottomLeft || position == .bottomRight
+            origin.y += bottom ? ReplayStatusHUD.toastClearance : -ReplayStatusHUD.toastClearance
         }
+        return origin
     }
 
     /// Shows `content` in `position`'s corner without activating the app.
@@ -127,10 +110,7 @@ public final class ReplaySaveToast {
         screenFrame: CGRect? = nil,
         hold: Duration = .milliseconds(4200)
     ) {
-        dismissTask?.cancel()
-        currentHold = hold
-        model.copied = false
-        model.content = content
+        model.present(content, hold: hold)
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -172,7 +152,6 @@ public final class ReplaySaveToast {
         if let view = panel.contentView {
             VoiceOver.announce("\(content.title). \(content.subtitle)", from: view)
         }
-        scheduleDismiss()
     }
 
     /// Plays a crisp, understated confirmation sound for Instant Replay saves.
@@ -184,6 +163,7 @@ public final class ReplaySaveToast {
     }
 
     public func dismiss(animated: Bool = true) {
+        model.endPresentation()
         dismissTask?.cancel()
         dismissTask = nil
         guard let panel, panel.isVisible else {
@@ -208,20 +188,12 @@ public final class ReplaySaveToast {
         }
     }
 
-    private func handleHover(_ hovering: Bool) {
-        if hovering {
-            dismissTask?.cancel()
-            dismissTask = nil
-        } else if isVisible {
-            scheduleDismiss(after: .milliseconds(1600))
-        }
-    }
-
-    private func scheduleDismiss(after delay: Duration? = nil) {
+    private func scheduleDismiss(after delay: Duration?) {
         dismissTask?.cancel()
-        let wait = delay ?? currentHold
+        dismissTask = nil
+        guard let delay else { return }
         dismissTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.dismiss(animated: true)
         }
@@ -249,14 +221,43 @@ public final class ReplaySaveToast {
 
 @Observable
 final class ReplaySaveToastModel {
-    var content = ReplaySaveToast.Content(title: "", subtitle: "")
-    var isHovering = false
-    var copied = false
-    @ObservationIgnored var onHoverChanged: ((Bool) -> Void)?
+    enum CopyState { case ready, copied, failed }
+    private enum Presentation { case inactive, visible, hovered }
+    private(set) var content = ReplaySaveToast.Content(title: "", subtitle: "")
+    private(set) var copyState = CopyState.ready
+    @ObservationIgnored private var presentation = Presentation.inactive
+    @ObservationIgnored var onDismissDelayChanged: ((Duration?) -> Void)?
     @ObservationIgnored var onOpen: ((UUID) -> Void)?
     @ObservationIgnored var onCopy: ((UUID) -> Bool)?
     @ObservationIgnored var onReveal: ((UUID) -> Void)?
     @ObservationIgnored var onClose: (() -> Void)?
+
+    func present(_ content: ReplaySaveToast.Content, hold: Duration) {
+        self.content = content
+        copyState = .ready
+        if presentation == .inactive { presentation = .visible }
+        onDismissDelayChanged?(presentation == .hovered ? nil : hold)
+    }
+
+    func endPresentation() {
+        // Ignore late hover events so they cannot cancel the outgoing fade's cleanup.
+        presentation = .inactive
+    }
+
+    func setHovering(_ hovering: Bool) {
+        guard presentation != .inactive else { return }
+        let next: Presentation = hovering ? .hovered : .visible
+        guard presentation != next else { return }
+        presentation = next
+        onDismissDelayChanged?(hovering ? nil : .milliseconds(1600))
+    }
+
+    func copy(_ id: UUID) {
+        guard presentation != .inactive, content.id == id else { return }
+        let copied = onCopy?(id) == true
+        guard content.id == id else { return }
+        copyState = copied ? .copied : .failed
+    }
 }
 
 private struct ReplaySaveToastContainer: View {
@@ -293,6 +294,7 @@ struct ReplaySaveToastView: View {
 
     var body: some View {
         let content = model.content
+        let failed = model.copyState == .failed
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         HStack(spacing: 11) {
             if content.showsActions || content.thumbnail != nil {
@@ -320,9 +322,9 @@ struct ReplaySaveToastView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
-                Text(verbatim: content.subtitle)
+                Text(verbatim: failed ? String(localized: "Couldn’t copy", bundle: .module) : content.subtitle)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(failed ? Color(nsColor: .systemOrange) : .secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -338,13 +340,11 @@ struct ReplaySaveToastView: View {
                         model.onOpen?(content.id)
                     }
                     ToastChipButton(
-                        symbol: model.copied ? "checkmark" : "doc.on.doc",
-                        tint: model.copied ? Color(nsColor: .systemGreen) : nil,
+                        symbol: model.copyState == .copied ? "checkmark" : "doc.on.doc",
+                        tint: model.copyState == .copied ? Color(nsColor: .systemGreen) : nil,
                         help: String(localized: "Copy Replay", bundle: .module)
                     ) {
-                        if model.onCopy?(content.id) == true {
-                            model.copied = true
-                        }
+                        model.copy(content.id)
                     }
                     ToastChipButton(
                         symbol: "folder",
@@ -374,10 +374,7 @@ struct ReplaySaveToastView: View {
                 model.onClose?()
             }
         }
-        .onHover { hovering in
-            model.isHovering = hovering
-            model.onHoverChanged?(hovering)
-        }
+        .onHover { model.setHovering($0) }
     }
 
     @ViewBuilder

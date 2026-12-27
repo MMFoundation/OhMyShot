@@ -12,30 +12,21 @@ struct OverlayPurposeTransitionTests: OverlayControllerTestSupport {
     @Test func lastAreaWorksInRecordAndScrollAndAnnotateSizingUsesAnnotateLabel() async throws {
         let recalled = CGRect(x: 100_120, y: 120, width: 320, height: 200)
 
-        // Record session recalls last area into RecordingSetupView.
-        do {
+        for purpose in [OverlayController.Purpose.record, .scroll] {
             let controller = try makeController()
             defer { controller.cancel() }
             controller.freezesScreen = false
             controller.lastArea = recalled
-            controller.begin(mode: .area, purpose: .record) { _ in }
+            controller.begin(mode: .area, purpose: purpose) { _ in }
             let viewA = try #require(controller.overlayView(for: Self.displayA.id))
             controller.overlayViewDidRequestLastArea(viewA)
-            let setup = try #require(controller.recordingSetup)
-            #expect(setup.target == .area(recalled))
-        }
-
-        // Scroll session recalls last area into ScrollingSetupView.
-        do {
-            let controller = try makeController()
-            defer { controller.cancel() }
-            controller.freezesScreen = false
-            controller.lastArea = recalled
-            controller.begin(mode: .area, purpose: .scroll) { _ in }
-            let viewA = try #require(controller.overlayView(for: Self.displayA.id))
-            controller.overlayViewDidRequestLastArea(viewA)
-            let setup = try #require(controller.scrollingSetup)
-            #expect(setup.area == recalled)
+            if purpose == .record {
+                let setup = try #require(controller.recordingSetup)
+                #expect(setup.target == .area(recalled))
+            } else {
+                let setup = try #require(controller.scrollingSetup)
+                #expect(setup.area == recalled)
+            }
         }
 
         // Annotate Area always freezes the screen (hasInput becomes true once the first frame loads)
@@ -45,9 +36,8 @@ struct OverlayPurposeTransitionTests: OverlayControllerTestSupport {
             defer { controller.cancel() }
             controller.lastArea = recalled
             controller.begin(mode: .area, purpose: .annotate) { _ in }
-            for _ in 0..<50 where !controller.hasFrames {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            try await waitUntil(50, interval: .milliseconds(5)) { controller.hasFrames }
+            try #require(controller.hasFrames)
             let viewA = try #require(controller.overlayView(for: Self.displayA.id))
             controller.overlayViewDidRequestLastArea(viewA)
             let setup = try #require(controller.allInOneSetup)

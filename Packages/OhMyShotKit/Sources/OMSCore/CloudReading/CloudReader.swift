@@ -31,10 +31,9 @@ public struct CloudReading: Equatable, Sendable {
 /// Sends a picture to a cloud model and reads the text it answers with, as it streams in; and sends text read from a
 /// picture to be translated (`translate`, CloudTranslation.swift).
 ///
-/// Only ever asked by the person, for one picture at a time (Docs/ocr.md › Cloud models). Each request holds an
-/// `ActiveResources` lease and its own ephemeral `URLSession`, invalidated when the request ends, so nothing is left
-/// between requests. Cancelling the task that awaits `read` or `translate` stops the request. Neither the key nor the
-/// text is ever logged.
+/// Reads on request or automatically where enabled in Settings (Docs/ocr.md › Cloud models). Requests can overlap.
+/// Each holds an `ActiveResources` lease and its own ephemeral `URLSession` until it ends. Cancelling the task
+/// awaiting `read` or `translate` stops its requests. Neither keys nor text are logged.
 public final class CloudReader: Sendable {
     let secrets: any SecretStore
     let resources: ActiveResources
@@ -54,14 +53,7 @@ public final class CloudReader: Sendable {
     /// No cookies, no cache. A model may think for a while before its first word, and Anthropic's stream sends a ping
     /// meanwhile, but not every service does: three minutes without a byte ends the reading.
     public static func defaultConfiguration() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = 180
-        configuration.timeoutIntervalForResource = 600
-        return configuration
+        .stateless(requestTimeout: 180, resourceTimeout: 600)
     }
 
     /// Shorter timeouts for Settings' Test connection button so a bad endpoint fails quickly instead of hanging.
@@ -135,6 +127,21 @@ public final class CloudReader: Sendable {
             if body.count >= 64 * 1024 { break }
         }
         throw CloudReadingError.from(status: http.statusCode, body: body)
+    }
+
+    /// The complete response body for DeepL and Lara. Like streaming, each request owns its session and lease.
+    func bufferedAnswer(to request: URLRequest, origin: String?, traceDeepL: Bool = false) async throws -> Data {
+        let lease = resources.acquire(.cloudReading)
+        defer { lease.end() }
+        let session = URLSession(configuration: makeConfiguration())
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request, delegate: CloudRedirect(origin: origin))
+        guard let http = response as? HTTPURLResponse else { throw CloudReadingError.unexpectedAnswer }
+        guard !(200..<300).contains(http.statusCode) else { return data }
+        if traceDeepL {
+            Log.cloud.notice("DeepL answered \(http.statusCode, privacy: .public), trace \(http.value(forHTTPHeaderField: "X-Trace-ID") ?? "none", privacy: .public)")
+        }
+        throw CloudReadingError.from(status: http.statusCode, body: data)
     }
 
     /// Sends `request` and takes in the answer as it streams, line by line: what reading a picture and translating text

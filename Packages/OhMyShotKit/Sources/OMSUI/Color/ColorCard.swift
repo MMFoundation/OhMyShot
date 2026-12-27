@@ -16,7 +16,7 @@ public final class ColorCardHUD {
 
     private var panel: ColorCardPanel?
     private var card: ColorCard?
-    private var anchor: CGRect = .zero
+    private var anchor: CGPoint = .zero
     private var dismissal: Task<Void, Never>?
     private var hovering = false
     private var interacted = false
@@ -38,7 +38,7 @@ public final class ColorCardHUD {
     /// the color in `format`, the notation clicks copy (Display P3 when that is an sRGB notation the color is
     /// outside of). `fromKeyboard`: the card takes the keys, as it does whenever VoiceOver is on.
     public func show(_ color: ScreenColor, near point: CGPoint, format: ColorFormat, fromKeyboard: Bool = false) {
-        anchor = CGRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24)
+        anchor = point
         picking = false
         hovering = false
         interacted = false
@@ -49,7 +49,7 @@ public final class ColorCardHUD {
         card?.show(color, format: format)
         place(panel)
         if isNew {
-            appear(panel)
+            FloatingCard.appear(panel, layer: card?.layer)
             windowLease = windowLease ?? ActiveResources.shared.acquire(.window)
         }
         panel.takesKeys = fromKeyboard || NSWorkspace.shared.isVoiceOverEnabled
@@ -63,14 +63,34 @@ public final class ColorCardHUD {
     }
 
     #if DEBUG
+    /// Each render owns its panel. Keep it behind the wallpaper from its first frame, without taking focus.
+    public static func debugHiddenWindow(_ color: ScreenColor, against other: ScreenColor?, format: ColorFormat, dark: Bool) -> NSWindow {
+        let panel = ColorCardPanel()
+        panel.ignoresMouseEvents = true
+        panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let card = ColorCard()
+        panel.contentView = card
+        card.show(color, format: format)
+        if let other { card.showContrast(with: other) }
+        panel.setContentSize(card.fittingSize())
+        placeBehindDesktop(panel)
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        return panel
+    }
+
     /// The card's window behind the desktop picture of the main display, for a scripted capture of how it
     /// draws: nothing shows. Dismiss it afterwards.
     public func debugHide() -> NSWindow? {
         guard let panel else { return nil }
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-        if let visible = NSScreen.main?.visibleFrame { panel.setFrameOrigin(CGPoint(x: visible.minX + 40, y: visible.minY + 40)) }
+        Self.placeBehindDesktop(panel)
         dismissal?.cancel()
         return panel
+    }
+
+    private static func placeBehindDesktop(_ panel: NSWindow) {
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        if let visible = NSScreen.main?.visibleFrame { panel.setFrameOrigin(CGPoint(x: visible.minX + 40, y: visible.minY + 40)) }
     }
     #endif
 
@@ -110,14 +130,7 @@ public final class ColorCardHUD {
         self.panel = nil
         card = nil
         picking = false
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.fade
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            panel.animator().alphaValue = 0
-        }
-        Task { [weak self] in
-            if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
-            panel.orderOut(nil)
+        FloatingCard.dismiss(panel) { [weak self] in
             if self?.panel == nil {
                 self?.windowLease = nil
                 MemoryRelief.returnFreedPages()
@@ -152,10 +165,6 @@ public final class ColorCardHUD {
             self?.updateEscapeKey()
             self?.scheduleDismissal()
         }
-        card.onResize = { [weak self] in
-            guard let self, let panel = self.panel else { return }
-            self.place(panel)
-        }
         let panel = ColorCardPanel()
         panel.onKeyFocusChanged = { [weak self] in self?.scheduleDismissal() }
         panel.onCancel = { [weak self] in self?.dismiss() }
@@ -171,52 +180,38 @@ public final class ColorCardHUD {
         return panel
     }
 
-    /// Below the point, centered on it; above when there is no room below; kept on screen.
-    /// If the user dragged the card elsewhere, keeps its top-left corner in place while resizing.
     private func place(_ panel: NSPanel) {
         guard let card else { return }
-        let size = card.fittingSize()
-        let margin = ColorCard.margin
-        if hasBeenMoved {
-            let current = panel.frame
-            let screen = NSScreen.screens.first { $0.frame.intersects(current) } ?? NSScreen.main
-            let visible = (screen?.visibleFrame ?? current).insetBy(dx: 8 - margin, dy: 8 - margin)
-            var origin = CGPoint(x: current.minX, y: current.maxY - size.height)
-            origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-            origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-            panel.setFrame(CGRect(origin: origin, size: size).integral, display: true)
-            return
-        }
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
-        let visible = (screen?.visibleFrame ?? anchor).insetBy(dx: 8 - margin, dy: 8 - margin)
-        var origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.minY - 6 - size.height + margin)
-        if origin.y < visible.minY {
-            origin.y = anchor.maxY + 6 - margin
-            if origin.y + size.height > visible.maxY { origin.y = max(visible.minY, visible.maxY - size.height) }
-        }
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        panel.setFrame(CGRect(origin: origin, size: size).integral, display: true)
+        let frame = Self.frame(
+            size: card.fittingSize(), near: anchor, movedFrom: hasBeenMoved ? panel.frame : nil,
+            displays: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, fallback: NSScreen.main?.visibleFrame
+        )
+        panel.setFrame(frame, display: true)
     }
 
-    /// A short fade and rise, or nothing with Reduce Motion, as the text result card appears.
-    private func appear(_ panel: NSPanel) {
-        panel.orderFrontRegardless()
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            panel.alphaValue = 1
-            return
+    /// Pick the exact pixel's display. After a drag use the largest visible part of the card, excluding its shadow,
+    /// and keep the top-left corner in place as contrast changes its height.
+    static func frame(
+        size: CGSize, near point: CGPoint, movedFrom current: CGRect?,
+        displays: [(frame: CGRect, visible: CGRect)], fallback: CGRect?
+    ) -> CGRect {
+        let margin = ColorCard.margin
+        let target = current?.insetBy(dx: margin, dy: margin) ?? CGRect(origin: point, size: .zero)
+        let frames = displays.map { current == nil ? $0.frame : $0.visible }
+        let index = TextResultHUD.displayIndex(for: target, frames: frames)
+        let screen = index.map { displays[$0].visible } ?? fallback ?? current ?? target
+        let visible = screen.insetBy(dx: 8 - margin, dy: 8 - margin)
+        var origin: CGPoint
+        if let current {
+            origin = CGPoint(x: current.minX, y: current.maxY - size.height)
+        } else {
+            // Leave 18 points between the picked pixel and the card, above it if there is no room below.
+            origin = CGPoint(x: point.x - size.width / 2, y: point.y - 18 - size.height + margin)
+            if origin.y < visible.minY { origin.y = point.y + 18 - margin }
         }
-        panel.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Theme.Motion.slide
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-        }
-        let rise = CABasicAnimation(keyPath: "transform.translation.y")
-        rise.fromValue = -6
-        rise.toValue = 0
-        rise.duration = Theme.Motion.slide
-        rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        card?.layer?.add(rise, forKey: "rise")
+        origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
+        origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+        return CGRect(origin: origin, size: size).integral
     }
 
     /// Arms Escape without stealing focus whenever the card is hovered or clicked (and not already key).
@@ -262,16 +257,11 @@ final class ColorCardPanel: NSPanel {
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = false
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         isMovable = true
-        isReleasedWhenClosed = false
-        animationBehavior = .none
         autorecalculatesKeyViewLoop = true
     }
 
@@ -304,7 +294,8 @@ final class ColorCardPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c" {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
             onCopy?()
             return true
         }
@@ -318,6 +309,13 @@ private final class PassThroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+protocol ColorCardPasteboard: AnyObject {
+    func clearContents() -> Int
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: ColorCardPasteboard {}
+
 /// The card itself, in the text result card's materials: a swatch and the hex; a row for each notation
 /// with its copy button; the contrast against a second color once there is one; Contrast… and Pin.
 final class ColorCard: NSView {
@@ -328,10 +326,8 @@ final class ColorCard: NSView {
     var onInteraction: (() -> Void)?
     /// The card's header started or finished being dragged.
     var onDragStateChange: ((Bool) -> Void)?
-    /// The card changed height (the contrast came in); the panel takes its new size.
-    var onResize: (() -> Void)?
     /// Destination pasteboard for copies; tests override to avoid mutating the general clipboard.
-    var pasteboard: NSPasteboard = .general
+    lazy var pasteboard: any ColorCardPasteboard = NSPasteboard.general
 
     /// Room for the shadow to fade out completely: twice its blur plus its drop.
     static let margin: CGFloat = Theme.Shadow.radius * 2 + Theme.Shadow.drop
@@ -381,18 +377,9 @@ final class ColorCard: NSView {
 
     init() {
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        background.cornerRadius = Theme.Radius.card
-        background.cornerCurve = .continuous
-        background.shadowColor = .black
-        background.shadowOpacity = Theme.Shadow.opacity
-        background.shadowRadius = Theme.Shadow.radius
-        background.shadowOffset = CGSize(width: 0, height: Theme.Shadow.drop)
-        layer?.addSublayer(background)
+        FloatingCard.installBackground(background, in: self)
         for well in [swatch, otherSwatch] {
             well.cornerCurve = .continuous
-            well.borderWidth = 0.5
             layer?.addSublayer(well)
         }
         swatch.cornerRadius = 7
@@ -516,7 +503,6 @@ final class ColorCard: NSView {
         contrastButton.title = String(localized: "Pick Another…", bundle: .module)
         refreshContrast()
         needsLayout = true
-        onResize?()
     }
 
     /// What VoiceOver hears when the contrast comes in.
@@ -803,17 +789,18 @@ final class ColorCard: NSView {
         guard let color, rows.indices.contains(index) else { return }
         onInteraction?()
         let row = rows[index]
-        pasteboard.clearContents()
-        pasteboard.setString(color.string(in: row.format), forType: .string)
-        // The button says it is done for a moment, as the translation lens's copy button does.
-        row.copy.symbolName = "checkmark"
+        let text = color.string(in: row.format)
+        _ = pasteboard.clearContents()
+        let copied = pasteboard.setString(text, forType: .string)
+        row.copy.symbolName = copied ? "checkmark" : "exclamationmark.triangle"
         copyFeedback[row.format]?.cancel()
         copyFeedback[row.format] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled, let self else { return }
             self.rows.first { $0.format == row.format }?.copy.symbolName = "doc.on.doc"
         }
-        VoiceOver.announce(String(localized: "Copied \(color.string(in: row.format))", bundle: .module), from: self)
+        let message = copied ? String(localized: "Copied \(text)", bundle: .module) : String(localized: "Couldn’t copy", bundle: .module)
+        VoiceOver.announce(message, from: self)
     }
 
     @objc private func copyRow(_ sender: CardButton) {

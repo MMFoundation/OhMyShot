@@ -315,54 +315,20 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
 
     private func configureRecordingBar() {
         guard let bar = recordingBar else { return }
-        bar.onOutput = { [weak self] output in self?.change { $0.output = output } }
-        bar.onMicrophone = { [weak self] id in
-            self?.change { $0.microphone = id != nil; if let id { $0.microphoneID = id } }
-        }
-        bar.onCamera = { [weak self] id in
-            self?.change { $0.camera = id != nil; if let id { $0.cameraID = id } }
-        }
-        bar.onCameraStyle = { [weak self] style in
-            self?.change { $0.cameraStyle = style }
-        }
-        bar.onResolution = { [weak self] resolution in
-            self?.change { $0.resolution = resolution }
-        }
-        bar.onTargetSize = { [weak self] mb, stops in
-            self?.change { $0.targetSizeMB = RecordingSizeTarget.clampedMB(mb); $0.stopsAtTargetSize = stops }
-        }
-        bar.onCursorCamera = { [weak self] clickZoom, clickScale, follow, followScale in
-            self?.change {
-                $0.clickToZoom = clickZoom
-                $0.clickZoomScale = SettingsStore.clampedRecordingZoom(clickScale)
-                $0.followMouse = follow
-                $0.followZoomScale = SettingsStore.clampedRecordingZoom(followScale)
-            }
-        }
+        bar.onChoiceChange { [weak self] change in self?.change(change) }
         bar.onCameraCommand = { [weak self] command in
             self?.onCameraCommand?(command)
         }
         bar.cameraFills = { [weak self] in
             self?.cameraFills() ?? false
         }
-        bar.onToggle = { [weak self] toggle in
-            self?.change {
-                switch toggle {
-                case .systemAudio: $0.systemAudio.toggle()
-                case .microphone: $0.microphone.toggle()
-                case .clicks: $0.showsClicks.toggle()
-                case .keystrokes: $0.showsKeystrokes.toggle()
-                case .camera: $0.camera.toggle()
-                }
-            }
-        }
         bar.onRecord = { [weak self] in self?.choose() }
         bar.onCancel = { [weak self] in self?.onCancel?() }
     }
 
-    private func change(_ update: (inout RecordingChoices) -> Void) {
+    private func change(_ change: RecordingChoices.Change) {
         guard var choices else { return }
-        update(&choices)
+        choices.apply(change)
         self.choices = choices
         recordingBar?.update(choices)
         barWidth?.constant = recordingBar?.fittingSize.width ?? 0
@@ -452,11 +418,15 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
         windowTitle.stringValue = model.selected.map { title(of: $0.target) } ?? ""
         windowTitle.help = model.selected.map { "\($0.target.ownerName) — \(title(of: $0.target))\n\($0.target.display(in: layout)?.name ?? "")" }
         updateActions()
-        guard let selected = model.selected, !isLoading else {
+        guard !isLoading else {
+            showStatus(String(localized: "Loading windows…", bundle: .module), busy: true)
+            return Task {}
+        }
+        guard let selected = model.selected else {
             let message = listFailed ? String(localized: "Couldn’t load windows. Try again.", bundle: .module)
                 : model.query.isEmpty ? String(localized: "Open an app to capture its window.", bundle: .module)
                 : String(localized: "No matching apps or windows.", bundle: .module)
-            showStatus(message, busy: isLoading, canRetry: model.query.isEmpty)
+            showStatus(message, canRetry: listFailed || model.query.isEmpty)
             return Task {}
         }
         if let choices {
@@ -546,7 +516,7 @@ final class WindowPickerController: NSWindowController, NSWindowDelegate, NSSear
     }
 
     private func moveApplication(by step: Int) {
-        guard !isLoading else { return }
+        guard !isLoading, model.applications.count > 1 else { return }
         model.moveApplication(by: step)
         selectCurrent()
         announceSelection()

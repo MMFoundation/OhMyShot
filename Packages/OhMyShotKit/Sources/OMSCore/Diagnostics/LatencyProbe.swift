@@ -1,29 +1,47 @@
 import Foundation
 import OSLog
+import os
 
 /// Times one occurrence of a latency-critical path, such as hotkey to overlay.
 ///
 /// The duration is logged as a persisted notice (`latency <name> <ms> ms`) for `Scripts/latency.sh`,
 /// because signposts reach the log store only while a tool is recording. The signpost interval is
 /// still emitted for Instruments.
-public struct LatencyProbe {
+public struct LatencyProbe: Sendable {
     private let name: StaticString
     private let start = ContinuousClock.now
     private let state: OSSignpostIntervalState
+    // Copies passed into helpers still own one signpost interval.
+    private let duration = OSAllocatedUnfairLock<Double?>(initialState: nil)
 
     public init(_ name: StaticString) {
         self.name = name
-        state = Log.signposter.beginInterval(name)
+        state = Log.signposter.beginInterval(name, id: Log.signposter.makeSignpostID())
     }
 
     /// Ends the measurement and returns the elapsed time in milliseconds.
     @discardableResult
     public func end() -> Double {
-        let elapsed = ContinuousClock.now - start
-        Log.signposter.endInterval(name, state)
-        let milliseconds = Self.milliseconds(elapsed)
-        Log.performance.notice("latency \(String(describing: name), privacy: .public) \(milliseconds, format: .fixed(precision: 2), privacy: .public) ms")
-        return milliseconds
+        finish(recordingLatency: true).milliseconds
+    }
+
+    /// Closes an unsuccessful interval without a latency sample. Safe in a defer after a successful end().
+    @discardableResult
+    public func discard() -> Bool {
+        finish(recordingLatency: false).didFinish
+    }
+
+    private func finish(recordingLatency: Bool) -> (milliseconds: Double, didFinish: Bool) {
+        duration.withLock { previous in
+            if let previous { return (previous, false) }
+            let milliseconds = Self.milliseconds(ContinuousClock.now - start)
+            previous = milliseconds
+            Log.signposter.endInterval(name, state)
+            if recordingLatency {
+                Log.performance.notice("latency \(String(describing: name), privacy: .public) \(milliseconds, format: .fixed(precision: 2), privacy: .public) ms")
+            }
+            return (milliseconds, true)
+        }
     }
 
     fileprivate static func milliseconds(_ elapsed: Duration) -> Double {

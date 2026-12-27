@@ -21,8 +21,9 @@ final class CardButton: NSControl {
 
     var title: String {
         didSet {
+            guard title != oldValue else { return }
             setAccessibilityLabel(title)
-            if HoverTag.shared.isShowing(for: self) { HoverTag.shared.withdraw(from: self) }
+            HoverTag.shared.withdraw(from: self)
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
@@ -267,22 +268,32 @@ final class CardButton: NSControl {
 
     override func mouseDown(with event: NSEvent) {
         HoverTag.shared.withdraw(from: self)
-        NSApp.preventWindowOrdering()
-        pressed = true
-        // Tracks the press like a standard button: it fires only if released inside.
-        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let inside = bounds.contains(convert(next.locationInWindow, from: nil))
-            if next.type == .leftMouseUp {
-                pressed = false
-                if inside { sendAction(action, to: target) }
-                return
-            }
-            pressed = inside
-        }
-        pressed = false
+        trackButtonPress { pressed = $0 }
     }
 
     override func accessibilityPerformPress() -> Bool {
         sendAction(action, to: target)
+    }
+}
+
+extension NSControl {
+    /// Dragging out cancels the press unless the pointer returns before release.
+    func trackButtonPress(_ setPressed: (Bool) -> Void) {
+        NSApp.preventWindowOrdering()
+        let clicked = Self.trackRelease(setPressed) {
+            guard let event = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { return nil }
+            return (bounds.contains(convert(event.locationInWindow, from: nil)), event.type == .leftMouseUp)
+        }
+        if clicked { sendAction(action, to: target) }
+    }
+
+    static func trackRelease(_ setPressed: (Bool) -> Void, next: () -> (inside: Bool, released: Bool)?) -> Bool {
+        setPressed(true)
+        defer { setPressed(false) }
+        while let event = next() {
+            if event.released { return event.inside }
+            setPressed(event.inside)
+        }
+        return false
     }
 }

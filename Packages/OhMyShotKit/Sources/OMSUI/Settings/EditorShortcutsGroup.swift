@@ -8,38 +8,22 @@ import SwiftUI
 /// each said under its row for a moment. Restore Defaults gives every one its own key back.
 struct EditorShortcutsGroup: View {
     let shortcuts: EditorShortcuts
-    @Environment(SettingsSearchTarget.self) private var searchTarget: SettingsSearchTarget?
-    @State private var notice: (action: EditorShortcut, message: String)?
-    @State private var noticeTask: Task<Void, Never>?
+    @State private var notice: ShortcutNotice<EditorShortcut>?
 
     static var title: String { String(localized: "Annotation Editor", bundle: .module) }
 
     var body: some View {
         let title = Self.title
-        GridRow {
-            HStack(spacing: 6) {
-                Text(verbatim: title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(searchTarget?.lit == title ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .accessibilityAddTraits(.isHeader)
-                    .id(title)
-                Spacer()
-                GroupHelp([
-                    HelpTopic(
-                        title,
-                        Text("The keys of the annotation editor, in place and in its window. A key works on its own, as the tools’ letters do, or with ⌘ or ⌃. Given to an action, Space does it when you let go of it; held while you drag, it still moves around the picture, or in place the selection. Return, Escape, Tab, Delete, the arrow keys, 1 to 9, Q, and the editor’s other ⌘ keys keep what they do.", bundle: .module)
-                    ),
-                    HelpTopic(
-                        EditorShortcut.copy.title,
-                        Text("In the editor’s window, copies the picture without closing it; Return copies and closes. In place, copies and finishes, as Return does.", bundle: .module)
-                    ),
-                ])
-            }
-            .gridCellColumns(2)
-            .gridColumnAlignment(.leading)
-            .padding(.top, 2)
-            .padding(.bottom, 2)
-        }
+        ShortcutGroupHeading(title: title, topics: [
+            HelpTopic(
+                title,
+                Text("The keys of the annotation editor, in place and in its window. A key works on its own, as the tools’ letters do, or with ⌘ or ⌃. Given to an action, Space does it when you let go of it; held while you drag, it still moves around the picture, or in place the selection. Return, Escape, Tab, Delete, the arrow keys, 1 to 9, Q, and the editor’s other ⌘ keys keep what they do.", bundle: .module)
+            ),
+            HelpTopic(
+                EditorShortcut.copy.title,
+                Text("In the editor’s window, copies the picture without closing it; Return copies and closes. In place, copies and finishes, as Return does.", bundle: .module)
+            ),
+        ], topPadding: 2)
         ForEach(EditorShortcut.allCases, id: \.self) { action in
             SettingsRow(Text(verbatim: action.title)) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -47,7 +31,7 @@ struct EditorShortcutsGroup: View {
                         .validating { (key: EditorKey) in accepts(key, for: action) }
                         // The label beside it isn't tied to it, so VoiceOver would hear only "Record Shortcut".
                         .accessibilityLabel(Text(verbatim: action.title))
-                    if let notice, notice.action == action {
+                    if let notice, notice.target == action {
                         Text(notice.message)
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -64,10 +48,7 @@ struct EditorShortcutsGroup: View {
             }
             .disabled(shortcuts.isDefault)
         }
-        .onDisappear {
-            noticeTask?.cancel()
-            noticeTask = nil
-        }
+        .shortcutNotice($notice)
     }
 
     private func key(for action: EditorShortcut) -> Binding<EditorKey?> {
@@ -77,17 +58,13 @@ struct EditorShortcutsGroup: View {
     /// Gives `action` the key recorded for it, and says which actions it was taken from.
     private func record(_ key: EditorKey?, for action: EditorShortcut) {
         let taken = shortcuts.setKey(key, for: action)
-        if let message = Self.takenNotice(taken) {
-            show(message, for: action)
-        } else if notice?.action == action {
-            notice = nil
-        }
+        notice = ShortcutNotice(target: action, message: Self.takenNotice(taken))
     }
 
     /// Refuses a key the editor keeps for itself, saying under the row what the editor does with it.
     private func accepts(_ key: EditorKey, for action: EditorShortcut) -> Bool {
         guard let message = Self.keptNotice(key) else { return true }
-        show(message, for: action)
+        notice = ShortcutNotice(target: action, message: message)
         return false
     }
 
@@ -127,21 +104,8 @@ struct EditorShortcutsGroup: View {
         }
     }
 
-    private func show(_ message: String, for action: EditorShortcut) {
-        noticeTask?.cancel()
-        notice = (action, message)
-        AccessibilityNotification.Announcement(message).post()
-        noticeTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            if notice?.action == action { notice = nil }
-        }
-    }
-
     private func restoreDefaults() {
         shortcuts.restoreDefaults()
-        noticeTask?.cancel()
-        noticeTask = nil
         notice = nil
     }
 }

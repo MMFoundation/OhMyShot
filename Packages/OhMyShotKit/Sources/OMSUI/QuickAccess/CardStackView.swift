@@ -22,7 +22,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// be made, and then nothing goes.
     var fileToHandOver: ((QuickAccessItem) -> URL?)?
     var fileForDrag: ((QuickAccessItem) -> URL?)?
-    /// The codes in a screenshot, looked for as its card is made, for its menu.
+    /// The codes in the current screenshot, looked for when its card is hovered or selected.
     var findCodes: ((QuickAccessItem) async -> [FoundCode])?
     /// What the menu offers for uploading, read each time a menu opens (see `UploadMenu`).
     var uploadMenu: () -> UploadMenu = { .hidden }
@@ -43,7 +43,6 @@ final class CardStackView: NSView, NSPopoverDelegate {
     var onHold: ((UUID, CardCountdown.Hold, Bool) -> Void)?
     /// A card was clicked: the keyboard goes to it.
     var onFocus: ((UUID) -> Void)?
-    /// The pointer actively entered or left a card: gives the non-activating panel keyboard focus while hovered.
     var onPointerHover: ((UUID, Bool) -> Void)?
     /// A key of the table arrived while the panel has the keyboard; whether the stack's owner took it.
     var onKey: ((CardCommand) -> Bool)?
@@ -77,7 +76,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     var deletesImmediately = false {
         didSet {
             guard deletesImmediately != oldValue else { return }
-            for card in cards.values { card.deletesImmediately = deletesImmediately }
+            for card in cards.values where !card.isTrashing { card.deletesImmediately = deletesImmediately }
         }
     }
     /// Which buttons the cards show, and in what order (Settings › Quick Access › Customize Buttons…).
@@ -117,6 +116,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
     private var pendingOverflowPicker: Task<Void, Never>?
     /// Closes the list once the pointer has left it, the count, and the oldest card.
     private var overflowPickerWatch: Task<Void, Never>?
+    private var pointerEnteredOverflow = false
     private var clicksElsewhere: Any?
 
     /// How long the pointer rests on the oldest card before the list opens, so passing over it opens nothing.
@@ -338,20 +338,10 @@ final class CardStackView: NSView, NSPopoverDelegate {
         }
     }
 
-    func markSaved(_ id: UUID, at url: URL) {
-        cards[id]?.item.savedURL = url
-        cards[id]?.showSaved()
-    }
-
-    func markUnsaved(_ id: UUID) {
-        cards[id]?.item.savedURL = nil
-        cards[id]?.showUnsaved()
-    }
-
     #if DEBUG
     func debugShare(of id: UUID) { cards[id]?.debugShare() }
 
-    func debugOpenOverflowPicker() { showOverflowPicker() }
+    func debugOpenOverflowPicker() { showOverflowPicker(byPointer: false) }
 
     /// The tracking options of the views in the open list that follow the pointer, for checking that they answer while
     /// another app is in front.
@@ -395,7 +385,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
     }
 
     /// Shades a card moved to the Trash under "Moved to Trash" and Undo while it waits to go, or brings it back.
-    func setTrashing(_ trashing: Bool, for id: UUID) {
+    func setTrashing(_ trashing: Bool, for id: UUID, immediately: Bool? = nil) {
+        cards[id]?.deletesImmediately = immediately ?? deletesImmediately
         cards[id]?.isTrashing = trashing
         if !trashing { updatePointerHover() }
     }
@@ -421,12 +412,12 @@ final class CardStackView: NSView, NSPopoverDelegate {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        if overflowPickerIsPresented, event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+        guard let key = Self.key(of: event),
+              let command = CardKeys.command(for: key, modifiers: Self.modifiers(of: event)) else { return false }
+        if overflowPickerIsPresented, command == .releaseKeyboard {
             closeOverflowPicker()
             return true
         }
-        guard let key = Self.key(of: event),
-              let command = CardKeys.command(for: key, modifiers: Self.modifiers(of: event)) else { return false }
         return onKey?(command) ?? false
     }
 
@@ -474,7 +465,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         return window.convertToScreen(card.convert(card.bounds, to: nil))
     }
 
-    /// Shows a capture's new picture on its card.
+    /// Keeps the card's picture and saved-file identities in sync with its controller.
     func replace(_ item: QuickAccessItem) {
         cards[item.id]?.item = item
     }
@@ -484,7 +475,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         if overflowHandle.superview == nil {
             // Behind every card: its sheets peek out from behind the oldest one.
             addSubview(overflowHandle, positioned: .below, relativeTo: nil)
-            overflowHandle.onHover = { [weak self] in self?.showOverflowPicker() }
+            overflowHandle.onOpen = { [weak self] in self?.showOverflowPicker(byPointer: $0) }
         }
         if overflowHandle.isHidden, let oldest = oldestVisibleItemID.flatMap({ cards[$0] }) {
             overflowHandle.frame = Self.overflowHandleFrame(above: oldest.frame)
@@ -552,8 +543,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
         card.canDeleteFromStorage = { [weak self, weak card] in card.flatMap { self?.canDeleteFromStorage?($0.item) } ?? false }
         card.upload = currentUpload?(item)
         card.failure = currentFailure?(item)
+        card.findCodes = findCodes
         onCardCreated?(card, item)
-        if item.kind == .screenshot, let findCodes { card.lookForCodes { await findCodes(item) } }
         addSubview(card)
         cards[item.id] = card
         return card
@@ -581,14 +572,16 @@ final class CardStackView: NSView, NSPopoverDelegate {
             pendingOverflowPicker = nil
             guard id == oldestVisibleItemID, cards[id]?.isTrashing == false,
                   screenFrame(ofCard: id)?.contains(pointerLocation()) == true else { return }
-            showOverflowPicker()
+            showOverflowPicker(byPointer: true)
         }
     }
 
-    private func showOverflowPicker() {
+    private func showOverflowPicker(byPointer: Bool) {
         pendingOverflowPicker?.cancel()
         pendingOverflowPicker = nil
         guard !overflowItems.isEmpty, window?.isVisible == true else { return }
+        // The pointer can leave again before AppKit has even presented the list.
+        if byPointer { pointerEnteredOverflow = true }
         let picker = makeOverflowPicker()
         let popover = overflowPopover ?? NSPopover()
         popover.behavior = .transient
@@ -631,10 +624,16 @@ final class CardStackView: NSView, NSPopoverDelegate {
         overflowPickerWatch = nil
         if let clicksElsewhere { NSEvent.removeMonitor(clicksElsewhere) }
         clicksElsewhere = nil
-        guard presented else { return }
+        guard presented else {
+            pointerEnteredOverflow = false
+            return
+        }
+        if pointerIsNearOverflowPicker { pointerEnteredOverflow = true }
         // Another app's window is clicked without this app being in front, which a transient popover does not notice.
-        clicksElsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closeOverflowPicker() }
+        if window?.isVisible == true {
+            clicksElsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closeOverflowPicker() }
+            }
         }
         overflowPickerWatch = Task { [weak self] in await self?.closeOverflowPickerWhenLeft() }
     }
@@ -642,15 +641,14 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// Opened by the pointer, the list closes a moment after the pointer leaves it, the count, and the oldest card.
     /// Opened with VoiceOver, the pointer was never there, and it stays until something else closes it.
     private func closeOverflowPickerWhenLeft() async {
-        var wasThere = false
         var leftAt: ContinuousClock.Instant?
         while overflowPickerIsPresented, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(100))
             guard overflowPickerIsPresented, !Task.isCancelled else { return }
             if pointerIsNearOverflowPicker {
-                wasThere = true
+                pointerEnteredOverflow = true
                 leftAt = nil
-            } else if wasThere {
+            } else if pointerEnteredOverflow {
                 let since = leftAt ?? .now
                 leftAt = since
                 if ContinuousClock.now - since >= Self.overflowLeaveDelay { return closeOverflowPicker() }
@@ -829,7 +827,7 @@ final class OverflowStackHandle: NSView {
     private static let capsuleHeight: CGFloat = 20
 
     private(set) var count = 0
-    var onHover: (() -> Void)?
+    var onOpen: ((_ byPointer: Bool) -> Void)?
     /// The sheets, cut off at the top of the oldest card: below it they would show while that card fades or moves.
     private let sheetStack = CALayer()
     private let sheets = [CALayer(), CALayer()]
@@ -923,15 +921,15 @@ final class OverflowStackHandle: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         capsule.isHighlighted = true
-        onHover?()
+        onOpen?(true)
     }
 
     override func mouseExited(with event: NSEvent) { capsule.isHighlighted = false }
 
-    override func mouseDown(with event: NSEvent) { onHover?() }
+    override func mouseDown(with event: NSEvent) { onOpen?(true) }
 
     override func accessibilityPerformPress() -> Bool {
-        onHover?()
+        onOpen?(false)
         return true
     }
 

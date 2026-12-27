@@ -25,12 +25,9 @@ nonisolated enum AlignmentSnapping {
         }
         let canvas = document.canvas.standardized
 
-        var xTargets: [(x: CGFloat, minY: CGFloat, maxY: CGFloat)] = [
-            (canvas.midX, canvas.minY, canvas.maxY),
-        ]
-        var yTargets: [(y: CGFloat, minX: CGFloat, maxX: CGFloat)] = [
-            (canvas.midY, canvas.minX, canvas.maxX),
-        ]
+        typealias Target = (position: CGFloat, low: CGFloat, high: CGFloat)
+        var xTargets: [Target] = [(canvas.midX, canvas.minY, canvas.maxY)]
+        var yTargets: [Target] = [(canvas.midY, canvas.minX, canvas.maxX)]
         for item in document.items where item.id != original.id {
             let b = item.bounds(scale: scale)
             guard !b.isNull else { continue }
@@ -42,51 +39,35 @@ nonisolated enum AlignmentSnapping {
             yTargets.append((b.maxY, b.minX, b.maxX))
         }
 
-        var delta = rawDelta
-        var guides: [Guide] = []
-
-        if !axisLockedX {
-            let xEdges = [movedBounds.minX, movedBounds.midX, movedBounds.maxX]
-            var bestX: (offset: CGFloat, targetX: CGFloat, minY: CGFloat, maxY: CGFloat)?
-            for edge in xEdges {
-                for target in xTargets {
-                    let diff = target.x - edge
-                    guard abs(diff) <= threshold else { continue }
-                    if bestX == nil || abs(diff) < abs(bestX!.offset) {
-                        bestX = (diff, target.x, target.minY, target.maxY)
-                    }
+        func nearest(_ edges: [CGFloat], to targets: [Target]) -> (offset: CGFloat, target: Target)? {
+            var best: (offset: CGFloat, target: Target)?
+            for edge in edges {
+                for target in targets {
+                    let diff = target.position - edge
+                    guard abs(diff) <= threshold, abs(diff) < abs(best?.offset ?? .infinity) else { continue }
+                    best = (diff, target)
                 }
             }
-            if let bestX {
-                delta.width += bestX.offset
-                let snappedRect = movedBounds.offsetBy(dx: bestX.offset, dy: 0)
-                guides.append(Guide(
-                    start: CGPoint(x: bestX.targetX, y: min(snappedRect.minY, bestX.minY)),
-                    end: CGPoint(x: bestX.targetX, y: max(snappedRect.maxY, bestX.maxY))
-                ))
-            }
+            return best
         }
 
-        if !axisLockedY {
-            let yEdges = [movedBounds.minY, movedBounds.midY, movedBounds.maxY]
-            var bestY: (offset: CGFloat, targetY: CGFloat, minX: CGFloat, maxX: CGFloat)?
-            for edge in yEdges {
-                for target in yTargets {
-                    let diff = target.y - edge
-                    guard abs(diff) <= threshold else { continue }
-                    if bestY == nil || abs(diff) < abs(bestY!.offset) {
-                        bestY = (diff, target.y, target.minX, target.maxX)
-                    }
-                }
-            }
-            if let bestY {
-                delta.height += bestY.offset
-                let snappedRect = movedBounds.offsetBy(dx: delta.width - rawDelta.width, dy: bestY.offset)
-                guides.append(Guide(
-                    start: CGPoint(x: min(snappedRect.minX, bestY.minX), y: bestY.targetY),
-                    end: CGPoint(x: max(snappedRect.maxX, bestY.maxX), y: bestY.targetY)
-                ))
-            }
+        let x = axisLockedX ? nil : nearest([movedBounds.minX, movedBounds.midX, movedBounds.maxX], to: xTargets)
+        let y = axisLockedY ? nil : nearest([movedBounds.minY, movedBounds.midY, movedBounds.maxY], to: yTargets)
+        let dx = x?.offset ?? 0, dy = y?.offset ?? 0
+        let delta = CGSize(width: rawDelta.width + dx, height: rawDelta.height + dy)
+        let snapped = movedBounds.offsetBy(dx: dx, dy: dy)
+        var guides: [Guide] = []
+        if let target = x?.target {
+            guides.append(Guide(
+                start: CGPoint(x: target.position, y: min(snapped.minY, target.low)),
+                end: CGPoint(x: target.position, y: max(snapped.maxY, target.high))
+            ))
+        }
+        if let target = y?.target {
+            guides.append(Guide(
+                start: CGPoint(x: min(snapped.minX, target.low), y: target.position),
+                end: CGPoint(x: max(snapped.maxX, target.high), y: target.position)
+            ))
         }
 
         return (delta, guides)

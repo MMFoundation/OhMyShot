@@ -5,7 +5,7 @@ import Foundation
 /// and copies them as it does Vision's.
 public enum MarkdownTables {
     public static func tables(in text: String) -> [OCRTable] {
-        let lines = text.components(separatedBy: .newlines)
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var tables: [OCRTable] = []
         var fence: Substring?
         var index = 0
@@ -66,34 +66,49 @@ public enum MarkdownTables {
         return parts.count
     }
 
-    /// A row's cells, trimmed, without the pipes at its ends. A pipe escaped (`\|`) or inside a code span is text.
+    /// A row's cells, trimmed, without the pipes at its ends. Escaped pipes are text. We also
+    /// accept unescaped pipes in code spans, which some models use in place of Markdown escapes.
     static func cells(of line: String) -> [String] {
-        var row = line.trimmingCharacters(in: .whitespaces)
+        var row = line.trimmingCharacters(in: .whitespaces)[...]
         if row.hasPrefix("|") { row.removeFirst() }
-        if row.hasSuffix("|"), !row.hasSuffix("\\|") { row.removeLast() }
+        // An unmatched run is literal. Record the last of each length to avoid searching the
+        // rest of the line again for each possible opening delimiter.
+        var lastRun: [Int: String.Index] = [:]
+        for run in row.ranges(of: /`+/) { lastRun[row[run].count] = run.lowerBound }
         var cells: [String] = []
         var cell = ""
-        var inCode = false
-        var escaped = false
-        for character in row {
-            if escaped {
-                // "\|" is a pipe in the cell; any other escape stays as written.
-                if character != "|" { cell.append("\\") }
-                cell.append(character)
-                escaped = false
-            } else if character == "\\" {
-                escaped = true
-            } else if character == "`" {
-                inCode.toggle()
-                cell.append(character)
-            } else if character == "|", !inCode {
+        var codeTicks = 0
+        while let first = row.first {
+            if first == "\\" {
+                let slashes = row.prefix { $0 == "\\" }
+                row = row[slashes.endIndex...]
+                if row.first == "|" {
+                    // Each pair gives one literal backslash. An odd final one escapes the pipe.
+                    cell += slashes.prefix(slashes.count / 2)
+                    if !slashes.count.isMultiple(of: 2) { cell.append(row.removeFirst()) }
+                } else {
+                    cell += slashes
+                    if codeTicks == 0, row.first == "`", !slashes.count.isMultiple(of: 2) { cell.append(row.removeFirst()) }
+                }
+            } else if first == "`" {
+                let run = row.prefix { $0 == "`" }
+                let length = run.count
+                if length == codeTicks {
+                    codeTicks = 0
+                } else if codeTicks == 0, let last = lastRun[length], last > run.startIndex {
+                    codeTicks = length
+                }
+                cell += run
+                row = row[run.endIndex...]
+            } else if first == "|", codeTicks == 0 {
+                row.removeFirst()
                 cells.append(cell.trimmingCharacters(in: .whitespaces))
+                if row.isEmpty { return cells }
                 cell = ""
             } else {
-                cell.append(character)
+                cell.append(row.removeFirst())
             }
         }
-        if escaped { cell.append("\\") }
         cells.append(cell.trimmingCharacters(in: .whitespaces))
         return cells
     }

@@ -18,9 +18,6 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     /// The background's adjustments, while their popover is open.
     private var adjustments: BackdropAdjustments?
     private weak var adjustPopover: NSPopover?
-    /// The last click on a tool's chip and whether it took the tool's lock off, so the second click of a double-click
-    /// keeps a lock it took off off and locks a tool it picked up, even one Settings keep in hand.
-    private var firstClick: (tool: AnnotationTool, at: ContinuousClock.Instant, unlocked: Bool)?
 
     private static let railInset: CGFloat = 12
     /// The band along the bottom where the capsule rests when nothing is selected.
@@ -39,7 +36,10 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         rail.toolPreferences = session.toolPreferences
         rail.select(session.tool, locked: session.isToolLocked)
         rail.onSelect = { [weak self] tool in self?.choose(tool) }
-        rail.onLock = { [weak self] tool in self?.lock(tool) }
+        rail.onLock = { [weak self] tool, trigger in
+            guard let self else { return }
+            canvas.toggleToolLock(tool, trigger: trigger, from: rail)
+        }
         rail.keyedColors = { [weak self] in self?.canvas.keyedColors ?? [] }
         rail.markTarget = canvas
         capsule.bind(to: session, canvas: canvas) { [weak self] in self?.refreshCapsule() }
@@ -85,25 +85,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         } else {
             session.tool = tool
         }
-        firstClick = (tool, .now, unlocks)
-        window?.makeFirstResponder(canvas)
-    }
-
-    /// A double-click on a chip keeps its tool in hand, unless its first click took the lock off; VoiceOver's Lock Tool
-    /// and Unlock Tool, with no click before them, turn the lock over.
-    private func lock(_ tool: AnnotationTool) {
-        guard tool.isPutDownAfterMark else { return }
-        canvas.cancelSpaceTap()
-        let recent = firstClick.flatMap { $0.tool == tool && $0.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) ? $0 : nil }
-        firstClick = nil
-        if recent?.unlocked ?? (session.tool == tool && session.isToolLocked) {
-            session.isToolLocked = false
-            VoiceOver.announce(String(localized: "\(tool.name) unlocked", bundle: .module), from: rail)
-        } else {
-            session.lockTool(tool)
-            VoiceOver.announce(String(localized: "\(tool.name) locked", bundle: .module), from: rail)
-        }
-        window?.makeFirstResponder(canvas)
+        canvas.recordToolClick(tool, unlocked: unlocks)
     }
 
     private func sessionChanged(_ event: AnnotationSession.Event) {
@@ -151,10 +133,6 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         if session.tool != .background { session.tool = .background }
         layoutSubtreeIfNeeded()
         guard let chip = capsule.adjustChip else { return }
-        if let adjustPopover, adjustPopover.isShown {
-            adjustments?.focusWatermark()
-            return
-        }
         showAdjustments(from: chip, focusingWatermark: true)
     }
 
@@ -226,8 +204,13 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     }
 
     private func showPresets(from chip: NSView) {
-        let presets = BackdropPresets.shared
+        let menu = presetsMenu(.shared)
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: chip.isFlipped ? chip.bounds.maxY + 4 : -4), in: chip)
+    }
+
+    func presetsMenu(_ presets: BackdropPresets) -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let current = session.document.backdrop
         for preset in presets.choices {
             let item = NSMenuItem(title: preset.name, action: #selector(applyPreset(_:)), keyEquivalent: "")
@@ -270,7 +253,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         }
         automatic.submenu = automaticMenu
         menu.addItem(automatic)
-        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: chip.isFlipped ? chip.bounds.maxY + 4 : -4), in: chip)
+        return menu
     }
 
     @objc private func applyPreset(_ sender: NSMenuItem) {
@@ -309,7 +292,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     private static func suggestedName(for backdrop: Backdrop) -> String {
         switch backdrop.fill {
         case .clear: String(localized: "Transparent", bundle: .module)
-        case .gradient(let gradient): StyleCapsule.name(of: gradient)
+        case .gradient(let gradient): gradient.title
         case .color: String(localized: "Color", bundle: .module)
         case .blur: String(localized: "Blurred Capture", bundle: .module)
         case .picture: String(localized: "Picture", bundle: .module)
@@ -350,16 +333,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         if let selection = canvas.selectionFrame, !session.selection.isEmpty {
             let minX = rail.frame.maxX + 8
             let x = max(min(max(selection.midX - size.width / 2, minX), bounds.maxX - 8 - size.width), minX)
-            var y = selection.maxY + 10
-            if y + size.height > bounds.maxY - 8 {
-                y = selection.minY - 10 - size.height
-                if y < 8 { y = bounds.maxY - 8 - size.height }
-            }
-            // A highlight's capsule would cover the line under it, the next one to highlight.
-            if selectsTextHighlight,
-               let clear = Self.top(of: size, at: x, beside: selection, clearOf: canvas.textLineFrames, within: 8...(bounds.maxY - 8)) {
-                y = clear
-            }
+            let y = Self.capsuleTop(of: size, at: x, beside: selection, clearOf: selectsTextHighlight ? canvas.textLineFrames : [], height: bounds.height)
             frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         } else {
             frame = CGRect(x: Self.railInset, y: bounds.maxY - 12 - size.height, width: size.width, height: size.height)
@@ -392,6 +366,18 @@ final class EditorContentView: NSView, NSPopoverDelegate {
 }
 
 extension EditorContentView {
+    static func capsuleTop(of size: CGSize, at x: CGFloat, beside selection: CGRect, clearOf lines: [CGRect], height: CGFloat) -> CGFloat {
+        let bottom = floor(height) - 8
+        guard bottom >= size.height + 8 else { return max(0, (height - size.height) / 2) }
+        if !lines.isEmpty, let clear = top(of: size, at: x, beside: selection, clearOf: lines, within: 8...bottom) {
+            return clear
+        }
+        let below = max(8, selection.maxY + 10)
+        if below + size.height <= bottom { return below }
+        let above = selection.minY - 10 - size.height
+        return above < 8 ? bottom - size.height : min(above, bottom - size.height)
+    }
+
     /// The top of a capsule of `size` at `x` beside `selection` that covers none of `lines` (with 6 pt to
     /// spare): 10 pt below the selection, or past the lines under it to the first gap that holds it; or as
     /// much above, past the lines over it; whichever is nearer, below when they tie. Nil when neither fits
@@ -400,10 +386,10 @@ extension EditorContentView {
         let spare: CGFloat = 6
         let inTheWay = lines.filter { $0.maxX > x && $0.minX < x + size.width }
         func covered(at top: CGFloat) -> [CGRect] {
-            inTheWay.filter { $0.maxY + spare > top && $0.minY - spare < top + size.height }
+            inTheWay.filter { $0.maxY + spare > top && $0.minY - spare - size.height < top }
         }
         var below: CGFloat?
-        var top = selection.maxY + 10
+        var top = max(limits.lowerBound, selection.maxY + 10)
         while top + size.height <= limits.upperBound {
             guard let lowest = covered(at: top).map(\.maxY).max() else {
                 below = top
@@ -412,7 +398,7 @@ extension EditorContentView {
             top = lowest + spare
         }
         var above: CGFloat?
-        top = selection.minY - 10 - size.height
+        top = min(limits.upperBound - size.height, selection.minY - 10 - size.height)
         while top >= limits.lowerBound {
             guard let highest = covered(at: top).map(\.minY).min() else {
                 above = top

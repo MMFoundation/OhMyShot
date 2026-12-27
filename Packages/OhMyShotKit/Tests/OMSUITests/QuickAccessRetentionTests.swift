@@ -22,7 +22,14 @@ struct QuickAccessRetentionTests {
         return copy
     }
 
-    private func staleExportScenario(tracking: Tracking, rewritesCurrentDestination: Bool) async throws {
+    private func alias(of destination: URL, in folder: URL, named name: String = "folder-alias") throws -> URL {
+        let link = folder.appending(path: name)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        return link.appending(path: destination.lastPathComponent)
+    }
+
+    @Test(arguments: [Tracking.visible, .recentlyClosed, .untracked], [false, true])
+    func staleExportOnlyInvalidatesTheOverwrittenCopy(tracking: Tracking, rewritesCurrentDestination: Bool) async throws {
         let newerContents = Data([2])
         let olderContents = Data([1])
         let failure = ExportFailure(cause: .diskFull, summary: "A later save failed", detail: "The disk is full.")
@@ -49,9 +56,7 @@ struct QuickAccessRetentionTests {
 
             let olderDestination: URL
             if rewritesCurrentDestination {
-                let alias = folder.appending(path: "folder-alias")
-                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
-                olderDestination = alias.appending(path: currentDestination.lastPathComponent)
+                olderDestination = try alias(of: currentDestination, in: folder)
             } else {
                 olderDestination = folder.appending(path: "older-export.png")
             }
@@ -63,13 +68,7 @@ struct QuickAccessRetentionTests {
             if !rewritesCurrentDestination {
                 #expect(try Data(contentsOf: currentDestination) == newerContents)
             }
-            if tracking == .recentlyClosed {
-                cards.restoreRecentlyClosed()
-            } else if tracking == .untracked {
-                cards.restore(try #require(history.item(id: capture.id)), on: 0)
-            }
-
-            let restored = try #require(cards.item(capture.id))
+            let restored = try restoredCard(tracking, for: capture.id, in: cards, history: history)
             #expect(restored.savedURL == (rewritesCurrentDestination ? nil : currentDestination))
             if tracking == .visible { #expect(cards.failure(for: capture.id) == failure) }
         }
@@ -220,6 +219,55 @@ struct QuickAccessRetentionTests {
         }
     }
 
+    @Test func unfoldedSavedCardShowsFinderUntilItsPictureChanges() async throws {
+        var revealed: URL?
+        var close = true
+        try await fixture.withHistory(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(closesAfterAction: close) }
+            actions.reveal = { revealed = $0.validatedSavedURL }
+        }) { cards, history, make in
+            let older = try make(), newer = try make()
+            let entry = try #require(history.item(id: older.id))
+            let export = try Self.savedCopy(of: older, named: "saved.png")
+            let stack = CardStackView()
+            stack.pointerLocation = { .zero }
+            stack.animatesLayout = false
+            stack.onCardCreated = cards.restoreCardPresentation
+            cards.maximumCards = 1
+            cards.insertIntoStack(older)
+            stack.show(cards.visibleItems, entering: nil)
+            let original = try #require(stack.subviews.compactMap { $0 as? CaptureCardView }.first)
+            cards.holdForRecovery(older.id) {}
+            #expect(original.closesAfterAction?() == false)
+            cards.markSaved(older.id, at: export)
+            stack.replace(try #require(cards.item(older.id)))
+            #expect(original.closesAfterAction?() == true)
+            close = false
+            #expect(original.closesAfterAction?() == false)
+
+            cards.insertIntoStack(newer)
+            stack.show(cards.visibleItems, overflow: cards.overflowItems, entering: nil)
+            #expect(cards.selectOverflowItem(older.id))
+            stack.show(cards.visibleItems, overflow: cards.overflowItems, entering: nil)
+            let restored = try #require(stack.subviews.compactMap { $0 as? CaptureCardView }
+                .first { $0.item.id == older.id && $0 !== original })
+            restored.setHovering(true)
+            #expect(restored.saveButton.title == String(localized: "Saved", bundle: .module))
+            #expect(restored.saveButton.symbolName == "checkmark")
+            #expect(restored.saveButton.toolTip == String(localized: "Show in Finder", bundle: .module))
+            #expect(restored.accessibilityValue() as? String == restored.saveButton.title)
+            cards.perform(.save, on: restored.item, keyed: true)
+            #expect(revealed == export)
+
+            await cards.pictureChanged(entry, savedCopyIsStale: true) { older.thumbnail }?.value
+            stack.replace(try #require(cards.item(older.id)))
+            #expect(restored.saveButton.title == String(localized: "Save", bundle: .module))
+            #expect(restored.saveButton.symbolName == "square.and.arrow.down")
+            #expect(restored.saveButton.toolTip == nil)
+            #expect(restored.accessibilityValue() == nil)
+        }
+    }
+
     @Test func returningVisiblePendingTrashCardKeepsUndoAndUndoClearsIt() async throws {
         try await fixture(configure: { actions in
             actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
@@ -255,19 +303,26 @@ struct QuickAccessRetentionTests {
         }
     }
 
-    @Test func overflowHandleCanBeActivatedAccessibly() {
+    @Test func overflowHandleDistinguishesPointerActivationFromVoiceOver() throws {
         let handle = OverflowStackHandle(frame: .zero)
-        var pressed = false
-        handle.onHover = { pressed = true }
+        var byPointer: [Bool] = []
+        handle.onOpen = { byPointer.append($0) }
         #expect(handle.accessibilityPerformPress())
-        #expect(pressed)
+        #expect(byPointer == [false])
+        let entered = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        handle.mouseEntered(with: entered)
+        #expect(byPointer == [false, true])
     }
 
     @Test func overflowPickerPausesVisibleAndOverflowCardsUntilItCloses() async throws {
         var held = Set<UUID>(), released = Set<UUID>()
-        try await fixture { cards, make in
+        try await fixture { _, make in
             let visible = try make(), older = try make(), newer = try make()
             let stack = CardStackView()
+            stack.pointerLocation = { .zero }
             stack.onHold = { id, hold, isHeld in
                 #expect(hold == .overflowPicker)
                 if isHeld { held.insert(id) } else { released.insert(id) }
@@ -280,7 +335,41 @@ struct QuickAccessRetentionTests {
             #expect(released == [older.id])
             stack.closeOverflowPicker()
             #expect(released == [visible.id, older.id, newer.id])
-            cards.dismissAll()
+        }
+    }
+
+    @Test func leavingBeforeTheFirstOverflowWatchTickReleasesEveryCard() async throws {
+        try await fixture { _, make in
+            let panel = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 400, height: 400),
+                                styleMask: .borderless, backing: .buffered, defer: true)
+            let stack = CardStackView()
+            panel.contentView = stack
+            defer { stack.closeOverflowPicker() }
+            let visible = try make(), older = try make()
+            var held = Set<UUID>()
+            stack.onHold = { id, hold, active in
+                guard hold == .overflowPicker else { return }
+                if active { held.insert(id) } else { held.remove(id) }
+            }
+            var pointer = CGPoint.zero
+            stack.pointerLocation = { pointer }
+            stack.animatesLayout = false
+            stack.show([visible], overflow: [older], entering: nil)
+            let card = try #require(stack.screenFrame(ofCard: visible.id))
+            pointer = CGPoint(x: card.midX, y: card.maxY + 5)
+            stack.popoverWillShow(Notification(name: NSPopover.willShowNotification))
+            #expect(held == [visible.id, older.id])
+            pointer = CGPoint(x: card.maxX + 600, y: card.midY)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while stack.isOverflowPickerPresented, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(!stack.isOverflowPickerPresented && held.isEmpty)
+
+            // With no pointer at the handle or list, VoiceOver keeps the picker open.
+            stack.popoverWillShow(Notification(name: NSPopover.willShowNotification))
+            try await Task.sleep(for: .milliseconds(650))
+            #expect(stack.isOverflowPickerPresented && held == [visible.id, older.id])
         }
     }
 
@@ -316,10 +405,12 @@ struct QuickAccessRetentionTests {
         }
     }
 
-    @Test func escapeClosesTheOverflowListBeforeHandingTheKeysBack() async throws {
-        try await fixture { cards, make in
+    @Test(arguments: [false, true])
+    func escapeClosesTheOverflowListBeforeHandingTheKeysBack(capsLock: Bool) async throws {
+        try await fixture { _, make in
             let visible = try make(), older = try make()
             let stack = CardStackView()
+            stack.pointerLocation = { .zero }
             var keys: [CardCommand] = []
             stack.onKey = { keys.append($0); return true }
             var released = false
@@ -327,7 +418,7 @@ struct QuickAccessRetentionTests {
             stack.show([visible], overflow: [older], entering: nil)
             stack.popoverWillShow(Notification(name: NSPopover.willShowNotification))
             let escape = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                with: .keyDown, location: .zero, modifierFlags: capsLock ? .capsLock : [], timestamp: 0, windowNumber: 0, context: nil,
                 characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
             ))
             stack.keyDown(with: escape)
@@ -335,7 +426,6 @@ struct QuickAccessRetentionTests {
             #expect(keys.isEmpty)
             stack.keyDown(with: escape)
             #expect(keys == [.releaseKeyboard])
-            cards.dismissAll()
         }
     }
 
@@ -417,6 +507,8 @@ struct QuickAccessRetentionTests {
     @Test(arguments: [false, true])
     func trashLeavesACopySavedFromHistory(cardSavedFirst: Bool) async throws {
         var revealed: URL?, trashed: QuickAccessItem?
+        let (closed, announceClosed) = AsyncStream<UUID>.makeStream()
+        defer { announceClosed.finish() }
         try await fixture(configure: { actions in
             actions.save = { item, _ in
                 do { return .saved(try Self.savedCopy(of: item, named: "card.png")) }
@@ -424,14 +516,15 @@ struct QuickAccessRetentionTests {
             }
             actions.reveal = { revealed = $0.savedURL ?? $0.fileURL }
             actions.moveToTrash = { trashed = $0 }
-            actions.closed = { _ in }
+            actions.closed = { announceClosed.yield($0.id) }
         }) { cards, make in
             let capture = try make()
             let folder = capture.fileURL.deletingLastPathComponent()
             cards.insertIntoStack(capture)
             if cardSavedFirst {
-                cards.perform(.save, on: capture, keyed: false)
-                for _ in 0..<20 { await Task.yield() }
+                cards.showExportFailure = { Issue.record("Unexpected saving failure: \($0)") }
+                cards.perform(.save, on: capture, keyed: true)
+                try #require(await waitForEvent(from: AsyncEventReader(closed)) == capture.id)
                 #expect(cards.item(capture.id) == nil)
                 cards.insertIntoStack(try #require(cards.takeRecentlyClosed()))
             }
@@ -449,9 +542,7 @@ struct QuickAccessRetentionTests {
 
     @Test func overflowCapturesStayHeldRegardlessOfHistoryExpiry() async throws {
         try await fixture { cards, make in
-            let seed = try make()
-            let store = HistoryStore(directory: seed.fileURL.deletingLastPathComponent())
-            store.delete(try #require(store.item(forFileAt: seed.fileURL)))
+            let store = HistoryStore(directory: make.history.directory)
             let now = Date.now, old = now.addingTimeInterval(-2 * 86_400)
             let entries = try ["displaced", "visible"].map { name in
                 try store.add(data: Data([0]), name: name, fileExtension: "png", kind: .screenshot,
@@ -459,7 +550,7 @@ struct QuickAccessRetentionTests {
             }
             cards.maximumCards = 1
             for entry in entries {
-                cards.insertIntoStack(QuickAccessItem(entry, fileURL: store.fileURL(for: entry), thumbnail: seed.thumbnail, displayID: 0))
+                cards.insertIntoStack(QuickAccessItem(entry, fileURL: store.fileURL(for: entry), thumbnail: make.thumbnail, displayID: 0))
             }
             #expect(store.removeExpired(retention: .never, keeping: cards.heldCaptureIDs(for: .never), now: now) == 0)
             #expect(store.removeExpired(retention: .oneDay, keeping: cards.heldCaptureIDs(for: .oneDay), now: now) == 0)
@@ -491,6 +582,18 @@ struct QuickAccessRetentionTests {
         }
     }
 
+    private func replaceWithRedaction(_ entry: HistoryItem, in store: HistoryStore, cards: QuickAccessController) throws -> Task<Void, Never> {
+        let context = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let png = try ImageExporter.encoded(try #require(context.makeImage()), as: .png)
+        let changed = try store.replaceImage(of: entry, with: png, pixelWidth: 4, pixelHeight: 4, annotations: Data())
+        return try #require(cards.pictureChanged(changed, savedCopyIsStale: true) {
+            await HistoryStore.cardThumbnail(of: png, maxPixels: QuickAccessItem.thumbnailPixels)
+        })
+    }
+
     @Test(arguments: [false, true])
     func editedRecentlyClosedCardNeverRestoresItsOldPixels(restoreDuringDecode: Bool) async throws {
         try await fixture(configure: { $0.closed = { _ in } }) { cards, make in
@@ -501,25 +604,23 @@ struct QuickAccessRetentionTests {
             cards.insertIntoStack(first)
             cards.dismiss(first.id)
             if restoreDuringDecode { cards.insertIntoStack(other) }
+            // Cancellation alone must not complete the first decode before the new pixels arrive.
             var release: CheckedContinuation<CGImage?, Never>?
             let (began, beganDecoding) = AsyncStream<Void>.makeStream()
             let oldUpdate = try #require(cards.pictureChanged(entry, savedCopyIsStale: true) {
-                await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return nil }
+                return await withCheckedContinuation { continuation in
                     release = continuation
-                    beganDecoding.finish()
+                    beganDecoding.yield(())
                 }
             })
-            for await _ in began {}
-            let context = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.setFillColor(gray: 0, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-            let redacted = try #require(context.makeImage())
-            let png = try ImageExporter.encoded(redacted, as: .png)
-            let changed = try store.replaceImage(of: entry, with: png, pixelWidth: 4, pixelHeight: 4, annotations: Data())
-            let update = try #require(cards.pictureChanged(changed, savedCopyIsStale: true) {
-                await HistoryStore.cardThumbnail(of: png, maxPixels: QuickAccessItem.thumbnailPixels)
-            })
+            defer {
+                oldUpdate.cancel()
+                release?.resume(returning: nil)
+                beganDecoding.finish()
+            }
+            try #require(await waitForEvent(from: AsyncEventReader(began)) != nil)
+            let update = try replaceWithRedaction(entry, in: store, cards: cards)
             if restoreDuringDecode {
                 let pending = try #require(cards.takeRecentlyClosed())
                 #expect(pending.thumbnail !== first.thumbnail)
@@ -529,6 +630,7 @@ struct QuickAccessRetentionTests {
             cards.markSaved(entry.id, at: saved)
             await update.value
             release?.resume(returning: first.thumbnail)
+            release = nil
             await oldUpdate.value
             let current = try #require(restoreDuringDecode ? cards.item(entry.id) : cards.takeRecentlyClosed())
             #expect(current.thumbnail.width == 4 && current.thumbnail.height == 4)
@@ -546,15 +648,7 @@ struct QuickAccessRetentionTests {
             cards.insertIntoStack(first)
             cards.insertIntoStack(newer)
 
-            let context = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.setFillColor(gray: 0, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-            let png = try ImageExporter.encoded(try #require(context.makeImage()), as: .png)
-            let changed = try store.replaceImage(of: entry, with: png, pixelWidth: 4, pixelHeight: 4, annotations: Data())
-            let update = try #require(cards.pictureChanged(changed, savedCopyIsStale: true) {
-                await HistoryStore.cardThumbnail(of: png, maxPixels: QuickAccessItem.thumbnailPixels)
-            })
+            let update = try replaceWithRedaction(entry, in: store, cards: cards)
             await update.value
 
             #expect(cards.overflowItems.first?.id == first.id)
@@ -595,12 +689,7 @@ struct QuickAccessRetentionTests {
             case .none:
                 #expect(tracking == .untracked)
             }
-            if tracking == .recentlyClosed {
-                cards.restoreRecentlyClosed()
-            } else if tracking == .untracked {
-                cards.restore(entry, on: 0)
-            }
-            let restored = try #require(cards.item(capture.id))
+            let restored = try restoredCard(tracking, for: capture.id, in: cards, history: history, entry: entry)
             #expect(restored.savedURL == nil)
             #expect(restored.ownSavedURL == export)
 
@@ -634,13 +723,7 @@ struct QuickAccessRetentionTests {
             cards.markSaved(capture.id, at: owned, byCard: true)
             setTracking(tracking, for: capture.id, in: cards)
             cards.markSaved(capture.id, at: replacement)
-            if tracking == .recentlyClosed {
-                cards.restoreRecentlyClosed()
-            } else if tracking == .untracked {
-                cards.restore(try #require(history.item(id: capture.id)), on: 0)
-            }
-
-            let restored = try #require(cards.item(capture.id))
+            let restored = try restoredCard(tracking, for: capture.id, in: cards, history: history)
             #expect(restored.savedURL == replacement)
             #expect(restored.ownSavedURL == nil)
             cards.perform(.moveToTrash, on: restored, keyed: false)
@@ -654,6 +737,17 @@ struct QuickAccessRetentionTests {
         guard tracking != .visible else { return }
         cards.dismiss(id)
         if tracking == .untracked { _ = cards.takeRecentlyClosed() }
+    }
+
+    private func restoredCard(
+        _ tracking: Tracking, for id: UUID, in cards: QuickAccessController, history: HistoryStore, entry: HistoryItem? = nil
+    ) throws -> QuickAccessItem {
+        switch tracking {
+        case .visible: break
+        case .recentlyClosed: cards.restoreRecentlyClosed()
+        case .untracked: cards.restore(try #require(entry ?? history.item(id: id)), on: 0)
+        }
+        return try #require(cards.item(id))
     }
 
     @Test(arguments: [false, true])
@@ -681,29 +775,9 @@ struct QuickAccessRetentionTests {
 
             let external: URL
             if replacesSameFile {
-                let alias = folder.appending(path: "folder-alias")
-                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
-                external = alias.appending(path: owned.lastPathComponent)
+                external = try alias(of: owned, in: folder)
             } else {
                 external = folder.appending(path: "external.png")
-            }
-
-            let (startedEvents, announceStarted) = AsyncStream<Void>.makeStream()
-            let startedReader = AsyncEventReader(startedEvents)
-            let gate = AsyncSaveOutcomeGate()
-            let exportTask = Task {
-                announceStarted.yield(())
-                let outcome = await gate.wait()
-                if let destination = outcome.url {
-                    cards.markSaved(capture.id, at: destination, isCurrent: false)
-                }
-            }
-            guard await waitForEvent(from: startedReader) != nil else {
-                await gate.complete(.cancelled)
-                _ = await exportTask.value
-                #expect(Bool(false), "The external export did not start")
-                announceStarted.finish()
-                return
             }
 
             let entry = try #require(history.item(id: capture.id))
@@ -713,9 +787,7 @@ struct QuickAccessRetentionTests {
             #expect(cards.item(capture.id)?.ownSavedURL == owned)
 
             try Data([2]).write(to: external)
-            await gate.complete(.saved(external))
-            await exportTask.value
-            announceStarted.finish()
+            cards.markSaved(capture.id, at: external, isCurrent: false)
 
             let card = try #require(cards.item(capture.id))
             #expect(card.savedURL == nil)
@@ -727,16 +799,6 @@ struct QuickAccessRetentionTests {
             #expect(FileManager.default.fileExists(atPath: external.path))
             #expect(FileManager.default.fileExists(atPath: owned.path) == replacesSameFile)
         }
-    }
-
-    @Test(arguments: [Tracking.visible, .recentlyClosed, .untracked])
-    func staleExportOverwritingCurrentSavedCopyInvalidatesIt(tracking: Tracking) async throws {
-        try await staleExportScenario(tracking: tracking, rewritesCurrentDestination: true)
-    }
-
-    @Test(arguments: [Tracking.visible, .recentlyClosed, .untracked])
-    func staleExportAtDistinctPathPreservesCurrentSavedCopy(tracking: Tracking) async throws {
-        try await staleExportScenario(tracking: tracking, rewritesCurrentDestination: false)
     }
 
     @Test func staleSamePathOverwriteSaveAndCloseExportsLatestHistoryBytes() async throws {
@@ -788,9 +850,7 @@ struct QuickAccessRetentionTests {
             cards.markSaved(capture.id, at: currentDestination)
             #expect(cards.item(capture.id)?.savedURL == currentDestination)
 
-            let alias = folder.appending(path: "export-alias")
-            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
-            let staleDestination = alias.appending(path: currentDestination.lastPathComponent)
+            let staleDestination = try alias(of: currentDestination, in: folder, named: "export-alias")
             let staleExport = await AtomicFileCopy.save(olderSource, as: staleDestination)
             #expect(staleExport.url == staleDestination)
             #expect(try Data(contentsOf: staleDestination) == olderContents)
@@ -799,7 +859,7 @@ struct QuickAccessRetentionTests {
             #expect(try Data(contentsOf: capture.fileURL) == latestContents)
 
             let card = try #require(
-                cards.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }
+                cards.stack?.subviews.compactMap { $0 as? CaptureCardView }
                     .first(where: { $0.item.id == capture.id })
             )
             card.setHovering(false)
@@ -877,9 +937,7 @@ struct QuickAccessRetentionTests {
             let owned = folder.appending(path: "automatic-export.mp4")
             let external: URL
             if replacesSameFile {
-                let alias = folder.appending(path: "folder-alias")
-                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
-                external = alias.appending(path: owned.lastPathComponent)
+                external = try alias(of: owned, in: folder)
             } else {
                 external = folder.appending(path: "studio-export.mp4")
             }
@@ -923,7 +981,6 @@ struct QuickAccessRetentionTests {
     func removalAndTrashClearSessionSavedMetadata(trash: Bool) async throws {
         try await fixture.withHistory(configure: { actions in
             actions.closed = { _ in }
-            actions.moveToTrash = { _ in }
         }) { cards, history, make in
             defer { cards.dismissAll() }
             let capture = try make()

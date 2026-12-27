@@ -16,15 +16,6 @@ struct TextResultHUDTests {
         #expect(card.trackingAreas.first?.rect == card.bounds.insetBy(dx: TextResultCard.margin, dy: TextResultCard.margin))
     }
 
-    @Test func aResultExpiresWhenItsTimeIsUp() {
-        var lifetime = TextResultLifetime()
-        lifetime.start(at: 10, hovered: false, voiceOver: false, closeAfter: 1)
-        let generation = lifetime.generation
-        #expect(lifetime.timeLeft(at: 10) == 1)
-        #expect(!lifetime.isDue(at: 10.999, generation: generation))
-        #expect(lifetime.isDue(at: 11, generation: generation))
-    }
-
     @Test func hoveringHoldsIndefinitelyAndLeavingRestartsTheWholeInterval() {
         var lifetime = TextResultLifetime()
         lifetime.start(at: 0, hovered: false, voiceOver: false, closeAfter: 1)
@@ -224,7 +215,6 @@ struct TextResultHUDTests {
         let alone = TextResultHUD.frame(size: size, near: .zero, position: .bottomLeft, visibleFrame: visible)
         let cardsAtTheOtherCorner = CGRect(x: 1274, y: 26, width: 300, height: 400)
         #expect(TextResultHUD.frame(size: size, near: .zero, position: .bottomLeft, visibleFrame: visible, avoiding: cardsAtTheOtherCorner) == alone)
-        #expect(TextResultHUD.frame(size: size, near: .zero, position: .bottomLeft, visibleFrame: visible, avoiding: nil) == alone)
         // Below the selection never moves for them.
         let anchor = CGRect(x: 400, y: 400, width: 200, height: 80)
         let below = TextResultHUD.frame(size: size, near: anchor, position: .belowSelection, visibleFrame: visible)

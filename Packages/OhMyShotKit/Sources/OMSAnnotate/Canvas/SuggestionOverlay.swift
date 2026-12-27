@@ -22,7 +22,6 @@ final class SuggestionOverlay {
         for layer in [halo, outline] {
             layer.fillColor = nil
             layer.isHidden = true
-            layer.actions = ["path": NSNull(), "hidden": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
         }
         outline.lineDashPattern = [4, 3]
     }

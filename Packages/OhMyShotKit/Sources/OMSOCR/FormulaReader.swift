@@ -73,23 +73,26 @@ public final class FormulaReader: @unchecked Sendable {
         let state = decoder.makeState()
 
         var ids: [Int] = []
-        var last = d.start
+        guard var last = Int32(exactly: d.start) else { throw FormulaError.badPack("the decoder's start token is out of range") }
         var ending = FormulaReading.Ending.cacheFull
         for step in 0..<d.cache {
             try Task.checkCancellation()
-            token[0] = NSNumber(value: Int32(last))
+            token[0] = NSNumber(value: last)
             position[0] = NSNumber(value: Int32(step))
             mask.withUnsafeMutableBytes { bytes, _ in bytes.storeBytes(of: Self.shown, toByteOffset: step * 2, as: UInt16.self) }
             let output = try await decoder.prediction(from: inputs, using: state)
             guard let next = output.featureValue(for: d.next)?.multiArrayValue, next.count > 0 else {
                 throw FormulaError.unexpectedOutput("the decoder gave no \(d.next)")
             }
-            last = next[0].intValue
+            guard let predicted = Int32(exactly: next[0]), tokens.tokens.indices.contains(Int(predicted)) else {
+                throw FormulaError.unexpectedOutput("the decoder gave an invalid token")
+            }
+            last = predicted
             if last == d.end {
                 ending = .end
                 break
             }
-            ids.append(last)
+            ids.append(Int(last))
             if FormulaTokens.repeats(ids, times: d.repeats.times, longest: d.repeats.longest) {
                 ending = .repeats
                 break
@@ -118,39 +121,24 @@ extension FormulaReader {
 
     /// The formulas in `regions` of `image` (as `LayoutFinder` found them; the tables and charts among them left out),
     /// each read as LaTeX, as above.
+    @concurrent
     public func formulas(in image: CGImage, regions: [LayoutFinder.Region], deadline: Duration = .seconds(30)) async throws -> [FormulaMerge.Formula] {
-        let regions = regions.filter(\.kind.isFormula)
         let started = ContinuousClock.now
-        let readings = try await withThrowingTaskGroup(of: (Int, FormulaReading?).self) { group in
-            var next = 0
-            func readNext() {
-                guard next < regions.count else { return }
-                let index = next
-                next += 1
-                group.addTask {
-                    let left = deadline - (ContinuousClock.now - started)
-                    guard left > .zero, let part = image.cropping(to: Self.crop(of: regions[index].box, in: image)) else { return (index, nil) }
-                    return (index, try await self.read(part, deadline: min(Self.defaultDeadline, left)))
-                }
-            }
-            for _ in 0..<Self.readsAtOnce { readNext() }
-            var readings = [FormulaReading?](repeating: nil, count: regions.count)
-            for try await (index, reading) in group {
-                readings[index] = reading
-                readNext()
-            }
-            return readings
+        var formulas: [FormulaMerge.Formula] = []
+        // Core ML already uses several cores per reading. Three decoder states raised peak memory
+        // from 394 MB to 945 MB and CPU time by 20% (Docs/perf.md › M6 — Formulas among text).
+        for region in regions where region.kind.isFormula {
+            try Task.checkCancellation()
+            let left = deadline - (ContinuousClock.now - started)
+            guard left > .zero else { break }
+            let box = Self.crop(of: region.box, in: image)
+            guard !box.isEmpty, let part = image.cropping(to: box) else { continue }
+            let reading = try await read(part, deadline: min(Self.defaultDeadline, left))
+            guard reading.isFormula else { continue }
+            formulas.append(FormulaMerge.Formula(kind: region.kind, box: region.box, latex: reading.latex))
         }
-        return zip(regions, readings).compactMap { region, reading in
-            guard let reading, reading.isFormula else { return nil }
-            return FormulaMerge.Formula(kind: region.kind, box: region.box, latex: reading.latex)
-        }
+        return formulas
     }
-
-    /// How many formulas are read side by side, each with a decoder state of its own. Core ML spreads one reading over
-    /// the cores already: three at once read 8 formulas in 2.6 s rather than 4.1 s, for 20% more CPU time and 945 MB at
-    /// the peak against 394 MB (Docs/perf.md › M6 — Formulas among text).
-    static let readsAtOnce = 1
 
     /// What of the picture is read for a formula found in `box`: a little more above and below, where a box drawn
     /// close may cut an accent or a script, and barely more to the sides, where the words beside an inline formula are.

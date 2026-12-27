@@ -45,14 +45,37 @@ struct FoundCodeTests {
         #expect(phone.webURL == nil)
     }
 
+    @Test func phoneParametersCannotSupplyTheSubscriberNumber() throws {
+        for payload in ["tel:;ext=123", "tel:;;ext=123", "tel:%20;phone-context=+1", "tel:%3Bext=123", "tel:?ext=123", "tel:%2X"] {
+            let phone = code(payload)
+            #expect(phone.structured == nil)
+            #expect(phone.openableURL == nil)
+        }
+        let url = try #require(URL(string: "tel:+14155550100"))
+        for suffix in [";ext=123", "%3bext=123", "?ext=123", ";ext=%invalid"] {
+            let phone = code("tel:%2B1%20415%20555%200100\(suffix)")
+            #expect(phone.structured == .phone(number: "+1 415 555 0100", url: url))
+            #expect(phone.openableURL == url)
+            #expect(phone.webURL == nil)
+        }
+    }
+
+    @Test func escapedNewlinesAreSpecificToVCards() {
+        let escaped = #"a\;b\nc\Nd\\e\"#
+        let wifi = code("WIFI:S:\(escaped)")
+        #expect(wifi.structured == .wifi(ssid: "a;bncNd\\e\\", password: nil, security: nil, hidden: false))
+        let raw = "BEGIN:VCARD\nFN:\(escaped)\nEND:VCARD"
+        #expect(code(raw).structured == .contact(name: "a;b\nc\nd\\e\\", organization: nil, phone: nil, email: nil, rawVCard: raw))
+    }
+
     @Test func parsesVCardContactWithFoldedAndEscapedFields() {
         let raw = """
         BEGIN:VCARD\r
         VERSION:3.0\r
         FN:Jane Doe\r
-        ORG:Acme\\; Inc.;Engineering\r
+        ORG:Acme\\; Inc.;Engin\r\n eering\r
         TEL;TYPE=CELL:+1-415-555-0199\r
-        EMAIL;TYPE=WORK:jane@acme.example\r
+        EMAIL;TYPE=WORK:jane@acme.\r\n\texample\r
         END:VCARD
         """
         let contact = code(raw)

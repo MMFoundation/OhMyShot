@@ -209,6 +209,51 @@ struct ScreenCapturerTests {
         #expect(!ScreenCapturer.WindowSnapshotSource.matches(target, id: 43, pid: 17))
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func probingSharedCornersAwaitsOneFreshEnumeration() async {
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (release, finish) = AsyncStream<Void>.makeStream()
+        var loads = 0
+        let capturer = ScreenCapturer(content: ShareableContentCache {
+            loads += 1
+            if loads == 1 {
+                start.finish()
+                for await _ in release {}
+            }
+            throw CaptureError.emptyResult
+        })
+        let display = Self.display(CGRect(x: 0, y: 0, width: 1200, height: 900))
+        let area = CGRect(x: 40, y: 100, width: 300, height: 240)
+        let target = WindowTarget(id: 42, frame: area, ownerName: "Window", title: nil, pid: 17)
+        let interior = await capturer.windowCorners(for: area.insetBy(dx: 10, dy: 10), on: display, target: target)
+        #expect(interior == nil && loads == 0)
+        let probe = Task { await capturer.windowCorners(for: area, on: display, target: target) }
+        for await _ in started {}
+        finish.finish()
+        #expect(await probe.value == nil)
+        #expect(loads == 1)
+    }
+
+    @Test func anUnstitchableViewportIsRejectedBeforeEnumeratingDisplays() async {
+        var loads = 0
+        let capturer = ScreenCapturer(content: ShareableContentCache {
+            loads += 1
+            throw CaptureError.displayNotFound(9)
+        })
+        let frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let display = DisplayInfo(id: 9, name: "Test", frame: frame, pixelSize: frame.size, backingScale: 1, maximumPotentialEDR: 1)
+        let square = CGRect(x: 20, y: 20, width: 16, height: 16)
+        let thin = CGRect(x: 20, y: 20, width: 7, height: 400)
+        await #expect(throws: CaptureError.emptyResult) { try await capturer.scrollingSource(for: thin, on: display) }
+        await #expect(throws: CaptureError.emptyResult) { try await capturer.scrollingSource(for: square, on: display) }
+        #expect(loads == 0)
+        // A vertical strip at the minimum width and the same square at 2× can proceed to source lookup.
+        let strip = CGRect(x: 20, y: 20, width: 8, height: 400)
+        await #expect(throws: CaptureError.displayNotFound(9)) { try await capturer.scrollingSource(for: strip, on: display) }
+        await #expect(throws: CaptureError.displayNotFound(9)) { try await capturer.scrollingSource(for: square, on: Self.display(frame)) }
+        #expect(loads == 2)
+    }
+
     @Test func snapshotGeometryMustStayStableAcrossCapture() {
         let initial = CGRect(x: -240, y: 80, width: 640, height: 480)
         #expect(ScreenCapturer.WindowSnapshotSource.sameGeometry(initial, initial.offsetBy(dx: 0.25, dy: -0.25)))
@@ -300,18 +345,22 @@ struct ScreenCapturerTests {
         #expect(placed.map(\.frame) == [offScreen.frame, notesNow.frame, mail.frame])
     }
 
-    @Test func compositeWindowsCombinesMultipleWindowsInBoundingBox() throws {
-        func solidWindow(width: Int, height: Int, color: CGColor) throws -> CGImage {
-            let ctx = try #require(CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            ctx.setFillColor(color)
-            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            return try #require(ctx.makeImage())
+    @Test func multiWindowRefreshKeepsTheSelectedOwnerWhenAnIDIsReused() {
+        let frame = CGRect(x: 10, y: 30, width: 200, height: 100)
+        let selected = WindowTarget(id: 42, frame: frame, ownerName: "Notes", title: nil, pid: 17)
+        let other = WindowTarget(id: 43, frame: frame, ownerName: "Mail", title: nil, pid: 32)
+        let moved = other.with(frame: frame.offsetBy(dx: 150, dy: -10))
+        for owner: pid_t? in [18, nil] {
+            let reused = WindowTarget(id: 42, frame: moved.frame, ownerName: "Other", title: nil, pid: owner)
+            let placed = ScreenCapturer.backToFront([other, selected], in: [reused, moved])
+            #expect(placed == [selected, moved])
+            #expect(!ScreenCapturer.WindowSnapshotSource.matches(placed[0], id: reused.id, pid: reused.pid))
         }
-        let imgA = try solidWindow(width: 200, height: 100, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        let imgB = try solidWindow(width: 100, height: 100, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+    }
+
+    @Test func compositeWindowsCombinesMultipleWindowsInBoundingBox() throws {
+        let imgA = try Self.solid(width: 200, height: 100, red: 1, blue: 0)
+        let imgB = try Self.solid(width: 100, height: 100, red: 0, blue: 1)
         let composited = try #require(ScreenCapturer.compositeWindows(
             [
                 (image: imgA, windowFrame: CGRect(x: 100, y: 100, width: 100, height: 50), pixelsPerPoint: 2),
@@ -325,20 +374,11 @@ struct ScreenCapturerTests {
     }
 
     @Test func windowsFromA2xAndA1xDisplayKeepTheirSizeTogether() throws {
-        func solid(width: Int, height: Int) throws -> CGImage {
-            let ctx = try #require(CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            return try #require(ctx.makeImage())
-        }
         // Two windows of 100 × 50 points, one taken on a 2× display, the other on a 1× display, put together at 1×.
         let composited = try #require(ScreenCapturer.compositeWindows(
             [
-                (image: try solid(width: 200, height: 100), windowFrame: CGRect(x: 0, y: 0, width: 100, height: 50), pixelsPerPoint: 2),
-                (image: try solid(width: 100, height: 50), windowFrame: CGRect(x: 200, y: 0, width: 100, height: 50), pixelsPerPoint: 1),
+                (image: try Self.solid(width: 200, height: 100, red: 0, blue: 1), windowFrame: CGRect(x: 0, y: 0, width: 100, height: 50), pixelsPerPoint: 2),
+                (image: try Self.solid(width: 100, height: 50, red: 0, blue: 1), windowFrame: CGRect(x: 200, y: 0, width: 100, height: 50), pixelsPerPoint: 1),
             ],
             scale: 1,
             displayID: 9
@@ -391,11 +431,13 @@ struct ScreenCapturerTests {
     /// The pixel at `x`, `y` from the image's top-left.
     private static func pixel(of image: CGImage, x: Int, y: Int) throws -> (red: UInt8, blue: UInt8, alpha: UInt8) {
         var bytes = [UInt8](repeating: 0, count: 4)
-        let context = try #require(CGContext(
-            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try #require(CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+        }
         return (bytes[0], bytes[2], bytes[3])
     }
 }

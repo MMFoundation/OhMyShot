@@ -188,23 +188,27 @@ public final class TextRecognitionWindowController: NSWindowController, NSWindow
     /// so the image is never drawn larger than it appeared; `source` names it under the title.
     /// `translating` turns the translation on for it (Translate Area's Open in Panel). With `elements`, the formulas in
     /// the image come into its text as LaTeX once they are read, and its tables and charts as rows.
+    /// Returns false when a replacement was declined, so actions for the new picture can stop.
+    @discardableResult
     public func show(
         image: CGImage, scale: CGFloat, source: String, translating: Bool = false, elements: Elements? = nil,
         secondReadingRefiner: (@Sendable (CGImage, [OCRLine]) async -> [OCRLine])? = nil,
-        seededCloudReading: CloudReading? = nil, allowsCloud: Bool = true, recognizedElements: RecognizedElements? = nil,
+        seededCloudReading: CloudReading? = nil, seededCloudModel: CloudModel? = nil,
+        allowsCloud: Bool = true, recognizedElements: RecognizedElements? = nil,
         analyze: @escaping @Sendable (CGImage) async throws -> TextAnalysis
-    ) {
-        if model.load(
+    ) -> Bool {
+        guard model.load(
             image: image, scale: scale, analyze: analyze, elements: elements,
-            secondReadingRefiner: secondReadingRefiner, seededCloudReading: seededCloudReading,
+            secondReadingRefiner: secondReadingRefiner, seededCloudReading: seededCloudReading, seededCloudModel: seededCloudModel,
             allowsCloud: allowsCloud, recognizedElements: recognizedElements
-        ) {
-            if translating { model.translates = true }
-            present(source: source)
-        } else {
+        ) else {
             showWindow(nil)
             AppActivation.bringForward(window)
+            return false
         }
+        if translating { model.translates = true }
+        present(source: source)
+        return model.image === image
     }
 
     /// Whether the translation is shown; it stays on from image to image until turned off.

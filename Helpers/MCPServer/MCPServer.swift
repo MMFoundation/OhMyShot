@@ -27,43 +27,15 @@ enum OhMyShotMCPServer {
                 continue
             }
 
-            // Notifications expect no response.
-            guard request.id != nil else { continue }
-
-            // Protocol handshake, ping, and tool discovery run locally with zero dependency on the GUI app.
-            switch request.method {
-            case "initialize", "ping", "tools/list":
-                if let response = await StudioMCPEditEngine.handle(request, host: nil) {
-                    writer.write(response, framing: frame.framing)
-                }
-                continue
-            default:
-                break
+            guard let id = request.id else { continue }
+            // Handshakes and protocol errors are local. Only an unconnected tool request
+            // can safely fall back to editing the package in this process.
+            if request.method == "tools/call", request.jsonrpc == "2.0", id != .null,
+               let response = UnixSocketClient.send(request, id: id) {
+                writer.write(response, framing: frame.framing)
+            } else if let response = await StudioMCPEditEngine.handle(request) {
+                writer.write(response, framing: frame.framing)
             }
-
-            // Forward live requests to OhMyShot's local Unix socket when available.
-            if let liveResponse = UnixSocketClient.send(request: frame.payload) {
-                writer.writeRaw(liveResponse, framing: frame.framing)
-                continue
-            }
-
-            // Headless fallback: if the tool call passes `project_path`, execute directly on disk.
-            if request.method == "tools/call",
-               let projectPath = request.params?["arguments"]?["project_path"]?.stringValue,
-               !projectPath.isEmpty {
-                if let response = await StudioMCPEditEngine.handle(request, host: nil) {
-                    writer.write(response, framing: frame.framing)
-                }
-                continue
-            }
-
-            // Friendly error guiding the user/agent to enable the opt-in MCP server or pass project_path.
-            let help = MCPToolResult.text(
-                "Could not connect to OhMyShot's local MCP bridge. Open OhMyShot and enable Settings › Automation › Local MCP Server (for live timeline editing), or pass 'project_path' pointing to an exported .omsstudio package for headless editing.",
-                isError: true
-            )
-            let response = MCPResponse(id: request.id ?? .null, result: help.jsonValue)
-            writer.write(response, framing: frame.framing)
         }
     }
 }
@@ -104,6 +76,7 @@ private final class StdioFrameReader {
         var byte: UInt8 = 0
         while true {
             let n = Darwin.read(input.fileDescriptor, &byte, 1)
+            if n < 0, errno == EINTR { continue }
             if n <= 0 {
                 return line.isEmpty ? nil : line
             }
@@ -122,6 +95,7 @@ private final class StdioFrameReader {
                 guard let base = buf.baseAddress else { return -1 }
                 return Darwin.read(input.fileDescriptor, base.advanced(by: offset), count - offset)
             }
+            if readNow < 0, errno == EINTR { continue }
             if readNow <= 0 { return nil }
             offset += readNow
         }
@@ -129,57 +103,54 @@ private final class StdioFrameReader {
     }
 }
 
-private final class StdioFrameWriter {
-    private let outFD = FileHandle.standardOutput.fileDescriptor
-
-    func write(_ response: MCPResponse, framing: Framing) {
-        guard let encoded = try? JSONEncoder().encode(response) else { return }
-        writeRaw(encoded, framing: framing)
-    }
-
-    func writeRaw(_ payload: Data, framing: Framing) {
-        var trimmed = payload
-        while trimmed.last == UInt8(ascii: "\n") || trimmed.last == UInt8(ascii: "\r") {
-            trimmed.removeLast()
+@discardableResult
+private func writeAll(_ data: Data, to descriptor: Int32) -> Bool {
+    data.withUnsafeBytes { bytes in
+        guard let base = bytes.baseAddress else { return data.isEmpty }
+        var offset = 0
+        while offset < bytes.count {
+            let sent = Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
+            if sent < 0, errno == EINTR { continue }
+            guard sent > 0 else { return false }
+            offset += sent
         }
+        return true
+    }
+}
+
+private struct StdioFrameWriter {
+    func write(_ response: MCPResponse, framing: Framing) {
+        guard var payload = try? JSONEncoder().encode(response) else { return }
+        let output = FileHandle.standardOutput.fileDescriptor
         switch framing {
         case .newline:
-            var line = trimmed
-            line.append(UInt8(ascii: "\n"))
-            writeAll(line)
+            payload.append(UInt8(ascii: "\n"))
         case .contentLength:
-            let header = Data("Content-Length: \(trimmed.count)\r\n\r\n".utf8)
-            writeAll(header)
-            writeAll(trimmed)
+            let header = Data("Content-Length: \(payload.count)\r\n\r\n".utf8)
+            guard writeAll(header, to: output) else { return }
         }
-    }
-
-    private func writeAll(_ data: Data) {
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var written = 0
-            while written < data.count {
-                let n = Darwin.write(outFD, base.advanced(by: written), data.count - written)
-                if n <= 0 { break }
-                written += n
-            }
-        }
+        writeAll(payload, to: output)
     }
 }
 
 private enum UnixSocketClient {
-    static func send(request: Data) -> Data? {
+    /// Nil means no connection was established. Once connected, a lost reply may
+    /// follow a committed edit. Replaying it locally could apply the edit twice.
+    static func send(_ request: MCPRequest, id: MCPRequestID) -> MCPResponse? {
+        // The local bridge always reads a single line, even for indented stdio frames.
+        guard var payload = try? JSONEncoder().encode(request) else {
+            return MCPResponse(id: id, error: .invalidRequest("Could not encode the tool call."))
+        }
+        payload.append(UInt8(ascii: "\n"))
         for url in StudioMCPPaths.candidateSocketURLs() {
             let path = url.path(percentEncoded: false)
             guard FileManager.default.fileExists(atPath: path) else { continue }
-            if let response = exchange(request: request, socketPath: path) {
-                return response
-            }
+            if let response = exchange(payload, socketPath: path, id: id) { return response }
         }
         return nil
     }
 
-    private static func exchange(request: Data, socketPath: String) -> Data? {
+    private static func exchange(_ payload: Data, socketPath: String, id: MCPRequestID) -> MCPResponse? {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { Darwin.close(fd) }
@@ -202,28 +173,24 @@ private enum UnixSocketClient {
         }
         guard connected == 0 else { return nil }
 
-        var payload = request
-        if payload.last != UInt8(ascii: "\n") {
-            payload.append(UInt8(ascii: "\n"))
-        }
-        payload.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var written = 0
-            while written < payload.count {
-                let n = Darwin.write(fd, base.advanced(by: written), payload.count - written)
-                if n <= 0 { break }
-                written += n
-            }
-        }
+        let uncertain = MCPResponse(id: id, error: .internalError(
+            "The bridge did not return a complete answer. The edit may have been applied. Check the project before retrying."
+        ))
+        guard writeAll(payload, to: fd) else { return uncertain }
         Darwin.shutdown(fd, SHUT_WR)
 
         var response = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
             let n = Darwin.read(fd, &chunk, chunk.count)
-            if n <= 0 { break }
-            response.append(contentsOf: chunk[0..<n])
+            if n < 0, errno == EINTR { continue }
+            guard n >= 0 else { return uncertain }
+            if n == 0 { break }
+            response.append(contentsOf: chunk[..<n])
+            if response.last == UInt8(ascii: "\n") { break }
         }
-        return response.isEmpty ? nil : response
+        guard let reply = try? JSONDecoder().decode(MCPResponse.self, from: response),
+              reply.jsonrpc == "2.0", reply.id == id, (reply.result != nil) != (reply.error != nil) else { return uncertain }
+        return reply
     }
 }

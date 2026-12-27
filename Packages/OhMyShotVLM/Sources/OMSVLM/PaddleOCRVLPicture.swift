@@ -59,14 +59,9 @@ public struct PaddleOCRVLPicture: Sendable {
 
     /// The model's value for each 8-bit value, as NumPy computes it in 64-bit floats.
     static let normalized: [Float] = (0...255).map { Float((Double($0) / 255 - 0.5) / 0.5) }
+}
 
-    /// A picture already cut into patches, for tests.
-    init(height: Int, width: Int, values: [Float]) {
-        self.height = height
-        self.width = width
-        self.values = values
-    }
-
+extension PaddleOCRVLPicture {
     /// `bytes`: RGBX, `width * 4` a row, top row first.
     public init(bytes: [UInt8], width: Int, height: Int) throws {
         try self.init(bytes: bytes, width: width, height: height, maximumDimension: nil)

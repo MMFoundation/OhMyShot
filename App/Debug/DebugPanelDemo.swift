@@ -11,7 +11,6 @@ import OMSCore
 enum DebugPanelDemo {
     static let size = CGSize(width: 760, height: 560)
 
-    /// `prose`: the paragraphs alone, no table or code, for measuring the common case.
     /// A whole display drawn for scripted checks of the capture overlay, so they never record what is
     /// really on screen: a plain light desktop, with the demo page at its middle when `page` is set.
     static func screen(for display: DisplayInfo, page: Bool) -> CGImage? {
@@ -84,7 +83,10 @@ enum DebugPanelDemo {
 
     /// The demo as a PNG marked 144 dpi, as a Retina screenshot from macOS is.
     static func png(scale: CGFloat = 2) -> Data? {
-        guard let image = image(scale: scale) else { return nil }
+        image(scale: scale).flatMap { png($0, scale: scale) }
+    }
+
+    static func png(_ image: CGImage, scale: CGFloat = 2) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [

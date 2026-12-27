@@ -95,8 +95,7 @@ public final class AnnotationSession {
             // Cropping and the background are passing modes; the next capture opens with a drawing tool.
             if !tool.isPictureMode, remembersTool, !isPuttingToolDown { defaults.set(tool.rawValue, forKey: Self.toolKey) }
             if tool.isPictureMode, !oldValue.isPictureMode { toolBeforeMode = oldValue }
-            if tool == .redact { findRedactionsIfNeeded() }
-            if tool == .highlighter { findTextLinesIfNeeded() }
+            retryReadingForTool()
             notify(.tool)
         }
     }
@@ -198,7 +197,11 @@ public final class AnnotationSession {
         locksCanvas = defaults.bool(forKey: Self.lockCanvasKey)
         let size = CGSize(width: image.width, height: image.height)
         let initialDocument: AnnotationDocument
-        if let document, document.pixelSize == size {
+        if var document, document.pixelSize == size {
+            // Older projects may disagree. Keep the dimming their last spot already renders.
+            if let dimming = Self.spotlightDimming(in: document.items) {
+                Self.setSpotlightDimming(dimming, in: &document.items)
+            }
             initialDocument = document
             if let drawn = document.transform?.size, size.width > 0, size.height > 0 {
                 let factor = sqrt((drawn.width / size.width) * (drawn.height / size.height))
@@ -207,9 +210,8 @@ public final class AnnotationSession {
                 originalScale = document.scale
             }
         } else {
-            let safeScale = scale > 0 ? scale : 1
-            initialDocument = AnnotationDocument(pixelSize: size, scale: safeScale)
-            originalScale = safeScale
+            initialDocument = AnnotationDocument(pixelSize: size, scale: scale)
+            originalScale = initialDocument.scale
         }
         self.document = initialDocument
         keptDocument = isKept ? initialDocument : nil
@@ -314,7 +316,25 @@ public final class AnnotationSession {
     }
 
     public func settings(for tool: AnnotationTool) -> ToolSettings {
-        settings[tool] ?? .defaults(for: tool)
+        var value = settings[tool] ?? .defaults(for: tool)
+        // New spots inherit the picture's dimming, including after Undo, without changing the saved default.
+        if tool == .spotlight, let dimming = Self.spotlightDimming(in: document.items) {
+            value.spotlightDimming = dimming
+        }
+        return value
+    }
+
+    private static func spotlightDimming(in items: [Annotation]) -> Double? {
+        guard case .spotlight(let spot) = items.last(where: { $0.drawingTier == .spotlight })?.shape else { return nil }
+        return spot.dimming
+    }
+
+    private static func setSpotlightDimming(_ dimming: Double, in items: inout [Annotation]) {
+        for index in items.indices {
+            guard case .spotlight(var spot) = items[index].shape, spot.dimming != dimming else { continue }
+            spot.dimming = dimming
+            items[index].shape = .spotlight(spot)
+        }
     }
 
     /// The value the next placed counter in `numbering` will receive.
@@ -347,15 +367,10 @@ public final class AnnotationSession {
             let previousDimming = updated.spotlightDimming
             change(&updated)
             settings[tool] = updated
-            if tool == .spotlight, updated.spotlightDimming != previousDimming, !document.spots.isEmpty {
+            if tool == .spotlight, updated.spotlightDimming != previousDimming, Self.spotlightDimming(in: document.items) != nil {
                 // All spots share one dimming: updating dimming updates existing spots cleanly.
                 var document = self.document
-                for index in document.items.indices {
-                    if case .spotlight(var spot) = document.items[index].shape {
-                        spot.dimming = updated.spotlightDimming
-                        document.items[index].shape = .spotlight(spot)
-                    }
-                }
+                Self.setSpotlightDimming(updated.spotlightDimming, in: &document.items)
                 if isInLiveChange {
                     updateLive(document)
                 } else {
@@ -404,8 +419,7 @@ public final class AnnotationSession {
                         itemChanged = true
                     }
                     // Preserve any shape-specific changes if applicable.
-                    var shapeApplied = after.applied(to: updatedItem)
-                    shapeApplied.style = updatedItem.style
+                    let shapeApplied = after.applied(to: updatedItem)
                     if shapeApplied.shape != updatedItem.shape {
                         updatedItem.shape = shapeApplied.shape
                         updatedSettings.adopt(updatedItem)
@@ -421,12 +435,7 @@ public final class AnnotationSession {
                 }
             }
             if let dimming = syncedSpotlightDimming {
-                for index in document.items.indices {
-                    if case .spotlight(var spot) = document.items[index].shape {
-                        spot.dimming = dimming
-                        document.items[index].shape = .spotlight(spot)
-                    }
-                }
+                Self.setSpotlightDimming(dimming, in: &document.items)
             }
             if isInLiveChange {
                 // Restyling text while it is typed is part of that edit's one undo step.
@@ -495,9 +504,7 @@ public final class AnnotationSession {
     /// Settings keeping tools in hand, stays active. The tool stays the one the next editor opens with.
     public func putToolDown() {
         guard tool.isPutDownAfterMark, !isToolLocked else { return }
-        isPuttingToolDown = true
-        tool = .select
-        isPuttingToolDown = false
+        putToolDownToSelect()
     }
 
     /// Puts down any tool in hand, Select taking over, for a mark picked up from the keyboard or by VoiceOver; as
@@ -511,11 +518,18 @@ public final class AnnotationSession {
 
     // MARK: Background
 
+    /// Reports a combination of picture and background that would be too large to export.
+    @ObservationIgnored var onImageTooLarge: (() -> Void)?
+
     /// Sets the background, or takes it away with nil, as one undoable step (or as part of the live
     /// change in progress, such as a slider's drag).
     public func setBackdrop(_ backdrop: Backdrop?, actionName: String) {
         var document = self.document
         document.backdrop = backdrop
+        guard backdrop == nil || document.allowsOutput(edges: edges) else {
+            onImageTooLarge?() ?? NSSound.beep()
+            return
+        }
         if isInLiveChange {
             // Remembered once the drag ends, not at every step of it.
             updateLive(document)
@@ -879,7 +893,7 @@ public final class AnnotationSession {
     /// Whether the last reading for the tool in hand failed.
     public var readingFailedForTool: Bool { readingStatusForTool == .failed }
 
-    /// Reads the capture again for the tool in hand after a failed or incomplete reading.
+    /// Starts reading for the tool in hand, or retries a failed or incomplete reading.
     public func retryReadingForTool() { retryReading(for: tool) }
 
     func retryReading(for tool: AnnotationTool) {
@@ -1040,13 +1054,8 @@ public final class AnnotationSession {
         var prepared = AnnotationPasteboard.preparedForPaste(marks, into: document, offset: offset)
         guard !prepared.isEmpty else { return [] }
         // Keep spotlight dimming consistent across all spots in the document.
-        if let existingDimming = document.spots.first?.dimming {
-            for index in prepared.indices {
-                if case .spotlight(var spot) = prepared[index].shape {
-                    spot.dimming = existingDimming
-                    prepared[index].shape = .spotlight(spot)
-                }
-            }
+        if let dimming = Self.spotlightDimming(in: document.items) ?? Self.spotlightDimming(in: prepared) {
+            Self.setSpotlightDimming(dimming, in: &prepared)
         }
         var updated = document
         updated.items.append(contentsOf: prepared)
@@ -1099,54 +1108,44 @@ public final class AnnotationSession {
         commit(fitted(document, holding: selection), actionName: String(localized: "Move", bundle: .module))
     }
 
-    /// Brings the selected marks to the front.
     public func bringSelectionToFront() {
-        var document = self.document
-        let moving = document.items.filter { selection.contains($0.id) }
-        document.items.removeAll { selection.contains($0.id) }
-        document.items.append(contentsOf: moving)
-        commit(document, actionName: String(localized: "Bring to Front", bundle: .module))
+        moveSelection(towardFront: true, oneStep: false, actionName: String(localized: "Bring to Front", bundle: .module))
     }
 
-    /// Sends the selected marks to the back.
     public func sendSelectionToBack() {
-        var document = self.document
-        let moving = document.items.filter { selection.contains($0.id) }
-        document.items.removeAll { selection.contains($0.id) }
-        document.items.insert(contentsOf: moving, at: 0)
-        commit(document, actionName: String(localized: "Send to Back", bundle: .module))
+        moveSelection(towardFront: false, oneStep: false, actionName: String(localized: "Send to Back", bundle: .module))
     }
 
-    /// Moves the selected marks one step toward the front while preserving their relative order.
     public func bringForward() {
-        guard !selection.isEmpty, document.items.count > 1 else { return }
-        let selected = Set(selection)
-        var document = self.document
-        var moved = false
-        for index in stride(from: document.items.count - 2, through: 0, by: -1) {
-            if selected.contains(document.items[index].id), !selected.contains(document.items[index + 1].id) {
-                document.items.swapAt(index, index + 1)
-                moved = true
-            }
-        }
-        guard moved else { return }
-        commit(document, actionName: String(localized: "Bring Forward", bundle: .module))
+        moveSelection(towardFront: true, oneStep: true, actionName: String(localized: "Bring Forward", bundle: .module))
     }
 
-    /// Moves the selected marks one step toward the back while preserving their relative order.
     public func sendBackward() {
+        moveSelection(towardFront: false, oneStep: true, actionName: String(localized: "Send Backward", bundle: .module))
+    }
+
+    /// Images, spots and marks draw separately. Reorder only within each tier's slots, starting at
+    /// the destination end so a selected group moves together without reversing its order.
+    private func moveSelection(towardFront: Bool, oneStep: Bool, actionName: String) {
         guard !selection.isEmpty, document.items.count > 1 else { return }
         let selected = Set(selection)
         var document = self.document
-        var moved = false
-        for index in 1..<document.items.count {
-            if selected.contains(document.items[index].id), !selected.contains(document.items[index - 1].id) {
-                document.items.swapAt(index, index - 1)
-                moved = true
+        for tier in Annotation.DrawingTier.allCases {
+            var indices = document.items.indices.filter { document.items[$0].drawingTier == tier }
+            guard indices.count > 1 else { continue }
+            if towardFront { indices.reverse() }
+            if oneStep {
+                for (target, source) in zip(indices, indices.dropFirst())
+                    where selected.contains(document.items[source].id) && !selected.contains(document.items[target].id) {
+                    document.items.swapAt(source, target)
+                }
+            } else {
+                let items = indices.map { document.items[$0] }
+                let ordered = items.filter { selected.contains($0.id) } + items.filter { !selected.contains($0.id) }
+                for (index, item) in zip(indices, ordered) { document.items[index] = item }
             }
         }
-        guard moved else { return }
-        commit(document, actionName: String(localized: "Send Backward", bundle: .module))
+        commit(document, actionName: actionName)
     }
 
     /// Crops to `rect` (pixels; reaching past the capture adds canvas there). The crop is the canvas as
@@ -1162,13 +1161,25 @@ public final class AnnotationSession {
     /// A resize asks for the canvas's new size in pixels. A picture that cannot be made, such as one too
     /// large for the memory there is, changes nothing and beeps.
     public func apply(_ operation: PictureOperation) {
-        guard let updated = document.applying(operation) else { return }
+        guard let updated = document.applying(operation) else {
+            if case .resize(let target) = operation, target != document.canvas.standardized.size, !document.allowsCanvas(of: target) {
+                onImageTooLarge?()
+            }
+            return
+        }
         // Made before anything is kept, so it is not made twice and a failure leaves the document alone.
         guard let image = updated.picture(from: base) else {
             NSSound.beep()
             return
         }
+        let canvas = updated.canvas.standardized
+        let edges = updated.backdrop.map { _ in EdgeAnalysis.of(image, canvas: canvas) }
+        if let edges, !updated.allowsOutput(edges: edges) {
+            onImageTooLarge?() ?? NSSound.beep()
+            return
+        }
         keepPicture(image, for: updated.transform, adjustments: updated.adjustments?.normalized)
+        if let edges { edgeCache = (canvas, image, edges) }
         commit(updated, actionName: Self.actionName(for: operation))
     }
 

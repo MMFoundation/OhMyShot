@@ -6,7 +6,11 @@ download can be paused, cut off, and resumed. GET /pack.json gives the pack as t
 (`ModelPack`), with this server as its only mirror. Then, in the Debug app:
 
     open -g -a ".../OhMyShot Dev.app" 'ohmyshot-dev://debug/modelpack-lab'
-    open -g -a ".../OhMyShot Dev.app" 'ohmyshot-dev://debug/modelpack-act?action=download'
+
+Wait for the Debug app to log "debug.modelpack-lab offered lab-pack" for this request.
+Stop if the offer fails or is missing. Only after confirmation, run
+
+    open -g -a ".../OhMyShot Dev.app" 'ohmyshot-dev://debug/modelpack-act?action=download&id=lab-pack'
 
 Usage: python3 -I Tools/model-packs/lab-server.py [--port 19010] [--mb 24] [--rate 4] [--drop-after BYTES]
     --drop-after closes the first connection for the weights once that many bytes of it went out.
@@ -28,6 +32,8 @@ parser.add_argument("--drop-after", type=int, default=0)
 parser.add_argument("--version", default="1")
 parser.add_argument("--license-file", help="a real license's text to serve, to see how it reads")
 args = parser.parse_args()
+if args.drop_after < 0:
+    parser.error("--drop-after cannot be negative")
 
 LICENSE = """Lab License (for testing OhMyShot's model packs only)
 
@@ -57,7 +63,7 @@ pack = {
     "mirrors": [base],
     "files": [{"path": p, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for p, d in files.items()],
 }
-dropped = threading.Event()
+drop_lock = threading.Lock()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -99,13 +105,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         chunk = 64 * 1024
         sent = 0
+        stop = len(data)
+        if name == "weights/model.bin":
+            with drop_lock:
+                if args.drop_after:
+                    stop = min(stop, start + args.drop_after)
+                    args.drop_after = 0
         try:
-            for offset in range(start, len(data), chunk):
-                piece = data[offset:offset + chunk]
+            for offset in range(start, stop, chunk):
+                piece = data[offset:min(offset + chunk, stop)]
                 self.wfile.write(piece)
                 sent += len(piece)
-                if args.drop_after and name == "weights/model.bin" and not dropped.is_set() and sent >= args.drop_after:
-                    dropped.set()
+                if start + sent == stop < len(data):
                     print(f"dropping the connection after {sent} bytes", flush=True)
                     self.close_connection = True
                     self.connection.shutdown(2)

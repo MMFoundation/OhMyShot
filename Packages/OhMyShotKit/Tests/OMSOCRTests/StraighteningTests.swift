@@ -117,17 +117,7 @@ struct StraighteningTests {
 
     @Test func aSquaredPagesLinesReadInTheOrderTheyHaveOnIt() throws {
         // The page TableMergeTests reads, as read on it squared up (860 × 580), photographed at a strong angle.
-        func line(_ text: String, y: CGFloat) -> OCRLine {
-            OCRLine(text: text, box: CGRect(x: 40, y: y, width: 600, height: 24), confidence: 0.9, corners: OCRLine.Corners(CGRect(x: 40, y: y, width: 600, height: 24)))
-        }
-        let read = [
-            line("Revenue grew in every region but the South, where a supplier change", y: 85),
-            line("delayed two large orders into the next quarter.", y: 115),
-            line("Region Q1 Q2 Change", y: 182), line("North 1,240 1,385 +11.7%", y: 230), line("South 980 912 -6.9%", y: 278),
-            line("West 1,105 1,230 +11.3%", y: 326), line("East 860 940 +9.3%", y: 374),
-            line("Next quarter we expect the South to recover once the new supplier", y: 450),
-            line("ships the backlog, which would put the total near 4,700.", y: 480),
-        ]
+        let read = PageSlantTests.page
         let page = [CGPoint(x: 459, y: 114), CGPoint(x: 1295, y: 53), CGPoint(x: 1637, y: 808), CGPoint(x: 58, y: 720)]
         let matrix = try #require(Straightening.homography(from: page, to: [.zero, CGPoint(x: 860, y: 0), CGPoint(x: 860, y: 580), CGPoint(x: 0, y: 580)]))
         let how = Straightening(kind: .squared, matrix: matrix, size: CGSize(width: 860, height: 580), angle: nil, page: OCRLine.Corners(topLeft: page[0], topRight: page[1], bottomRight: page[2], bottomLeft: page[3]))
@@ -138,8 +128,7 @@ struct StraighteningTests {
         #expect(ReadingOrder.sorted(placed.reversed()).map(\.text) == read.map(\.text))
         #expect(TextAssembler.assemble(placed) == TextAssembler.assemble(read))
         // A table read on it, its region handed back upright in the picture, takes the place of its lines.
-        let rows = TableText.rows(otsl: "<fcel>Region<fcel>Q1<fcel>Q2<fcel>Change<nl><fcel>North<fcel>1,240<fcel>1,385<fcel>+11.7%<nl><fcel>South<fcel>980<fcel>912<fcel>-6.9%<nl><fcel>West<fcel>1,105<fcel>1,230<fcel>+11.3%<nl><fcel>East<fcel>860<fcel>940<fcel>+9.3%<nl>")
-        let table = TableMerge.Table(kind: .table, box: CGRect(x: 37, y: 169, width: 785, height: 240), rows: rows, isWhole: true).original(through: how)
+        let table = TableMerge.Table(kind: .table, box: TableMergeTests.box, rows: TableMergeTests.read, isWhole: true).original(through: how)
         #expect(table.box == how.original(CGRect(x: 37, y: 169, width: 785, height: 240)))
         let merge = TableMerge.merged(placed, with: [table], in: CGRect(x: 0, y: 0, width: 1696, height: 862))
         #expect(merge.taken == [0])

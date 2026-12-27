@@ -3,10 +3,13 @@ ocr-bench's two tables (from `ocr-bench --save`) under the same names.
 
 tables.py OUT_DIR BENCH_DIR
 """
-import html, json, shutil, subprocess, sys
+import html, shutil, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from l3_corpus import require_picture, shoot, staged_case
+
 out, bench = Path(sys.argv[1]).absolute(), Path(sys.argv[2])
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 TABLES = {
  "t-pricing-zh": (False, [["套餐", "月付", "年付", "存储空间", "设备数"],
                           ["免费版", "¥0", "¥0", "5 GB", "1"],
@@ -37,19 +40,15 @@ for tid, (dark, rows) in TABLES.items():
     body{{margin:0;background:{bg};color:{fg};font:13px -apple-system,'PingFang SC',sans-serif}}
     table{{border-collapse:collapse;margin:12px}} th,td{{border:1px solid {line};padding:5px 10px;text-align:left}}
     th{{background:{head};font-weight:600}}</style><table>{body}</table>"""
-    (out / f"{tid}.html").write_text(page)
-    for scale in (1, 2):
-        subprocess.run([CHROME, "--headless", "--disable-gpu", "--hide-scrollbars", f"--force-device-scale-factor={scale}",
-                        "--window-size=720,260", f"--screenshot={out / f'{tid}_{scale}x.png'}", (out / f"{tid}.html").as_uri()],
-                       capture_output=True, timeout=60)
-        subprocess.run(["magick", str(out / f"{tid}_{scale}x.png"), "-trim", "-bordercolor", bg, "-border", str(10 * scale), "+repage", str(out / f"{tid}_{scale}x.png")], check=True)
-    (out / f"{tid}.json").write_text(json.dumps(rows, ensure_ascii=False))
+    shoot(tid, page, out, bg, rows, "720,260")
 # ocr-bench's tables (Tools/ocr-bench, Corpus.swift).
 BENCH = {
     "zh": [["名称", "数量", "单价"], ["苹果", "3", "¥12.50"], ["Banana", "12", "¥8.00"], ["牛奶", "2", "¥15.90"], ["合计", "17", "¥165.30"]],
     "en": [["Region", "Q1", "Q2", "Change"], ["North", "1,240", "1,385", "+11.7%"], ["South", "980", "912", "-6.9%"], ["West", "1,105", "1,230", "+11.3%"]],
 }
 for lang, rows in BENCH.items():
-    shutil.copyfile(bench / f"table-{lang}.png", out / f"t-bench-{lang}_bench.png")
-    (out / f"t-bench-{lang}.json").write_text(json.dumps(rows, ensure_ascii=False))
+    with staged_case(out, f"t-bench-{lang}", rows) as work:
+        png = work / f"t-bench-{lang}_bench.png"
+        shutil.copyfile(bench / f"table-{lang}.png", png)
+        require_picture(png)
 print("ok")

@@ -5,19 +5,50 @@ import OMSCore
 import OMSUI
 import OSLog
 
-/// `debug/upload-*` endpoints: test destinations pointing at servers on this Mac, uploads that put their link
-/// on a pasteboard of their own, and the card and Settings states for snapshots. The real clipboard is never
-/// touched: every hook here points link copying at the private pasteboard first.
-extension DebugHooks {
-    /// Where links are copied while these hooks are in use.
-    private static let pasteboardName = NSPasteboard.Name("\(AppIdentity.bundleIdentifier).upload-lab")
-    /// Names of the destinations the lab adds start with this, so removing them removes nothing else.
-    private static let labPrefix = "Lab "
+/// A command can return long before an area is selected. CaptureFollowUp carries its operation until
+/// the upload starts, then the coordinator owns it by capture ID through the last status change.
+@MainActor
+final class DebugUploadChecks {
+    @MainActor
+    struct Operation {
+        let changeCount: () -> Int
+        let write: (URL) -> Bool
+        let report: (UploadStatus?) -> Void
+    }
 
-    private func privatePasteboard() -> NSPasteboard {
-        let pasteboard = NSPasteboard(name: Self.pasteboardName)
-        uploads.pasteboard = pasteboard
-        return pasteboard
+    @TaskLocal static var current: Operation?
+    private var active: [UUID: Operation] = [:]
+    private var pendingCopy: (capture: UUID, changeCount: Int)?
+
+    func begin(_ id: UUID) -> Bool {
+        guard let operation = Self.current else { return false }
+        active[id] = operation
+        pendingCopy = (id, operation.changeCount())
+        return true
+    }
+
+    /// nil belongs to the ordinary clipboard. A stale scripted copy must never fall back to it.
+    func copyIfUnchanged(_ link: URL, for id: UUID) -> Bool? {
+        guard let operation = active[id] else { return nil }
+        return pendingCopy?.capture == id && pendingCopy?.changeCount == operation.changeCount() && operation.write(link)
+    }
+
+    func changed(_ id: UUID, _ status: UploadStatus?) {
+        guard let operation = active[id] else { return }
+        switch status {
+        case .uploading?: break
+        default:
+            active[id] = nil
+            if pendingCopy?.capture == id { pendingCopy = nil }
+        }
+        operation.report(status)
+    }
+}
+
+/// `debug/upload-*` endpoints for test destinations, uploads with private link copying, and snapshots.
+extension DebugHooks {
+    private static var uploadPasteboard: NSPasteboard {
+        NSPasteboard(name: .init("\(AppIdentity.bundleIdentifier).upload-lab"))
     }
 
     /// Returns true when `hook` was one of these.
@@ -29,21 +60,15 @@ extension DebugHooks {
             // public= for s3, url/user/pass/public/prefix for webdav, url/body=binary for custom, with deletion=<address
             // with {key}>, credential=<JSON path> and deletemethod=DELETE|GET|POST for its deletion request. Defaults
             // point at the servers of the scratchpad lab on 127.0.0.1 (S3 19000, WebDAV 19001, receiver 19002).
-            _ = privatePasteboard()
             addLabDestination(kind: value("kind") ?? "s3", value: value)
         case "upload-lab-remove":
-            let pasteboard = privatePasteboard()
-            let lab = uploads.destinations.destinations.filter { $0.name.hasPrefix(Self.labPrefix) }
-            for destination in lab { uploads.destinations.remove(id: destination.id) }
-            pasteboard.clearContents()
-            // Reading an item that is gone never asks for anything; this proves the Keychain is empty of them.
-            let leftover = lab.flatMap { destination in destination.secretFields.filter { uploads.destinations.secrets.secret($0, of: destination.id) != nil } }
-            Log.app.notice("debug.upload-lab-remove removed \(lab.count, privacy: .public), secrets left \(leftover.count, privacy: .public), destinations left \(uploads.destinations.destinations.count, privacy: .public)")
+            let cleanup = uploads.destinations.debugRemoveLabDestinations()
+            Self.uploadPasteboard.clearContents()
+            let leftover = cleanup.secretsLeft.map(String.init) ?? "inconclusive"
+            Log.app.notice("debug.upload-lab-remove removed \(cleanup.removed, privacy: .public), secrets left \(leftover, privacy: .public), destinations left \(uploads.destinations.destinations.count, privacy: .public)")
         case "upload-test":
             // file=<path> (default: the newest capture), dest=<name> (default: the default destination), card=1
             // uploads the newest capture under its own id, so its card shows the upload.
-            let pasteboard = privatePasteboard()
-            pasteboard.clearContents()
             guard let file = value("file").map({ URL(filePath: $0) }) ?? latestCaptureFile() else {
                 Log.app.notice("debug.upload failed no file")
                 return true
@@ -54,20 +79,25 @@ extension DebugHooks {
                 return true
             }
             let id = value("card") == "1" ? (latestCaptureID() ?? UUID()) : UUID()
-            observeUpload(id, pasteboard: pasteboard)
-            let started = uploads.upload(captureID: id, fileURL: file, destinationID: destination)
+            let pasteboard = Self.uploadPasteboard
+            pasteboard.clearContents()
+            let started = DebugUploadChecks.$current.withValue(Self.uploadCheck(on: pasteboard)) {
+                uploads.upload(captureID: id, fileURL: file, destinationID: destination)
+            }
             Log.app.notice("debug.upload started \(started, privacy: .public)")
         case "upload-cancel":
             if let id = latestCaptureID() { uploads.cancel(captureID: id) }
         case "upload-retry":
-            if let id = latestCaptureID() { uploads.retry(captureID: id) }
+            if let id = latestCaptureID() {
+                DebugUploadChecks.$current.withValue(Self.uploadCheck()) { uploads.retry(captureID: id) }
+            }
         case "upload-copy-link":
             // The card's Copy Link, for the newest capture.
-            let pasteboard = privatePasteboard()
-            if let id = latestCaptureID() { uploads.copyLink(captureID: id) }
-            logPasteboard(pasteboard)
+            let pasteboard = Self.uploadPasteboard
+            if let id = latestCaptureID() { uploads.copyLink(captureID: id, to: pasteboard) }
+            Self.logPasteboard(pasteboard)
         case "upload-pasteboard":
-            logPasteboard(privatePasteboard())
+            Self.logPasteboard(Self.uploadPasteboard)
         case "upload-card":
             // state=uploading|finished|kept|failed, fraction=0.42: puts the newest card in a state to look at.
             let id = latestCaptureID() ?? UUID()
@@ -105,19 +135,22 @@ extension DebugHooks {
             // A capture command reads the screen: ask first.
             guard let query = value("q"), let command = URL(string: "ohmyshot-dev://\(query)") else { return true }
             switch AutomationURLParser.parse(command, scheme: "ohmyshot-dev") {
-            case .success(let parsed): Log.app.notice("debug.url-command \(String(describing: parsed), privacy: .public)"); perform(parsed)
+            case .success(let parsed):
+                Log.app.notice("debug.url-command \(String(describing: parsed), privacy: .public)")
+                DebugUploadChecks.$current.withValue(Self.uploadCheck()) { perform(parsed) }
             case .failure(let error): Log.app.notice("debug.url-command failed \(String(describing: error), privacy: .public)")
             }
-        case "upload-area":
-            // The centered 400 x 300 region of the primary display captured as capture-test does, then handed to
-            // `action=upload`'s follow-up; snap=1 snapshots the windows at once, for the message shown by the pointer.
-            _ = privatePasteboard()
-            observeUpload(UUID(), pasteboard: uploads.pasteboard, any: true)
+        case "upload-area", "upload-plain-area":
+            // The centered area, with action=upload or with only Settings deciding for a plain capture.
+            // snap=1 snapshots the windows at once, for the message shown by the pointer.
             if let display = displays.layout.primary {
                 let rect = CGRect(x: display.frame.midX - 200, y: display.frame.midY - 150, width: 400, height: 300)
-                let snap = value("snap") == "1"
+                let plain = hook == "upload-plain-area"
+                let snap = !plain && value("snap") == "1"
+                var followUp = CaptureFollowUp(action: plain ? nil : .upload, asksForName: plain, kept: checkCaptures.register)
+                followUp.debugUpload = Self.uploadCheck()
                 Task {
-                    await captures.captureArea(rect, appName: "Test", copiesToClipboard: false, followUp: CaptureFollowUp(action: .upload, asksForName: false))
+                    await captures.captureArea(rect, appName: "Test", copiesToClipboard: false, followUp: followUp)
                     if snap { await snapshotWindows() }
                 }
             }
@@ -127,7 +160,8 @@ extension DebugHooks {
             // Quits as the menu's Quit does, with an upload possibly running.
             NSApp.terminate(nil)
         case "remove-check-captures":
-            Log.app.notice("debug.remove-check-captures \(removeCheckCaptures(), privacy: .public)")
+            let removed = checkCaptures.removeAll(since: .now.addingTimeInterval(-4 * 3600))
+            Log.app.notice("debug.remove-check-captures \(removed, privacy: .public)")
         case "upload-after-setting":
             // value=1|0: Settings' Upload after a capture and after a recording.
             settings.uploadAfterCapture = value("value") == "1"
@@ -139,21 +173,12 @@ extension DebugHooks {
             settings.copyAfterCapture = value("value") == "1"
             settings.copyAfterRecording = value("value") == "1"
             Log.app.notice("debug.copy-after-setting \(settings.copyAfterCapture, privacy: .public)")
-        case "upload-plain-area":
-            // The centered region of the primary display, kept as a plain capture (no follow-up of its own), so
-            // only Settings' Upload decides whether it is uploaded.
-            _ = privatePasteboard()
-            observeUpload(UUID(), pasteboard: uploads.pasteboard, any: true)
-            if let display = displays.layout.primary {
-                let rect = CGRect(x: display.frame.midX - 200, y: display.frame.midY - 150, width: 400, height: 300)
-                Task { await captures.captureArea(rect, appName: "Test", copiesToClipboard: false) }
-            }
         case "upload-hotkey":
             // name=captureAreaAndUpload|captureFullscreenAndUpload: what the shortcut does, with links going to the
-            // private pasteboard. Capture Fullscreen reads the real screen: turn copy-after-setting off first.
-            _ = privatePasteboard()
-            observeUpload(UUID(), pasteboard: uploads.pasteboard, any: true)
-            if let shortcut = value("name").flatMap(CaptureShortcut.init(rawValue:)) { pressShortcut(shortcut) }
+            // private pasteboard. Capture Fullscreen reads the real screen.
+            if let shortcut = value("name").flatMap(CaptureShortcut.init(rawValue:)) {
+                DebugUploadChecks.$current.withValue(Self.uploadCheck()) { pressShortcut(shortcut) }
+            }
         case "upload-records":
             // The finished uploads the records hold, newest first.
             let records = uploads.records.records
@@ -189,15 +214,15 @@ extension DebugHooks {
         case "upload-delete":
             // Delete from Storage for the newest capture. confirm=yes|no answers the question for itself and logs
             // what it asked; without it the real alert shows (snapshot it with `snapshot`).
-            let pasteboard = privatePasteboard()
-            _ = pasteboard
+            guard let id = latestCaptureID() else { return true }
+            let confirm = uploads.confirmDeletion
+            defer { uploads.confirmDeletion = confirm }
             if let answer = value("confirm") {
                 uploads.confirmDeletion = { title, message, button, _ in
                     Log.app.notice("debug.upload-delete asked: \(title, privacy: .public) | \(message, privacy: .public) | \(button, privacy: .public)")
                     return answer == "yes"
                 }
             }
-            guard let id = latestCaptureID() else { return true }
             Log.app.notice("debug.upload-delete can \(uploads.canDeleteFromStorage(id), privacy: .public)")
             uploads.deleteFromStorage(captureID: id)
         case "upload-copy-link-setting":
@@ -209,26 +234,22 @@ extension DebugHooks {
         return true
     }
 
-    private func logPasteboard(_ pasteboard: NSPasteboard) {
+    private static func logPasteboard(_ pasteboard: NSPasteboard) {
         Log.app.notice("debug.upload-pasteboard \(pasteboard.string(forType: .string) ?? "(empty)", privacy: .public)")
     }
 
     /// Logs an upload's course: its start, each quarter it passes, and how it ended, with the link and what the
     /// private pasteboard then holds. Debug builds only; links are logged because the lab's are local.
-    private func observeUpload(_ id: UUID, pasteboard: NSPasteboard, any: Bool = false) {
+    private static func uploadCheck(on pasteboard: NSPasteboard = uploadPasteboard) -> DebugUploadChecks.Operation {
         var quarter = -1
-        uploads.debugStatus = { changed, status in
-            guard changed == id || any else { return }
+        return .init(changeCount: { pasteboard.changeCount }, write: { UploadCoordinator.write($0, to: pasteboard) }) { status in
             switch status {
             case .uploading(let fraction)?:
                 let now = Int(fraction * 4)
                 if now != quarter { quarter = now; Log.app.notice("debug.upload uploading \(Int(fraction * 100), privacy: .public)%") }
             case .finished(let link)?:
                 Log.app.notice("debug.upload finished \(link.absoluteString, privacy: .public)")
-                Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    Log.app.notice("debug.upload-pasteboard \(pasteboard.string(forType: .string) ?? "(empty)", privacy: .public)")
-                }
+                logPasteboard(pasteboard)
             case .failed(let message)?:
                 Log.app.notice("debug.upload failed \(message, privacy: .public)")
             case nil:
@@ -282,7 +303,7 @@ extension DebugHooks {
             secrets[SecretField.s3SecretAccessKey] = value("secret") ?? "SECRETKEY123"
         }
         do {
-            try uploads.destinations.save(destination, secrets: secrets)
+            try uploads.destinations.debugAddLabDestination(destination, secrets: secrets)
             if value("default") == "1" { uploads.destinations.setDefault(id: destination.id) }
             Log.app.notice("debug.upload-lab added \(destination.name, privacy: .public) (\(destination.kindName, privacy: .public)), \(uploads.destinations.destinations.count, privacy: .public) destination(s)")
         } catch {

@@ -1,19 +1,16 @@
 import AppKit
 import OMSCore
+import OMSDesign
 import Testing
 @testable import OMSCapture
 
-#if DEBUG
 /// The toolbar under All-In-One's area as Settings › Capture › All-In-One › Customize Toolbar… arranges it: as it always
 /// read until chosen, Copy & Close left out until it is, a divider wherever neighbours are of different groups, and every
 /// chip's key kept whether or not its chip shows.
 @MainActor
 struct AllInOneToolbarTests {
     /// A 2× display 800 × 600 points with its bottom-left corner at the origin.
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = OverlayPanelTestFixtures.retinaDisplay
     private static let area = CGRect(x: 100, y: 200, width: 300, height: 150)
 
     /// The frame with `toolbar`, and what it chose.
@@ -24,6 +21,12 @@ struct AllInOneToolbarTests {
         var chose: [AllInOneChoice] = []
         view.onChoose = { choice, _, _ in chose.append(choice) }
         return (view, { chose })
+    }
+
+    private func click(_ item: AllInOneToolbarItem, in view: AllInOneSetupView) throws {
+        let buttons = view.bar.arrangedViews.compactMap { $0 as? NSButton }
+        let button = try #require(buttons.first(where: { $0.accessibilityLabel() == item.title }))
+        button.performClick(nil)
     }
 
     /// Left as it is, the toolbar reads as it always has: Capture; Copy, Save, Mark Up, Pin, and Upload; then the
@@ -70,14 +73,14 @@ struct AllInOneToolbarTests {
 
     /// Chosen, Copy & Close takes its place after Copy, and its chip takes the area for it: a screenshot copied as Copy
     /// copies it.
-    @Test func copyAndCloseOnceChosenFollowsCopyAndTakesTheArea() {
+    @Test func copyAndCloseOnceChosenFollowsCopyAndTakesTheArea() throws {
         let (view, chose) = setup(ItemLayout(shown: ["copyAndClose"]))
         #expect(view.barRuns == [
             [.capture],
             [.copy, .copyAndClose, .save, .markUp, .pin, .upload],
             [.selfTimer, .text, .translate, .color, .scroll, .record],
         ])
-        view.debugClick(.copyAndClose)
+        try click(.copyAndClose, in: view)
         #expect(chose() == [.copyAndClose])
         #expect(AllInOneChoice.copyAndClose.screenshotAction == .copy)
         #expect(AllInOneChoice.screenshot(.pin).screenshotAction == .pin)
@@ -85,11 +88,11 @@ struct AllInOneToolbarTests {
         #expect(AllInOneChoice.markUp.screenshotAction == nil)
     }
 
-    @Test func copyWithoutHistoryIsIndependentOfAutomaticCopyAndUpload() {
+    @Test func copyWithoutHistoryIsIndependentOfAutomaticCopyAndUpload() throws {
         for showsCopy in [true, false] {
             let (view, chose) = setup(ItemLayout(shown: ["copyWithoutHistory"]), offersUpload: true, showsCopy: showsCopy)
             #expect(view.barRuns.joined().contains(.copyWithoutHistory))
-            view.debugClick(.copyWithoutHistory)
+            try click(.copyWithoutHistory, in: view)
             #expect(chose() == [.copyWithoutHistory])
             #expect(AllInOneChoice.copyWithoutHistory.screenshotAction == .copy)
             #expect(AllInOneChoice.copyWithoutHistory.usesWindowSnapshots)
@@ -97,7 +100,7 @@ struct AllInOneToolbarTests {
     }
 
     /// Each chip takes the area as its key does.
-    @Test func eachChipTakesTheAreaAsItsKeyDoes() {
+    @Test func eachChipTakesTheAreaAsItsKeyDoes() throws {
         let expected: [AllInOneToolbarItem: AllInOneChoice] = [
             .capture: .screenshot(nil), .copy: .screenshot(.copy), .save: .screenshot(.save), .markUp: .markUp,
             .pin: .screenshot(.pin), .upload: .screenshot(.upload), .text: .text, .translate: .translate, .color: .color,
@@ -105,7 +108,7 @@ struct AllInOneToolbarTests {
         ]
         for (item, choice) in expected {
             let (view, chose) = setup()
-            view.debugClick(item)
+            try click(item, in: view)
             #expect(chose() == [choice], "\(item)")
             #expect(item.choice == choice, "\(item)")
         }
@@ -124,22 +127,37 @@ struct AllInOneToolbarTests {
     }
 
     /// A chip left out keeps its key: Return still captures, and the letters and Command-C take the area as before.
-    @Test func aChipLeftOutKeepsItsKey() {
+    @Test func aChipLeftOutKeepsItsKey() throws {
         let (view, chose) = setup(ItemLayout(hidden: ["capture", "copy", "markUp", "pin", "selfTimer", "record"]))
         #expect(view.barRuns == [[.save, .upload], [.text, .translate, .color, .scroll]])
-        for key in ["return", "cmd-c", "e", "p", "d", "r"] { _ = view.debugAct(key) }
+        view.keyDown(with: try OverlayPanelTestFixtures.key(36, "\r"))
+        let copy = try OverlayPanelTestFixtures.key(8, "c", modifiers: .command)
+        #expect(view.performKeyEquivalent(with: copy))
+        for (code, letter) in [(UInt16(14), "e"), (35, "p"), (2, "d"), (15, "r")] {
+            view.keyDown(with: try OverlayPanelTestFixtures.key(code, letter))
+        }
         #expect(chose() == [.screenshot(nil), .screenshot(.copy), .markUp, .screenshot(.pin), .selfTimer(nil), .record])
         #expect(view.primaryActionTitle == "Capture")
     }
 
     /// With every chip left out, the bar keeps the size, the shape, and Cancel, and Return still captures.
-    @Test func withEveryChipLeftOutTheBarKeepsTheRest() {
+    @Test func withEveryChipLeftOutTheBarKeepsTheRest() throws {
         let (view, chose) = setup(ItemLayout(hidden: Set(AllInOneToolbarItem.allCases.map(\.rawValue))))
         #expect(view.barRuns.isEmpty)
         #expect(view.barChoiceCount == 0)
         #expect(view.barSummary.contains("600"))
-        _ = view.debugAct("return")
+        view.keyDown(with: try OverlayPanelTestFixtures.key(36, "\r"))
         #expect(chose() == [.screenshot(nil)])
+    }
+
+    @Test func hiddenCaptureKeepsJustOneReturnShortcut() {
+        for hidden in [Set(["capture"]), Set(AllInOneToolbarItem.allCases.map(\.rawValue))] {
+            let view = setup(ItemLayout(hidden: hidden)).view
+            let rows = view.shortcutRows
+            #expect(rows.first?.key == KeyCap.returnKey)
+            #expect(rows.filter { $0.key == KeyCap.returnKey }.map(\.label) == [view.primaryActionTitle])
+            #expect(rows.contains { $0.key == "D" } == hidden.contains("selfTimer"))
+        }
     }
 
     /// Capture Area's size control keeps its own bar, whatever the toolbar.
@@ -224,6 +242,7 @@ struct AllInOneModesBarTests {
     }
 }
 
+#if DEBUG
 /// Settings' toolbar as an All-In-One session shows it, and Copy & Close ending the session.
 @MainActor
 struct OverlayAllInOneToolbarTests: OverlayControllerTestSupport {

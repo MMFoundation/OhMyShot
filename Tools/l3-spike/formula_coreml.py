@@ -5,29 +5,35 @@ units: cpu | gpu | ne | all ; SUFFIX "" or "_int8"
 """
 import json, sys, time
 from pathlib import Path
-import numpy as np, coremltools as ct
-from PIL import Image
-from transformers import AutoProcessor
 
 sys.path.insert(0, str(Path(__file__).parent))
-from usage import usage
-from darkfix import light
+from l3_corpus import formula_images
 
-UNITS = {"cpu": ct.ComputeUnit.CPU_ONLY, "gpu": ct.ComputeUnit.CPU_AND_GPU, "ne": ct.ComputeUnit.CPU_AND_NE, "all": ct.ComputeUnit.ALL}
 model_dir, cm, corpus, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
 eu, du = sys.argv[5], sys.argv[6]
 suffix = sys.argv[7] if len(sys.argv) > 7 else ""
 pattern = sys.argv[8] if len(sys.argv) > 8 else "f*_*.png"
+pictures = formula_images(corpus, pattern)
+
+import numpy as np, coremltools as ct
+from PIL import Image
+from transformers import AutoProcessor
+from usage import usage
+from darkfix import light
+
+UNITS = {"cpu": ct.ComputeUnit.CPU_ONLY, "gpu": ct.ComputeUnit.CPU_AND_GPU, "ne": ct.ComputeUnit.CPU_AND_NE, "all": ct.ComputeUnit.ALL}
 processor = AutoProcessor.from_pretrained(model_dir)
 t = time.perf_counter()
 enc = ct.models.MLModel(str(cm / f"encoder{suffix}.mlpackage"), compute_units=UNITS[eu])
 dec = ct.models.MLModel(str(cm / f"decoder{suffix}.mlpackage"), compute_units=UNITS[du])
 load = time.perf_counter() - t
 MAX = dec.get_spec().description.input[2].type.multiArrayType.shape[-1]
+if MAX < 1:
+    raise SystemExit("Decoder mask must have room for at least one step")
 EOS = 2
 
 preds, rows = {}, []
-for png in sorted(corpus.glob(pattern)):
+for png in pictures:
     image = light(Image.open(png))
     t0 = time.perf_counter()
     pix = processor(images=image, return_tensors="np")["pixel_values"].astype(np.float32)
@@ -48,7 +54,7 @@ for png in sorted(corpus.glob(pattern)):
     t3 = time.perf_counter()
     text = processor.post_process(np.array([out_ids]))[0]
     preds[png.stem] = text
-    n = len(out_ids) + 1
+    n = i + 1
     rows.append((t1 - t0, t2 - t1, (t3 - t2) / n, t3 - t0, n))
     print(f"{png.stem}: enc {1000*(t2-t1):.0f} ms, {n} steps at {1000*(t3-t2)/n:.1f} ms, total {1000*(t3-t0):.0f} ms: {text}", flush=True)
 

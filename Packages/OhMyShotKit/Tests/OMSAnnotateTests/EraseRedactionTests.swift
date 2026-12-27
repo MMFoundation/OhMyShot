@@ -298,78 +298,83 @@ struct EraseRedactionTests {
 struct EraseCanvasTests {
     private let scratch = ScratchDefaults()
 
-    @Test func theCanvasErasesAsTheExportDoes() throws {
+    private func makeCanvas(_ paint: (CGContext, Int, Int) -> Void) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
         let width = 120, height = 80
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        for x in stride(from: 0, to: width, by: 3) {
-            context.setFillColor(CGColor(srgbRed: CGFloat(x % 7) / 7, green: CGFloat(x % 5) / 5, blue: CGFloat(x % 3) / 3, alpha: 1))
-            context.fill(CGRect(x: x, y: 0, width: 3, height: height))
-        }
+        paint(context, width, height)
         let base = try #require(context.makeImage())
         let session = AnnotationSession(image: base, scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        defer { window.close() }
+        let content: NSView
+        do { content = try #require(window.contentView) } catch {
+            window.close()
+            throw error
+        }
         let canvas = AnnotationCanvasView(session: session)
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
+        canvas.frame = content.bounds
+        content.addSubview(canvas)
         canvas.layoutSubtreeIfNeeded()
+        return (canvas, session, window)
+    }
+
+    private func coverage(of mark: Annotation, on canvas: AnnotationCanvasView) throws -> (image: CGImage, rect: CGRect)? {
+        guard case let .filtered(image, rect) = try #require(canvas.markLayer(for: mark.id)).coverage else { return nil }
+        return (image, rect)
+    }
+
+    @Test func theCanvasErasesAsTheExportDoes() throws {
+        let (canvas, session, window) = try makeCanvas { context, width, height in
+            for x in stride(from: 0, to: width, by: 3) {
+                context.setFillColor(CGColor(srgbRed: CGFloat(x % 7) / 7, green: CGFloat(x % 5) / 5, blue: CGFloat(x % 3) / 3, alpha: 1))
+                context.fill(CGRect(x: x, y: 0, width: 3, height: height))
+            }
+        }
+        defer { window.close() }
 
         let erasure = Annotation(shape: .redaction(Redaction(rect: CGRect(x: 30, y: 24, width: 50, height: 22), method: .erase)), style: Style(color: .black, shadow: false))
         let solid = Annotation(shape: .redaction(Redaction(rect: CGRect(x: 70, y: 10, width: 30, height: 50))), style: Style(color: .black, shadow: false))
-        func shown() throws -> [UInt8] {
-            guard case let .filtered(image, _) = try #require(canvas.markLayer(for: erasure.id)).coverage else {
-                Issue.record("Expected an erasure on the canvas"); return []
-            }
-            return Pixels(image).region(CGRect(x: 0, y: 0, width: 50, height: 22))
+        let whole = CGRect(x: 0, y: 0, width: 50, height: 22)
+        let left = CGRect(x: 0, y: 0, width: 40, height: 22)
+        func shown() throws -> Pixels {
+            let fill = try #require(try coverage(of: erasure, on: canvas), "Expected an erasure on the canvas")
+            try #require(fill.image.width == 50 && fill.image.height == 22)
+            return Pixels(fill.image)
         }
         func exported(_ document: AnnotationDocument) throws -> [UInt8] {
-            let pixels = Pixels(try #require(AnnotationRenderer.flatten(document, base: base)))
-            return pixels.region(CGRect(x: 30, y: 24, width: 40, height: 22))
-        }
-        func left(_ tile: [UInt8]) -> [UInt8] {
-            (0..<22).flatMap { row in tile[(row * 50 * 4)..<(row * 50 * 4 + 40 * 4)] }
+            let image = try #require(AnnotationRenderer.flatten(document, base: session.base))
+            try #require(image.width == 120 && image.height == 80)
+            return Pixels(image).region(CGRect(x: 30, y: 24, width: 40, height: 22))
         }
 
         var document = session.document
         document.items = [erasure]
         session.commit(document, actionName: "Add Redaction")
         let alone = try shown()
-        #expect(left(alone) == (try exported(document)))
+        #expect(alone.region(left) == (try exported(document)))
         // A solid redaction over the band on its right: the erasure no longer reads what it hides.
         document.items = [erasure, solid]
         session.commit(document, actionName: "Add Redaction")
         let beside = try shown()
-        #expect(beside != alone)
-        #expect(left(beside) == (try exported(document)))
+        #expect(beside.region(whole) != alone.region(whole))
+        #expect(beside.region(left) == (try exported(document)))
         // Moved away, the erasure reads that band again.
         document.items = [erasure, Annotation(id: solid.id, shape: .redaction(Redaction(rect: CGRect(x: 0, y: 70, width: 10, height: 10))), style: solid.style)]
         session.commit(document, actionName: "Move")
-        #expect(try shown() == alone)
+        #expect(try shown().region(whole) == alone.region(whole))
     }
 
     /// While cropping, the whole picture shows, and an erasure reaching past the canvas covers what it covers there
     /// too, as it will once a wider crop is kept; the crop put down, it keeps inside the canvas again.
     @Test func whileCroppingAnErasureCoversPastTheCanvas() throws {
-        let width = 120, height = 80
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 0.9, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let base = try #require(context.makeImage())
-        let session = AnnotationSession(image: base, scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let (canvas, session, window) = try makeCanvas { context, width, height in
+            context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
         defer { window.close() }
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
 
         let erasure = Annotation(shape: .redaction(Redaction(rect: CGRect(x: 40, y: 24, width: 50, height: 22), method: .erase)), style: Style(color: .black, shadow: false))
         var document = session.document
@@ -377,8 +382,7 @@ struct EraseCanvasTests {
         document.items = [erasure]
         session.commit(document, actionName: "Add Redaction")
         func covered() throws -> CGRect? {
-            guard case let .filtered(_, rect) = try #require(canvas.markLayer(for: erasure.id)).coverage else { return nil }
-            return rect
+            try coverage(of: erasure, on: canvas)?.rect
         }
         #expect(try covered() == CGRect(x: 40, y: 24, width: 20, height: 22))
         session.tool = .crop
@@ -391,46 +395,34 @@ struct EraseCanvasTests {
     /// During a drag an erasure is not filled again at each step: its last fill stretches over the box, so nothing
     /// under it shows, and it is filled for where it lies once the drag ends.
     @Test func anErasureIsFilledAgainOnceADragEnds() throws {
-        let width = 120, height = 80
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 60, height: height))
-        context.setFillColor(CGColor(gray: 0.9, alpha: 1))
-        context.fill(CGRect(x: 60, y: 0, width: 60, height: height))
-        let base = try #require(context.makeImage())
-        let session = AnnotationSession(image: base, scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let (canvas, session, window) = try makeCanvas { context, width, height in
+            context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+            context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+            context.fill(CGRect(x: width / 2, y: 0, width: width / 2, height: height))
+        }
         defer { window.close() }
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
 
         let erasure = Annotation(shape: .redaction(Redaction(rect: CGRect(x: 10, y: 20, width: 30, height: 20), method: .erase)), style: Style(color: .black, shadow: false))
         var document = session.document
         document.items = [erasure]
         session.commit(document, actionName: "Add Redaction")
-        func coverage() throws -> (image: CGImage, rect: CGRect)? {
-            guard case let .filtered(image, rect) = try #require(canvas.markLayer(for: erasure.id)).coverage else { return nil }
-            return (image, rect)
-        }
-        let dark = try #require(try coverage())
+        let dark = try #require(try coverage(of: erasure, on: canvas))
         // Dragged onto the light half.
         session.beginLiveChange()
         let moved = CGRect(x: 75, y: 20, width: 40, height: 20)
         document.items = [Annotation(id: erasure.id, shape: .redaction(Redaction(rect: moved, method: .erase)), style: erasure.style)]
         session.updateLive(document)
-        let dragging = try #require(try coverage())
+        let dragging = try #require(try coverage(of: erasure, on: canvas))
         #expect(dragging.image === dark.image && dragging.rect == moved)
         session.endLiveChange(actionName: "Move")
-        let light = try #require(try coverage())
+        let light = try #require(try coverage(of: erasure, on: canvas))
         #expect(light.rect == moved && light.image !== dark.image)
-        let fresh = Redactor.coverage(for: Redaction(rect: moved, method: .erase), id: erasure.id, source: .init(base: base), scale: 1, canvas: session.document.canvas)
+        let fresh = Redactor.coverage(for: Redaction(rect: moved, method: .erase), id: erasure.id, source: .init(base: session.base), scale: 1, canvas: session.document.canvas)
         guard case let .filtered(expected, _)? = fresh else { Issue.record("No fill"); return }
-        #expect(Pixels(light.image).region(CGRect(x: 0, y: 0, width: 40, height: 20)) == Pixels(expected).region(CGRect(x: 0, y: 0, width: 40, height: 20)))
+        try #require(light.image.width == 40 && light.image.height == 20)
+        try #require(expected.width == 40 && expected.height == 20)
+        let tile = CGRect(x: 0, y: 0, width: 40, height: 20)
+        #expect(Pixels(light.image).region(tile) == Pixels(expected).region(tile))
     }
 }

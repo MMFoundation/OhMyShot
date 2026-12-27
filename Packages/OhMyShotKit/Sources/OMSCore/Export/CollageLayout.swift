@@ -83,12 +83,15 @@ public struct CollageLayout: Sendable, Equatable {
         let widths = sizes.map(\.width).filter { $0 > 0 }
         guard !widths.isEmpty else { return 1200 }
         let typical = widths.sorted()[widths.count / 2]
-        let natural: CGFloat = switch arrangement {
-        case .row: sizes.map { $0.width * (median(sizes.map(\.height)) / max($0.height, 1)) }.reduce(0, +)
-        case .column: typical
+        let natural: CGFloat
+        switch arrangement {
+        case .row:
+            let height = median(sizes.map(\.height))
+            natural = sizes.reduce(0) { $0 + $1.width * (height / max($1.height, 1)) }
+        case .column: natural = typical
         case .grid:
-            typical * CGFloat(explicitColumns.map { min(max($0, 1), max(sizes.count, 1)) } ?? columns(for: sizes))
-        case .featured: typical * 1.6
+            natural = typical * CGFloat(explicitColumns.map { min(max($0, 1), max(sizes.count, 1)) } ?? columns(for: sizes))
+        case .featured: natural = typical * 1.6
         }
         return min(max(natural.rounded(), leastWidth), 3200)
     }
@@ -192,7 +195,6 @@ public struct CollageLayout: Sendable, Equatable {
     }
 
     private static func median(_ values: [CGFloat]) -> CGFloat {
-        guard !values.isEmpty else { return 1 }
         let sorted = values.sorted()
         return sorted.count % 2 == 1 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
     }
@@ -251,9 +253,7 @@ public enum CollageRenderer {
         }
 
         public init(preview: CGImage, size: CGSize, fileURL: URL) {
-            self.image = preview
-            self.size = size
-            self.fileURL = fileURL
+            self.init(image: preview, size: size, fileURL: fileURL)
         }
     }
 
@@ -282,18 +282,19 @@ public enum CollageRenderer {
     }
 
     /// The collage at `scale` pixels per point, on `background` (clear when nil), each picture rounded by
-    /// `cornerRadius` points. Nil when the picture would be empty or too large to make.
+    /// `cornerRadius` points. Missing full-resolution sources fail the export instead of substituting thumbnails.
     public static func render(
         _ pictures: [Picture], layout: CollageLayout, fitting: CollageLayout.Fitting, cornerRadius: CGFloat, background: CGColor?, scale: CGFloat
     ) -> CGImage? {
-        let width = Int((layout.size.width * scale).rounded()), height = Int((layout.size.height * scale).rounded())
+        guard !Task.isCancelled, pictures.count == layout.cells.count,
+              let width = Int(exactly: (layout.size.width * scale).rounded()), width > 0,
+              let height = Int(exactly: (layout.size.height * scale).rounded()), height > 0,
+              height <= 400_000_000 / width else { return nil }
         let space = outputColorSpace(for: pictures, background: background)
-        guard width > 0, height > 0, width * height <= 400_000_000,
-              let context = CGContext(
-                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return nil }
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
         // y down, in points.
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
@@ -303,11 +304,18 @@ public enum CollageRenderer {
             context.fill(CGRect(origin: .zero, size: layout.size))
         }
         for (picture, cell) in zip(pictures, layout.cells) {
+            guard !Task.isCancelled else { return nil }
             let rect = CollageLayout.pictureRect(of: picture.size, in: cell, fitting: fitting)
             let shown = rect.intersection(cell)
             guard !shown.isNull, shown.width > 0, shown.height > 0 else { continue }
-            autoreleasepool {
-                let sourceImage = picture.fileURL.flatMap { ImageLoader.load(contentsOf: $0)?.image } ?? picture.image
+            let drawn = autoreleasepool {
+                let sourceImage: CGImage
+                if let url = picture.fileURL {
+                    guard let image = ImageLoader.load(contentsOf: url)?.image else { return false }
+                    sourceImage = image
+                } else {
+                    sourceImage = picture.image
+                }
                 context.saveGState()
                 let radius = min(max(cornerRadius, 0), shown.width / 2, shown.height / 2)
                 context.addPath(CGPath(roundedRect: shown, cornerWidth: radius, cornerHeight: radius, transform: nil))
@@ -317,7 +325,9 @@ public enum CollageRenderer {
                 context.scaleBy(x: 1, y: -1)
                 context.draw(sourceImage, in: rect)
                 context.restoreGState()
+                return true
             }
+            guard drawn else { return nil }
         }
         return context.makeImage()
     }

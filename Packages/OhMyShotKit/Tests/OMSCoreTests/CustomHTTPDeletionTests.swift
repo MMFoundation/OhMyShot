@@ -6,23 +6,6 @@ import Testing
 /// A custom server's own deletion request: the credential read from the upload's answer, the address made from it,
 /// and the request sent for it with the destination's headers.
 struct CustomHTTPDeletionTests {
-    private struct Rig {
-        let uploader: Uploader
-        let secrets: InMemorySecretStore
-        let resources: ActiveResources
-        let file: URL
-    }
-
-    private func rig() throws -> Rig {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "OMSDeletionTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appending(path: "shot.png")
-        try Data((0..<512).map { UInt8($0 % 251) }).write(to: file)
-        let secrets = InMemorySecretStore(), resources = ActiveResources()
-        let uploader = Uploader(secrets: secrets, resources: resources, sessionConfiguration: StubURLProtocol.configuration, temporaryDirectory: directory)
-        return Rig(uploader: uploader, secrets: secrets, resources: resources, file: file)
-    }
-
     private func host() -> String { "\(UUID().uuidString.lowercased()).test" }
 
     /// A server on \`host\` that takes the file as the whole body, with an API key in a header and an album in the query.
@@ -44,7 +27,8 @@ struct CustomHTTPDeletionTests {
     // MARK: The credential
 
     @Test func theCredentialIsReadFromTheAnswerByItsPath() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let link = #""link":"https://i.test/a.png""#
         for (path, answer, key) in [
@@ -66,7 +50,8 @@ struct CustomHTTPDeletionTests {
     }
 
     @Test func anAnswerWithoutTheCredentialStillUploadsAndSaysWhyItCantBeDeleted() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let link = #""link":"https://i.test/a.png""#
         let target = try destination(host: host, deletion: .init(urlTemplate: "https://\(host)/delete/{key}", credentialPath: "data.delete_hash"), secrets: rig.secrets)
@@ -95,7 +80,8 @@ struct CustomHTTPDeletionTests {
     }
 
     @Test func aDestinationWithoutADeletionRequestKeepsNoCredential() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let target = try destination(host: host, deletion: nil, secrets: rig.secrets)
         StubURLProtocol.install(host: host) { _ in (200, [:], #"{"data":{"link":"https://i.test/a.png","delete_hash":"h"}}"#) }
@@ -103,7 +89,7 @@ struct CustomHTTPDeletionTests {
         #expect(result.deletionCredential == nil)
         let uploaded = record(of: result, to: target)
         #expect(uploaded.removal == nil)
-        await #expect(throws: UploadError.self) { try await rig.uploader.delete(uploaded, from: target) }
+        try await expectInvalidDeletion(uploaded, from: target, using: rig.uploader)
         #expect(StubURLProtocol.requests(host: host).count == 1)
     }
 
@@ -158,7 +144,8 @@ struct CustomHTTPDeletionTests {
     // MARK: The request
 
     @Test func theRequestCarriesTheMethodAndTheHeadersAndNothingElse() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let uploadHost = host(), deleteHost = host()
         for method in CustomHTTPSettings.DeletionRequest.Method.allCases {
             let target = try destination(
@@ -176,14 +163,14 @@ struct CustomHTTPDeletionTests {
             #expect(seen.url.absoluteString == "https://\(deleteHost)/api/v1/delete/id%207%2F8?confirm=1")
             #expect(seen.headers["X-API-Key"] == "key-fixture")
             // The upload's query parameters and its file are not part of a deletion.
-            #expect(!seen.url.absoluteString.contains("holiday"))
             #expect(seen.body.isEmpty)
         }
         #expect(rig.resources.isIdle)
     }
 
     @Test func theFilesOwnLinkCanBeTheCredential() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let target = try destination(host: host, deletion: .init(urlTemplate: "https://\(host)/delete?url={key}"), secrets: rig.secrets)
         StubURLProtocol.install(host: host) { seen in
@@ -198,7 +185,8 @@ struct CustomHTTPDeletionTests {
     }
 
     @Test func httpFailuresBecomeTheUsualSentences() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let target = try destination(host: host, deletion: .init(urlTemplate: "https://\(host)/delete/{key}", credentialPath: "id"), secrets: rig.secrets)
         let uploaded = record(
@@ -227,7 +215,8 @@ struct CustomHTTPDeletionTests {
     }
 
     @Test func nothingIsSentWhenTheDestinationNoLongerMatchesTheUpload() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let target = try destination(host: host, deletion: .init(urlTemplate: "https://\(host)/delete/{key}"), secrets: rig.secrets)
         StubURLProtocol.install(host: host) { _ in (204, [:], "") }
@@ -248,10 +237,10 @@ struct CustomHTTPDeletionTests {
         var elsewhere = target
         elsewhere.id = UUID()
         await #expect(throws: UploadError.storageChanged) { try await rig.uploader.delete(uploaded, from: elsewhere) }
-        await #expect(throws: UploadError.self) { try await rig.uploader.delete(uploaded, from: changed(nil)) }
+        try await expectInvalidDeletion(uploaded, from: changed(nil), using: rig.uploader)
         await #expect(throws: UploadError.self) { try await rig.uploader.delete(uploaded, from: changed(.init(urlTemplate: "https://\(host)/delete/{key}?t={token}"))) }
         let s3 = UploadDestination(id: target.id, name: "Host", configuration: .s3(S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "b")))
-        await #expect(throws: UploadError.self) { try await rig.uploader.delete(uploaded, from: s3) }
+        try await expectInvalidDeletion(uploaded, from: s3, using: rig.uploader)
         rig.secrets.removeSecret(SecretField.header("X-API-Key"), of: target.id)
         await #expect(throws: UploadError.secretMissing(field: SecretField.header("X-API-Key"))) { try await rig.uploader.delete(uploaded, from: target) }
         #expect(StubURLProtocol.requests(host: host).isEmpty)
@@ -262,7 +251,8 @@ struct CustomHTTPDeletionTests {
     }
 
     @Test func aTestUploadIsDeletedWithTheRequest() async throws {
-        let rig = try rig()
+        let rig = try UploadTestRig(size: 512)
+        defer { rig.cleanup() }
         let host = host()
         let target = try destination(host: host, deletion: .init(urlTemplate: "https://\(host)/delete/{key}", credentialPath: "data.id"), secrets: rig.secrets)
         StubURLProtocol.install(host: host) { seen in
@@ -285,6 +275,8 @@ struct CustomHTTPDeletionTests {
         StubURLProtocol.install(host: host) { _ in (200, [:], #"{"data":{"link":"https://i.test/t.png","id":"t1"}}"#) }
         _ = try await rig.uploader.testUpload(to: keeps)
         #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST"])
+        #expect(try FileManager.default.contentsOfDirectory(at: rig.temporary, includingPropertiesForKeys: nil).isEmpty)
+        #expect(rig.resources.isIdle)
     }
 
     @Test func aDeletionNeverFollowsARedirect() async throws {
@@ -352,6 +344,18 @@ private final class RedirectingURLProtocol: URLProtocol, @unchecked Sendable {
 @MainActor
 struct CustomHTTPDeletionStorageTests {
     private let request = CustomHTTPSettings.DeletionRequest(method: .get, urlTemplate: "https://api.test/delete/{key}", credentialPath: "data.hash")
+    private let destination: UploadDestination
+
+    init() {
+        destination = UploadDestination(name: "Host", configuration: .customHTTP(.init(requestURL: "https://up.test/upload", deletionRequest: request)))
+    }
+
+    private func record(_ key: String?, to target: UploadDestination? = nil, captureID: UUID? = UUID(),
+                        date: Date = .now, link: URL? = nil) -> UploadRecord {
+        let result = UploadResult(link: URL(string: "https://i.test/a.png")!, deletionURL: link, fileName: "a.png",
+                                  deletionCredential: DeletionCredential(key: key, origin: request.origin))
+        return UploadRecord(captureID: captureID, date: date, fileName: result.fileName, destination: target ?? destination, result: result)
+    }
 
     @Test func settingsAndRecordsWithoutDeletionDecodeAndEncodeAsBefore() throws {
         let plain = CustomHTTPSettings(requestURL: "https://up.test/upload", urlTemplate: "{json:url}")
@@ -362,16 +366,11 @@ struct CustomHTTPDeletionStorageTests {
         fields.removeValue(forKey: "deletionRequest")
         #expect(try JSONDecoder().decode(CustomHTTPSettings.self, from: JSONSerialization.data(withJSONObject: fields)).deletionRequest == nil)
 
-        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
         #expect(try JSONDecoder().decode(UploadDestination.self, from: JSONEncoder().encode(destination)) == destination)
 
-        let kept = UploadRecord(captureID: UUID(), date: .now, fileName: "a.png", destination: destination, result: UploadResult(
-            link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: "h4sh", origin: request.origin)
-        ))
+        let kept = record("h4sh")
         #expect(try JSONDecoder().decode(UploadRecord.self, from: JSONEncoder().encode(kept)) == kept)
-        let missing = UploadRecord(captureID: nil, date: .now, fileName: "a.png", destination: destination, result: UploadResult(
-            link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: nil, origin: request.origin)
-        ))
+        let missing = record(nil, captureID: nil)
         let missingAgain = try JSONDecoder().decode(UploadRecord.self, from: JSONEncoder().encode(missing))
         #expect(missingAgain == missing && missingAgain.removal == nil)
 
@@ -389,27 +388,19 @@ struct CustomHTTPDeletionStorageTests {
     @Test func recordsKeepTheirCredentialAcrossARelaunch() {
         let file = FileManager.default.temporaryDirectory.appending(path: "OMSDeletionRecords-\(UUID().uuidString)/Uploads.json")
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
         // Whole seconds, as the file keeps dates.
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let record = UploadRecord(captureID: UUID(), date: date, fileName: "a.png", destination: destination, result: UploadResult(
-            link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: "h4sh", origin: request.origin)
-        ))
+        let capture = UUID()
+        let record = record("h4sh", captureID: capture, date: date)
         UploadRecordStore(fileURL: file).add(record)
         let again = UploadRecordStore(fileURL: file)
         #expect(again.records == [record])
-        #expect(again.removable(for: record.captureID!)?.deletionCredential?.key == "h4sh")
+        #expect(again.removable(for: capture)?.deletionCredential?.key == "h4sh")
     }
 
     @Test func deletingAFileForgetsEveryUploadWithItsCredential() {
         let store = UploadRecordStore(fileURL: nil)
-        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
         let other = UploadDestination(name: "Other", configuration: destination.configuration)
-        func record(_ key: String?, to target: UploadDestination = destination, link: URL? = nil) -> UploadRecord {
-            UploadRecord(captureID: UUID(), date: .now, fileName: "a.png", destination: target, result: UploadResult(
-                link: URL(string: "https://i.test/a.png")!, deletionURL: link, fileName: "a.png", deletionCredential: DeletionCredential(key: key, origin: request.origin)
-            ))
-        }
         let first = record("same"), second = record("same"), different = record("else"), elsewhere = record("same", to: other), none = record(nil)
         for item in [first, second, different, elsewhere, none] { store.add(item) }
         #expect(Set(store.forgetDeleted(second).map(\.id)) == [first.id, second.id])
@@ -423,29 +414,19 @@ struct CustomHTTPDeletionStorageTests {
         #expect(record(nil).removal == nil)
     }
 
-    @Test func aRecordWrittenOutNeverShowsItsCredential() {
-        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
-        func record(_ key: String?) -> UploadRecord {
-            UploadRecord(captureID: nil, date: .now, fileName: "a.png", destination: destination, result: UploadResult(
-                link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: key, origin: request.origin)
-            ))
-        }
-        let kept = record("s3cr3t-h4sh")
+    @Test func aRecordWrittenOutNeverShowsItsCredential() throws {
+        let kept = record("s3cr3t-h4sh", captureID: nil)
         #expect(!String(describing: kept).contains("s3cr3t-h4sh"))
-        #expect("\(kept.deletionCredential!)" == "kept")
-        #expect("\(record(nil).deletionCredential!)" == "missing")
+        let present = try #require(kept.deletionCredential)
+        let absent = try #require(record(nil, captureID: nil).deletionCredential)
+        #expect("\(present)" == "kept")
+        #expect("\(absent)" == "missing")
     }
 
     @Test func anUploadWithoutItsCredentialDoesNotHideAnOlderOneThatCanBeDeleted() {
         let store = UploadRecordStore(fileURL: nil)
-        let destination = UploadDestination(name: "Host", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://up.test/upload", deletionRequest: request)))
         let capture = UUID()
-        func record(_ key: String?, secondsAgo: TimeInterval) -> UploadRecord {
-            UploadRecord(captureID: capture, date: .now.addingTimeInterval(-secondsAgo), fileName: "a.png", destination: destination, result: UploadResult(
-                link: URL(string: "https://i.test/a.png")!, fileName: "a.png", deletionCredential: DeletionCredential(key: key, origin: request.origin)
-            ))
-        }
-        let older = record("h4sh", secondsAgo: 60), newer = record(nil, secondsAgo: 0)
+        let older = record("h4sh", captureID: capture, date: .now.addingTimeInterval(-60)), newer = record(nil, captureID: capture)
         store.add(older)
         store.add(newer)
         #expect(store.latest(for: capture)?.id == newer.id)

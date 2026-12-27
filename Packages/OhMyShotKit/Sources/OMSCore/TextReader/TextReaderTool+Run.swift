@@ -28,6 +28,13 @@ extension TextReaderTool {
         // producing any output, discard it and transparently retry once on a freshly launched worker.
         for attempt in 0..<2 {
             try Task.checkCancellation()
+            // Shutdown may kill the worker as soon as checkout or launch releases the pool lock.
+            let (events, event) = AsyncStream.makeStream(of: TextReaderWorker.Event.self)
+            cancelSink.withLock { $0 = { event.yield(.cancelled) } }
+            defer {
+                cancelSink.withLock { $0 = nil }
+                event.finish()
+            }
             let checkedOut = attempt == 0
                 ? try processes.checkoutWorker(for: job, id: id, helper: helper, priority: priority, resources: resources)
                 : nil
@@ -38,103 +45,63 @@ extension TextReaderTool {
             } else {
                 worker = TextReaderWorker(
                     helper: helper, priority: priority, resources: resources,
-                    onIdleFailure: { [weak processes] failed in processes?.workerFailedWhileIdle(failed) },
+                    onIdleFailure: { [weak processes] failed in processes?.retireIdleWorker(failed) },
                     onTerminated: { [weak processes] terminated in processes?.workerDidExit(terminated) }
                 )
                 do {
                     try Task.checkCancellation()
                     try processes.launchWorker(worker, for: id)
-                } catch is CancellationError {
-                    worker.launchFailed()
-                    throw CancellationError()
                 } catch {
+                    worker.launchFailed()
+                    if error is CancellationError { throw error }
                     throw Failure.unavailable(error.localizedDescription)
                 }
             }
 
-            let (events, event) = AsyncStream.makeStream(of: TextReaderWorker.Event.self)
-            cancelSink.withLock { $0 = { event.yield(.cancelled) } }
-            let attached = worker.attach(sink: event)
-            if reused, !attached {
-                worker.detach()
-                cancelSink.withLock { $0 = nil }
-                event.finish()
-                processes.detachFailedWorker(worker, for: id)
-                continue
-            }
-
-            let timer = Task {
-                do {
+            var output = RunOutput(job: job, progress: progress)
+            let answer: TextReaderWire.Answer?
+            do {
+                defer { worker.detach() }
+                if !worker.attach(sink: event), reused {
+                    processes.detachFailedWorker(worker, for: id)
+                    continue
+                }
+                let timer = Task {
                     try await Task.sleep(until: deadline, clock: .continuous)
                     event.yield(.timedOut)
-                } catch {}
-            }
-
-            worker.write(jobLine, closeAfter: job.keepAlive != true, sink: event)
-
-            var output = RunOutput(job: job, progress: progress)
-            var retryFresh = false
-            var completedAnswer: TextReaderWire.Answer?
-            var failure: (any Error)?
-
-            do {
-                try await withTaskCancellationHandler {
+                }
+                defer { timer.cancel() }
+                processes.writeJob(jobLine, for: job, to: worker, sink: event)
+                answer = try await withTaskCancellationHandler {
                     for await next in events {
-                        if reused, output.canRetryOnStaleWorker(next) {
-                            retryFresh = true
-                            return
-                        }
+                        if reused, output.canRetryOnStaleWorker(next) { return nil }
                         try output.take(next, worker: worker)
-                        if let answer = try output.completedAnswer() {
-                            completedAnswer = answer
-                            return
-                        }
+                        if let answer = try output.completedAnswer() { return answer }
                     }
                     // A cancelled iterator may end before its queued cancellation event is delivered.
-                    worker.stop()
                     throw CancellationError()
                 } onCancel: {
                     event.yield(.cancelled)
                 }
             } catch {
-                failure = error
+                // Cancellation can also be detected while decoding a reusable answer, before its event arrives.
+                cleanupRequired = false
+                processes.stopWorker(worker, for: id)
+                if case Failure.memoryPressure = error { processes.evictIdleWorkers() }
+                throw error
             }
 
-            timer.cancel()
-            worker.detach()
-            cancelSink.withLock { $0 = nil }
-            event.finish()
-
-            if retryFresh {
+            guard let answer else {
                 processes.detachFailedWorker(worker, for: id)
                 continue
             }
-
-            if let answer = completedAnswer {
-                if output.canReuseAnswer {
-                    cleanupRequired = false
-                    processes.parkOrRetire(worker, for: id, job: job, answer: answer)
-                } else {
-                    worker.closeOutput()
-                    cleanupRequired = false
-                    processes.finished(id)
-                }
-                return answer
+            if output.canReuseAnswer {
+                cleanupRequired = false
+                processes.parkOrRetire(worker, for: id, job: job, answer: answer)
+            } else {
+                worker.closeOutput()
             }
-
-            worker.closeOutput()
-            // Once a process has been launched, `workerDidExit` owns releasing the VLM admission slot and temporary
-            // input when the process actually terminates (preserving the 2.6 GB serialization guarantee on timeout/cancel).
-            cleanupRequired = false
-            if output.status != nil {
-                processes.finished(id)
-            }
-            if let failure {
-                if case Failure.memoryPressure = failure {
-                    processes.evictIdleWorkers()
-                }
-                throw failure
-            }
+            return answer
         }
         throw Failure.unavailable("The text reader could not start.")
     }
@@ -197,10 +164,8 @@ extension TextReaderTool {
             case .writeFailed:
                 break
             case .timedOut:
-                worker.stop()
                 throw Failure.timedOut
             case .cancelled:
-                worker.stop()
                 throw CancellationError()
             }
         }

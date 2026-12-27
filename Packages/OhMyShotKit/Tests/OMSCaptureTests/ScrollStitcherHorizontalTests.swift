@@ -12,20 +12,6 @@ nonisolated struct ScrollStitcherHorizontalTests {
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let white: UInt32 = 0xFFFF_FFFF
 
-    private static func makeContext(width: Int, height: Int, pixels: inout [UInt32]) -> CGContext {
-        pixels.withUnsafeMutableBytes { buf in
-            CGContext(
-                data: buf.baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            )!
-        }
-    }
-
     /// Renders crisp horizontal CoreText text (Latin + CJK + digits) directly into a BGRA pixel buffer.
     private static func renderTextCanvas(
         width: Int,
@@ -67,9 +53,16 @@ nonisolated struct ScrollStitcherHorizontalTests {
         ctx.restoreGState()
     }
 
+    private static func configureSubpixelText(_ ctx: CGContext) {
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(false)
+    }
+
     private static func slice(
         _ full: [UInt32], fullWidth: Int, fullHeight: Int,
         offsetX: Int, viewWidth: Int,
+        header: [UInt32] = [], footer: [UInt32] = [],
         overlay: ((inout [UInt32], Int, Int, Int) -> Void)? = nil
     ) -> [UInt32] {
         var view = [UInt32](repeating: white, count: viewWidth * fullHeight)
@@ -80,12 +73,60 @@ nonisolated struct ScrollStitcherHorizontalTests {
                 view[dst + x] = full[src + x]
             }
         }
+        if !header.isEmpty { view.replaceSubrange(0..<header.count, with: header) }
+        if !footer.isEmpty { view.replaceSubrange((view.count - footer.count)..<view.count, with: footer) }
         overlay?(&view, viewWidth, fullHeight, offsetX)
         return view
     }
 
-    private static func pixels(of image: CGImage) -> [UInt32] {
-        ScrollStitcherTests.pixels(of: image)
+    /// Copy whole row segments from the original page, independently of the view renderer.
+    private static func expectedCrop(_ source: [UInt32], fullWidth: Int, start: Int = 0, width: Int) throws -> [UInt32] {
+        try #require(fullWidth > 0 && source.count.isMultiple(of: fullWidth))
+        try #require(start >= 0 && width > 0 && width <= fullWidth - start)
+        var expected: [UInt32] = []
+        expected.reserveCapacity(source.count / fullWidth * width)
+        for row in stride(from: 0, to: source.count, by: fullWidth) {
+            expected.append(contentsOf: source[(row + start)..<(row + start + width)])
+        }
+        return expected
+    }
+
+    private static func scrollForward(
+        _ stitcher: ScrollStitcher, viewWidth: Int, steps: [Int], frame: (Int) -> [UInt32]
+    ) throws -> (picture: CGImage, offset: Int) {
+        var offset = 0
+        #expect(ScrollStitcherTests.add(frame(0), to: stitcher) == .started)
+        for step in steps {
+            offset += step
+            let result = ScrollStitcherTests.add(frame(offset), to: stitcher)
+            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
+        }
+        #expect(stitcher.axis == .horizontal)
+        let picture = try #require(stitcher.picture())
+        try #require(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
+        try #require(picture.height == stitcher.height)
+        return (picture, offset)
+    }
+
+    private static func checkFractionalScroll(
+        _ stitcher: ScrollStitcher, viewWidth: Int, deltas: [Double],
+        deltaTolerance: Double, widthTolerance: Int, frame: (Double) -> [UInt32]
+    ) throws {
+        var scrollX = 0.0
+        #expect(ScrollStitcherTests.add(frame(0), to: stitcher) == .started)
+        for delta in deltas {
+            scrollX += delta
+            let step = ScrollStitcherTests.add(frame(scrollX), to: stitcher)
+            if case .scrolled(let off) = step {
+                #expect(abs(Double(off) - delta) <= deltaTolerance, "True delta \(delta), measured \(off) at scrollX=\(scrollX)")
+            } else {
+                Issue.record("Unexpected step \(step) at scrollX=\(scrollX) (delta=\(delta)): \(stitcher.lostBecause)")
+            }
+        }
+        #expect(stitcher.axis == .horizontal)
+        let picture = try #require(stitcher.picture())
+        let expectedWidth = Int(scrollX.rounded()) + viewWidth
+        #expect(abs(picture.width - expectedWidth) <= widthTolerance, "width \(picture.width) vs expected ~\(expectedWidth); \(stitcher.summary)")
     }
 
     /// Counts columns that differ from `expected` (outside optional skipped row ranges).
@@ -93,7 +134,10 @@ nonisolated struct ScrollStitcherHorizontalTests {
         _ actual: [UInt32], _ expected: [UInt32], width: Int, height: Int,
         skippingRows: [Range<Int>] = []
     ) -> [Int] {
-        guard actual.count == expected.count else { return [-1] }
+        guard actual.count == expected.count, expected.count == width * height else {
+            Issue.record("Expected \(width) × \(height) pixels, got \(actual.count) with \(expected.count) reference pixels")
+            return []
+        }
         return (0..<width).filter { x in
             (0..<height).contains { y in
                 if skippingRows.contains(where: { $0.contains(y) }) { return false }
@@ -137,36 +181,15 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         func frame(at offsetX: Int) -> [UInt32] {
-            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, h, _ in
-                for y in 0..<topBar {
-                    for x in 0..<w { view[y * w + x] = topChrome[y * w + x] }
-                }
-                for y in 0..<bottomBar {
-                    let row = h - bottomBar + y
-                    for x in 0..<w { view[row * w + x] = bottomChrome[y * w + x] }
-                }
-            }
+            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX,
+                       viewWidth: viewWidth, header: topChrome, footer: bottomChrome)
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in [42, 68, 95, 51, 110, 74, 83, 60, 128, 49, 88, 72] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
-        #expect(picture.height == height)
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width {
-                expected[y * picture.width + x] = content[y * fullWidth + x]
-            }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
+        let steps = [42, 68, 95, 51, 110, 74, 83, 60, 128, 49, 88, 72]
+        let (picture, _) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
         #expect(badCols.isEmpty, "Differing content columns: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -247,23 +270,15 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
         // Steady scroll steps that traverse the sparse empty rows (12+ frames!) and into later populated cells.
-        for step in [55, 62, 48, 70, 58, 65, 52, 74, 60, 68, 54, 72, 64, 58, 66, 70, 50, 62, 78, 64] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
+        let steps = [55, 62, 48, 70, 58, 65, 52, 74, 60, 68, 54, 72, 64, 58, 66, 70, 50, 62, 78, 64]
+        let (picture, _) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
         var expected = [UInt32](repeating: Self.white, count: picture.width * height)
         for y in topBar..<(height - bottomBar) {
             for x in 0..<frozenLeft { expected[y * picture.width + x] = leftChrome[y * frozenLeft + x] }
             for x in frozenLeft..<picture.width { expected[y * picture.width + x] = sheet[y * fullWidth + x] }
         }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
         #expect(badCols.isEmpty, "Differing content columns: \(badCols.prefix(16)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -305,21 +320,13 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(Self.slice(board, fullWidth: fullWidth, fullHeight: height, offsetX: offset, viewWidth: viewWidth), to: stitcher) == .started)
-        // Include varied steps, including steps near card width and fractional fractions of card width!
-        for step in [45, 75, 110, 180, 95, 215, 60, 140, 220, 85, 130, 70] {
-            offset += step
-            let result = ScrollStitcherTests.add(Self.slice(board, fullWidth: fullWidth, fullHeight: height, offsetX: offset, viewWidth: viewWidth), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
+        // Include steps close to the repeating card width and one full card.
+        let steps = [45, 75, 110, 180, 95, 215, 60, 140, 220, 85, 130, 70]
+        let (picture, _) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps) { offset in
+            Self.slice(board, fullWidth: fullWidth, fullHeight: height, offsetX: offset, viewWidth: viewWidth)
         }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = board[y * fullWidth + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height)
+        let expected = try Self.expectedCrop(board, fullWidth: fullWidth, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height)
         #expect(badCols.isEmpty, "Differing columns: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -341,24 +348,13 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         func frame(at offsetX: Int) -> [UInt32] {
-            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, _, _ in
-                for y in 0..<topBar {
-                    for x in 0..<w { view[y * w + x] = header[y * w + x] }
-                }
-            }
+            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX,
+                       viewWidth: viewWidth, header: header)
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in [50, 80, 65, 90, 75, 110, 60] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
+        let steps = [50, 80, 65, 90, 75, 110, 60]
+        _ = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
     }
 
     // MARK: 5. Subpixel / slight horizontal antialiasing drift during smooth trackpad scrolling
@@ -372,9 +368,7 @@ nonisolated struct ScrollStitcherHorizontalTests {
         // glyph rasterization where scrolling horizontally shifts glyph subpixel phase by 0.25–0.49px).
         func renderedFrame(scrollX: Double) -> [UInt32] {
             Self.renderTextCanvas(width: viewWidth, height: height) { ctx in
-                ctx.setAllowsFontSubpixelPositioning(true)
-                ctx.setShouldSubpixelPositionFonts(true)
-                ctx.setAllowsFontSubpixelQuantization(false)
+                Self.configureSubpixelText(ctx)
                 ctx.translateBy(x: -scrollX, y: 0)
                 for row in 0..<12 {
                     let y = 24 + row * 32
@@ -385,29 +379,10 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var scrollX = 0.0
-        #expect(ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher) == .started)
-        var totalAcceptedOffset = 0
-        var lostCount = 0
-        // Smooth trackpad-like fractional steps!
-        for delta in [37.3, 52.4, 41.6, 68.2, 49.5, 63.3, 55.7, 44.2, 71.8, 39.0] {
-            scrollX += delta
-            let step = ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher)
-            switch step {
-            case .scrolled(let off):
-                totalAcceptedOffset += off
-                // Each step's measured integer offset must be within 1px of true scroll delta!
-                #expect(abs(Double(off) - delta) <= 1.5, "True delta \(delta), measured \(off)")
-            default:
-                lostCount += 1
-                Issue.record("Unexpected step \(step) at scrollX=\(scrollX) (delta=\(delta)): \(stitcher.lostBecause)")
-            }
-        }
-        #expect(lostCount == 0)
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        let expectedWidth = Int(scrollX.rounded()) + viewWidth
-        #expect(abs(picture.width - expectedWidth) <= 4, "width \(picture.width) vs expected ~\(expectedWidth); \(stitcher.summary)")
+        try Self.checkFractionalScroll(
+            stitcher, viewWidth: viewWidth, deltas: [37.3, 52.4, 41.6, 68.2, 49.5, 63.3, 55.7, 44.2, 71.8, 39.0],
+            deltaTolerance: 1.5, widthTolerance: 4, frame: renderedFrame
+        )
     }
 
     // MARK: 6. Right -> Left -> Right back-and-forth with leading whitespace/gridlines (tests keepHead overlap bug!)
@@ -439,11 +414,8 @@ nonisolated struct ScrollStitcherHorizontalTests {
         let picture = try #require(stitcher.picture())
         let minOffset = 0, maxOffset = offset
         #expect(picture.width == maxOffset + viewWidth - minOffset, "width \(picture.width) vs \(maxOffset + viewWidth - minOffset); \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = content[y * fullWidth + minOffset + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, start: minOffset, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height)
         #expect(badCols.isEmpty, "Differing columns: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -478,11 +450,8 @@ nonisolated struct ScrollStitcherHorizontalTests {
 
         let picture = try #require(stitcher.picture())
         #expect(picture.width == 500 + viewWidth, "width \(picture.width) vs \(500 + viewWidth); \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = content[y * fullWidth + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height)
         #expect(badCols.isEmpty, "Differing columns: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -512,33 +481,15 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         func frame(at offsetX: Int) -> [UInt32] {
-            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, h, _ in
-                for y in 0..<topBar {
-                    for x in 0..<w { view[y * w + x] = topChrome[y * w + x] }
-                }
-                for y in 0..<bottomBar {
-                    let row = h - bottomBar + y
-                    for x in 0..<w { view[row * w + x] = bottomChrome[y * w + x] }
-                }
-            }
+            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX,
+                       viewWidth: viewWidth, header: topChrome, footer: bottomChrome)
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in [54, 72, 66, 88, 50, 96, 62, 80] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = content[y * fullWidth + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
+        let steps = [54, 72, 66, 88, 50, 96, 62, 80]
+        let (picture, _) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
         #expect(badCols.isEmpty, "Differing content columns: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -572,32 +523,15 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         func frame(at offsetX: Int) -> [UInt32] {
-            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, h, _ in
-                for y in 0..<topBar {
-                    for x in 0..<w { view[y * w + x] = topChrome[y * w + x] }
-                }
-                for y in 0..<bottomBar {
-                    let row = h - bottomBar + y
-                    for x in 0..<w { view[row * w + x] = bottomChrome[y * w + x] }
-                }
-            }
+            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX,
+                       viewWidth: viewWidth, header: topChrome, footer: bottomChrome)
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in Array(repeating: 70, count: 22) {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = content[y * fullWidth + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
+        let steps = Array(repeating: 70, count: 22)
+        let (picture, _) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar, (height - bottomBar)..<height])
         #expect(badCols.isEmpty, "Differing content columns (erased late rows!): \(badCols.prefix(16)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -620,9 +554,7 @@ nonisolated struct ScrollStitcherHorizontalTests {
 
         func renderedFrame(scrollX: Double) -> [UInt32] {
             var pixels = Self.renderTextCanvas(width: viewWidth, height: height) { ctx in
-                ctx.setAllowsFontSubpixelPositioning(true)
-                ctx.setShouldSubpixelPositionFonts(true)
-                ctx.setAllowsFontSubpixelQuantization(false)
+                Self.configureSubpixelText(ctx)
                 ctx.translateBy(x: Double(frozenLeft) - scrollX, y: 0)
                 for row in 0..<10 {
                     let y = topBar + 24 + row * 34
@@ -640,22 +572,10 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var scrollX = 0.0
-        #expect(ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher) == .started)
-        for delta in [38.4, 47.3, 55.6, 42.7, 61.2, 48.8, 53.5, 44.5] {
-            scrollX += delta
-            let step = ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher)
-            switch step {
-            case .scrolled(let off):
-                #expect(abs(Double(off) - delta) <= 1.5, "True delta \(delta), measured \(off)")
-            default:
-                Issue.record("Unexpected step \(step) at scrollX=\(scrollX) (delta=\(delta)): \(stitcher.lostBecause)")
-            }
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        let expectedWidth = Int(scrollX.rounded()) + viewWidth
-        #expect(abs(picture.width - expectedWidth) <= 5, "width \(picture.width) vs ~\(expectedWidth); \(stitcher.summary)")
+        try Self.checkFractionalScroll(
+            stitcher, viewWidth: viewWidth, deltas: [38.4, 47.3, 55.6, 42.7, 61.2, 48.8, 53.5, 44.5],
+            deltaTolerance: 1.5, widthTolerance: 5, frame: renderedFrame
+        )
     }
 
     // MARK: 11. Smooth slow fractional trackpad scrolling (40+ small steps) never compresses or stretches text
@@ -667,9 +587,7 @@ nonisolated struct ScrollStitcherHorizontalTests {
 
         func renderedFrame(scrollX: Double) -> [UInt32] {
             Self.renderTextCanvas(width: viewWidth, height: height) { ctx in
-                ctx.setAllowsFontSubpixelPositioning(true)
-                ctx.setShouldSubpixelPositionFonts(true)
-                ctx.setAllowsFontSubpixelQuantization(false)
+                Self.configureSubpixelText(ctx)
                 ctx.translateBy(x: -scrollX, y: 0)
                 for row in 0..<10 {
                     let y = 24 + row * 34
@@ -712,15 +630,12 @@ nonisolated struct ScrollStitcherHorizontalTests {
 
         func renderedFrame(scrollX: Double) -> [UInt32] {
             Self.renderTextCanvas(width: viewWidth, height: height) { ctx in
-                ctx.setAllowsFontSubpixelPositioning(true)
-                ctx.setShouldSubpixelPositionFonts(true)
-                ctx.setAllowsFontSubpixelQuantization(false)
+                Self.configureSubpixelText(ctx)
                 // Draw repeating integer-snapped solid cards/badges every 180px PLUS subpixel-positioned unique text!
                 for card in 0..<12 {
                     let cardX = Double(card * cardPeriod) - scrollX
                     guard cardX + Double(cardPeriod) > 0, cardX < Double(viewWidth) else { continue }
                     let snappedX = cardX.rounded()
-                    // Solid 14px vertical accent bar + solid 10px pill blocks identical on every card (exact hash trap!)
                     ctx.setFillColor(divider)
                     ctx.fill(CGRect(x: snappedX, y: 12, width: 4, height: Double(height - 24)))
                     ctx.setFillColor(badgeColors[card % 2])
@@ -738,21 +653,10 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var scrollX = 0.0
-        #expect(ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher) == .started)
-        for delta in [37.4, 43.3, 51.6, 29.7, 62.2, 48.5, 39.3] {
-            scrollX += delta
-            let step = ScrollStitcherTests.add(renderedFrame(scrollX: scrollX), to: stitcher)
-            switch step {
-            case .scrolled(let off):
-                #expect(abs(Double(off) - delta) <= 2.0, "False-locked! True delta \(delta), measured \(off)")
-            default:
-                Issue.record("Unexpected step \(step) at scrollX=\(scrollX) (delta=\(delta)): \(stitcher.lostBecause)")
-            }
-        }
-        let picture = try #require(stitcher.picture())
-        let expectedWidth = Int(scrollX.rounded()) + viewWidth
-        #expect(abs(picture.width - expectedWidth) <= 5, "width \(picture.width) vs \(expectedWidth); \(stitcher.summary)")
+        try Self.checkFractionalScroll(
+            stitcher, viewWidth: viewWidth, deltas: [37.4, 43.3, 51.6, 29.7, 62.2, 48.5, 39.3],
+            deltaTolerance: 2.0, widthTolerance: 5, frame: renderedFrame
+        )
     }
 
     // MARK: 13. Dual frozen sidebars (left nav + right inspector) + fixed top toolbar with horizontal canvas between
@@ -804,16 +708,8 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in [64, 72, 80, 56, 92, 68, 76] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth, "width \(picture.width) vs \(offset + viewWidth); \(stitcher.summary)")
+        let steps = [64, 72, 80, 56, 92, 68, 76]
+        let (picture, offset) = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
         var expected = [UInt32](repeating: Self.white, count: picture.width * height)
         for y in 0..<height {
             for x in 0..<leftSidebar { expected[y * picture.width + x] = leftChrome[y * leftSidebar + x] }
@@ -824,7 +720,7 @@ nonisolated struct ScrollStitcherHorizontalTests {
                 expected[y * picture.width + leftSidebar + offset + canvasViewWidth + x] = rightChrome[y * rightInspector + x]
             }
         }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar])
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height, skippingRows: [0..<topBar])
         #expect(badCols.isEmpty, "Differing columns with dual sidebars: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 
@@ -855,29 +751,14 @@ nonisolated struct ScrollStitcherHorizontalTests {
         }
 
         func frame(at offsetX: Int) -> [UInt32] {
-            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, h, _ in
-                for y in 0..<topBar {
-                    for x in 0..<w { view[y * w + x] = topChrome[y * w + x] }
-                }
-                for y in 0..<bottomBar {
-                    let row = h - bottomBar + y
-                    for x in 0..<w { view[row * w + x] = bottomChrome[y * w + x] }
-                }
-            }
+            Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX,
+                       viewWidth: viewWidth, header: topChrome, footer: bottomChrome)
         }
 
         let stitcher = ScrollStitcher(width: viewWidth, height: height, pixelsPerPoint: 2, colorSpace: Self.space)
         stitcher.preferredAxis = .horizontal
-        var offset = 0
-        #expect(ScrollStitcherTests.add(frame(at: offset), to: stitcher) == .started)
-        for step in [60, 80, 70, 90, 65] {
-            offset += step
-            let result = ScrollStitcherTests.add(frame(at: offset), to: stitcher)
-            #expect(result == .scrolled(offset: step), "offset \(offset) step \(step): got \(result) (\(stitcher.lostBecause))")
-        }
-        #expect(stitcher.axis == .horizontal)
-        let picture = try #require(stitcher.picture())
-        #expect(picture.width == offset + viewWidth)
+        let steps = [60, 80, 70, 90, 65]
+        _ = try Self.scrollForward(stitcher, viewWidth: viewWidth, steps: steps, frame: frame)
     }
 
     // MARK: 15. Shrinking leading head after moving right and back never overlaps or duplicates columns
@@ -899,9 +780,6 @@ nonisolated struct ScrollStitcherHorizontalTests {
             }
         }
 
-        // Frame 0 & 1 have a 140px left overlay bar; frame 2 collapses it to 40px while scrolled right by +30!
-        // This forces keepHead with position (30) > headPosition (0) and new head (40) < old head (140) while
-        // position + 40 = 70 <= before.lowerBound (140).
         func frame(at offsetX: Int, barWidth: Int) -> [UInt32] {
             Self.slice(content, fullWidth: fullWidth, fullHeight: height, offsetX: offsetX, viewWidth: viewWidth) { view, w, h, _ in
                 for y in 0..<h {
@@ -925,11 +803,8 @@ nonisolated struct ScrollStitcherHorizontalTests {
         // Expected width: new head (120) + content 140..<600 (460) = 580!
         // Without the keepHead fix, old head lines 120..<140 were also recovered at 120..<140 -> width 600 (20px overlap).
         #expect(picture.width == 580, "Overlap in keepHead! width \(picture.width) vs 580; \(stitcher.summary)")
-        var expected = [UInt32](repeating: Self.white, count: picture.width * height)
-        for y in 0..<height {
-            for x in 0..<picture.width { expected[y * picture.width + x] = content[y * fullWidth + 20 + x] }
-        }
-        let badCols = Self.differingColumns(Self.pixels(of: picture), expected, width: picture.width, height: height)
+        let expected = try Self.expectedCrop(content, fullWidth: fullWidth, start: 20, width: picture.width)
+        let badCols = Self.differingColumns(ScrollStitcherTests.pixels(of: picture), expected, width: picture.width, height: height)
         #expect(badCols.isEmpty, "Corrupted columns after keepHead: \(badCols.prefix(12)) of \(badCols.count); \(stitcher.summary)")
     }
 }

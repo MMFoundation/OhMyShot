@@ -88,6 +88,8 @@ public actor RecordingWriter {
 
     /// The first frame's time, where the movie starts.
     private var start: CMTime?
+    /// A pause before the first sample sets a lower bound without shortening the movie.
+    private var earliestStart: CMTime?
     /// Every pause so far, in host time; the last one is still going on while its end is nil.
     private var pauses: [Pause] = []
     /// Updated once per resume. Most samples arrive after the most recent completed pause.
@@ -102,8 +104,8 @@ public actor RecordingWriter {
     private var soundEnd: CMTime?
     private var statistics = Statistics()
     private var isFinished = false
-    private var hasReportedFailure = false
     private var reportedFailure: Failure?
+    private var hasReportedFailure: Bool { reportedFailure != nil }
     private var onFirstFrame: (@Sendable (CMTime) -> Void)?
     private var onFailure: (@Sendable (Failure) -> Void)?
 
@@ -157,25 +159,18 @@ public actor RecordingWriter {
             encoder = nil
             video = nil
         }
-        if audio.system {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 2))
-            input.expectsMediaDataInRealTime = true
-            writer.add(input)
-            systemAudio = input
-        } else {
-            systemAudio = nil
-        }
-        if audio.microphone != nil {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 1))
-            input.expectsMediaDataInRealTime = true
-            writer.add(input)
-            microphone = input
-        } else {
-            microphone = nil
-        }
+        systemAudio = audio.system ? Self.addAudioInput(to: writer, channels: 2) : nil
+        microphone = audio.microphone != nil ? Self.addAudioInput(to: writer, channels: 1) : nil
         guard writer.startWriting() else {
             throw WriterError.writerFailed(writer.error.map { "\($0)" } ?? "could not start writing")
         }
+    }
+
+    private static func addAudioInput(to writer: AVAssetWriter, channels: Int) -> AVAssetWriterInput {
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: channels))
+        input.expectsMediaDataInRealTime = true
+        writer.add(input)
+        return input
     }
 
     public var isPaused: Bool {
@@ -240,9 +235,14 @@ public actor RecordingWriter {
         guard !isFinished, !hasReportedFailure, video != nil else { return }
         guard isWriting else { return }
         let time = sample.presentationTimeStamp
-        guard time.isValid else { return }
+        guard time.isNumeric else { return }
         if isPaused, time >= pauses[pauses.count - 1].start {
             heldFrame = sample
+            statistics.framesWhilePaused += 1
+            return
+        }
+        guard let output = movieTime(of: time) else {
+            // Taken during a pause that has ended since: the frame held back then stands for it.
             statistics.framesWhilePaused += 1
             return
         }
@@ -250,11 +250,6 @@ public actor RecordingWriter {
             writer.startSession(atSourceTime: time)
             start = time
             statistics.start = time
-        }
-        guard let output = movieTime(of: time) else {
-            // Taken during a pause that has ended since: the frame held back then stands for it.
-            statistics.framesWhilePaused += 1
-            return
         }
         write(sample, at: output, retiming: !pauses.isEmpty && time != output)
     }
@@ -267,17 +262,18 @@ public actor RecordingWriter {
         guard isWriting else { return }
         let time = sample.presentationTimeStamp
         let duration = sample.duration
-        if video == nil, start == nil, time.isValid, duration.isValid, !(isPaused && time >= pauses[pauses.count - 1].start) {
+        guard time.isNumeric, duration.isNumeric, duration > .zero,
+              let output = movieTime(of: time, duration: duration) else {
+            statistics.audioBuffersDropped += 1
+            return
+        }
+        if video == nil, start == nil {
             writer.startSession(atSourceTime: time)
             start = time
             statistics.start = time
             onFirstFrame?(time)
         }
-        guard let start, time.isValid, time >= start, duration.isValid,
-              let output = movieTime(of: time),
-              let outputEnd = movieTime(of: time + duration - CMTime(value: 1, timescale: time.timescale)),
-              outputEnd >= output
-        else {
+        guard let start, time >= start else {
             statistics.audioBuffersDropped += 1
             return
         }
@@ -336,6 +332,7 @@ public actor RecordingWriter {
             // Paused before the first frame (or sound) arrived: the movie has not begun, so there is nothing to cut
             // out, and the frame held back begins it now.
             pauses.removeLast()
+            earliestStart = end
             if let held, let first = Self.retimed(held, to: end) { appendFrame(first) }
             return
         }
@@ -392,16 +389,7 @@ public actor RecordingWriter {
                   let repeated = Self.retimed(last.sample, to: repeatTime, duration: interval), video.append(repeated) {
             statistics.framesRepeated = 1
         }
-        writer.endSession(atSourceTime: end)
-        video.markAsFinished()
-        systemAudio?.markAsFinished()
-        microphone?.markAsFinished()
-        await writer.finishWriting()
-        statistics.duration = end - start
-        guard writer.status == .completed else {
-            throw WriterError.writerFailed(writer.error.map { "\($0)" } ?? "status \(writer.status.rawValue)")
-        }
-        return statistics
+        return try await complete(from: start, at: end)
     }
 
     /// Ends a movie of sound alone at `time` (host clock), or where the current pause began, and closes the file.
@@ -426,7 +414,12 @@ public actor RecordingWriter {
                 reportedFailure?.message ?? writer.error.map { "\($0)" } ?? "status \(writer.status.rawValue)"
             )
         }
+        return try await complete(from: start, at: end)
+    }
+
+    private func complete(from start: CMTime, at end: CMTime) async throws -> Statistics {
         writer.endSession(atSourceTime: end)
+        video?.markAsFinished()
         systemAudio?.markAsFinished()
         microphone?.markAsFinished()
         await writer.finishWriting()
@@ -487,7 +480,6 @@ public actor RecordingWriter {
 
     private func reportFailure(_ detail: String? = nil) {
         guard !hasReportedFailure, !isFinished else { return }
-        hasReportedFailure = true
         let message = detail ?? writer.error.map { "\($0)" } ?? "status \(writer.status.rawValue)"
         let failure = Failure(message: message, writtenDuration: writtenDuration)
         reportedFailure = failure
@@ -496,8 +488,9 @@ public actor RecordingWriter {
     }
 
     /// The time a sample taken at `time` (host clock) has in the movie: earlier by every pause that ended
-    /// before it. Nil when it was taken during a pause.
-    private func movieTime(of time: CMTime) -> CMTime? {
+    /// before it. Nil if any part of the sample overlaps a pause.
+    private func movieTime(of time: CMTime, duration: CMTime = .zero) -> CMTime? {
+        if let earliestStart, time < earliestStart { return nil }
         guard let last = pauses.last else { return time }
         if time >= last.start {
             guard let end = last.end, time >= end else { return nil }
@@ -506,7 +499,12 @@ public actor RecordingWriter {
         // A delayed video frame or sound buffer may predate one or more pauses.
         var offset = CMTime.zero
         for pause in pauses {
-            if time < pause.start { break }
+            if time < pause.start {
+                if pause.end == pause.start { continue }
+                // The buffer may span an entire short pause, even with both endpoints outside it.
+                if time + duration > pause.start { return nil }
+                break
+            }
             guard let end = pause.end, time >= end else { return nil }
             offset = offset + (end - pause.start)
         }
@@ -515,6 +513,18 @@ public actor RecordingWriter {
 
     /// A copy of `sample` presented at `time`, with its own duration unless another is given.
     static func retimed(_ sample: CMSampleBuffer, to time: CMTime, duration: CMTime? = nil) -> CMSampleBuffer? {
+        if sample.numSamples > 1 {
+            // PCM timing describes individual frames, while sample.duration is their sum.
+            guard var timings = try? sample.sampleTimingInfos(), !timings.isEmpty else { return nil }
+            let shift = time - sample.presentationTimeStamp
+            for index in timings.indices {
+                timings[index].presentationTimeStamp = timings[index].presentationTimeStamp + shift
+                if timings[index].decodeTimeStamp.isNumeric {
+                    timings[index].decodeTimeStamp = timings[index].decodeTimeStamp + shift
+                }
+            }
+            return try? CMSampleBuffer(copying: sample, withNewTiming: timings)
+        }
         var timing = CMSampleTimingInfo(duration: duration ?? sample.duration, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var copy: CMSampleBuffer?
         let status = CMSampleBufferCreateCopyWithNewTiming(

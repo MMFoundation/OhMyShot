@@ -3,7 +3,6 @@ import Foundation
 import ImageIO
 import OMSAnnotate
 import OMSCore
-import OMSDesign
 import OMSOCR
 import OMSUI
 import OSLog
@@ -12,33 +11,29 @@ import OSLog
 extension CompositionRoot {
     nonisolated static var collageFolder: URL { AppFolders.caches.appending(path: "Collages", directoryHint: .isDirectory) }
 
-    /// Opens the Collage window on `entries`, in the order given. The collage is a new capture: it joins the history as
-    /// it is made (no watermark, as every capture is kept) and opens in the editor.
+    /// Opens the Collage window with the selected screenshots in order.
     func combineIntoCollage(_ entries: [HistoryItem]) {
         let entries = entries.filter { $0.kind == .screenshot }
         guard entries.count >= 2 else { return NSSound.beep() }
-        let files = entries.map { (url: history.fileURL(for: $0), pixelsPerPoint: $0.pixelsPerPoint) }
         let release = entries.map { retention.acquireDeliveryLease($0.id) }
         let requestID = UUID()
         collageRequestID = requestID
         let snapshot = Self.collageFolder.appending(path: requestID.uuidString, directoryHint: .isDirectory)
-        Task { [weak self] in
-            let pictures = await Self.collagePictures(files, in: snapshot)
+        Task { [weak self, history] in
+            let input = await Self.collagePictures(entries, from: history, in: snapshot)
             release.forEach { $0() }
             guard let self, collageRequestID == requestID else {
                 try? FileManager.default.removeItem(at: snapshot)
                 return
             }
             collageRequestID = nil
-            guard let pictures else {
+            guard let (pictures, scale) = input else {
                 try? FileManager.default.removeItem(at: snapshot)
                 Log.capture.error("Combine into Collage: a screenshot could not be read")
                 showSaveFailure(.converting(ImageExporter.ExportError.cannotRead), onCardOf: nil)
                 return
             }
             let pictureCount = pictures.count
-            // As sharp as the sharpest picture in it.
-            let scale = max(1, entries.compactMap(\.pixelsPerPoint).max() ?? 1)
             self.collageWindow?.close()
             let actions = CollageWindowController.Actions(
                 copy: { [weak self] image, scale in
@@ -47,7 +42,8 @@ extension CompositionRoot {
                 },
                 save: { [weak self] image, scale in
                     guard let self else { return false }
-                    guard let url = self.savedOrSaidWhy(await self.files.saveScreenshotAs(.init(image), scale: Double(scale))) else { return false }
+                    let result = await self.files.saveScreenshotAs(.init(image), scale: Double(scale))
+                    guard !Task.isCancelled, let url = self.savedOrSaidWhy(result) else { return false }
                     Log.capture.notice("Saved \(pictureCount, privacy: .public) screenshots as collage \(url.lastPathComponent, privacy: .private)")
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                     return true
@@ -58,7 +54,7 @@ extension CompositionRoot {
                     Task { await self.annotate(image: image, scale: scale, pixelsPerPoint: Double(scale), name: nil) }
                 }
             )
-            let window = CollageWindowController(pictures: pictures, scale: CGFloat(scale), actions: actions)
+            let window = CollageWindowController(pictures: pictures, scale: scale, actions: actions)
             window.onClose = MemoryRelief.releasingOnNextTurn { [weak self, weak window] in
                 if self?.collageWindow === window { self?.collageWindow = nil }
                 try? FileManager.default.removeItem(at: snapshot)
@@ -75,6 +71,7 @@ extension CompositionRoot {
         let pixelsPerPoint = Double(scale)
         do {
             let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: pixelsPerPoint)
+            try Task.checkCancellation()
             let entry = try history.add(
                 data: png, name: fileName, fileExtension: ImageExporter.Format.png.fileExtension,
                 kind: .screenshot, pixelWidth: image.width, pixelHeight: image.height, appName: nil,
@@ -93,21 +90,24 @@ extension CompositionRoot {
             }
             return copied
         } catch {
+            guard !Task.isCancelled else { return false }
             Log.capture.error("Copying collage failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             showSaveFailure(.converting(error), onCardOf: nil)
             return false
         }
     }
 
-    /// The pictures of `files`, each with its size in points (one point a pixel when its scale is unknown); nil when one
-    /// cannot be read.
+    /// Resolve point sizes and the output scale together, including DPI stored only in an imported file.
     @concurrent
-    private static func collagePictures(_ files: [(url: URL, pixelsPerPoint: Double?)], in directory: URL) async -> [CollageRenderer.Picture]? {
+    nonisolated static func collagePictures(
+        _ entries: [HistoryItem], from history: HistoryStore, in directory: URL
+    ) async -> (pictures: [CollageRenderer.Picture], scale: CGFloat)? {
         do {
-            return try files.map { file in
+            let batch = try HistoryImageBatch(entries, store: history)
+            var outputScale: Double = 1
+            let pictures = try batch.items.enumerated().map { index, entry in
                 try autoreleasepool {
-                    try Task.checkCancellation()
-                    let copy = try ExportedFiles.disposableCopy(of: file.url, in: directory)
+                    let copy = try ExportedFiles.disposableCopy(of: batch.file(at: index), in: directory)
                     guard let source = CGImageSourceCreateWithURL(copy as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                           let pixels = ImageLoader.orientedPixelSize(in: properties),
@@ -115,11 +115,15 @@ extension CompositionRoot {
                               kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                               kCGImageSourceThumbnailMaxPixelSize: 700, kCGImageSourceShouldCacheImmediately: true
                           ] as CFDictionary) else { throw ImageExporter.ExportError.cannotRead }
-                    let scale = max(file.pixelsPerPoint ?? ImageLoader.pixelsPerPoint(in: properties) ?? 1, 0.01)
+                    let scale = entry.pixelsPerPoint ?? ImageLoader.pixelsPerPoint(in: properties) ?? 1
+                    guard scale.isFinite, scale > 0 else { throw ImageExporter.ExportError.cannotRead }
+                    outputScale = max(outputScale, scale)
                     let size = CGSize(width: Double(pixels.width) / scale, height: Double(pixels.height) / scale)
                     return CollageRenderer.Picture(preview: preview, size: size, fileURL: copy)
                 }
             }
+            try batch.validate()
+            return (pictures, CGFloat(outputScale))
         } catch { return nil }
     }
 
@@ -181,7 +185,6 @@ extension CompositionRoot {
 
     private func pdfFailure(_ message: String) {
         failureNotice.show(message, near: NSEvent.mouseLocation)
-        VoiceOver.announce(message)
     }
 
     @concurrent
@@ -197,7 +200,7 @@ extension CompositionRoot {
 
     /// Vision receives only the final pixels drawn on the page. Editable marks supply exclusion geometry,
     /// never a second source of text. A missing or unreadable marks file on an edited image fails closed.
-    nonisolated private static func pdfTextReader(history: HistoryStore, pipeline: VisionPipeline) -> PDFExport.TextReader {
+    nonisolated static func pdfTextReader(history: HistoryStore, pipeline: VisionPipeline) -> PDFExport.TextReader {
         { item, image in
             let masks: [CGRect]
             let marks = history.annotationsURL(for: item)

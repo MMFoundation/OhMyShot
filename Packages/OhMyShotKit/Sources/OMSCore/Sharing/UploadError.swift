@@ -102,7 +102,6 @@ public enum UploadError: Error, LocalizedError, Equatable, Sendable {
 
     /// Turns what URLSession throws into the sentence for the person. A cancelled task stays a cancellation.
     static func from(_ error: Error, host: String) -> Error {
-        if error is CancellationError || error is UploadError { return error }
         guard let url = error as? URLError else { return error }
         switch url.code {
         case .cancelled:

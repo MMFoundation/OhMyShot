@@ -13,15 +13,7 @@ struct PermissionsSettingsView: View {
             if permissions.status(of: .screenRecording) != .granted {
                 SettingsRow {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("macOS applies it after a relaunch.", bundle: .module)
-                                .foregroundStyle(.secondary)
-                            Button(action: relaunch) {
-                                Text("Relaunch Now", bundle: .module)
-                            }
-                            .buttonStyle(.link)
-                        }
-                        .font(.callout)
+                        relaunchLine(Text("macOS applies it after a relaunch.", bundle: .module))
                         Text("If OhMyShot is already enabled in System Settings after an update, select it there, click − to remove it, then add it again and relaunch.", bundle: .module)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -37,15 +29,7 @@ struct PermissionsSettingsView: View {
                 PermissionRow(permission: permission, permissions: permissions)
                 if permission == .inputMonitoring, permissions.status(of: .inputMonitoring) != .granted {
                     SettingsRow {
-                        HStack(spacing: 6) {
-                            Text("Relaunch required after allowing Input Monitoring.", bundle: .module)
-                                .foregroundStyle(.secondary)
-                            Button(action: relaunch) {
-                                Text("Relaunch Now", bundle: .module)
-                            }
-                            .buttonStyle(.link)
-                        }
-                        .font(.callout)
+                        relaunchLine(Text("Relaunch required after allowing Input Monitoring.", bundle: .module))
                     }
                 }
             }
@@ -61,6 +45,15 @@ struct PermissionsSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             permissions.refresh()
         }
+    }
+
+    private func relaunchLine(_ explanation: Text) -> some View {
+        HStack(spacing: 6) {
+            explanation.foregroundStyle(.secondary)
+            Button(action: relaunch) { Text("Relaunch Now", bundle: .module) }
+                .buttonStyle(.link)
+        }
+        .font(.callout)
     }
 }
 
@@ -118,7 +111,7 @@ extension Permission {
     var purpose: String {
         switch self {
         case .screenRecording: String(localized: "Needed for everything OhMyShot captures: screenshots, scrolling captures, and screen recordings. macOS applies it after a relaunch.", bundle: .module)
-        case .microphone: String(localized: "Records your voice with screen recordings. Without it, recordings keep only the Mac’s sound.", bundle: .module)
+        case .microphone: String(localized: "Adds your voice to screen recordings. Without microphone access, screen recordings include audio only if Computer Audio is on.", bundle: .module)
         case .camera: String(localized: "Shows your camera in a bubble while you record, and keeps it as a movie of its own for Studio. Without it, recordings have no camera.", bundle: .module)
         case .accessibility: String(localized: "Lets Auto-scroll scroll the page for you during a scrolling capture, and lets Capture Text read the text an app shows instead of recognizing it in the picture. Without it, you scroll yourself and text is recognized from the picture.", bundle: .module)
         case .inputMonitoring: String(localized: "Shows the keys you press in screen recordings with Show Keystrokes, and keeps them so Studio can show them afterwards. Without it, no keys are shown or kept.", bundle: .module)

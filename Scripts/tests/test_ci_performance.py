@@ -24,9 +24,24 @@ class PowerChecks(unittest.TestCase):
         report = perf.top_samples(TOP, 123, 2, 2.05)
         self.assertEqual(report['cpu_average_percent'], .2)
         self.assertEqual(report['idle_wakeups'], 3)
-        self.assertEqual(report['wakeups_per_second'], 1.5)
+        self.assertEqual(report['wakeups_per_interval'], 1.5)
         self.assertEqual(perf.footprint(FOOTPRINT, 123), '15.4 MB')
         self.assertEqual(perf.footprint(FOOTPRINT.replace('15.4 MB', '984 KB'), 123), '984 KB')
+
+    def test_delayed_samples_report_intervals_separately_from_elapsed_time(self):
+        for as_json in (False, True):
+            args = SimpleNamespace(seconds=2, name='Example App', pid=123, memory_only=False, json=as_json)
+            output = io.StringIO()
+            with patch.object(perf, 'process', return_value=IDENTITY), patch.object(perf, 'read', side_effect=[TOP, FOOTPRINT]), \
+                    patch.object(perf.time, 'monotonic', side_effect=[9, 13.5]), contextlib.redirect_stdout(output):
+                perf.sample_power(args)
+            if as_json:
+                report = json.loads(output.getvalue())
+                self.assertEqual(report['elapsed_seconds'], 4.5)
+                self.assertEqual(report['wakeups_per_interval'], 1.5)
+                self.assertNotIn('wakeups_per_second', report)
+            else:
+                self.assertIn('3 in 2 intervals (1.50 per interval, 4.500 s elapsed)', output.getvalue())
 
     def test_truncated_early_and_malformed_samples_fail(self):
         for text, elapsed in [(TOP, 1.2), (TOP.rsplit(HEADER, 1)[0], 2.1),

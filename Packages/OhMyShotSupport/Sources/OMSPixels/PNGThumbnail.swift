@@ -1,6 +1,7 @@
 import Compression
 import CoreGraphics
 import Foundation
+import ImageIO
 
 /// A thumbnail of a rectangular part of a PNG, made as the file is read: the rows wanted are inflated one at a time and
 /// averaged down into the thumbnail, so memory stays a few rows wide however large the picture is, and the rest
@@ -16,7 +17,14 @@ public enum PNGThumbnail {
     /// side, or nil when `data` is not a PNG this reads.
     public static func make(from data: Data, maxPixels: Int, part: (_ width: Int, _ height: Int) -> CGRect) -> CGImage? {
         guard let header = Header(data), header.bitDepth == 8, !header.interlaced, header.width > 0, header.height > 0,
+              header.methods == (0, 0), !header.chunks.contains("tRNS"),
               let bytesPerPixel = header.bytesPerPixel, let space = header.colorSpace else { return nil }
+        // ImageIO also writes eXIf for ordinary screenshots. Read metadata only, before choosing a crop.
+        if header.chunks.contains("eXIf") {
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  (properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1 else { return nil }
+        }
         let shown = part(header.width, header.height).intersection(CGRect(x: 0, y: 0, width: header.width, height: header.height))
         guard !shown.isEmpty, shown.origin.x.rounded() == shown.origin.x, shown.origin.y.rounded() == shown.origin.y else { return nil }
         let x = Int(shown.minX), y = Int(shown.minY)
@@ -162,10 +170,14 @@ public enum PNGThumbnail {
             self.rowBytes = rowBytes
             row = .allocate(capacity: rowBytes)
             let length = Int(header.data.uint32(at: header.pixelsStart))
-            // Past the chunk's header and the zlib header.
-            position = header.pixelsStart + 8 + 2
-            chunkEnd = header.pixelsStart + 8 + length
+            position = header.pixelsStart + 8
+            chunkEnd = position + length
             compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+            // The two zlib header bytes may straddle IDAT chunks, including empty ones.
+            for _ in 0..<2 {
+                guard hasPayload() else { finished = true; return }
+                position += 1
+            }
         }
 
         /// The next row, filter byte first, or nil at the end of the data or on an error. Good until the next call.
@@ -173,7 +185,7 @@ public enum PNGThumbnail {
             var filled = 0
             while filled < rowBytes, !finished {
                 // With the last chunk used up, the decoder is told to finish: it holds back what it has until then.
-                let more = position < chunkEnd || advance()
+                let more = hasPayload()
                 let before = filled
                 let status: compression_status = data.withUnsafeBytes { whole in
                     stream.src_ptr = more ? whole.baseAddress!.assumingMemoryBound(to: UInt8.self) + (position - data.startIndex) : UnsafePointer(bitPattern: 1)!
@@ -185,20 +197,23 @@ public enum PNGThumbnail {
                     filled = rowBytes - stream.dst_size
                     return status
                 }
-                if status == COMPRESSION_STATUS_ERROR { return nil }
+                if status == COMPRESSION_STATUS_ERROR { finished = true; return nil }
                 if status == COMPRESSION_STATUS_END || (!more && filled == before) { finished = true }
             }
-            return filled == rowBytes ? UnsafePointer(row) : nil
+            guard filled == rowBytes, row[0] <= 4 else { finished = true; return nil }
+            return UnsafePointer(row)
         }
 
-        /// Moves to the next IDAT chunk's data; false when the next chunk is not IDAT or the file ends.
-        private func advance() -> Bool {
-            let header = chunkEnd + 4
-            guard header + 8 <= data.endIndex, data[header + 4 ..< header + 8].elementsEqual("IDAT".utf8) else { return false }
-            let length = Int(data.uint32(at: header))
-            guard header + 8 + length <= data.endIndex else { return false }
-            position = header + 8
-            chunkEnd = header + 8 + length
+        /// Advances past exhausted or empty IDAT chunks until another byte is available.
+        private func hasPayload() -> Bool {
+            while position == chunkEnd {
+                let header = chunkEnd + 4
+                guard header + 8 <= data.endIndex, data[header + 4 ..< header + 8].elementsEqual("IDAT".utf8) else { return false }
+                let length = Int(data.uint32(at: header))
+                guard header + 8 + length <= data.endIndex else { return false }
+                position = header + 8
+                chunkEnd = position + length
+            }
             return true
         }
 

@@ -15,8 +15,7 @@ public enum ReleaseNotes {
 
     /// Use a translation only when it contains this release; an older translation must not hide newer notes.
     public static func localizedSection(_ localized: String?, fallback: String, version: String) -> String? {
-        if let localized, let notes = section(in: localized, version: version), !notes.isEmpty { return notes }
-        return section(in: fallback, version: version)
+        localized.flatMap { section(in: $0, version: version) } ?? section(in: fallback, version: version)
     }
 
     /// Resolve reference-style links as well as ordinary inline Markdown, using the whole document's definitions.

@@ -104,13 +104,40 @@ struct QuickAccessCardButtonsTests {
         #expect(card.actions.isHidden)
     }
 
+    @Test(arguments: [false, true])
+    func aFailureReplacingCopyFeedbackRestoresTheHoveredControls(copyHidden: Bool) throws {
+        let card = try card(ItemLayout(hidden: copyHidden ? ["copy"] : []))
+        let failure = ExportFailure(cause: .diskFull, summary: "Full", detail: "Disk full")
+        if copyHidden { card.showCopied() } else { card.showTextCopy(.copied(characters: 8)) }
+        #expect(card.actions.isHidden && card.notice != nil)
+        card.failure = failure
+        #expect(!card.actions.isHidden && card.notice == nil)
+        #expect(card.saveButton.toolTip == failure.detail)
+        #expect(card.copyButton.isHidden == copyHidden)
+        #expect(card.accessibilityValue() as? String == failure.summary)
+
+        card.showTextCopy(.noText)
+        #expect(card.actions.isHidden)
+        card.failure = nil
+        #expect(!card.actions.isHidden && card.notice == nil)
+        #expect(card.saveButton.toolTip == nil)
+
+        card.showTextCopy(.noText)
+        card.isTrashing = true
+        card.failure = failure
+        #expect(card.actions.isHidden)
+        #expect(card.notice == CaptureDeletionWording(immediately: false).done)
+        #expect(card.accessibilityCustomActions()?.map(\.name) == [String(localized: "Undo", bundle: .module)])
+        card.isTrashing = false
+        #expect(card.notice == failure.summary)
+        card.setHovering(true)
+        #expect(!card.actions.isHidden && card.notice == nil)
+    }
+
     /// The menu has AirDrop beside Share…, so a button a short card has no room for is still at hand.
     @Test func theMenuOffersAirDropBesideShare() throws {
         let card = try card(ItemLayout())
-        let click = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let click = try rightClick()
         let titles = try #require(card.menu(for: click)).items.map(\.title)
         let share = try #require(titles.firstIndex(of: "Share…"))
         #expect(titles[share + 1] == "AirDrop")
@@ -118,10 +145,7 @@ struct QuickAccessCardButtonsTests {
 
     @Test func editingReplacesCopyLinkWithUploadCurrentVersionInTheMenuAndVoiceOver() throws {
         let card = try card(ItemLayout())
-        let click = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let click = try rightClick()
         card.hasLink = { true }
         #expect(card.menu(for: click)?.items.contains { $0.title == "Copy Link" } == true)
         card.hasLink = { false }

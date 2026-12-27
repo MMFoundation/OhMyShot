@@ -7,7 +7,7 @@ import OMSDesign
 /// that never takes focus, drawn exactly like the overlay's text selection and at the overlay's level, so
 /// letting go of the mouse looks like one continuous gesture.
 ///
-/// While it shows, Escape stops what it waits for (`onCancel`): the app in front keeps every other key.
+/// While it shows, Escape stops what it waits for when the key is available and cancellation is enabled.
 public final class TextSelectionHighlight {
     private var panel: NSPanel?
     private var shape: CAShapeLayer?
@@ -40,7 +40,7 @@ public final class TextSelectionHighlight {
 
     /// Shows the highlight over `selection`, in AppKit's global coordinates, until `finish`. When `status` is given,
     /// a non-intrusive reading capsule appears beside the selection (for example, while sending a capture to a cloud
-    /// model, so automatic Cloud OCR is explicit and cancellable with Escape). When the text takes more than a second
+    /// model, so automatic Cloud OCR is explicit). When the text takes more than a second
     /// to read (a model's first use), the highlight breathes slowly so it does not look stuck, unless it keeps still.
     public func show(_ selection: CGRect, status: String? = nil) {
         if fade != nil { cancel() }
@@ -67,7 +67,7 @@ public final class TextSelectionHighlight {
             slowNotice = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard !Task.isCancelled, let self, self.panel != nil, self.currentStatus == nil else { return }
-                self.updateStatus(String(localized: "Preparing text recognition… · Esc", bundle: .module))
+                self.updateStatus(Self.preparingStatus(takesEscape: self.takesEscape))
             }
         }
 
@@ -235,16 +235,34 @@ public final class TextSelectionHighlight {
         onCancel?()
     }
 
-    #if DEBUG
-    /// Whether Escape is taken from the app in front now. For scripted checks.
+    /// Whether the highlight could take Escape from the app in front for cancellation.
     public var takesEscape: Bool { escape.isArmed }
 
+    static func preparingStatus(takesEscape: Bool) -> String {
+        takesEscape
+            ? String(localized: "Preparing text recognition… · Esc", bundle: .module)
+            : String(localized: "Preparing text recognition…", bundle: .module)
+    }
+
+    #if DEBUG
     /// A press of Escape as its hot key delivers one (`EscapeHotKey.simulatePress`). For scripted checks.
     @discardableResult
     public func simulateEscape() -> Bool { escape.simulatePress() }
     #endif
 
     private func makePanel() -> NSPanel {
+        let shape = CAShapeLayer()
+        let panel = makePanel(layer: shape)
+        self.panel = panel
+        self.shape = shape
+        return panel
+    }
+
+    private func makeStatusPanel() -> NSPanel {
+        makePanel(layer: statusCapsule.layer)
+    }
+
+    private func makePanel(layer: CALayer) -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -258,28 +276,7 @@ public final class TextSelectionHighlight {
         panel.animationBehavior = .none
         let view = NSView()
         view.wantsLayer = true
-        let shape = CAShapeLayer()
-        view.layer?.addSublayer(shape)
-        panel.contentView = view
-        self.panel = panel
-        self.shape = shape
-        return panel
-    }
-
-    private func makeStatusPanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .none
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.addSublayer(statusCapsule.layer)
+        view.layer?.addSublayer(layer)
         panel.contentView = view
         return panel
     }

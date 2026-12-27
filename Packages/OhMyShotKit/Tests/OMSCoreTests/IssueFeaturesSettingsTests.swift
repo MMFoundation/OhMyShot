@@ -4,26 +4,23 @@ import Testing
 
 @MainActor
 struct IssueFeaturesSettingsTests {
-    private func makeDefaults() throws -> (UserDefaults, String) {
-        let suite = "IssueFeaturesSettingsTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        return (defaults, suite)
-    }
-
     @Test func newSettingsPersistAndResetToDefaults() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "IssueFeaturesSettingsTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let store = SettingsStore(defaults: defaults)
-        #expect(!store.captureTextOpensInWindow)
-        #expect(store.menuBarStyle == .cards)
-        #expect(store.menuBarSections.isDefault)
-        #expect(store.recordingResolution == .native)
-        #expect(store.recordingTargetSizeMB == 0)
-        #expect(!store.recordingStopsAtTargetSize)
-        #expect(store.liveTranslationPlacement == .replace)
-        #expect(store.liveTranslationAppearsInRecordings)
+        func expectDefaults(_ store: SettingsStore, phase: Comment) {
+            #expect(!store.captureTextOpensInWindow, phase)
+            #expect(store.menuBarStyle == .cards, phase)
+            #expect(store.menuBarSections.isDefault, phase)
+            #expect(store.recordingResolution == .native, phase)
+            #expect(store.recordingTargetSizeMB == 0, phase)
+            #expect(!store.recordingStopsAtTargetSize, phase)
+            #expect(store.liveTranslationPlacement == .replace, phase)
+            #expect(store.liveTranslationAppearsInRecordings, phase)
+        }
 
+        let store = SettingsStore(defaults: defaults)
+        expectDefaults(store, phase: "First launch")
         store.captureTextOpensInWindow = true
         store.menuBarStyle = .compactList
         store.menuBarSections = ItemLayout(order: ["tools", "capture"], hidden: ["app"])
@@ -44,18 +41,11 @@ struct IssueFeaturesSettingsTests {
         #expect(!reloaded.liveTranslationAppearsInRecordings)
 
         reloaded.resetToDefaults()
-        #expect(!reloaded.captureTextOpensInWindow)
-        #expect(reloaded.menuBarStyle == .cards)
-        #expect(reloaded.menuBarSections.isDefault)
-        #expect(reloaded.recordingResolution == .native)
-        #expect(reloaded.recordingTargetSizeMB == 0)
-        #expect(!reloaded.recordingStopsAtTargetSize)
-        #expect(reloaded.liveTranslationPlacement == .replace)
-        #expect(reloaded.liveTranslationAppearsInRecordings)
+        expectDefaults(reloaded, phase: "After reset")
     }
 
     @Test func recordingTargetSizeClampsInvalidValues() throws {
-        let (defaults, suite) = try makeDefaults()
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "IssueFeaturesSettingsTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = SettingsStore(defaults: defaults)
@@ -66,6 +56,8 @@ struct IssueFeaturesSettingsTests {
     }
 
     @Test func recordingResolutionScalesProportionallyWithoutUpscaling() {
+        #expect(RecordingResolution.native.resolvedSize(sourceWidth: 1, sourceHeight: 301) == (2, 300))
+        #expect(RecordingResolution.p720.resolvedSize(sourceWidth: -10, sourceHeight: 0) == (2, 2))
         // 5K 16:9 display
         #expect(RecordingResolution.native.resolvedSize(sourceWidth: 5120, sourceHeight: 2880) == (5120, 2880))
         #expect(RecordingResolution.p2160.resolvedSize(sourceWidth: 5120, sourceHeight: 2880) == (3840, 2160))
@@ -74,10 +66,8 @@ struct IssueFeaturesSettingsTests {
         #expect(RecordingResolution.p720.resolvedSize(sourceWidth: 5120, sourceHeight: 2880) == (1280, 720))
 
         // MacBook Pro 14" (3024 × 1964) keeps aspect ratio and even dimensions
-        let mbp1080 = RecordingResolution.p1080.resolvedSize(sourceWidth: 3024, sourceHeight: 1964)
-        #expect(mbp1080.height == 1080 && mbp1080.width == 1662 && mbp1080.width % 2 == 0)
-        let mbp1440 = RecordingResolution.p1440.resolvedSize(sourceWidth: 3024, sourceHeight: 1964)
-        #expect(mbp1440.height == 1440 && mbp1440.width == 2216 || mbp1440.width == 2218)
+        #expect(RecordingResolution.p1080.resolvedSize(sourceWidth: 3024, sourceHeight: 1964) == (1662, 1080))
+        #expect(RecordingResolution.p1440.resolvedSize(sourceWidth: 3024, sourceHeight: 1964) == (2216, 1440))
 
         // Never upscales a smaller window
         #expect(RecordingResolution.p1440.resolvedSize(sourceWidth: 1280, sourceHeight: 720) == (1280, 720))

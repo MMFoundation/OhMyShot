@@ -71,9 +71,15 @@ nonisolated public struct ImageSizing: Equatable, Sendable {
 }
 
 nonisolated extension AnnotationDocument {
-    /// Whether the picture can have a canvas of `size` pixels: the picture it makes stays within what can
-    /// be drawn and kept.
+    /// Whether the requested size fits the picture and output limits, including backdrop padding
+    /// and aspect ratio. The session checks edge-dependent additions once it has the resized pixels.
     public func allowsCanvas(of size: CGSize) -> Bool {
         resizedPictureSize(forCanvas: size) != nil
+    }
+
+    /// The renderer checks the full bitmap, even when making a thumbnail.
+    func allowsOutput(edges: EdgeAnalysis) -> Bool {
+        let output = (backdropLayout(edges: edges)?.output ?? canvas.standardized).integral
+        return AnnotationRenderer.bitmapDimensions(for: output.size) != nil
     }
 }

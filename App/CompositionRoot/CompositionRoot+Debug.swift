@@ -17,8 +17,7 @@ extension CompositionRoot {
     /// The updater against `feed` (`debug/updates-start`), in place of any the build has; a found version always waits
     /// in the menu. Nothing is looked for until a hook asks.
     func startDebugUpdates(feed: URL) -> UpdateController? {
-        updates?.setChecksAutomatically(false)
-        updates = nil
+        stopDebugUpdates()
         let controller = UpdateController(feedOverride: feed, alwaysGentle: true)
         guard controller.start() else { return nil }
         updates = controller
@@ -30,8 +29,6 @@ extension CompositionRoot {
         updates?.setChecksAutomatically(false)
         updates = nil
     }
-
-    var debugUpdates: UpdateController? { updates }
     #endif
 
     func makeAutomationController() -> AutomationController {
@@ -48,18 +45,18 @@ extension CompositionRoot {
         modelPackHooks.reminder = { [unowned self] in packUpdates }
         let updateHooks = DebugUpdateHooks(
             start: { [unowned self] feed in startDebugUpdates(feed: feed) },
-            current: { [unowned self] in debugUpdates },
+            current: { [unowned self] in updates },
             stop: { [unowned self] in stopDebugUpdates() },
             showMenu: { [weak self] in
                 self?.statusItem?.showMenuForDebugging { window in await capture(window, "capture-launcher") }
             },
             renderMenu: { [weak self] dark, keys in self?.statusItem?.launcherWindowForDebugging(dark: dark, keys: keys) },
-            closeMenuRender: { [weak self] in self?.statusItem?.closeLauncherWindowForDebugging() },
+            closeMenuRender: { [weak self] in self?.statusItem?.closeLauncherWindowForDebugging($0) },
             renderTilesSheet: { [weak self] dark in
                 guard let self, let statusItem else { return nil }
                 return LauncherTilesSheetDebug.render(settings: settings, choices: statusItem.launcherTileChoices(), dark: dark)
             },
-            closeTilesSheetRender: { LauncherTilesSheetDebug.close() },
+            closeTilesSheetRender: { LauncherTilesSheetDebug.close($0) },
             makeSettings: makeSettings,
             capture: capture
         )
@@ -119,10 +116,7 @@ extension CompositionRoot {
             },
             showOnboarding: { [weak self] step, keys in self?.showOnboarding(at: step, keys: keys) },
             showHistory: { [weak self] in self?.showHistory() },
-            restoreLatestFromHistory: { [weak self] in
-                guard let self, let entry = history.items().first else { return }
-                Task { await self.restore(entry) }
-            },
+            restoreFromHistory: { [weak self] entry in await self?.restore(entry) },
             annotateLatestFromHistory: { [weak self] in
                 guard let self, let entry = history.items().first else { return }
                 annotate(entry, displayID: nil)
@@ -152,18 +146,8 @@ extension CompositionRoot {
             settings: settings,
             uploads: uploads,
             desktopIcons: desktopIcons,
-            removeCheckCaptures: { [weak self] in
-                guard let self else { return 0 }
-                let mine = history.items().filter { ["Demo", "Test"].contains($0.appName ?? "") && $0.createdAt > .now.addingTimeInterval(-4 * 3600) }
-                for entry in mine {
-                    quickAccess.remove(entry.id)
-                    history.delete(entry)
-                }
-                historyWindow?.reload()
-                return mine.count
-            },
+            checkCaptures: makeDebugFixtures(),
             perform: { [weak self] in self?.perform($0) },
-            uploadAfterCapture: { [weak self] in self?.uploadAfterCapture($0) },
             pressShortcut: { [weak self] in self?.handle($0, from: .hotkey) },
             latestCaptureID: { [weak self] in self?.history.items().first?.id },
             replay: { [weak self] in self?.replayStorage },
@@ -191,8 +175,21 @@ extension CompositionRoot {
         )
     }
 
+    private func makeDebugFixtures() -> DebugCaptureFixtures {
+        DebugCaptureFixtures(history: history) { [weak self] removed in
+            guard let self else { return }
+            for id in removed {
+                captureOutputProfiles[id] = nil
+                uploads.captureRemoved(id)
+                quickAccess.remove(id)
+            }
+            historyWindow?.reload()
+        }
+    }
+
     private func makeHistorySearchHooks() -> DebugHooks.HistorySearchHooks {
         let testApp = "OhMyShot Test"
+        let pictures = makeDebugFixtures()
         return DebugHooks.HistorySearchHooks(
             add: { [weak self] url in
                 guard let self, let data = try? Data(contentsOf: url),
@@ -204,16 +201,14 @@ extension CompositionRoot {
                           kind: .screenshot, pixelWidth: width, pixelHeight: height, appName: testApp
                       )
                 else { return Log.app.notice("debug.history-add failed") }
+                pictures.register(entry)
                 Log.app.notice("debug.history-add \(entry.fileName, privacy: .public)")
                 historyWindow?.reload()
                 readTextSoon(entry)
             },
-            removeTests: { [weak self] in
-                guard let self else { return }
-                let tests = history.items().filter { $0.appName == testApp }
-                tests.forEach(history.delete)
-                historyWindow?.reload()
-                Log.app.notice("debug.history-remove-tests \(tests.count, privacy: .public)")
+            removeTests: {
+                let count = pictures.removeAll()
+                Log.app.notice("debug.history-remove-tests \(count, privacy: .public)")
             },
             search: { [weak self] query in
                 // Counts for the whole history; names and what was found only for the test pictures.
@@ -228,7 +223,7 @@ extension CompositionRoot {
                     }
                     guard let match = HistorySearch.match(terms, in: HistorySearch.Entry(text: text, appName: item.appName, folding: &folding)) else { continue }
                     found += 1
-                    if item.appName == testApp { tests.append("\(item.fileName) [\(match.excerpt.map { $0.before + "|" + $0.found + "|" + $0.after } ?? "app")]") }
+                    if pictures.current(item) != nil { tests.append("\(item.fileName) [\(match.excerpt.map { $0.before + "|" + $0.found + "|" + $0.after } ?? "app")]") }
                 }
                 return "found \(found) of \(items.count), unread \(unread); tests: \(tests.joined(separator: "; "))"
             },

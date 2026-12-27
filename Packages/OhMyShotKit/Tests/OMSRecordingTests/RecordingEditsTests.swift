@@ -8,8 +8,8 @@ import Testing
 @Suite(.serialized)
 struct RecordingEditsTests {
     @Test func aTrimKeepsThePartAndItsSound() async throws {
-        let movie = try await Self.recording(seconds: 4, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 4, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let range = CMTimeRange(start: CMTime(seconds: 1, preferredTimescale: 600), end: CMTime(seconds: 3, preferredTimescale: 600))
@@ -24,12 +24,12 @@ struct RecordingEditsTests {
         #expect(audio.lowerBound < 0.03 && audio.upperBound > 1.95, "\(audio)")
         // The first frame is the one showing a second in (gray steps every half second).
         let first = try await Self.lumaOfFirstFrame(edited)
-        #expect(abs(first - Self.gray(at: 1)) < 15, "\(first)")
+        #expect(abs(first - 100) < 15, "\(first)")
     }
 
     @Test func smallerAndSilent() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let result = try await RecordingFinisher.export(movie, to: edited, edits: .init(keepsAudio: false, scale: 0.5))
@@ -43,8 +43,8 @@ struct RecordingEditsTests {
     }
 
     @Test func leavingOutTheSoundAloneCopiesTheVideo() async throws {
-        let movie = try await Self.recording(seconds: 2, audio: true)
-        let edited = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 2, audio: true)
+        let edited = TestMedia.temporaryMP4()
         defer { [movie, edited].forEach { try? FileManager.default.removeItem(at: $0) } }
 
         let result = try await RecordingFinisher.export(movie, to: edited, edits: .init(keepsAudio: false))
@@ -56,9 +56,9 @@ struct RecordingEditsTests {
     @Test func anEditedRecordingInTheHistoryCanBePutBack() async throws {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingEditsTests-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        let movie = try await Self.recording(seconds: 4, audio: false)
+        let movie = try await TestMedia.recording(seconds: 4, audio: false)
         let entry = try store.add(movingFileAt: movie, name: "Recording", kind: .recording, pixelWidth: 320, pixelHeight: 240, appName: nil, duration: 4)
-        let edited = Self.temporaryMP4()
+        let edited = TestMedia.temporaryMP4()
         let range = CMTimeRange(start: .zero, end: CMTime(seconds: 1.5, preferredTimescale: 600))
         let result = try await RecordingFinisher.export(store.fileURL(for: entry), to: edited, edits: .init(timeRange: range, scale: 0.5))
         let trimmed = try store.replaceRecording(of: entry, withFileAt: result.url, pixelWidth: result.pixelWidth, pixelHeight: result.pixelHeight, duration: result.duration)
@@ -80,7 +80,7 @@ struct RecordingEditsTests {
         nonisolated(unsafe) let frame = TestMedia.frame(at: 0)
         let movie = try await TestMedia.movie(of: frame, shownThrough: turn)
         let entry = try store.add(movingFileAt: movie, name: "Phone", kind: .recording, pixelWidth: 240, pixelHeight: 320, appName: nil, duration: 1)
-        let edited = Self.temporaryMP4()
+        let edited = TestMedia.temporaryMP4()
         let range = CMTimeRange(start: .zero, end: CMTime(seconds: 0.5, preferredTimescale: 600))
         let result = try await RecordingFinisher.export(store.fileURL(for: entry), to: edited, edits: .init(timeRange: range, scale: 0.5))
         #expect((result.pixelWidth, result.pixelHeight) == (120, 160))
@@ -110,8 +110,8 @@ struct RecordingEditsTests {
     }
 
     @Test func colorAdjustmentsBakeIntoExportedMovieAndGIF() async throws {
-        let movie = try await Self.recording(seconds: 1, audio: false)
-        let brightened = Self.temporaryMP4()
+        let movie = try await TestMedia.recording(seconds: 1, audio: false)
+        let brightened = TestMedia.temporaryMP4()
         let gifURL = FileManager.default.temporaryDirectory.appending(path: "RecordingEditsTests-\(UUID().uuidString).gif")
         defer { [movie, brightened, gifURL].forEach { try? FileManager.default.removeItem(at: $0) } }
 
@@ -138,36 +138,6 @@ struct RecordingEditsTests {
     private static func brand(of url: URL) throws -> String {
         let bytes = try Data(contentsOf: url).prefix(12)
         return String(decoding: bytes.dropFirst(8), as: UTF8.self)
-    }
-
-    /// The gray of the frame shown at `seconds` in the test recording.
-    private static func gray(at seconds: Double) -> Double {
-        Double(40 + Int(seconds * 2) * 30)
-    }
-
-    /// A recording of `seconds` whose gray steps every half second, with a tone when `audio`.
-    private static func recording(seconds: Int, audio: Bool) async throws -> URL {
-        let url = TestMedia.temporaryMovie()
-        let writer = try TestMedia.writer(url: url, audio: audio ? RecordingAudio(system: true, microphone: nil) : .none)
-        var audioTime = 0.0
-        for step in 0..<(seconds * 2) {
-            let time = Double(step) / 2
-            nonisolated(unsafe) let frame = TestMedia.frame(at: time, gray: UInt8(gray(at: time)))
-            try await TestMedia.append(frame, to: writer)
-            while audio, audioTime < time + 0.5 {
-                await writer.appendAudio(TestMedia.audio(at: audioTime), to: .systemAudio)
-                audioTime += 0.02
-            }
-        }
-        try await writer.finish(at: TestMedia.time(Double(seconds)))
-        let finished = url.deletingPathExtension().appendingPathExtension("mp4")
-        _ = try await RecordingFinisher.finish(url, to: finished)
-        try? FileManager.default.removeItem(at: url)
-        return finished
-    }
-
-    private static func temporaryMP4() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "OMSRecordingTests-\(UUID().uuidString).mp4")
     }
 
     /// The luma of the middle of the movie’s first frame, roughly: color management moves it a few levels.

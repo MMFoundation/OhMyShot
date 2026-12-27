@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSAnnotate
 
@@ -91,15 +92,11 @@ struct TextSnappingTests {
 @MainActor
 @Suite(.serialized)
 struct TextHighlightCanvasTests {
+    private let scratch = ScratchDefaults()
+
     /// A session whose capture reads as holding `found`, counting each read; each read takes `delay`.
-    private func makeSession(reads: ReadCounter = ReadCounter(), delay: Duration = .zero, found: [TextLine] = lines) -> AnnotationSession {
-        let context = CGContext(
-            data: nil, width: 600, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 600, height: 300))
-        let session = AnnotationSession(image: context.makeImage()!, scale: 1, tool: .arrow)
+    private func makeSession(reads: ReadCounter = ReadCounter(), delay: Duration = .zero, found: [TextLine] = lines) throws -> AnnotationSession {
+        let session = AnnotationSession(image: try whiteCapture(width: 600, height: 300), scale: 1, tool: .arrow, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
         session.textReader = { _ in
             CaptureReading(textLines: {
@@ -117,37 +114,21 @@ struct TextHighlightCanvasTests {
         }
     }
 
-    /// The canvas on `session`, filling an unshown window at one view point per pixel.
-    private func makeCanvas(_ session: AnnotationSession) -> (canvas: AnnotationCanvasView, window: NSWindow) {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = window.contentView!.bounds
-        window.contentView!.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, window)
+    private func drag(on canvas: AnnotationCanvasView, _ points: [CGPoint], modifiers: NSEvent.ModifierFlags = []) throws {
+        let start = try #require(points.first)
+        let end = try #require(points.last)
+        try step(canvas.session) {
+            canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: start, modifiers: modifiers))
+            for point in points.dropFirst() {
+                canvas.mouseDragged(with: try canvas.documentMouse(.leftMouseDragged, at: point, modifiers: modifiers))
+            }
+            canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: end, modifiers: modifiers))
+        }
     }
 
-    private func mouse(_ type: NSEvent.EventType, at point: CGPoint, on canvas: AnnotationCanvasView, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.mouseEvent(
-            with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: modifiers,
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: canvas.window!.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        )!
-    }
-
-    private func drag(on canvas: AnnotationCanvasView, _ points: [CGPoint], modifiers: NSEvent.ModifierFlags = []) {
-        canvas.session.undoManager.beginUndoGrouping()
-        canvas.mouseDown(with: mouse(.leftMouseDown, at: points[0], on: canvas, modifiers: modifiers))
-        for point in points.dropFirst() { canvas.mouseDragged(with: mouse(.leftMouseDragged, at: point, on: canvas, modifiers: modifiers)) }
-        canvas.mouseUp(with: mouse(.leftMouseUp, at: points.last!, on: canvas, modifiers: modifiers))
-        canvas.session.undoManager.endUndoGrouping()
-    }
-
-    @Test func theCaptureIsReadOnceTheHighlighterIsInHand() async {
+    @Test func theCaptureIsReadOnceTheHighlighterIsInHand() async throws {
         let reads = ReadCounter()
-        let session = makeSession(reads: reads)
+        let session = try makeSession(reads: reads)
         #expect(!session.isReadingForTool)
         session.tool = .highlighter
         #expect(session.isReadingForTool)
@@ -160,10 +141,10 @@ struct TextHighlightCanvasTests {
         #expect(await reads.value == 1)
     }
 
-    @Test func aReadingDroppedMidwayReadsAgainTheNextTime() async {
+    @Test func aReadingDroppedMidwayReadsAgainTheNextTime() async throws {
         let reads = ReadCounter()
-        let session = makeSession(reads: reads, delay: .milliseconds(150))
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession(reads: reads, delay: .milliseconds(150))
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         #expect(session.isFindingTextLines)
@@ -179,12 +160,12 @@ struct TextHighlightCanvasTests {
     }
 
     @Test func aDragOnTextSnapsToIt() async throws {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
-        drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 200, y: 117), CGPoint(x: 300, y: 118)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 200, y: 117), CGPoint(x: 300, y: 118)])
         let item = try #require(session.document.items.first)
         #expect(item.shape == .textHighlight(TextHighlight(rects: [CGRect(x: 94, y: 97, width: 242, height: 36)])))
         #expect(item.style.color == session.settings(for: .highlighter).color)
@@ -195,65 +176,65 @@ struct TextHighlightCanvasTests {
         #expect(AnnotationSession.tool(for: item) == .highlighter)
     }
 
-    @Test func aWordHighlightedTwiceIsHighlightedOnce() async {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+    @Test func aWordHighlightedTwiceIsHighlightedOnce() async throws {
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
         // A double click on a word: the second click adds nothing over the first.
-        drag(on: canvas, [CGPoint(x: 200, y: 115)])
-        drag(on: canvas, [CGPoint(x: 200, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 200, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 200, y: 115)])
         #expect(session.document.items.count == 1)
         // Another word still gets its own.
-        drag(on: canvas, [CGPoint(x: 300, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 300, y: 115)])
         #expect(session.document.items.count == 2)
     }
 
     @Test func highlightingOverAHighlightExtendsIt() async throws {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         // Tool settings are kept between sessions: start from marker yellow, and leave it so.
         session.changeSettings("Color") { $0.color = .marker }
         defer { session.changeSettings("Color") { $0.color = .marker } }
         await waitForLines(session)
-        drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 200, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 200, y: 115)])
         let first = try #require(session.document.items.first)
         // On from the second word to the fourth: one band from the first word to the fourth, in the first
         // highlight's place, as one step.
-        drag(on: canvas, [CGPoint(x: 200, y: 117), CGPoint(x: 400, y: 117)])
+        try drag(on: canvas, [CGPoint(x: 200, y: 117), CGPoint(x: 400, y: 117)])
         #expect(session.document.items.count == 1)
         #expect(session.document.items.first?.id == first.id)
         #expect(session.document.items.first?.shape == .textHighlight(TextHighlight(rects: [CGRect(x: 94, y: 97, width: 412, height: 36)])))
         session.undoManager.undo()
         #expect(session.document.items == [first])
         // A click on a word inside it changes nothing.
-        drag(on: canvas, [CGPoint(x: 150, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 150, y: 115)])
         #expect(session.document.items == [first])
         // In another color, it is a highlight of its own.
         session.changeSettings("Color") { $0.color = .green }
-        drag(on: canvas, [CGPoint(x: 200, y: 117), CGPoint(x: 400, y: 117)])
+        try drag(on: canvas, [CGPoint(x: 200, y: 117), CGPoint(x: 400, y: 117)])
         #expect(session.document.items.count == 2)
     }
 
     @Test func highlightsJoinedAcrossAMarkKeepTheUppermostPlace() async throws {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
         // A highlight under an arrow and one over it, then a stroke along the line joining both.
-        drag(on: canvas, [CGPoint(x: 120, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 115)])
         session.undoManager.beginUndoGrouping()
         var document = session.document
         document.items.append(Annotation(shape: .arrow(Arrow(start: CGPoint(x: 150, y: 60), end: CGPoint(x: 300, y: 125))), style: Style()))
         session.commit(document, actionName: "Add Arrow")
         session.undoManager.endUndoGrouping()
-        drag(on: canvas, [CGPoint(x: 300, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 300, y: 115)])
         let upper = try #require(session.document.items.last)
-        drag(on: canvas, [CGPoint(x: 120, y: 117), CGPoint(x: 300, y: 117)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 117), CGPoint(x: 300, y: 117)])
         // The joined highlight is where the upper one was, still over the arrow.
         #expect(session.document.items.count == 2)
         if case .arrow = session.document.items.first?.shape {} else { Issue.record("the arrow is not under the highlight") }
@@ -261,9 +242,9 @@ struct TextHighlightCanvasTests {
         #expect(session.document.items.last?.shape == .textHighlight(TextHighlight(rects: [CGRect(x: 94, y: 97, width: 242, height: 36)])))
     }
 
-    @Test func aPictureCombinedAfterReadingIsReadAgain() async {
+    @Test func aPictureCombinedAfterReadingIsReadAgain() async throws {
         let reads = ReadCounter()
-        let session = makeSession(reads: reads)
+        let session = try makeSession(reads: reads)
         session.tool = .highlighter
         await waitForLines(session)
         var document = session.document
@@ -286,16 +267,16 @@ struct TextHighlightCanvasTests {
             TextLine(rect: CGRect(x: 100, y: 100, width: 300, height: 30), words: [100...200, 215...400]),
             TextLine(rect: CGRect(x: 100, y: 136, width: 300, height: 30), words: [100...200, 215...400]),
         ]
-        let session = makeSession(found: tight)
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession(found: tight)
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
-        drag(on: canvas, [CGPoint(x: 150, y: 115), CGPoint(x: 300, y: 115)])
+        try drag(on: canvas, [CGPoint(x: 150, y: 115), CGPoint(x: 300, y: 115)])
         let first = try #require(session.document.items.first)
         // Within reach of the first highlight's lower edge, and on the second line: a new highlight there,
         // the first one left where it is.
-        drag(on: canvas, [CGPoint(x: 150, y: 137), CGPoint(x: 300, y: 145)])
+        try drag(on: canvas, [CGPoint(x: 150, y: 137), CGPoint(x: 300, y: 145)])
         #expect(session.document.items.count == 2)
         #expect(session.document.items.first == first)
         guard case .textHighlight(let second) = session.document.items.last?.shape else {
@@ -305,28 +286,29 @@ struct TextHighlightCanvasTests {
         #expect(second.rects.map(\.minY) == [133])
     }
 
-    @Test func offTextOrWithCommandItDrawsFreely() async {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+    @Test func offTextOrWithCommandItDrawsFreely() async throws {
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
-        drag(on: canvas, [CGPoint(x: 120, y: 40), CGPoint(x: 300, y: 50)])
-        drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 300, y: 118)], modifiers: .command)
+        try drag(on: canvas, [CGPoint(x: 120, y: 40), CGPoint(x: 300, y: 50)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 300, y: 118)], modifiers: .command)
         #expect(session.document.items.count == 2)
         #expect(session.document.items.allSatisfy { if case .highlighter = $0.shape { true } else { false } })
         #expect(session.undoManager.undoActionName == "Draw")
     }
 
     @Test func commandFreesTheStrokeMidDrag() async throws {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession()
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
         await waitForLines(session)
         session.undoManager.beginUndoGrouping()
-        canvas.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 120, y: 115), on: canvas))
-        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 300, y: 118), on: canvas))
+        defer { session.undoManager.endUndoGrouping() }
+        canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: CGPoint(x: 120, y: 115)))
+        canvas.mouseDragged(with: try canvas.documentMouse(.leftMouseDragged, at: CGPoint(x: 300, y: 118)))
         func flags(_ modifiers: NSEvent.ModifierFlags) -> NSEvent {
             NSEvent.keyEvent(
                 with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -341,17 +323,16 @@ struct TextHighlightCanvasTests {
         #expect(stroke.points.count == 2)
         canvas.flagsChanged(with: flags([]))
         if case .textHighlight = session.document.items.first?.shape {} else { Issue.record("not snapped again") }
-        canvas.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 300, y: 118), on: canvas))
-        session.undoManager.endUndoGrouping()
+        canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: CGPoint(x: 300, y: 118)))
         #expect(session.document.items.count == 1)
     }
 
-    @Test func aStrokeBeforeTheLinesComeInIsDrawnFreely() async {
-        let session = makeSession(delay: .milliseconds(200))
-        let (canvas, window) = makeCanvas(session)
+    @Test func aStrokeBeforeTheLinesComeInIsDrawnFreely() async throws {
+        let session = try makeSession(delay: .milliseconds(200))
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .highlighter
-        drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 300, y: 118)])
+        try drag(on: canvas, [CGPoint(x: 120, y: 115), CGPoint(x: 300, y: 118)])
         if case .highlighter = session.document.items.first?.shape {} else { Issue.record("snapped before reading") }
         await waitForLines(session)
         // Not snapped afterwards either.
@@ -382,14 +363,8 @@ struct TextHighlightMarkTests {
         #expect(highlight.multiplies)
     }
 
-    @Test func overlappingBandsDarkenOnceAndCornersAreRounded() {
-        let context = CGContext(
-            data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
-        let base = context.makeImage()!
+    @Test func overlappingBandsDarkenOnceAndCornersAreRounded() throws {
+        let base = try whiteCapture(width: 200, height: 100)
         let document = AnnotationDocument(pixelSize: CGSize(width: 200, height: 100), scale: 1, items: [highlight])
         let pixels = Pixels(AnnotationRenderer.flatten(document, base: base)!)
         // Where the two lines' bands meet, the yellow is the same as where one band lies.
@@ -472,15 +447,10 @@ extension TextHighlightCanvasTests {
     @Test func theHighlighterSnapsInPlaceToo() async throws {
         // A line inside the selection (80, 40, 100, 60) pt of a 400 × 300 pt display at 2×, in its pixels.
         let line = TextLine(rect: CGRect(x: 170, y: 100, width: 160, height: 24), words: [170...220, 232...280, 292...330])
-        let context = CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
         let annotator = InPlaceAnnotationView(
-            frame: context.makeImage()!, scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
-            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
+            frame: try whiteCapture(width: 800, height: 600), scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
+            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {}),
+            toolPreferences: EditorToolPreferences(defaults: scratch.make())
         )
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -494,7 +464,7 @@ extension TextHighlightCanvasTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         // From the first word to the second, in the display's points.
-        annotator.simulateDrag(from: CGPoint(x: 90, y: 56), to: CGPoint(x: 125, y: 56))
+        try annotator.dragInPlace(from: CGPoint(x: 90, y: 56), to: CGPoint(x: 125, y: 56))
         guard case .textHighlight(let highlight) = annotator.session.document.items.first?.shape else {
             Issue.record("not snapped: \(String(describing: annotator.session.document.items.first?.shape))")
             return

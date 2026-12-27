@@ -40,7 +40,8 @@ public enum SecondReading {
     /// both. An L1 line with Han or kana and no Hangul takes the text of the L2 lines it holds, side by side, when they
     /// read at least four fifths as many characters (fewer, and L2 missed part of the line), written as L1 writes what
     /// both read alike (`dressed`); so does a line of Chinese L1 read as Hangul (`isMisreadAsHangul`), as L2 read it.
-    /// Its box, direction, and wrapping stay L1's. An L2 line that no L1 line holds, and
+    /// Exact app text still accounts for its area but keeps its own characters and confidence.
+    /// Each line's box, direction, and wrapping stay L1's. An L2 line that no L1 line holds, and
     /// that no L1 line covers a quarter of, is added when it reads two Han or kana characters or more with a confidence
     /// of 0.9 or more: below that, L2's readings of icons ("凶" for a muted bell).
     ///
@@ -79,7 +80,7 @@ public enum SecondReading {
         }
 
         var lines = first
-        for (index, line) in first.enumerated() where !held[index].isEmpty {
+        for (index, line) in first.enumerated() where !line.isExact && !held[index].isEmpty {
             let vertical = ReadingOrder.isVertical(line)
             let parts = held[index].sorted { vertical ? $0.box.minY < $1.box.minY : $0.box.minX < $1.box.minX }
             let text = joined(parts.map(\.text))
@@ -143,29 +144,7 @@ public enum SecondReading {
         guard !a.isEmpty, !b.isEmpty else { return text }
         let fa = a.map(folded), fb = b.map(folded)
 
-        // Edit distance with its path: `pair[j]` is the character of `a` that `b[j]` stands for, nil where L2 read one
-        // more.
-        var cost = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
-        for i in 0...a.count { cost[i][0] = i }
-        for j in 0...b.count { cost[0][j] = j }
-        for i in 1...a.count {
-            for j in 1...b.count {
-                cost[i][j] = min(cost[i - 1][j] + 1, cost[i][j - 1] + 1, cost[i - 1][j - 1] + (fa[i - 1] == fb[j - 1] ? 0 : 1))
-            }
-        }
-        var pair = [Int?](repeating: nil, count: b.count)
-        var i = a.count, j = b.count
-        while i > 0, j > 0 {
-            if cost[i][j] == cost[i - 1][j - 1] + (fa[i - 1] == fb[j - 1] ? 0 : 1) {
-                pair[j - 1] = i - 1
-                i -= 1
-                j -= 1
-            } else if cost[i][j] == cost[i][j - 1] + 1 {
-                j -= 1
-            } else {
-                i -= 1
-            }
-        }
+        let pair = alignment(fa, fb, gap: 1) { $0 == $1 ? 0 : 1 }
 
         // An icon before Chinese or Japanese text, which the two read as different symbols ("$ 开发调优", "<>开发调优"):
         // neither reading of it is text.
@@ -200,8 +179,37 @@ public enum SecondReading {
         return result
     }
 
+    /// For each character of `b`, the character of `a` it stands for in an alignment of least cost, nil where `b` holds
+    /// one more. On a tie, pair the characters first, then try skipping the incoming one.
+    static func alignment(
+        _ a: [Character], _ b: [Character], gap: Int, substitution: (Character, Character) -> Int
+    ) -> [Int?] {
+        var cost = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { cost[i][0] = i * gap }
+        for j in 0...b.count { cost[0][j] = j * gap }
+        for i in a.indices {
+            for j in b.indices {
+                cost[i + 1][j + 1] = min(cost[i][j + 1] + gap, cost[i + 1][j] + gap, cost[i][j] + substitution(a[i], b[j]))
+            }
+        }
+        var pair = [Int?](repeating: nil, count: b.count)
+        var i = a.count, j = b.count
+        while i > 0, j > 0 {
+            if cost[i][j] == cost[i - 1][j - 1] + substitution(a[i - 1], b[j - 1]) {
+                pair[j - 1] = i - 1
+                i -= 1
+                j -= 1
+            } else if cost[i][j] == cost[i][j - 1] + gap {
+                j -= 1
+            } else {
+                i -= 1
+            }
+        }
+        return pair
+    }
+
     /// The characters of `text` other than spaces, each with whether a space comes before it.
-    private static func spaced(_ text: String) -> (characters: [Character], spacedBefore: [Bool]) {
+    static func spaced(_ text: String) -> (characters: [Character], spacedBefore: [Bool]) {
         var characters: [Character] = [], spaced: [Bool] = []
         var space = false
         for character in text {

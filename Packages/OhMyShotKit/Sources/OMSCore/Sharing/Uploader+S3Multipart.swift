@@ -22,11 +22,9 @@ final class MultipartSource: Sendable {
 }
 
 extension Uploader {
-    /// Files over `multipartThreshold` go to S3 in parts: CreateMultipartUpload, one UploadPart per piece of
-    /// the file, CompleteMultipartUpload. Each piece is copied from the file to a temporary file (hashed as
-    /// it is copied) and sent from there, so memory stays flat whatever the size, and a part that fails does
-    /// not send the whole file again. Cancelling or failing aborts the upload so the server does not keep
-    /// the parts that were sent.
+    /// Files over `multipartThreshold` go to S3 in parts. Each part is staged on disk and hashed in
+    /// chunks, with only one temporary part at a time. On cancellation or failure we ask S3 to abort
+    /// the upload. A retry starts a new upload from the first part of the same open file.
     func uploadToS3InParts(
         _ input: FileHandle, fileURL: URL,
         size: Int64,
@@ -90,7 +88,12 @@ extension Uploader {
             let finished = try await transport.send(complete)
             try Self.requireS3Success(finished)
             // S3 can answer 200 and still say the upload failed, in the body.
-            if finished.text.contains("<Error>") { throw Self.s3Failure(UploadResponse(status: 500, text: finished.text)) }
+            let xml = finished.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Transport caps long replies. Read the root even if the tail of the document was cut off.
+            if !xml.isEmpty, let document = try? XMLDocument(xmlString: xml, options: [.nodeLoadExternalEntitiesNever, .documentTidyXML]),
+               document.rootElement()?.localName == "Error" {
+                throw Self.s3Failure(UploadResponse(status: 500, text: finished.text))
+            }
         } catch {
             await abortMultipartUpload(address: address, uploadID: uploadID, signer: signer, settings: settings, transport: transport)
             throw error
@@ -160,7 +163,7 @@ private final class PartProgress: Sendable {
         return { [self] fraction in
             let overall = min(1, (Double(done) + fraction * Double(length)) / total)
             let due = self.last.withLock { last in
-                guard overall - last >= 0.01 else { return false }
+                guard overall - last >= 0.01 || (overall == 1 && last < 1) else { return false }
                 last = overall
                 return true
             }

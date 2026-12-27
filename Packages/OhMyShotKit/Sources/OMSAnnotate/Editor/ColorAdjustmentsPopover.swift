@@ -13,28 +13,31 @@ final class ColorAdjustmentsModel {
     private(set) var adjustments: MediaColorAdjustments
     private(set) var thumbnails: [MediaImageFilter: CGImage] = [:]
     @ObservationIgnored private let session: AnnotationSession
-    @ObservationIgnored private var dragging: String?
+    @ObservationIgnored private let drag = AdjustmentDrag()
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
 
     init(session: AnnotationSession) {
         self.session = session
         self.adjustments = session.document.adjustments ?? .identity
+        session.observe { [weak self] event in
+            if event == .document { self?.refresh() }
+        }
     }
 
     func refresh() {
-        let current = session.document.adjustments ?? .identity
-        if current != adjustments {
-            adjustments = current
+        // The document omits a zero-strength filter or disabled sliders. Keep their controls
+        // until an external edit, Undo or Redo changes the effect on the picture.
+        let current = session.document.adjustments
+        if current?.normalized != adjustments.normalized {
+            adjustments = current ?? .identity
         }
     }
 
     func loadThumbnailsIfNeeded() {
         guard thumbnails.isEmpty, thumbnailTask == nil else { return }
         let base = session.base
-        thumbnailTask = Task { [weak self] in
-            let generated = await Task.detached(priority: .userInitiated) {
-                MediaColorAdjustments.filterThumbnails(from: base, maxSide: 120)
-            }.value
+        thumbnailTask = Task(priority: .userInitiated) { [weak self] in
+            let generated = await MediaColorAdjustments.loadFilterThumbnails(from: base, maxSide: 120)
             guard let self, !Task.isCancelled else { return }
             self.thumbnails = generated
             self.thumbnailTask = nil
@@ -51,31 +54,16 @@ final class ColorAdjustmentsModel {
     }
 
     func dragChanged(_ name: String, editing: Bool) {
-        if editing {
-            if let active = dragging {
-                guard active != name else { return }
-                dragging = nil
-                session.endLiveChange(actionName: active)
-            }
-            dragging = name
-            session.beginLiveChange()
-        } else {
-            guard let active = dragging, name.isEmpty || active == name else { return }
-            dragging = nil
-            session.endLiveChange(actionName: active)
-        }
+        drag.update(name, editing: editing, in: session)
     }
 
     func reset() {
         finish()
-        adjustments = .identity
-        session.changeAdjustments(String(localized: "Restore Defaults", bundle: .module)) { current in
-            current.reset()
-        }
+        set(String(localized: "Restore Defaults", bundle: .module)) { $0.reset() }
     }
 
     func finish() {
-        dragChanged(dragging ?? "", editing: false)
+        dragChanged("", editing: false)
     }
 
     func cancelTasks() {
@@ -87,15 +75,8 @@ final class ColorAdjustmentsModel {
 /// Wallpaper Machine-style Color Adjustments & Image Filters popover for the annotation editor.
 struct ColorAdjustmentsPopoverView: View {
     @Bindable var model: ColorAdjustmentsModel
-    @Environment(\.colorSchemeContrast) private var contrast
 
     private static let width: CGFloat = 320
-    private static let swatchEdge = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor(white: 1, alpha: 0.35) : NSColor(white: 0, alpha: 0.16)
-    })
-    private static let swatchEdgeStrong = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor(white: 1, alpha: 0.6) : NSColor(white: 0, alpha: 0.4)
-    })
 
     var body: some View {
         ScrollView {
@@ -126,7 +107,12 @@ struct ColorAdjustmentsPopoverView: View {
                         spacing: 10
                     ) {
                         ForEach(MediaImageFilter.allCases) { filter in
-                            filterTile(filter)
+                            MediaFilterTile(
+                                title: filter.displayName, thumbnail: model.thumbnails[filter],
+                                selected: model.adjustments.filter == filter, height: 44
+                            ) {
+                                model.set(String(localized: "Image Filter", bundle: .module)) { $0.filter = filter }
+                            }
                         }
                     }
                     .padding(.vertical, 2)
@@ -147,7 +133,6 @@ struct ColorAdjustmentsPopoverView: View {
                                 model.dragChanged(String(localized: "Filter Strength", bundle: .module), editing: editing)
                             }
                             .labelsHidden()
-                            .disabled(model.adjustments.filter == .none)
                             .accessibilityLabel(Text("Filter Strength", bundle: .module))
                             .accessibilityValue(Text(verbatim: "\(Int(model.adjustments.filterStrength.rounded()))%"))
 
@@ -175,7 +160,7 @@ struct ColorAdjustmentsPopoverView: View {
                             Spacer()
                         }
                     }
-                    .disabled(model.adjustments.isIdentity && !model.adjustments.isColorEnabled)
+                    .disabled(model.adjustments == .identity)
                 }
             }
             .formStyle(.grouped)
@@ -184,12 +169,10 @@ struct ColorAdjustmentsPopoverView: View {
         .frame(width: Self.width)
         .frame(maxHeight: 540)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
-            model.refresh()
-            model.loadThumbnailsIfNeeded()
-        }
+        .onAppear { model.loadThumbnailsIfNeeded() }
         .onDisappear {
             model.finish()
+            model.cancelTasks()
         }
     }
 
@@ -224,44 +207,5 @@ struct ColorAdjustmentsPopoverView: View {
         } label: {
             Text(verbatim: title)
         }
-    }
-
-    private func filterTile(_ filter: MediaImageFilter) -> some View {
-        let selected = model.adjustments.filter == filter
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button {
-            model.set(String(localized: "Image Filter", bundle: .module)) {
-                $0.filter = filter
-            }
-        } label: {
-            VStack(spacing: 4) {
-                Group {
-                    if let thumbnail = model.thumbnails[filter] {
-                        Image(decorative: thumbnail, scale: 2)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Color(nsColor: .quaternaryLabelColor)
-                    }
-                }
-                .frame(height: 44)
-                .frame(maxWidth: .infinity)
-                .clipShape(shape)
-                .overlay(
-                    shape.strokeBorder(
-                        selected ? Color.accentColor : (contrast == .increased ? Self.swatchEdgeStrong : Self.swatchEdge),
-                        lineWidth: selected ? 2 : 1
-                    )
-                )
-
-                Text(verbatim: filter.displayName)
-                    .font(.caption)
-                    .foregroundStyle(selected ? .primary : .secondary)
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: filter.displayName))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

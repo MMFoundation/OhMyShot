@@ -1,77 +1,91 @@
 import AppKit
 import OMSCore
+import OMSDesign
 import Testing
 @testable import OMSCapture
 
-/// The overlay's keys by purpose: Return belongs to Pick Color and Measure only; the arrows move the crosshair there
-/// and while an area is chosen; Tab opens Capture Area's size control.
+/// What the overlay told its controller, by name.
+@MainActor
+final class OverlayEventRecorder: OverlayViewDelegate {
+    var heard: [String] = []
+    /// The last nudge, in pixels, down positive.
+    var nudge: CGVector?
+    /// What F last handed on.
+    var captured: (measurement: RulerMeasurement, frame: CapturedFrame)?
+    /// The modifiers forwarded with the last window or multi-window selection.
+    var lastWindowModifiers: NSEvent.ModifierFlags?
+    var lastWindow: WindowTarget?
+    var selectedElements: [CGRect] = []
+    var elementOwners: [WindowTarget] = []
+    var selectedWindows: [WindowTarget] = []
+
+    func overlayView(_ view: OverlayView, didPressAt point: CGPoint) { heard.append("press") }
+    func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) { heard.append("anchor") }
+    func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) { heard.append("drag") }
+    func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) { heard.append("release") }
+    func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) { heard.append("modifiers") }
+    func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint) { heard.append("move") }
+    func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) { heard.append("space") }
+    func overlayViewDidReleaseSpace(_ view: OverlayView) { heard.append("space up") }
+    func overlayView(_ view: OverlayView, didSelect rect: CGRect, modifiers: NSEvent.ModifierFlags) { heard.append("select") }
+    func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, in target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
+        heard.append("element")
+        selectedElements.append(rect)
+        elementOwners.append(target)
+    }
+    func overlayView(_ view: OverlayView, didSelectWindow target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
+        heard.append("window")
+        lastWindowModifiers = modifiers
+        lastWindow = target
+        selectedWindows.append(target)
+    }
+    func overlayView(_ view: OverlayView, didSelectWindows targets: [WindowTarget], modifiers: NSEvent.ModifierFlags) {
+        heard.append("windows \(targets.map(\.id))")
+        selectedWindows.append(contentsOf: targets)
+        lastWindowModifiers = modifiers
+    }
+    func overlayView(_ view: OverlayView, didSwitchTo mode: OverlayView.Mode) { heard.append("switch") }
+    func overlayViewDidRequestWindowPicker(_ view: OverlayView) { heard.append("windowPicker") }
+    func overlayViewDidCancel(_ view: OverlayView) { heard.append("cancel") }
+    func overlayView(_ view: OverlayView, didPickColorAt point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool) { heard.append("pick") }
+    func overlayView(_ view: OverlayView, didChangeColorFormat format: ColorFormat) { heard.append("colorFormat \(format.rawValue)") }
+    func overlayView(_ view: OverlayView, didNudge pixels: CGVector) {
+        heard.append("nudge")
+        nudge = pixels
+    }
+    func overlayViewDidRequestSizing(_ view: OverlayView) { heard.append("size") }
+    func overlayViewDidRequestLastArea(_ view: OverlayView) { heard.append("lastArea") }
+    func overlayViewDidResetDrag(_ view: OverlayView) { heard.append("resetDrag") }
+    func overlayView(_ view: OverlayView, didCopyMeasurement text: String, ending: Bool) { heard.append("copy") }
+    func overlayView(_ view: OverlayView, didCaptureMeasurement measurement: RulerMeasurement, of frame: CapturedFrame) {
+        heard.append("capture")
+        captured = (measurement, frame)
+    }
+    func overlayView(_ view: OverlayView, didChangeUnit unit: MeasureUnit) { heard.append("unit") }
+    func overlayView(_ view: OverlayView, didChangeTolerance tolerance: MeasureTolerance) { heard.append("tolerance \(tolerance.rawValue)") }
+    func overlayView(_ view: OverlayView, didChooseMode choice: AllInOneChoice) { heard.append("mode \(choice)") }
+    func overlayViewDidRequestMeasure(_ view: OverlayView) { heard.append("measure") }
+}
+
 @MainActor
 struct OverlayKeyTests {
-    /// What the overlay told its controller, by name.
-    private final class Recorder: OverlayViewDelegate {
-        var heard: [String] = []
-        /// The last nudge, in pixels, down positive.
-        var nudge: CGVector?
-        /// What F last handed on.
-        var captured: (measurement: RulerMeasurement, frame: CapturedFrame)?
-        /// The modifiers forwarded with the last window or multi-window selection.
-        var lastWindowModifiers: NSEvent.ModifierFlags?
+    private typealias Fixtures = OverlayPanelTestFixtures
 
-        func overlayView(_ view: OverlayView, didPressAt point: CGPoint) { heard.append("press") }
-        func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) { heard.append("anchor") }
-        func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) { heard.append("drag") }
-        func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) { heard.append("release") }
-        func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) { heard.append("modifiers") }
-        func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint) { heard.append("move") }
-        func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) { heard.append("space") }
-        func overlayViewDidReleaseSpace(_ view: OverlayView) { heard.append("space up") }
-        func overlayView(_ view: OverlayView, didSelect rect: CGRect, modifiers: NSEvent.ModifierFlags) { heard.append("select") }
-        func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, modifiers: NSEvent.ModifierFlags) { heard.append("element") }
-        func overlayView(_ view: OverlayView, didSelectWindow target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
-            heard.append("window")
-            lastWindowModifiers = modifiers
-        }
-        func overlayView(_ view: OverlayView, didSelectWindows targets: [WindowTarget], modifiers: NSEvent.ModifierFlags) {
-            heard.append("windows \(targets.map(\.id))")
-            lastWindowModifiers = modifiers
-        }
-        func overlayView(_ view: OverlayView, didChangeSelectedWindows targets: [WindowTarget]) {}
-        func overlayView(_ view: OverlayView, didSwitchTo mode: OverlayView.Mode) { heard.append("switch") }
-        func overlayViewDidRequestWindowPicker(_ view: OverlayView) { heard.append("windowPicker") }
-        func overlayViewDidCancel(_ view: OverlayView) { heard.append("cancel") }
-        func overlayView(_ view: OverlayView, didPickColorAt point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool) { heard.append("pick") }
-        func overlayView(_ view: OverlayView, didChangeColorFormat format: ColorFormat) { heard.append("colorFormat \(format.rawValue)") }
-        func overlayView(_ view: OverlayView, didNudge pixels: CGVector) {
-            heard.append("nudge")
-            nudge = pixels
-        }
-        func overlayViewDidRequestSizing(_ view: OverlayView) { heard.append("size") }
-        func overlayViewDidRequestLastArea(_ view: OverlayView) { heard.append("lastArea") }
-        func overlayViewDidResetDrag(_ view: OverlayView) { heard.append("resetDrag") }
-        func overlayView(_ view: OverlayView, didCopyMeasurement text: String, ending: Bool) { heard.append("copy") }
-        func overlayView(_ view: OverlayView, didCaptureMeasurement measurement: RulerMeasurement, of frame: CapturedFrame) {
-            heard.append("capture")
-            captured = (measurement, frame)
-        }
-        func overlayView(_ view: OverlayView, didChangeUnit unit: MeasureUnit) { heard.append("unit") }
-        func overlayView(_ view: OverlayView, didChangeTolerance tolerance: MeasureTolerance) { heard.append("tolerance \(tolerance.rawValue)") }
-        func overlayView(_ view: OverlayView, didChooseMode choice: AllInOneChoice) { heard.append("mode \(choice)") }
-        func overlayViewDidRequestMeasure(_ view: OverlayView) { heard.append("measure") }
+    private static let display = Fixtures.retinaDisplay
+    private let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
+    private let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
+
+    private func overlay(
+        _ purpose: OverlayController.Purpose, mode: OverlayView.Mode = .area, allInOne: Bool = false
+    ) -> (OverlayView, OverlayEventRecorder, PassedOn) {
+        let view = OverlayView(display: Self.display)
+        let recorder = OverlayEventRecorder()
+        let passedOn = PassedOn()
+        view.delegate = recorder
+        view.nextResponder = passedOn
+        view.reset(pointer: CGPoint(x: 400, y: 300), mode: mode, windows: [], showsToolbar: false, purpose: purpose, allInOne: allInOne)
+        return (view, recorder, passedOn)
     }
-
-    /// Takes the keys the overlay passes on, so none reaches the end of the chain and beeps.
-    private final class PassedOn: NSResponder {
-        var keys: [UInt16] = []
-
-        override func keyDown(with event: NSEvent) {
-            keys.append(event.keyCode)
-        }
-    }
-
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
 
     /// What pressing `keyCode` in an overlay for `purpose`, the pointer in its middle, tells the controller,
     /// and whether the key was passed on.
@@ -79,16 +93,8 @@ struct OverlayKeyTests {
         _ keyCode: UInt16, characters: String = "", modifiers: NSEvent.ModifierFlags = [], in purpose: OverlayController.Purpose,
         mode: OverlayView.Mode = .area, allInOne: Bool = false
     ) throws -> (heard: [String], passedOn: Bool, nudge: CGVector?) {
-        let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
-        let passedOn = PassedOn()
-        view.delegate = recorder
-        view.nextResponder = passedOn
-        view.reset(pointer: CGPoint(x: 400, y: 300), mode: mode, windows: [], showsToolbar: false, purpose: purpose, allInOne: allInOne)
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
+        let (view, recorder, passedOn) = overlay(purpose, mode: mode, allInOne: allInOne)
+        let event = try Fixtures.key(keyCode, characters, modifiers: modifiers)
         view.keyDown(with: event)
         return (recorder.heard, !passedOn.keys.isEmpty, recorder.nudge)
     }
@@ -215,18 +221,10 @@ struct OverlayKeyTests {
     /// Once All-In-One turns into Measure, the keys are Measure's: T sets the tolerance and Tab the unit, while M and
     /// All-In-One's other letters are passed on.
     @Test func turnedToMeasureTheKeysAreMeasures() throws {
-        let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
-        let passedOn = PassedOn()
-        view.delegate = recorder
-        view.nextResponder = passedOn
-        view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, allInOne: true)
+        let (view, recorder, passedOn) = overlay(.screenshot, allInOne: true)
         view.turnToMeasure(pointer: CGPoint(x: 400, y: 300), colorFormat: .hex, unit: .points, tolerance: .medium, snapsToContent: true)
         for (code, character) in [(UInt16(17), "t"), (48, "\t"), (46, "m"), (31, "o"), (15, "r")] {
-            let event = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: character,
-                charactersIgnoringModifiers: character, isARepeat: false, keyCode: code
-            ))
+            let event = try Fixtures.key(code, character)
             view.keyDown(with: event)
         }
         #expect(recorder.heard == ["tolerance high", "unit"])
@@ -263,34 +261,23 @@ struct OverlayKeyTests {
             #expect(try !press(3, characters: "f", in: purpose).heard.contains("capture"))
         }
 
-        let view = OverlayView(display: Self.display)
+        let (view, recorder, passedOn) = overlay(.measure)
         defer { view.clear() }
-        let recorder = Recorder()
-        let passedOn = PassedOn()
-        view.delegate = recorder
-        view.nextResponder = passedOn
-        view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .measure)
-        let context = try #require(CGContext(
-            data: nil, width: 1600, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
+        let context = try Fixtures.filledContext(width: 1600, height: 1200)
         let frame = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.display.id, frame: Self.display.frame)
         view.show(frame, frozen: true)
-        view.debugMeasureBox(CGRect(x: 100, y: 100, width: 100, height: 50))
+        try view.dragMeasurementBox(CGRect(x: 100, y: 100, width: 100, height: 50))
         func f(_ modifiers: NSEvent.ModifierFlags = []) throws {
-            view.keyDown(with: try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, characters: "f",
-                charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
-            )))
+            view.keyDown(with: try Fixtures.key(3, "f", modifiers: modifiers))
         }
         for modifier: NSEvent.ModifierFlags in [.command, .control, .option] {
             try f(modifier)
         }
         #expect(!recorder.heard.contains("capture"))
+        let forwarded = passedOn.keys
         try f()
         #expect(recorder.heard.last == "capture")
+        #expect(passedOn.keys == forwarded)
         #expect(recorder.captured?.frame.image === frame.image)
         // The box in the frame's pixels from its top left: 100 pt up from the bottom of a 600 pt display, at 2×.
         #expect(recorder.captured?.measurement == RulerMeasurement(
@@ -313,27 +300,19 @@ struct OverlayKeyTests {
     }
 
     @Test func windowModeCyclesOverlappingWindowsAndCombinesShiftClicksIncludingReturn() throws {
-        let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
-        let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [front, back], showsToolbar: false, purpose: .screenshot)
         #expect(view.hoveredWindow == front)
 
         // Tab cycles to the overlapping window behind.
-        let tab = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48
-        ))
+        let tab = try Fixtures.key(48, "\t")
         view.keyDown(with: tab)
         #expect(view.hoveredWindow == back)
 
         // Shift-click adds and toggles `back` in `selectedWindows` without ending the session.
-        let shiftUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let shiftUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         view.mouseUp(with: shiftUp)
         #expect(view.selectedWindows == [back] && recorder.heard.isEmpty)
         view.mouseUp(with: shiftUp)
@@ -344,38 +323,23 @@ struct OverlayKeyTests {
         // Tab cycles back to `front`; Shift adds it too, and Return finishes with both windows.
         view.keyDown(with: tab)
         #expect(view.hoveredWindow == front)
-        let shiftFrontUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        view.mouseUp(with: shiftFrontUp)
+        view.mouseUp(with: shiftUp)
         #expect(view.selectedWindows == [back, front] && recorder.heard.isEmpty)
-        let enter = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
+        let enter = try Fixtures.key(36, "\r")
         view.keyDown(with: enter)
         #expect(recorder.heard == ["windows [20, 10]"])
     }
 
     @Test func unshiftedWindowClickConfirmsLockedWindowsWithoutAppendingUnshiftedHover() throws {
-        let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
-        let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
         let third = WindowTarget(id: 30, frame: CGRect(x: 120, y: 110, width: 400, height: 300), ownerName: "AppC", title: "Third")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [front, back, third], showsToolbar: false, purpose: .screenshot)
-        let tab = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48
-        ))
+        let tab = try Fixtures.key(48, "\t")
         view.keyDown(with: tab)
         #expect(view.hoveredWindow == back)
-        let shiftUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let shiftUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         view.mouseUp(with: shiftUp)
         #expect(view.selectedWindows == [back] && recorder.heard.isEmpty)
 
@@ -387,78 +351,49 @@ struct OverlayKeyTests {
 
         view.keyDown(with: tab)
         #expect(view.hoveredWindow == front)
-        #if DEBUG
-        #expect(view.debugHasLockedWindowPaths)
-        #expect(view.debugSelectedWindowBadges == ["1", "2"])
-        #expect(view.debugHasHoveredWindowPath && view.debugHoveredBorderDashed)
-        #endif
+        #expect(view.lockedBorder.path != nil && view.lockedOutline.path != nil)
+        #expect(view.lockedBadges.filter { !$0.layer.isHidden }.map(\.text) == ["1", "2"])
+        #expect(view.border.path != nil && view.border.lineDashPattern != nil)
 
         // An unshifted click confirms ONLY `selectedWindows`, never silently appending the unshifted hovered 3rd window.
-        let clickUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let clickUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200))
         view.mouseUp(with: clickUp)
         #expect(recorder.heard == ["windows [20, 30]"])
     }
 
     @Test func allInOneWindowModeUsesTheSameShiftMultiSelection() throws {
-        let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
-        let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [front, back], showsToolbar: false, purpose: .screenshot, allInOne: true)
-        let tab = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48
-        ))
+        let tab = try Fixtures.key(48, "\t")
         view.keyDown(with: tab)
-        let shiftUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let shiftUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         view.mouseUp(with: shiftUp)
         view.keyDown(with: tab)
-        let shiftFrontUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        view.mouseUp(with: shiftFrontUp)
-        let enter = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
+        view.mouseUp(with: shiftUp)
+        let enter = try Fixtures.key(36, "\r")
         view.keyDown(with: enter)
         #expect(recorder.heard == ["windows [20, 10]"])
     }
 
     @Test func allInOneAreaModeReturnFinishesItsShiftSelectedWindows() throws {
-        let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
-        let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, allInOne: true)
         view.setSelectedWindows([back, front])
-        let enter = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
+        let enter = try Fixtures.key(36, "\r")
         view.keyDown(with: enter)
         #expect(recorder.heard == ["windows [20, 10]"])
     }
 
     @Test func recordWindowModeDoesNotTreatShiftAsMultiSelection() throws {
-        let target = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
-        view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [target], showsToolbar: false, purpose: .record)
-        let shiftUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [front], showsToolbar: false, purpose: .record)
+        let shiftUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         view.mouseUp(with: shiftUp)
         #expect(view.selectedWindows.isEmpty)
         #expect(recorder.heard == ["window"])
@@ -475,7 +410,7 @@ struct OverlayKeyTests {
 
         // During a selection drag, Backspace or right-click resets the drag instead of cancelling the overlay.
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot)
         var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: 2)
@@ -483,17 +418,11 @@ struct OverlayKeyTests {
         selection.drag(to: CGPoint(x: 200, y: 100))
         view.show(selection: selection, showsReading: true, isDragging: true)
 
-        let backspace = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{8}", charactersIgnoringModifiers: "\u{8}", isARepeat: false, keyCode: 51
-        ))
+        let backspace = try Fixtures.key(51, "\u{8}")
         view.keyDown(with: backspace)
         #expect(recorder.heard == ["resetDrag"])
 
-        let rightClick = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: CGPoint(x: 150, y: 150), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let rightClick = try overlayMouseEvent(.rightMouseDown, at: CGPoint(x: 150, y: 150))
         view.rightMouseDown(with: rightClick)
         #expect(recorder.heard == ["resetDrag", "resetDrag"])
 
@@ -503,51 +432,42 @@ struct OverlayKeyTests {
         #expect(recorder.heard.last == "cancel")
     }
 
-    private func key(_ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
-    }
-
     /// ? shows the purpose's keys a sentence a line, as its VoiceOver help says them; Escape puts them away and does
     /// nothing more, any other key puts them away and does what it does, and ? again puts them away.
     @Test func questionMarkShowsThePurposesKeysUntilAnotherKey() throws {
         for purpose: OverlayController.Purpose in [.screenshot, .annotate, .text, .color, .measure, .record, .scroll] {
             let view = OverlayView(display: Self.display)
-            let recorder = Recorder()
+            let recorder = OverlayEventRecorder()
             view.delegate = recorder
             view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: purpose)
-            view.keyDown(with: try key(44, "?", modifiers: .shift))
+            view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
             #expect(view.showsKeys, "\(purpose)")
-            #expect(view.debugKeys == Sentences.split(view.keyHelp).joined(separator: "\n"), "\(purpose)")
-            #expect(view.debugKeys.split(separator: "\n").count > 1, "\(purpose)")
-            view.keyDown(with: try key(53, "\u{1b}"))
+            #expect(view.keyList.text == Sentences.split(view.keyHelp).joined(separator: "\n"), "\(purpose)")
+            #expect(view.keyList.text.split(separator: "\n").count > 1, "\(purpose)")
+            view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
             #expect(!view.showsKeys && recorder.heard.isEmpty, "\(purpose)")
-            view.keyDown(with: try key(44, "?", modifiers: .shift))
-            view.keyDown(with: try key(44, "?", modifiers: .shift))
+            view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
+            view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
             #expect(!view.showsKeys && recorder.heard.isEmpty, "\(purpose)")
         }
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot)
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
-        view.keyDown(with: try key(49, " "))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(49, " "))
         #expect(!view.showsKeys)
         #expect(recorder.heard == ["space"])
         // A new session starts without them.
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot)
         #expect(!view.showsKeys)
     }
 
-    /// The keys sit centered across the display, 40 pt from the edge the pointer is further from, over the bar when it
-    /// shows, and inside the display.
     /// Choosing a window has keys of its own, and Space takes the help each way with it.
     @Test func choosingAWindowShowsItsOwnKeys() throws {
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot)
         let area = view.keyHelp
@@ -555,8 +475,9 @@ struct OverlayKeyTests {
         view.switchMode(to: .window, windows: [])
         #expect(view.keyHelp.hasPrefix("Click a window to choose it"))
         #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
-        #expect(view.debugKeys == Sentences.split(view.keyHelp).joined(separator: "\n"))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
+        #expect(view.keyList.text == Sentences.split(view.keyHelp).joined(separator: "\n"))
+        #expect(recorder.heard.isEmpty)
         view.switchMode(to: .area, windows: [])
         #expect(view.keyHelp == area)
         // Capture Window starts on windows.
@@ -564,28 +485,70 @@ struct OverlayKeyTests {
         #expect(view.keyHelp.hasPrefix("Click a window to choose it"))
     }
 
+    @Test(arguments: [ShortcutHints.off, .whenAsked, .always])
+    func windowHelpTracksLocalAndMirroredSelections(hints: ShortcutHints) throws {
+        let (view, recorder, _) = overlay(.screenshot)
+        defer { view.clear() }
+        let point = CGPoint(x: 200, y: 200)
+        view.reset(pointer: point, mode: .window, windows: [front, back], showsToolbar: false, shortcutHints: hints)
+        let ordinary = view.keyHelp
+        let wheel = String(localized: "Scroll Element · Tab Cycle · ⇧ Click Multi-select", bundle: .module)
+        let multiple = String(localized: "Tab Cycle · ⇧ Click Multi-select", bundle: .module)
+        let confirm = String(localized: "Confirm selection", bundle: .module)
+        let selected = String(localized: "Click or press Return to confirm the selection. Shift-click to add or remove a window. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
+        let toggle = try overlayMouseEvent(.leftMouseUp, at: point, modifiers: .shift)
+        if hints != .always { #expect(view.hintPill.text == wheel && !view.hintPill.layer.isHidden) }
+        view.showKeys(ordinary)
+        view.mouseUp(with: toggle)
+        #expect(view.selectedWindows == [front])
+        #expect(view.keyHelp == selected)
+        #expect(view.showsKeys && view.keyList.text == Sentences.split(selected).joined(separator: "\n"))
+        view.putKeysAway()
+        view.keyDown(with: try Fixtures.key(48, "\t"))
+        #expect(view.hoveredWindow == back)
+        #expect(view.shortcutRows.first { $0.key == KeyCap.returnKey }?.label == confirm)
+        #expect(!view.shortcutRows.contains { $0.key == KeyCap.wheel })
+        if hints != .always { #expect(view.hintPill.text == multiple && !view.hintPill.layer.isHidden) }
+        view.keyDown(with: try Fixtures.key(36, "\r"))
+        #expect(recorder.lastWindow == front)
+        view.setSelectedWindows([])
+        #expect(view.keyHelp == ordinary && view.shortcutRows.contains { $0.key == KeyCap.wheel })
+        if hints != .always { #expect(view.hintPill.text == wheel) }
+        view.setSelectedWindows([back])
+        #expect(view.keyHelp == selected)
+        if hints != .always { #expect(view.hintPill.text == multiple) }
+        view.mouseUp(with: toggle)
+        #expect(view.selectedWindows.isEmpty && view.keyHelp == ordinary)
+        #expect(view.shortcutRows.first { $0.key == KeyCap.returnKey }?.label == String(localized: "Choose the window", bundle: .module))
+        if hints == .always {
+            #expect(view.debugShortcuts.contains { $0.key == KeyCap.wheel })
+        } else {
+            #expect(view.hintPill.text == wheel)
+        }
+    }
+
     /// A ⌘ key goes to the overlay's key equivalents before its keys: it puts the keys away all the same.
     @Test func aCommandKeyPutsTheKeysAway() throws {
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .measure)
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         #expect(view.showsKeys)
-        _ = view.performKeyEquivalent(with: try key(8, "c", modifiers: .command))
-        #expect(!view.showsKeys)
+        _ = view.performKeyEquivalent(with: try Fixtures.key(8, "c", modifiers: .command))
+        #expect(!view.showsKeys && recorder.heard.isEmpty)
     }
 
     /// In-place annotation takes the display over with its own keys: the selection's go.
     @Test func annotationTakingOverPutsTheKeysAway() throws {
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .annotate)
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         #expect(view.showsKeys)
         view.enterAnnotation()
-        #expect(!view.showsKeys)
+        #expect(!view.showsKeys && recorder.heard.isEmpty)
     }
 
     @Test func theKeysSitByTheEdgeAwayFromThePointer() {
@@ -600,12 +563,7 @@ struct OverlayKeyTests {
     }
 
     @Test func returnDoesNotSubmitRetainedAllInOneWindowsWhileDraggingAnArea() throws {
-        let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
-        let passedOn = PassedOn()
-        view.delegate = recorder
-        view.nextResponder = passedOn
-        view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, allInOne: true)
+        let (view, recorder, passedOn) = overlay(.screenshot, allInOne: true)
         let first = WindowTarget(id: 10, frame: CGRect(x: 80, y: 80, width: 200, height: 150), ownerName: "Notes", title: nil)
         let second = WindowTarget(id: 20, frame: CGRect(x: 320, y: 120, width: 220, height: 160), ownerName: "Safari", title: nil)
         view.setSelectedWindows([first, second])
@@ -614,32 +572,23 @@ struct OverlayKeyTests {
         selection.begin(at: CGPoint(x: 100, y: 100))
         selection.drag(to: CGPoint(x: 260, y: 220))
         view.show(selection: selection, showsReading: true, isDragging: true)
-        view.keyDown(with: try key(36, "\r"))
+        view.keyDown(with: try Fixtures.key(36, "\r"))
         #expect(recorder.heard.isEmpty && passedOn.keys == [36])
 
         view.show(selection: SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint), showsReading: false, isDragging: false)
-        view.keyDown(with: try key(36, "\r"))
+        view.keyDown(with: try Fixtures.key(36, "\r"))
         #expect(recorder.heard == ["windows [10, 20]"])
     }
 
     @Test func rightClickAndEscapeInMeasureModeCancelActiveBoxDragWithoutCancellingOverlay() throws {
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .area, windows: [], showsToolbar: false, purpose: .measure)
 
-        let mouseDown = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: CGPoint(x: 100, y: 100), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let mouseDrag = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: CGPoint(x: 260, y: 220), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let rightClick = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: CGPoint(x: 260, y: 220), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let mouseDown = try overlayMouseEvent(.leftMouseDown, at: CGPoint(x: 100, y: 100))
+        let mouseDrag = try overlayMouseEvent(.leftMouseDragged, at: CGPoint(x: 260, y: 220))
+        let rightClick = try overlayMouseEvent(.rightMouseDown, at: CGPoint(x: 260, y: 220))
         view.mouseDown(with: mouseDown)
         view.mouseDragged(with: mouseDrag)
         #expect(view.isDraggingMeasureBox)
@@ -655,7 +604,7 @@ struct OverlayKeyTests {
         view.mouseDragged(with: mouseDrag)
         #expect(view.isDraggingMeasureBox)
         recorder.heard.removeAll()
-        view.keyDown(with: try key(53, "\u{1b}"))
+        view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(!view.isDraggingMeasureBox)
         #expect(recorder.heard.isEmpty)
 
@@ -664,24 +613,25 @@ struct OverlayKeyTests {
         #expect(recorder.heard == ["cancel"])
     }
 
-    #if DEBUG
     @Test func shortcutHintCapsuleShowsForColorAndWindowAndStaysClampedClearOfToolbar() throws {
         let view = OverlayView(display: Self.display)
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: false, purpose: .color)
-        #expect(view.debugHintText == "⌥ Click for details · Tab Format")
-        let colorHint = try #require(view.debugHintFrame)
+        #expect(view.hintPill.text == "⌥ Click for details · Tab Format")
+        try #require(!view.hintPill.layer.isHidden)
+        let colorHint = view.hintPill.layer.frame
         #expect(view.bounds.insetBy(dx: 5, dy: 5).contains(colorHint))
 
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .window, windows: [], showsToolbar: true, purpose: .screenshot)
         view.layoutSubtreeIfNeeded()
-        #expect(view.debugHintText == "Scroll Element · Tab Cycle · ⇧ Click Multi-select")
-        let windowHint = try #require(view.debugHintFrame)
+        #expect(view.hintPill.text == "Scroll Element · Tab Cycle · ⇧ Click Multi-select")
+        try #require(!view.hintPill.layer.isHidden)
+        let windowHint = view.hintPill.layer.frame
         #expect(view.bounds.insetBy(dx: 5, dy: 5).contains(windowHint))
-        #expect(!windowHint.intersects(view.debugToolbarFrame))
+        #expect(!windowHint.intersects(view.toolbar.frame))
 
         // Area screenshot mode shows no bottom hint capsule.
         view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: true, purpose: .screenshot)
-        #expect(view.debugHintText == nil)
+        #expect(view.hintPill.layer.isHidden)
     }
 
     /// The overlays that look like Capture Area's, or show only a crosshair, name themselves before an area is chosen
@@ -694,56 +644,43 @@ struct OverlayKeyTests {
         for (purpose, name) in names {
             view.reset(pointer: CGPoint(x: 400, y: 300), mode: .area, windows: [], showsToolbar: purpose.showsModeBar, purpose: purpose)
             view.layoutSubtreeIfNeeded()
-            #expect(view.debugHintText == "\(name) · ? Keys · Esc Cancel")
-            let hint = try #require(view.debugHintFrame)
+            #expect(view.hintPill.text == "\(name) · ? Keys · Esc Cancel")
+            try #require(!view.hintPill.layer.isHidden)
+            let hint = view.hintPill.layer.frame
             #expect(view.bounds.insetBy(dx: 5, dy: 5).contains(hint))
-            if purpose.showsModeBar { #expect(!hint.intersects(view.debugToolbarFrame)) }
+            if purpose.showsModeBar { #expect(!hint.intersects(view.toolbar.frame)) }
         }
 
         var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         selection.begin(at: CGPoint(x: 100, y: 100))
         selection.drag(to: CGPoint(x: 300, y: 260))
         view.show(selection: selection, showsReading: true, isDragging: true)
-        #expect(view.debugHintText == nil)
+        #expect(view.hintPill.layer.isHidden)
     }
-    #endif
 
     @Test func windowClickKeepsTheTargetHighlightedAtMouseDown() throws {
         let frame = CGRect(x: 100, y: 100, width: 400, height: 300)
         let front = WindowTarget(id: 10, frame: frame, ownerName: "Front", title: nil)
         let back = WindowTarget(id: 20, frame: frame, ownerName: "Back", title: nil)
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
-        view.delegate = recorder
         let point = CGPoint(x: 200, y: 200)
         view.reset(pointer: point, mode: .window, windows: [front, back], showsToolbar: false, purpose: .screenshot)
 
-        func shiftEvent(_ type: NSEvent.EventType) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        view.mouseDown(with: try shiftEvent(.leftMouseDown))
+        view.mouseDown(with: try overlayMouseEvent(.leftMouseDown, at: point, modifiers: .shift))
         view.setHoveredWindow(back)
-        view.mouseUp(with: try shiftEvent(.leftMouseUp))
+        view.mouseUp(with: try overlayMouseEvent(.leftMouseUp, at: point, modifiers: .shift))
         #expect(view.selectedWindows == [front])
         #expect(view.hoveredWindow == back)
     }
 
     @Test func optionClickAndOptionReturnForwardOptionWithoutConflictingWithShiftMultiSelect() throws {
-        let front = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 400, height: 300), ownerName: "AppA", title: "Front")
-        let back = WindowTarget(id: 20, frame: CGRect(x: 150, y: 120, width: 400, height: 300), ownerName: "AppB", title: "Back")
         let view = OverlayView(display: Self.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 200, y: 200), mode: .window, windows: [front, back], showsToolbar: false, purpose: .screenshot)
 
         // Option-click on a hovered window selects it immediately and forwards .option.
-        let optionClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .option, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let optionClick = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .option)
         view.mouseUp(with: optionClick)
         #expect(recorder.heard == ["window"])
         #expect(recorder.lastWindowModifiers?.contains(.option) == true)
@@ -751,10 +688,7 @@ struct OverlayKeyTests {
         // Option-Return on a single hovered window also preserves .option.
         recorder.heard = []
         recorder.lastWindowModifiers = nil
-        let optionReturn = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .option, timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
+        let optionReturn = try Fixtures.key(36, "\r", modifiers: .option)
         view.keyDown(with: optionReturn)
         #expect(recorder.heard == ["window"])
         #expect(recorder.lastWindowModifiers?.contains(.option) == true)
@@ -762,10 +696,7 @@ struct OverlayKeyTests {
         // Shift-click still toggles multi-window selection, and Option-Return preserves .option for the combined capture.
         recorder.heard = []
         recorder.lastWindowModifiers = nil
-        let shiftClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let shiftClick = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         view.mouseUp(with: shiftClick)
         #expect(view.selectedWindows == [front] && recorder.heard.isEmpty)
 
@@ -776,6 +707,7 @@ struct OverlayKeyTests {
 
         view.keyDown(with: optionReturn)
         #expect(recorder.heard == ["windows [10, 20]"])
+        #expect(recorder.selectedWindows.suffix(2) == [front, back])
         #expect(recorder.lastWindowModifiers?.contains(.option) == true)
     }
 }

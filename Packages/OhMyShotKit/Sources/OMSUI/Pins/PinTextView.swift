@@ -127,8 +127,7 @@ final class PinTextView: NSTextView {
     func linkURL(at point: CGPoint) -> URL? {
         guard let layoutManager, let textContainer, let storage = textStorage,
               layoutManager.glyphRange(for: textContainer).length > 0 else { return nil }
-        var fraction: CGFloat = 0
-        let glyph = layoutManager.glyphIndex(for: point, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
         guard layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).contains(point) else { return nil }
         let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
         guard charIndex < storage.length,

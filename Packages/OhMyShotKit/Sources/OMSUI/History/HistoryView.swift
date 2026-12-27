@@ -60,8 +60,9 @@ struct HistoryView: View {
         .searchFocused($searchFocused)
         // Return in the search field goes to the first capture found, ready for the grid's keys.
         .onSubmit(of: .search) {
+            let query = model.query
             Task {
-                guard await model.waitForCurrentResults(), searchFocused, let first = model.visibleItems.first else { return }
+                guard query == model.query, await model.waitForCurrentResults(), searchFocused, let first = model.visibleItems.first else { return }
                 model.click(first.id, modifiers: [])
                 gridFocused = true
             }
@@ -78,11 +79,18 @@ struct HistoryView: View {
                 : String(localized: "\(count) captures found", bundle: .module)).post()
         }
         .quickLookPreview($model.previewURL, in: model.previewURL == nil ? [] : model.visiblePreviewURLs)
-        .confirmingTrash($model.trashRequest, immediately: model.deletion.immediately) { items in model.moveToTrash(items) }
-        .alert(Text(verbatim: model.deletion.failed), isPresented: Binding(
+        .confirmingTrash($model.trashRequest) { request in
+            model.moveToTrash(request.items, immediately: request.immediately)
+        }
+        .alert(Text(verbatim: model.trashFailure?.deletion.failed ?? ""), isPresented: Binding(
             get: { model.trashFailure != nil }, set: { if !$0 { model.trashFailure = nil } }
         )) {} message: {
-            Text(verbatim: model.trashFailure ?? "")
+            Text(verbatim: model.trashFailure?.message ?? "")
+        }
+        .alert(Text("Favorites", bundle: .module), isPresented: Binding(
+            get: { model.favoriteFailure != nil }, set: { if !$0 { model.favoriteFailure = nil } }
+        )) {} message: {
+            Text(verbatim: model.favoriteFailure ?? "")
         }
         .confirmingRetentionChange(model.retention)
     }
@@ -153,7 +161,6 @@ struct HistoryView: View {
             .onKeyPress(phases: .down) { press in
                 handle(press) ? .handled : .ignored
             }
-            // ⌘C, ⌘S, ⇧⌘S, ⌘O, ⌘P, ⇧⌘P, ⌘⌫ and ⌘A arrive from the main menu as commands; with nothing selected they are disabled.
             .onCommand(#selector(NSText.copy(_:)), perform: selectionCommand { model.copy($0) })
             .onCommand(#selector(NSDocument.save(_:)), perform: selectionCommand { $0.forEach(model.actions.save) })
             .onCommand(Selector(("saveScreenshotAs:")), perform: model.selectedItems.count == 1 ? { model.focusedItem.map(model.actions.saveAs) } : nil)
@@ -161,10 +168,10 @@ struct HistoryView: View {
             .onCommand(Selector(("openCapture:")), perform: selectionCommand { $0.forEach(model.actions.open) })
             .onCommand(Selector(("openInEditor:")), perform: selectionCommand { $0.forEach(model.actions.annotate) })
             // ⌘P prints one selected screenshot, and ⇧⌘P pins it; a recording has nothing to print or pin.
-            .onCommand(Selector(("printCapture:")), perform: model.selectedItems.count == 1 && model.focusedItem?.kind == .screenshot
-                ? { model.focusedItem.map(model.print) } : nil)
-            .onCommand(Selector(("pinToScreen:")), perform: model.selectedItems.count == 1 && model.focusedItem?.kind == .screenshot
-                ? { model.focusedItem.map(model.actions.pin) } : nil)
+            .onCommand(Selector(("printCapture:")), perform: model.singleSelectedScreenshot == nil ? nil : { model.printSelection() })
+            .onCommand(Selector(("pinToScreen:")), perform: model.singleSelectedScreenshot == nil ? nil : {
+                model.singleSelectedScreenshot.map(model.actions.pin)
+            })
             // Combine into Collage wants two screenshots or more, Export as PDF one or more; neither takes a recording.
             .onCommand(Selector(("combineIntoCollage:")), perform: model.collageItems(from: nil).isEmpty ? nil : { model.actions.combine(model.collageItems(from: nil)) })
             .onCommand(Selector(("exportPDF:")), perform: model.pdfItems(from: nil).isEmpty ? nil : { model.actions.exportPDF(model.pdfItems(from: nil), model.window) })
@@ -451,8 +458,15 @@ struct HistoryView: View {
         let keep = model.settings.historyRetention == .never
             ? String(localized: "History is off, so captures are removed when their card closes.", bundle: .module)
             : String(localized: "Captures stay here for \(model.settings.historyRetention.duration).", bundle: .module)
-        guard let keys = HotkeyCenter.displayKeys(for: CaptureShortcut.captureArea.name) else { return keep }
-        return Sentences.joined(keep, String(localized: "Press \(keys) to capture an area.", bundle: .module))
+        let assigned = HotkeyCenter.assignedShortcut(for: CaptureShortcut.captureArea.name)
+        return Sentences.joined(keep, Self.areaHint(for: assigned, hotKeys: SystemScreenshotKeys.readHotKeys()))
+    }
+
+    static func areaHint(for assigned: AssignedShortcut?, hotKeys: [String: Any]?) -> String {
+        if let assigned, assigned.regularShortcut.flatMap({ SystemScreenshotKeys.clash(for: $0, hotKeys: hotKeys) })?.takenByMacOS != true {
+            return String(localized: "Press \(assigned.displayString) to capture an area.", bundle: .module)
+        }
+        return String(localized: "Choose Capture Area from the OhMyShot menu.", bundle: .module)
     }
 
     private var dark: Bool { colorScheme == .dark }
@@ -488,17 +502,15 @@ struct HistoryView: View {
                     indexingStatusBar
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if !model.pendingTrashes.isEmpty {
-                    undoTrashToast
+                if let latest = model.pendingTrash {
+                    undoTrashToast(latest: latest)
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 if let feedback = model.copyFeedback {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        if feedback.kind == .text {
-                            Text("Copied Text", bundle: .module)
-                        } else if feedback.count == 1 {
+                        if feedback.count == 1 {
                             Text("Copied", bundle: .module)
                         } else {
                             Text("Copied \(feedback.count) Captures", bundle: .module)
@@ -506,11 +518,7 @@ struct HistoryView: View {
                     }
                     .font(.callout.weight(.medium))
                     .monospacedDigit()
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-                    .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
-                    .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+                    .historyCapsule(stroke: capsuleStrokeColor, width: capsuleStrokeWidth)
                     .allowsHitTesting(false)
                     // VoiceOver already receives an immediate announcement from `HistoryModel.copy`.
                     .accessibilityHidden(true)
@@ -557,34 +565,37 @@ struct HistoryView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-        .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+        .historyCapsule(stroke: capsuleStrokeColor, width: capsuleStrokeWidth)
         .accessibilityElement(children: model.reading > 0 ? .combine : .contain)
     }
 
-    private var undoTrashToast: some View {
-        let count = model.pendingTrashes.count
-        let deletion = model.deletion
+    private func trashSummary(immediately: Bool, count: Int) -> some View {
+        let deletion = CaptureDeletionWording(immediately: immediately)
         return HStack(spacing: 10) {
             Image(systemName: deletion.symbol)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            if count > 1 {
-                Group {
-                    if deletion.immediately {
-                        Text("Deleted \(count) Captures", bundle: .module)
-                    } else {
-                        Text("Moved \(count) Captures to Trash", bundle: .module)
-                    }
+            Group {
+                if count == 1 {
+                    Text(verbatim: deletion.done)
+                } else if immediately {
+                    Text("Deleted \(count) Captures", bundle: .module)
+                } else {
+                    Text("Moved \(count) Captures to Trash", bundle: .module)
                 }
-                .font(.callout.weight(.medium))
-                .monospacedDigit()
-            } else {
-                Text(verbatim: deletion.done)
-                    .font(.callout.weight(.medium))
+            }
+            .font(.callout.weight(.medium))
+            .monospacedDigit()
+        }
+    }
+
+    private func undoTrashToast(latest: HistoryModel.PendingTrash) -> some View {
+        let count = model.pendingTrashes.count { $0.immediately == latest.immediately }
+        let other = model.pendingTrashes.count - count
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                trashSummary(immediately: latest.immediately, count: count)
+                if other > 0 { trashSummary(immediately: !latest.immediately, count: other) }
             }
             Button {
                 model.undoPendingTrash()
@@ -596,11 +607,7 @@ struct HistoryView: View {
             .buttonStyle(.plain)
             .keyboardShortcut("z", modifiers: .command)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-        .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+        .historyCapsule(stroke: capsuleStrokeColor, width: capsuleStrokeWidth)
         .onHover { model.setPendingTrashHovered($0) }
         .accessibilityElement(children: .contain)
     }
@@ -611,11 +618,7 @@ struct HistoryView: View {
             selectionControls(selected, screenshots: screenshots, compact: false)
             selectionControls(selected, screenshots: screenshots, compact: true)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-        .overlay(Capsule().strokeBorder(capsuleStrokeColor, lineWidth: capsuleStrokeWidth))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+        .historyCapsule(stroke: capsuleStrokeColor, width: capsuleStrokeWidth, horizontal: 6, vertical: 5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Selection actions", bundle: .module))
     }
@@ -684,6 +687,16 @@ struct HistoryView: View {
             .help(Text("Clear Selection", bundle: .module))
             .accessibilityLabel(Text("Clear Selection", bundle: .module))
         }
+    }
+}
+
+private extension View {
+    func historyCapsule(stroke: Color, width: CGFloat, horizontal: CGFloat = 14, vertical: CGFloat = 7) -> some View {
+        padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: width))
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
     }
 }
 

@@ -22,8 +22,7 @@ extension SettingsTab {
     }
 
     /// The rows of the pane as a search finds them: each row's title, where a search for it lands, the names of its
-    /// controls and choices, and the words people type for it that the pane doesn't show. `SettingsSearchTests` checks
-    /// that every row a pane draws is here.
+    /// controls and choices, and the words people type for it that the pane doesn't show.
     var searchRows: [SettingsSearchRow] {
         switch self {
         case .general:
@@ -416,12 +415,23 @@ extension SettingsTab {
 
     /// The rows the pane draws now: all but those `hidden`, as Sharing hides Recent uploads until an upload finishes.
     private func drawnRows(hiding hidden: Set<String>) -> [SettingsSearchRow] {
-        searchRows.compactMap { row in
+        let upload = String(localized: "Upload", bundle: .module)
+        let customizeMenu = String(localized: "Customize Menu Bar", bundle: .module)
+        let customizeToolbar = String(localized: "Customize Toolbar…", bundle: .module)
+        return searchRows.compactMap { row in
             guard !hidden.contains(row.title) else { return nil }
-            let upload = String(localized: "Upload", bundle: .module)
-            guard self == .screenshots, hidden.contains(upload) else { return row }
+            // The All-In-One shortcut is independent of the Capture pane's optional toolbar row.
+            if self == .capture, hidden.contains(customizeToolbar), row.terms.contains(customizeToolbar) { return nil }
             var visible = row
-            visible.terms.removeAll { $0 == upload }
+            if self == .screenshots, hidden.contains(upload) {
+                visible.terms.removeAll { $0 == upload }
+            }
+            if self == .general, hidden.contains(customizeMenu), row.terms.contains(customizeMenu) {
+                visible.terms.removeAll { $0 == customizeMenu || $0 == String(localized: "Customize…", bundle: .module) }
+                visible.keywords = SettingsSearchRow.words(in: String(
+                    localized: "SEARCH_KEYWORDS_MENU_BAR_BASIC", defaultValue: "status bar, menubar, tray, hide icon, list view", bundle: .module
+                ))
+            }
             return visible
         }
     }
@@ -517,18 +527,27 @@ struct SettingsSearchRow {
 /// Where a search sends the pane it opens: the row to scroll to and light up for a moment.
 @Observable
 final class SettingsSearchTarget {
-    /// The title of the row to land on.
-    private(set) var row: String?
-    /// The row lit up now, which goes after a moment.
-    var lit: String?
-    /// Counts the requests, so the same row asked for twice lands twice.
-    private(set) var request = 0
+    struct Request: Equatable {
+        let id = UUID()
+        let tab: SettingsTab
+        let row: String
+    }
+
+    private(set) var request: Request?
     /// Counts requests to present the Menu Bar customization sheet immediately in General settings.
     var menuBarCustomizeRequest = 0
 
-    func land(on row: String?) {
-        self.row = row
-        request += 1
+    func land(on row: String?, in tab: SettingsTab) {
+        request = row.map { Request(tab: tab, row: $0) }
+    }
+
+    func request(for tab: SettingsTab?) -> Request? {
+        request?.tab == tab ? request : nil
+    }
+
+    func clear(_ finished: Request? = nil) {
+        guard finished == nil || finished == request else { return }
+        request = nil
     }
 }
 
@@ -564,7 +583,12 @@ struct SettingsIcon: View {
 @Observable
 final class SettingsNavigator {
     private(set) var tab: SettingsTab = .general {
-        didSet { if tab != oldValue { onChange?(tab) } }
+        didSet {
+            if tab != oldValue {
+                target.clear()
+                onChange?(tab)
+            }
+        }
     }
 
     var query = ""
@@ -591,6 +615,7 @@ final class SettingsNavigator {
 
     /// Shows a pane with no history either side of it.
     func start(at tab: SettingsTab) {
+        target.clear()
         back.removeAll()
         forward.removeAll()
         self.tab = tab
@@ -611,7 +636,7 @@ final class SettingsNavigator {
     /// Opens a pane the search found, on the first row it found there.
     func open(_ tab: SettingsTab, searchedFor query: String) {
         go(to: tab)
-        target.land(on: tab.row(matching: query, hiding: hiddenRows()))
+        target.land(on: tab.row(matching: query, hiding: hiddenRows()), in: tab)
     }
 }
 

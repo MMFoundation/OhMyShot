@@ -1,5 +1,6 @@
 import AppKit
 import OMSCore
+import OMSDesign
 import SwiftUI
 
 /// A background saved under a name, to set again in one click or on every new screenshot.
@@ -18,12 +19,13 @@ nonisolated public struct BackdropPreset: Codable, Sendable, Equatable, Identifi
 /// The saved backgrounds, and the one set on every new screenshot, if any. Kept in the user defaults;
 /// a preset's picture stays in the backgrounds folder.
 @MainActor
+@Observable
 public final class BackdropPresets {
     public static let shared = BackdropPresets()
 
     public private(set) var all: [BackdropPreset]
     /// Called after any change.
-    public var onChange: (() -> Void)?
+    @ObservationIgnored public var onChange: (() -> Void)?
 
     private let defaults: UserDefaults
     private static let presetsKey = "annotation.backdropPresets"
@@ -50,6 +52,7 @@ public final class BackdropPresets {
 
     /// The preset set on every new screenshot.
     public var automatic: BackdropPreset? {
+        access(keyPath: \.automatic)
         guard let id = defaults.string(forKey: Self.automaticKey).flatMap(UUID.init(uuidString:)) else { return nil }
         return choices.first { $0.id == id }
     }
@@ -79,7 +82,10 @@ public final class BackdropPresets {
     }
 
     public func setAutomatic(_ id: UUID?) {
-        defaults.set(id?.uuidString, forKey: Self.automaticKey)
+        if let id, !choices.contains(where: { $0.id == id }) { return }
+        withMutation(keyPath: \.automatic) {
+            defaults.set(id?.uuidString, forKey: Self.automaticKey)
+        }
         onChange?()
     }
 
@@ -105,6 +111,27 @@ public final class BackdropPresets {
     }
 }
 
+/// Groups one popover control's changes into a single Undo. Ending a drag can notify observers synchronously.
+@MainActor
+final class AdjustmentDrag {
+    private var active: String?
+
+    func update(_ name: String, editing: Bool, in session: AnnotationSession) {
+        if let active {
+            if editing {
+                guard name != active else { return }
+            } else {
+                guard name.isEmpty || name == active else { return }
+            }
+            self.active = nil
+            session.endLiveChange(actionName: active)
+        }
+        guard editing, active == nil, !session.isInLiveChange else { return }
+        active = name
+        session.beginLiveChange()
+    }
+}
+
 /// What the background's adjustments show and change: the background in the session, or the last
 /// one set while there is none.
 @MainActor
@@ -123,7 +150,7 @@ final class BackdropAdjustments {
     private(set) var highlightWatermark = false
     @ObservationIgnored private let session: AnnotationSession
     /// The slider being dragged: its changes make one undo step.
-    @ObservationIgnored private var dragging: String?
+    @ObservationIgnored private let drag = AdjustmentDrag()
     @ObservationIgnored private var highlightReset: Task<Void, Never>?
 
     init(session: AnnotationSession, focusingWatermark: Bool = false) {
@@ -138,12 +165,7 @@ final class BackdropAdjustments {
     func focusWatermark() {
         focusWatermarkToken += 1
         highlightWatermark = true
-        highlightReset?.cancel()
-        highlightReset = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.highlightWatermark = false
-        }
+        highlightReset = resetFeedback(replacing: highlightReset) { [weak self] in self?.highlightWatermark = false }
     }
 
     /// The watermark a picture without one is given: the last one set.
@@ -172,19 +194,7 @@ final class BackdropAdjustments {
     }
 
     func dragChanged(_ name: String, editing: Bool) {
-        if editing {
-            if let active = dragging {
-                guard active != name else { return }
-                dragging = nil
-                session.endLiveChange(actionName: active)
-            }
-            dragging = name
-            session.beginLiveChange()
-        } else {
-            guard let active = dragging, name.isEmpty || active == name else { return }
-            dragging = nil
-            session.endLiveChange(actionName: active)
-        }
+        drag.update(name, editing: editing, in: session)
     }
 
     /// Ends a drag the popover closed in the middle of.
@@ -192,7 +202,7 @@ final class BackdropAdjustments {
         highlightReset?.cancel()
         highlightReset = nil
         highlightWatermark = false
-        dragChanged(dragging ?? "", editing: false)
+        dragChanged("", editing: false)
     }
 }
 
@@ -354,44 +364,34 @@ struct BackdropAdjustView: View {
     }
 
     private func watermarkSlider(_ name: String, _ path: WritableKeyPath<Watermark, Double>, in range: ClosedRange<Double>) -> some View {
-        let value = model.watermark?[keyPath: path] ?? range.lowerBound
-        let reading = "\(Int((value * 100).rounded()))%"
-        return LabeledContent {
-            HStack(spacing: 8) {
-                Slider(
-                    value: Binding(get: { model.watermark?[keyPath: path] ?? range.lowerBound }, set: { new in model.setWatermark(name) { $0?[keyPath: path] = new } }),
-                    in: range
-                ) { editing in
-                    model.dragChanged(name, editing: editing)
-                }
-                .labelsHidden()
-                .accessibilityLabel(Text(name))
-                .accessibilityValue(Text(verbatim: reading))
-                Text(verbatim: reading)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, alignment: .trailing)
-                    .accessibilityHidden(true)
-            }
-        } label: {
-            Text(name)
-        }
+        let value = Binding(
+            get: { model.watermark?[keyPath: path] ?? range.lowerBound },
+            set: { new in model.setWatermark(name) { $0?[keyPath: path] = new } }
+        )
+        return sliderRow(name, value: value, in: range, reading: "\(Int((value.wrappedValue * 100).rounded()))%")
     }
 
-    private func slider(_ name: String, _ path: WritableKeyPath<Backdrop, CGFloat>, in range: ClosedRange<CGFloat>, reading: @escaping (CGFloat) -> String) -> some View {
+    private func slider(_ name: String, _ path: WritableKeyPath<Backdrop, CGFloat>, in range: ClosedRange<CGFloat>, reading: (CGFloat) -> String) -> some View {
+        let value = Binding(
+            get: { model.backdrop[keyPath: path] },
+            set: { new in model.set(name) { $0[keyPath: path] = new } }
+        )
+        return sliderRow(name, value: value, in: range, reading: reading(value.wrappedValue))
+    }
+
+    private func sliderRow<Value: BinaryFloatingPoint>(
+        _ name: String, value: Binding<Value>, in range: ClosedRange<Value>, reading: String
+    ) -> some View where Value.Stride: BinaryFloatingPoint {
         LabeledContent {
             HStack(spacing: 8) {
-                Slider(
-                    value: Binding(get: { model.backdrop[keyPath: path] }, set: { value in model.set(name) { $0[keyPath: path] = value } }),
-                    in: range
-                ) { editing in
+                Slider(value: value, in: range) { editing in
                     model.dragChanged(name, editing: editing)
                 }
                 .labelsHidden()
                 // VoiceOver hears the slider by name with its reading, and can still step it.
                 .accessibilityLabel(Text(name))
-                .accessibilityValue(Text(verbatim: reading(model.backdrop[keyPath: path])))
-                Text(verbatim: reading(model.backdrop[keyPath: path]))
+                .accessibilityValue(Text(verbatim: reading))
+                Text(verbatim: reading)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 40, alignment: .trailing)

@@ -163,6 +163,74 @@ struct WindowPickerTests {
         #expect(captures == 1)
     }
 
+    @Test(arguments: [false, true])
+    func leftAndRightKeepTheReadyPreviewForTheOnlyApp(filtered: Bool) async throws {
+        let browser = browser, game = game, image = try frame()
+        let picker = WindowPickerController(layout: layout, recording: nil, load: {
+            filtered ? [browser, game] : [browser]
+        }, preview: { _ in image })
+        defer { picker.close() }
+        let root = try #require(picker.window?.contentView)
+        var previews = 0, resets = 0
+        var chosen: [WindowTarget] = []
+        picker.previewSnapshot = { target in
+            previews += 1
+            let frame = CapturedFrame(image: image, hdrImage: nil, displayID: self.main.id, frame: target.frame)
+            return WindowSnapshot(sessionID: UUID(), target: target, frame: frame, pictureFrame: target.frame,
+                                  pixelsPerPoint: 2, capturedAt: Date())
+        }
+        picker.onPreviewReset = { resets += 1 }
+        picker.onChoose = { target, _, _ in chosen.append(target) }
+        let pending = picker.reload()
+        if filtered {
+            let search = try #require(descendants(of: root).compactMap { $0 as? NSSearchField }.first)
+            search.stringValue = "Safari"
+            picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+        }
+        await pending.value
+        try #require(picker.model.applications.count == 1 && picker.confirmedSnapshot?.frame.image === image)
+        let readyResets = resets
+        root.keyDown(with: try OverlayPanelTestFixtures.key(123))
+        root.keyDown(with: try OverlayPanelTestFixtures.key(124))
+        root.keyDown(with: try OverlayPanelTestFixtures.key(36))
+        #expect(chosen == [browser.target])
+        #expect(picker.confirmedSnapshot?.frame.image === image)
+        #expect(previews == 1 && resets == readyResets)
+        await picker.reload().value
+        #expect(previews == 2)
+    }
+
+    @Test func typingDuringRefreshKeepsLoadingThenOffersRetryWithoutClearingTheSearch() async throws {
+        let browser = browser, game = game, image = try frame()
+        let picker = WindowPickerController(layout: layout, recording: nil, load: { [game] }, preview: { _ in image })
+        defer { picker.close() }
+        await picker.reload().value
+        let controls = descendants(of: try #require(picker.window?.contentView))
+        let search = try #require(controls.compactMap { $0 as? NSSearchField }.first)
+        let retry = try #require(controls.compactMap { $0 as? NSButton }.first { $0.title == "Try Again" })
+        let fields = controls.compactMap { $0 as? NSTextField }
+        func type(_ query: String) {
+            search.stringValue = query
+            picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+        }
+        picker.refreshWindowList = { throw CocoaError(.fileReadUnknown) }
+        let pending = picker.reload()
+        // The queued refresh cannot finish until this main-actor turn yields.
+        type("Safari")
+        #expect(fields.contains { !$0.isHidden && $0.stringValue == "Loading windows…" })
+        #expect(retry.isHidden)
+        await pending.value
+        #expect(!retry.isHidden && picker.model.query == "Safari")
+        #expect(fields.contains { !$0.isHidden && $0.stringValue == "Couldn’t load windows. Try again." })
+        picker.refreshWindowList = { [game, browser] }
+        await picker.reload().value
+        #expect(picker.model.query == "Safari" && picker.model.selected == browser)
+        #expect(retry.isHidden)
+        type("Missing")
+        #expect(picker.model.selected == nil && retry.isHidden)
+        #expect(fields.contains { !$0.isHidden && $0.stringValue == "No matching apps or windows." })
+    }
+
     @Test func anOversizedWindowShowsSingleWindowGuidanceAndRetryRefreshesTheCatalog() async throws {
         let game = game, browser = browser
         let image = try frame()
@@ -339,11 +407,7 @@ struct WindowPickerTests {
             chosen = (target, modifiers)
         }
         await picker.reload().value
-        let optionReturn = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .option, timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
-        root.keyDown(with: optionReturn)
+        root.keyDown(with: try OverlayPanelTestFixtures.key(36, "\r", modifiers: .option))
         #expect(chosen?.0 == game.target)
         #expect(chosen?.1.contains(.option) == true)
     }

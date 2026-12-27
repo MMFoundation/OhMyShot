@@ -8,33 +8,33 @@ import Testing
 struct ShortcutListTests {
     @Test func aNewAssignmentTakesTheKeysFromAllPreviousActions() {
         let names = (0..<4).map { KeyboardShortcuts.Name("OMSUITests-\(UUID().uuidString)-\($0)") }
-        defer { names.forEach { KeyboardShortcuts.setShortcut(nil, for: $0) } }
+        let input = ShortcutTestKeyboard()
         let keys = KeyboardShortcuts.Shortcut(.s, modifiers: [.command, .shift])
         let unrelatedKeys = KeyboardShortcuts.Shortcut(.t, modifiers: [.command, .shift])
-        for name in names.prefix(3) { KeyboardShortcuts.setShortcut(keys, for: name) }
-        KeyboardShortcuts.setShortcut(unrelatedKeys, for: names[3])
+        for name in names.prefix(3) { input.keys[name] = keys }
+        input.keys[names[3]] = unrelatedKeys
 
-        let cleared = HotkeyCenter.clearOtherAssignments(of: keys, keeping: names[2], among: names)
+        let cleared = HotkeyCenter.clearOtherAssignments(of: keys, keeping: names[2], among: names, keyboard: input.keyboard)
 
         #expect(cleared == [names[0], names[1]])
-        #expect(KeyboardShortcuts.getShortcut(for: names[0]) == nil)
-        #expect(KeyboardShortcuts.getShortcut(for: names[1]) == nil)
-        #expect(KeyboardShortcuts.getShortcut(for: names[2]) == keys)
-        #expect(KeyboardShortcuts.getShortcut(for: names[3]) == unrelatedKeys)
+        #expect(input.keys[names[0]] == nil)
+        #expect(input.keys[names[1]] == nil)
+        #expect(input.keys[names[2]] == keys)
+        #expect(input.keys[names[3]] == unrelatedKeys)
     }
 
     @Test func clearingARecorderDoesNotChangeOtherAssignments() {
         let other = KeyboardShortcuts.Name("OMSUITests-\(UUID().uuidString)")
         let cleared = KeyboardShortcuts.Name("OMSUITests-\(UUID().uuidString)")
-        defer { KeyboardShortcuts.setShortcut(nil, for: other) }
+        let input = ShortcutTestKeyboard()
         let keys = KeyboardShortcuts.Shortcut(.s, modifiers: [.command, .shift])
-        KeyboardShortcuts.setShortcut(keys, for: other)
+        input.keys[other] = keys
 
-        let removed = HotkeyCenter.clearOtherAssignments(of: nil, keeping: cleared, among: [other, cleared])
+        let removed = HotkeyCenter.clearOtherAssignments(of: nil as KeyboardShortcuts.Shortcut?, keeping: cleared, among: [other, cleared], keyboard: input.keyboard)
 
         #expect(removed.isEmpty)
-        #expect(KeyboardShortcuts.getShortcut(for: other) == keys)
-        #expect(KeyboardShortcuts.getShortcut(for: cleared) == nil)
+        #expect(input.keys[other] == keys)
+        #expect(input.keys[cleared] == nil)
     }
 
     /// Stands in for the keys chosen in Settings, which are kept in the app's own defaults.
@@ -62,8 +62,7 @@ struct ShortcutListTests {
     @Test func everyShortcutHasItsOwnTitleAndName() {
         let titles = CaptureShortcut.allCases.map(\.title)
         #expect(Set(titles).count == titles.count)
-        let names = CaptureShortcut.allCases.map(\.rawValue)
-        #expect(Set(names).count == names.count)
+        #expect(Set(CaptureShortcut.allCases.map { $0.name.rawValue }).count == titles.count)
     }
 
     @Test func theUploadShortcutsAreListedOnlyOnceADestinationExists() {
@@ -147,18 +146,14 @@ struct ShortcutListTests {
     @Test func resetToDefaultsRestoresDefaultsAndClearsCustomAssignments() throws {
         let suite = "OMSUITests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let snapshot = CaptureShortcut.allCases.map { ($0.name, KeyboardShortcuts.getShortcut(for: $0.name)) }
-        defer {
-            for (name, keys) in snapshot { KeyboardShortcuts.setShortcut(keys, for: name) }
-            defaults.removePersistentDomain(forName: suite)
-        }
-        let center = HotkeyCenter(profile: .development, defaults: defaults)
-        KeyboardShortcuts.setShortcut(nil, for: CaptureShortcut.captureArea.name)
-        KeyboardShortcuts.setShortcut(.init(.k, modifiers: [.command, .shift]), for: CaptureShortcut.pinFromClipboard.name)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = ShortcutTestKeyboard()
+        let center = HotkeyCenter(profile: .development, defaults: defaults, keyboard: input.keyboard)
+        input.keys[CaptureShortcut.pinFromClipboard.name] = .init(.k, modifiers: [.command, .shift])
 
         center.resetToDefaults()
 
-        #expect(KeyboardShortcuts.getShortcut(for: CaptureShortcut.captureArea.name) == center.defaultShortcut(for: .captureArea))
-        #expect(KeyboardShortcuts.getShortcut(for: CaptureShortcut.pinFromClipboard.name) == nil)
+        #expect(input.keys[CaptureShortcut.captureArea.name] == center.defaultShortcut(for: .captureArea))
+        #expect(input.keys[CaptureShortcut.pinFromClipboard.name] == nil)
     }
 }

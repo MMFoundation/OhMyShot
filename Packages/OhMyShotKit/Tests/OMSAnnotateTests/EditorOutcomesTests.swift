@@ -11,12 +11,7 @@ struct EditorOutcomesTests {
     private let kept = URL.temporaryDirectory.appending(path: "OhMyShot Outcomes Kept.png")
 
     private func makeEditor(actions: AnnotationEditorWindowController.Actions) -> AnnotationEditorWindowController {
-        let file = URL.temporaryDirectory.appending(path: "OhMyShot Outcomes Test \(UUID().uuidString).png")
-        let controller = AnnotationEditorWindowController(
-            image: makeBase(), scale: 2, document: nil, title: "Outcomes test", fileURL: file, actions: actions
-        )
-        controller.session.undoManager.groupsByEvent = false
-        return controller
+        OMSAnnotateTests.makeEditor(suite: "Outcomes", actions: actions)
     }
 
     private func crop(_ session: AnnotationSession) {

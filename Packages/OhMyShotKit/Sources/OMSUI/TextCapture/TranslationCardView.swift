@@ -37,10 +37,13 @@ final class TranslationCardModel {
     private(set) var targetLanguage = ""
     /// The languages the menus offer.
     private(set) var languages: [Locale.Language] = []
-    private(set) var phase: Phase = .translating
+    private(set) var phase: Phase = .translating {
+        didSet { clearCopyFeedback() }
+    }
     /// Whether a translation is under way over the one shown.
     private(set) var isTranslating = false
-    private(set) var copied = false
+    enum CopyFeedback { case idle, copied, failed }
+    private(set) var copyFeedback = CopyFeedback.idle
     /// Keep Open: the card stays as another window takes the keys.
     var isPinned = false
     private(set) var canOpenInWindow = false
@@ -51,14 +54,15 @@ final class TranslationCardModel {
         didSet { canOpenInWindow = onOpenInWindow != nil }
     }
     /// Asks for what translating one language into another needs downloaded.
-    @ObservationIgnored var onDownload: ((_ source: Locale.Language, _ target: Locale.Language) -> Void)? {
+    @ObservationIgnored var onDownload: TranslationCard.Download? {
         didSet { canDownload = onDownload != nil }
     }
+    @ObservationIgnored private var downloadID: UUID?
     @ObservationIgnored var onClose: (() -> Void)?
     /// What is translating the text now.
     @ObservationIgnored private(set) var translation: Task<Void, Never>?
     @ObservationIgnored private var translate: TranslationCard.Translate?
-    @ObservationIgnored private var copiedReset: Task<Void, Never>?
+    @ObservationIgnored private(set) var copiedReset: Task<Void, Never>?
     @ObservationIgnored private var announces = false
     /// How long the card waits, as the text is changed, before translating it.
     @ObservationIgnored let typingPause: Duration
@@ -107,23 +111,33 @@ final class TranslationCardModel {
 
     /// Stops what is translating.
     func stop() {
+        downloadID = nil
+        clearCopyFeedback()
         translation?.cancel()
         translation = nil
         isTranslating = false
     }
 
-    /// Copies the translation; the button says so for a moment.
-    func copy() {
-        guard case .translated(let result) = phase else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result.text, forType: .string)
-        copied = true
-        VoiceOver.announce(String(localized: "Translation copied", bundle: .module))
+    private func clearCopyFeedback() {
         copiedReset?.cancel()
+        copiedReset = nil
+        copyFeedback = .idle
+    }
+
+    /// Copies the translation; the button says so for a moment.
+    func copy(to pasteboard: any OCRPasteboard = NSPasteboard.general) {
+        guard case .translated(let result) = phase else { return }
+        copiedReset?.cancel()
+        let copied = pasteboard.writeOCRText(result.text)
+        copyFeedback = copied ? .copied : .failed
+        VoiceOver.announce(copied
+            ? String(localized: "Translation copied", bundle: .module)
+            : String(localized: "Couldn’t copy", bundle: .module))
         copiedReset = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled else { return }
-            self?.copied = false
+            self?.copyFeedback = .idle
+            self?.copiedReset = nil
         }
     }
 
@@ -139,7 +153,14 @@ final class TranslationCardModel {
     func download() {
         guard case .nothing(.needsDownload(let language, let target)) = phase, let onDownload else { return }
         isPinned = true
-        onDownload(language, target)
+        let id = UUID()
+        downloadID = id
+        onDownload(language, target) { [weak self] succeeded in
+            guard let self, downloadID == id else { return }
+            downloadID = nil
+            guard succeeded, phase == .nothing(.needsDownload(language, into: target)) else { return }
+            retry()
+        }
     }
 
     /// "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.
@@ -178,14 +199,14 @@ final class TranslationCardModel {
 
     /// Translates the text after `pause`, in place of what was translating.
     private func translateAgain(after pause: Duration) {
-        translation?.cancel()
+        stop()
         let text = source
         guard let translate, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            translation = nil
-            isTranslating = false
             phase = .nothing(.noText)
             return
         }
+        // A download offered by the old result must not start while a new edit is waiting to translate.
+        if case .nothing(.needsDownload) = phase { phase = .translating }
         let source = sourceLanguage.isEmpty ? nil : Locale.Language(identifier: sourceLanguage)
         let target = targetLanguage.isEmpty ? nil : Locale.Language(identifier: targetLanguage)
         translation = Task { [weak self] in
@@ -370,8 +391,17 @@ struct TranslationCardView: View {
                 Spacer(minLength: 0)
                 Button { model.copy() } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
-                        model.copied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
+                        switch model.copyFeedback {
+                        case .idle:
+                            Image(systemName: "doc.on.doc")
+                            Text("Copy", bundle: .module)
+                        case .copied:
+                            Image(systemName: "checkmark")
+                            Text("Copied", bundle: .module)
+                        case .failed:
+                            Image(systemName: "exclamationmark.triangle")
+                            Text("Couldn’t copy", bundle: .module)
+                        }
                     }
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 10)
@@ -398,7 +428,7 @@ struct TranslationCardView: View {
             notice(
                 symbol: "arrow.down.circle",
                 title: Text("Translating into \(Translator.name(of: target)) needs a download", bundle: .module),
-                message: Text("Languages are downloaded once. After that, translation runs on this Mac without a connection.", bundle: .module)
+                message: Text("The download lets this Mac translate offline. If a translation service is selected, OhMyShot tries it first, including when you retry.", bundle: .module)
             ) {
                 if model.canDownload {
                     Button { model.download() } label: { Text("Download…", bundle: .module) }

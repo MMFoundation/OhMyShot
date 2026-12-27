@@ -9,7 +9,7 @@ struct LauncherTile: View {
     let entry: StatusItemController.Entry
     let isHighlighted: Bool
     let isRinged: Bool
-    let presses: Int
+    let highlight: LauncherHighlight
     let shortcutSession: LauncherShortcutSession
     let hover: (Bool) -> Void
     let perform: (StatusItemController.Entry) -> Void
@@ -57,7 +57,7 @@ struct LauncherTile: View {
                             onHide: onHide, onCustomize: onCustomize)
         }
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: presses) { if isHighlighted, isEnabled { perform(entry) } }
+        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { perform(entry) } }
     }
 }
 
@@ -67,7 +67,7 @@ struct CompactLauncherRow: View {
     let entry: StatusItemController.Entry
     let isHighlighted: Bool
     let isRinged: Bool
-    let presses: Int
+    let highlight: LauncherHighlight
     let shortcutSession: LauncherShortcutSession
     let hover: (Bool) -> Void
     let perform: (StatusItemController.Entry) -> Void
@@ -133,7 +133,7 @@ struct CompactLauncherRow: View {
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CaptureLauncherView.space)) } action: { frame = $0 }
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: presses) { if isHighlighted, isEnabled { press() } }
+        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { press() } }
         .help(title)
     }
 }
@@ -306,7 +306,7 @@ struct LauncherRow: View {
     var emphasized = false
     let isHighlighted: Bool
     let isRinged: Bool
-    let presses: Int
+    let highlight: LauncherHighlight
     let hover: (Bool) -> Void
     let perform: (StatusItemController.Entry) -> Void
     let showMenu: (StatusItemController.Entry, CGRect) -> Void
@@ -356,7 +356,7 @@ struct LauncherRow: View {
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CaptureLauncherView.space)) } action: { frame = $0 }
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: presses) { if isHighlighted, isEnabled { press() } }
+        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { press() } }
         .help(title)
         .commandKey(entry.keyEquivalent)
     }
@@ -373,8 +373,11 @@ struct LauncherCommandFocus: ViewModifier {
             .focused($focused)
             .accessibilityFocused($voiceOverFocused)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .onChange(of: selected, initial: true) { _, selected in
-                guard selected else { return }
+            .onChange(of: selected, initial: true) { wasSelected, selected in
+                guard selected else {
+                    if wasSelected { focused = false }
+                    return
+                }
                 focused = true
                 if voiceOverFocused {
                     VoiceOver.announce(title)

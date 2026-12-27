@@ -13,16 +13,7 @@ struct SettingsWindowTitleTests {
         let suite = "OMSUITests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let controller = SettingsWindowController(dependencies: SettingsDependencies(
-            settings: SettingsStore(defaults: defaults),
-            permissions: PermissionCenter(defaults: defaults),
-            urlScheme: "ohmyshot-tests",
-            relaunch: {},
-            openHistory: {},
-            retentionPreview: { _ in RetentionPreviewCounts(count: 0, favorites: 0) },
-            destinations: UploadDestinationStore(defaults: defaults, secrets: InMemorySecretStore()),
-            uploadRecords: UploadRecordStore(fileURL: nil)
-        ))
+        let controller = SettingsWindowController(dependencies: settingsDependencies(defaults: defaults))
         let window = try #require(controller.window)
         #expect(window.title == SettingsTab.general.title)
         // SwiftUI's first pass over the window leaves it so.
@@ -32,7 +23,7 @@ struct SettingsWindowTitleTests {
         window.close()
     }
 
-    @Test func standardWindowsTrackCommandTabActivationAndCachedLanguages() {
+    @Test func standardWindowsTrackCommandTabActivation() {
         let titled = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
             styleMask: [.titled, .closable],
@@ -51,10 +42,14 @@ struct SettingsWindowTitleTests {
         #expect(!AppActivation.isStandardWindow(floating))
         titled.close()
         floating.close()
+    }
 
-        let langs = AppLanguage.available
-        #expect(langs == AppLanguage.available)
-        for code in langs {
+    @Test func languageChoicesMatchTheBundleWithEnglishFirst() {
+        let translations = Bundle.main.localizations.filter { $0 != "Base" }
+        let languages = AppLanguage.available
+        #expect(languages.sorted() == translations.sorted())
+        if translations.contains("en") { #expect(languages.first == "en") }
+        for code in languages {
             #expect(!AppLanguage.displayName(code).isEmpty)
         }
     }

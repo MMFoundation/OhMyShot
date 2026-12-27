@@ -40,11 +40,16 @@ public enum TextDetector {
             case .date:
                 return DetectedItem(kind: .date, range: match.range, text: matched, date: match.date)
             case .address:
-                let query = matched.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                return DetectedItem(kind: .address, range: match.range, text: matched, url: URL(string: "maps://?q=\(query)"))
+                return DetectedItem(kind: .address, range: match.range, text: matched, url: mapsURL(for: matched))
             default:
                 return nil
             }
         }
+    }
+
+    static func mapsURL(for address: String) -> URL? {
+        var components = URLComponents(string: "maps://")
+        components?.queryItems = [URLQueryItem(name: "q", value: address)]
+        return components?.url
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The visible part of the recording. Editing continues to use recording seconds, regardless of zoom.
+/// The visible part of the ruler, in recording seconds or movie seconds for an explicit clip timeline.
 nonisolated struct StudioTimelineViewport: Equatable, Sendable {
     let duration: Double
     private(set) var start: Double
@@ -13,7 +13,6 @@ nonisolated struct StudioTimelineViewport: Equatable, Sendable {
     }
 
     var end: Double { min(start + span, duration) }
-    var range: ClosedRange<Double> { start...end }
     var isFit: Bool { span >= duration }
     var canZoomIn: Bool { span > min(duration, 1) + 0.000_001 }
     var maximumStart: Double { max(duration - span, 0) }
@@ -81,10 +80,11 @@ nonisolated struct StudioTimelineViewport: Equatable, Sendable {
 /// A bounded thumbnail grid anchored to recording time, so panning reuses frames instead of decoding again.
 nonisolated struct StudioFilmstripRequest: Hashable, Sendable {
     struct Sample: Hashable, Sendable, Identifiable {
-        let id: Int64
+        // Distinct tiles can share a rounded decoder timestamp on very short recordings.
+        var id: Double { start }
+        let tick: Int64
         let start: Double
         let end: Double
-        var time: Double { Double(id) / 600 }
     }
 
     let samples: [Sample]
@@ -99,13 +99,18 @@ nonisolated struct StudioFilmstripRequest: Hashable, Sendable {
         let tileWidth = max(40 * max(aspect, 0.25), 40)
         let count = min(max(width / tileWidth, 1), 32)
         let step = max(pow(2, floor(log2(viewport.span / count))), 1.0 / 600)
-        let first = max(Int(floor(viewport.start / step)), 0)
-        let last = max(first, Int(ceil(viewport.end / step)) - 1)
+        guard let first = Int(exactly: floor(viewport.start / step)), first >= 0, first <= Int.max - 64,
+              let pastEnd = Int(exactly: ceil(viewport.end / step)), pastEnd > 0 else {
+            samples = []
+            tolerance = 0
+            return
+        }
+        let last = max(first, pastEnd - 1)
         samples = (first...min(last, first + 64)).compactMap { index in
             let lower = Double(index) * step
             let upper = min(lower + step, viewport.duration)
-            guard upper > lower else { return nil }
-            return Sample(id: Int64(((lower + upper) * 0.5 * 600).rounded()), start: lower, end: upper)
+            guard upper > lower, let tick = Int64(exactly: ((lower + upper) * 0.5 * 600).rounded()) else { return nil }
+            return Sample(tick: tick, start: lower, end: upper)
         }
         tolerance = step * 0.25
     }

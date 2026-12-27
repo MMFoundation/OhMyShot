@@ -4,9 +4,9 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
-#if DEBUG
 @MainActor
 struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
+    #if DEBUG
     /// `F-02`: Moving the pointer across displays migrates keyboard focus so display-scoped keys operate
     /// on the pointer's display, while drags and hosted setup views keep focus locked.
     @Test func movingPointerAcrossDisplaysMigratesKeyboardFocusAndRoutesKeys() async throws {
@@ -18,9 +18,8 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         controller.begin(mode: .area, purpose: .screenshot, options: .init(allInOne: .init())) { outcomes.append($0) }
 
         // Wait briefly for injected frames to load onto both displays.
-        for _ in 0..<50 where !controller.hasFrames {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil(50, interval: .milliseconds(5)) { controller.hasFrames }
+        try #require(controller.hasFrames)
 
         let viewA = try #require(controller.overlayView(for: Self.displayA.id))
         let viewB = try #require(controller.overlayView(for: Self.displayB.id))
@@ -44,11 +43,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         // Move back onto Display B and press F: captures Display B's whole screen, not Display A's.
         controller.overlayView(viewA, didMovePointerTo: pointOnB)
         #expect(controller.keyDisplayID == Self.displayB.id)
-        let pressF = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
-        ))
-        viewB.keyDown(with: pressF)
+        viewB.keyDown(with: try key("f", code: 3))
 
         if case .allInOne(.screenshot(nil), let rect, let display, _) = outcomes.first {
             #expect(display == Self.displayB)
@@ -57,6 +52,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
             Issue.record("Expected fullscreen All-In-One capture on Display B, got \(String(describing: outcomes.first))")
         }
     }
+    #endif
 
     /// `F-02`: In window mode, moving the pointer onto another display clears stale `pointer` and non-spanning
     /// `hoveredWindow` on the old display, while keeping a spanning window highlighted without late-exit flicker.
@@ -97,6 +93,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         #expect(viewA.hoveredWindow == spanning)
     }
 
+    #if DEBUG
     /// `F-02`: When a hosted setup view is open on Display A, pointer movement onto Display B does not steal focus.
     @Test func hostedSetupViewKeepsFocusWhenPointerMovesToAnotherDisplay() throws {
         let controller = try makeController()
@@ -128,7 +125,9 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
 
         let viewA = try #require(controller.overlayView(for: Self.displayA.id))
         let elementFrame = CGRect(x: 100_120, y: 140, width: 240, height: 180)
-        controller.overlayView(viewA, didSelectElement: elementFrame, modifiers: [])
+        let target = WindowTarget(id: 42, frame: elementFrame.insetBy(dx: -20, dy: -20), ownerName: "App", title: nil)
+        controller.injectHoverWindows([target])
+        controller.overlayView(viewA, didSelectElement: elementFrame, in: target, modifiers: [])
 
         #expect(controller.isActive && outcomes.isEmpty)
         let setup = try #require(controller.allInOneSetup)
@@ -177,10 +176,7 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         // Hover and Shift-click Window A on Display A.
         controller.overlayView(viewA, didMovePointerTo: CGPoint(x: 100_200, y: 200))
         #expect(viewA.hoveredWindow == winA)
-        let shiftClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 200, y: 200), modifierFlags: .shift, timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let shiftClick = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200), modifiers: .shift)
         viewA.mouseUp(with: shiftClick)
         expectSelectedWindows(
             .init(windows: [winA], badgesOnA: ["1"], badgesOnB: []), viewA: viewA, viewB: viewB
@@ -194,14 +190,10 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
             .init(windows: [winA, winB], badgesOnA: ["1"], badgesOnB: ["2"]), viewA: viewA, viewB: viewB
         )
 
-        controller.injectHoverWindows([winA, winB])
         #expect(controller.orderedForComposition([winA, winB]) == [winB, winA])
 
         // Confirm with an unshifted click on Display B -> ends with both windows.
-        let confirmClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 250, y: 200), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let confirmClick = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 250, y: 200))
         viewB.mouseUp(with: confirmClick)
         #expect(!controller.isActive)
         #expect(outcomes.count == 1)
@@ -230,6 +222,5 @@ struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
         }
         #expect(selected == targets)
     }
-
+    #endif
 }
-#endif

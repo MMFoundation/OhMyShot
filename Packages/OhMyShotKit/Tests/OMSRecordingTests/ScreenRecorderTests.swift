@@ -5,6 +5,15 @@ import ScreenCaptureKit
 import Testing
 @testable import OMSRecording
 
+private extension ScreenRecorder {
+    convenience init(movieURL: URL, format: RecordingFormat, audio: RecordingAudio) throws {
+        try self.init(Request(
+            filter: SCContentFilter(), sourceRect: nil, format: format, audio: audio,
+            showsCursor: false, showsClicks: false, movieURL: movieURL
+        ))
+    }
+}
+
 @MainActor
 struct ScreenRecorderTests {
     private static let frameStatus = CMSampleBuffer.PerSampleAttachmentsDictionary.Key(
@@ -45,6 +54,23 @@ struct ScreenRecorderTests {
         #expect(ScreenRecorder.configuration(for: request).pixelFormat == kCVPixelFormatType_32BGRA)
         request.showsClicks = false
         #expect(ScreenRecorder.configuration(for: request).pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    }
+
+    @Test func screenAndSoundConfigureTheSameTracks() {
+        for audio in [RecordingAudio.none, .init(system: false, microphone: .systemDefault), .init(system: true, microphone: .device("mic"))] {
+            let request = ScreenRecorder.Request(
+                filter: SCContentFilter(), sourceRect: nil, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+                audio: audio, showsCursor: false, showsClicks: false, movieURL: TestMedia.temporaryMovie()
+            )
+            for settings in [ScreenRecorder.configuration(for: request), ScreenRecorder.soundConfiguration(for: audio)] {
+                #expect(settings.capturesAudio == audio.system)
+                #expect(settings.captureMicrophone == (audio.microphone != nil))
+                #expect(settings.microphoneCaptureDeviceID == audio.microphone?.deviceID)
+                #expect(settings.excludesCurrentProcessAudio)
+                #expect(settings.sampleRate == 48_000)
+                #expect(settings.channelCount == 2)
+            }
+        }
     }
 
     @Test func displayBoundWindowFilterUsesDisplayShadowConfiguration() {
@@ -99,23 +125,6 @@ struct ScreenRecorderTests {
         #expect(received === error)
         await recorder.cancel()
     }
-    private nonisolated static func failingVideoFrame(at seconds: Double) -> CMSampleBuffer {
-        var badPixels: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_DepthFloat32, nil, &badPixels)
-        var badDescription: CMVideoFormatDescription?
-        CMVideoFormatDescriptionCreateForImageBuffer(
-            allocator: nil, imageBuffer: badPixels!, formatDescriptionOut: &badDescription
-        )
-        var timing = CMSampleTimingInfo(
-            duration: .invalid, presentationTimeStamp: TestMedia.time(seconds), decodeTimeStamp: .invalid
-        )
-        var badSample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(
-            allocator: nil, imageBuffer: badPixels!, formatDescription: badDescription!,
-            sampleTiming: &timing, sampleBufferOut: &badSample
-        )
-        return badSample!
-    }
 
     @Test func aRecordingKeepsTheDisplayAwakeAndTheReplayBufferDoesNot() {
         #expect(ScreenRecorder.activityOptions.contains(.idleDisplaySleepDisabled))
@@ -147,14 +156,14 @@ struct ScreenRecorderTests {
             for index in 0..<5 {
                 try await TestMedia.append(TestMedia.frame(at: Double(index) / 30), to: recorder.writer)
             }
-            try await TestMedia.append(Self.failingVideoFrame(at: 0.3), to: recorder.writer)
+            try await TestMedia.append(TestMedia.failingVideoFrame(at: 0.3), to: recorder.writer)
             var attempts = 0
-            while !recorder.hasPendingWriterFailure, attempts < 200 {
+            while recorder.pendingWriterFailure == nil, attempts < 200 {
                 await recorder.writer.checkHealth()
                 try await Task.sleep(for: .milliseconds(10))
                 attempts += 1
             }
-            #expect(recorder.hasPendingWriterFailure)
+            #expect(recorder.pendingWriterFailure != nil)
         }
 
         #expect(prematureCallbacks == 0)
@@ -194,7 +203,7 @@ struct ScreenRecorderTests {
         for index in 0..<5 {
             try await TestMedia.append(TestMedia.frame(at: Double(index) / 30), to: recorder.writer)
         }
-        try await TestMedia.append(Self.failingVideoFrame(at: 0.3), to: recorder.writer)
+        try await TestMedia.append(TestMedia.failingVideoFrame(at: 0.3), to: recorder.writer)
 
         var attempts = 0
         while handledFailures.isEmpty, attempts < 200 {
@@ -211,23 +220,80 @@ struct ScreenRecorderTests {
         #expect(recorder.state == .finished)
     }
 
-    @Test func mutingMicrophoneLivePropagatesToWriterAndZeroesMeter() throws {
+    @Test func transitionsPrecedeLaterSamplesWhileTheMainActorIsBusy() async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try ScreenRecorder(
+            movieURL: url, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+            audio: RecordingAudio(system: true, microphone: nil)
+        )
+        try await recorder.start { _ in }
+        let writer = recorder.writer
+        // Align both clocks exactly. Rounding an arbitrary video PTS to 48 kHz can put sound before frame one.
+        let start = ScreenRecorder.hostTime().seconds.rounded(.down) - TestMedia.origin - 1
+        try await TestMedia.append(TestMedia.frame(at: start), to: writer)
+        try await TestMedia.append(TestMedia.audio(at: start), to: .systemAudio, of: writer)
+
+        // Feed the delivery queue without yielding the main actor to a deferred pause or resume.
+        func deliver() -> (paused: Bool, stats: RecordingWriter.Statistics) {
+            recorder.queue.sync {
+                writer.assumeIsolated { writer in
+                    let time = ScreenRecorder.hostTime().seconds - TestMedia.origin + 0.001
+                    writer.appendFrame(TestMedia.frame(at: time))
+                    writer.appendAudio(TestMedia.audio(at: time), to: .systemAudio)
+                    return (writer.isPaused, writer.currentStatistics)
+                }
+            }
+        }
+        recorder.pause()
+        let paused = deliver()
+        recorder.resume()
+        let resumed = deliver()
+        #expect(paused.paused && !resumed.paused)
+        #expect(paused.stats.framesWhilePaused == 1)
+        #expect(paused.stats.framesWritten == 1)
+        #expect(paused.stats.audioBuffersWritten == 1)
+        #expect(paused.stats.audioBuffersDropped == 1)
+        #expect(resumed.stats.framesWhilePaused == 1)
+        #expect(resumed.stats.audioBuffersWritten == 2)
+        #expect(resumed.stats.audioBuffersDropped == 1)
+        await recorder.cancel()
+    }
+
+    @Test func mutingMicrophoneLivePropagatesToWriterAndZeroesMeter() async throws {
         let url = TestMedia.temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }
         let format = RecordingFormat.choose(width: 320, height: 240, framesPerSecond: 30)
         let recorder = try ScreenRecorder(
             movieURL: url, format: format, audio: RecordingAudio(system: false, microphone: .systemDefault)
         )
+        var sink: (any SCStreamOutput)?
+        try await recorder.start { sink = $0 as? any SCStreamOutput }
+        let output = try #require(sink)
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
+        func deliverTone() {
+            recorder.queue.sync {
+                output.stream?(stream, didOutputSampleBuffer: TestMedia.audio(at: 0, channels: 1), of: .microphone)
+            }
+        }
         #expect(!recorder.isMicrophoneMuted)
         #expect(!recorder.writer.isMicrophoneMuted)
+        deliverTone()
+        #expect(try #require(recorder.takeMicrophoneLevel()) > 0)
+        deliverTone()
 
         recorder.isMicrophoneMuted = true
         #expect(recorder.isMicrophoneMuted)
         #expect(recorder.writer.isMicrophoneMuted)
         #expect(recorder.takeMicrophoneLevel() == 0)
+        deliverTone()
 
         recorder.isMicrophoneMuted = false
         #expect(!recorder.isMicrophoneMuted)
         #expect(!recorder.writer.isMicrophoneMuted)
+        #expect(recorder.takeMicrophoneLevel() == 0)
+        deliverTone()
+        #expect(try #require(recorder.takeMicrophoneLevel()) > 0)
+        await recorder.cancel()
     }
 }

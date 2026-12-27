@@ -99,11 +99,11 @@ struct WindowSnapshotStoreTests {
         let oldSession = UUID()
         let window = target(1)
         let wrongPID = target(1, pid: 200)
-        let state = RetryCaptureState()
+        var attempts = 0
         let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) {
-            state.attempts += 1
+            attempts += 1
             return try Self.snapshotForRetry(
-                $0, attempt: state.attempts, session: session, oldSession: oldSession, wrongPID: wrongPID
+                $0, attempt: attempts, session: session, oldSession: oldSession, wrongPID: wrongPID
             )
         }
         await #expect(throws: TestError.captureFailed) { try await store.snapshot(for: window, priority: .selection) }
@@ -114,14 +114,10 @@ struct WindowSnapshotStoreTests {
             try store.pin(Self.snapshot(window, session: oldSession, serial: 0))
         }
         _ = try await store.snapshot(for: window, priority: .selection)
-        #expect(state.attempts == 4)
+        #expect(attempts == 4)
         store.close()
         #expect(store.cached(window) == nil)
         await #expect(throws: CancellationError.self) { try await store.snapshot(for: window, priority: .selection) }
-    }
-
-    private final class RetryCaptureState {
-        var attempts = 0
     }
 
     private static func snapshotForRetry(
@@ -171,6 +167,14 @@ struct WindowSnapshotStoreTests {
         }
     }
 
+    private func gatedStore(
+        _ gate: CaptureGate, session: UUID = UUID(), scheduler: WindowSnapshotScheduler = WindowSnapshotScheduler()
+    ) -> WindowSnapshotStore {
+        WindowSnapshotStore(sessionID: session, scheduler: scheduler) {
+            await gate.capture($0, session: session)
+        }
+    }
+
     private func begin(
         _ store: WindowSnapshotStore, _ target: WindowTarget, priority: WindowSnapshotStore.Priority
     ) async -> Task<WindowSnapshot, any Error> {
@@ -195,10 +199,7 @@ struct WindowSnapshotStoreTests {
 
     @Test func cancellingOneWaiterKeepsSharedCaptureAndItsSlot() async throws {
         let gate = CaptureGate()
-        let session = UUID()
-        let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) {
-            await gate.capture($0, session: session)
-        }
+        let store = gatedStore(gate)
         defer {
             store.close()
             gate.release()
@@ -221,10 +222,7 @@ struct WindowSnapshotStoreTests {
 
     @Test func refreshDropsUnpinnedEntriesAndInvalidatesOutstandingRequests() async throws {
         let gate = CaptureGate()
-        let session = UUID()
-        let store = WindowSnapshotStore(sessionID: session, scheduler: WindowSnapshotScheduler()) {
-            await gate.capture($0, session: session)
-        }
+        let store = gatedStore(gate)
         defer {
             store.close()
             gate.release()
@@ -257,12 +255,8 @@ struct WindowSnapshotStoreTests {
         let scheduler = WindowSnapshotScheduler()
         let oldID = UUID()
         let newID = UUID()
-        let old = WindowSnapshotStore(sessionID: oldID, scheduler: scheduler) {
-            await gate.capture($0, session: oldID)
-        }
-        let new = WindowSnapshotStore(sessionID: newID, scheduler: scheduler) {
-            await gate.capture($0, session: newID)
-        }
+        let old = gatedStore(gate, session: oldID, scheduler: scheduler)
+        let new = gatedStore(gate, session: newID, scheduler: scheduler)
         defer {
             old.close()
             new.close()

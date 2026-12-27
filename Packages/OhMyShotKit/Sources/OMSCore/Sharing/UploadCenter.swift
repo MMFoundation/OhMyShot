@@ -114,9 +114,7 @@ public final class UploadCenter {
         let job = UploadJob(fileURL: request.fileURL, destination: destination, originalName: request.originalName, uploader: uploader, multipartSource: multipartSource)
         entries[captureID] = Entry(job: job, request: request, observer: nil)
         if request.version.isVersioned {
-            // A recording can be several GB. MultipartSource holds one open file across its parts.
-            let snapshot = if case .screenshot = request.version { true } else { false }
-            job.start(snapshot: snapshot, ifCurrent: { [weak self] in
+            job.start(ifCurrent: { [weak self] in
                 self?.isCurrent(captureID) == true && request.stillHasFile
             })
         } else {
@@ -155,7 +153,12 @@ public final class UploadCenter {
         case .failed(let error):
             // What the server said is the person's to read on the card, not for the log.
             Log.upload.error("Upload failed")
-            onChange?(captureID, isCurrent(captureID) ? .failed(message: error.localizedDescription) : nil, job.destination.name)
+            guard isCurrent(captureID) else {
+                entries[captureID] = nil
+                onChange?(captureID, nil, job.destination.name)
+                return
+            }
+            onChange?(captureID, .failed(message: error.localizedDescription), job.destination.name)
         case .cancelled, .waiting, .uploading:
             Log.upload.notice("Upload cancelled")
             entries[captureID] = nil
@@ -208,11 +211,14 @@ public final class UploadCenter {
         }
     }
 
-    /// Stops every upload and waits until the transfers have, so their temporary files are gone.
+    /// Quit only after temporary files are gone and successful transfers have been recorded.
     public func cancelAll() async {
-        let jobs = entries.values.map(\.job)
-        jobs.forEach { $0.cancel() }
-        for job in jobs { _ = await job.finish() }
+        let pending = entries.values
+        for entry in pending { entry.job.cancel() }
+        for entry in pending {
+            _ = await entry.job.finish()
+            await entry.observer?.value
+        }
     }
 
     /// Drops what is remembered of a capture's last upload (its link, or its failure), unless one is running.

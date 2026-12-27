@@ -35,7 +35,7 @@ extension CaptureCoordinator {
     @discardableResult
     func deliverScrollingCapture(
         _ image: CGImage, area: CGRect, pixelsPerPoint: CGFloat, displayID: CGDirectDisplayID, appName: String?,
-        copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil
+        copiesToClipboard: Bool = true, followUp: CaptureFollowUp
     ) async -> HistoryItem? {
         let size = CGSize(width: CGFloat(image.width) / pixelsPerPoint, height: CGFloat(image.height) / pixelsPerPoint)
         let frame = CapturedFrame(
@@ -44,18 +44,18 @@ extension CaptureCoordinator {
         )
         // Kept as captured: the background chosen for every screenshot pads by the picture's size and grows it to its
         // shape, which for a picture tens of thousands of pixels long is gigabytes; the editor still adds one.
-        return await deliver(frame, appName: appName, copiesToClipboard: copiesToClipboard, background: .none, followUp: CaptureFollowUp(options: options))
+        return await deliver(frame, appName: appName, copiesToClipboard: copiesToClipboard, background: .none, followUp: followUp)
     }
 
     /// Keeps the display Measure measured on, as its frozen frame shows it, with the measurement drawn on it as marks the
     /// editor can change: History, the clipboard and a card as the settings say, the shutter, as any capture is kept.
     func deliverMeasured(
         _ frame: CapturedFrame, marks: AnnotationDocument, appName: String?, windowTitle: String?, copiesToClipboard: Bool,
-        options: ResolvedCaptureOptions? = nil
+        followUp: CaptureFollowUp
     ) async {
         await deliver(
             frame, appName: appName, windowTitle: windowTitle, copiesToClipboard: copiesToClipboard,
-            marks: marks, followUp: CaptureFollowUp(options: options)
+            marks: marks, followUp: followUp
         )
     }
 
@@ -105,6 +105,11 @@ extension CaptureCoordinator {
         background: CaptureBackground = .automatic, pixelsPerPoint: CGFloat? = nil, area: CGRect? = nil, followUp: CaptureFollowUp = .none
     ) async -> HistoryItem? {
         guard !Task.isCancelled else { followUp.finish(nil); return nil }
+        #if DEBUG
+        // Turning off link copying must not put a scripted upload's screenshot on the real clipboard.
+        let scriptedUpload = followUp.debugUpload != nil && (followUp.action == .upload || settings.uploadAfterCapture)
+        let copiesToClipboard = copiesToClipboard && !scriptedUpload
+        #endif
         let plan = CaptureDeliveryPlan.resolve(
             .init(followUp: followUp, copiesToClipboard: copiesToClipboard, copy: copy, savesCopy: savesCopy, showsCard: showsCard),
             settings: settings,
@@ -119,7 +124,7 @@ extension CaptureCoordinator {
         // picture. This path has no history item, including on clipboard or rendering failure.
         if followUp.skipsHistory {
             defer {
-                probe.end()
+                probe.discard()
                 followUp.finish(nil)
             }
             guard plan.copies else { return nil }
@@ -130,10 +135,11 @@ extension CaptureCoordinator {
                 try Task.checkCancellation()
                 let copied = await files.copy(
                     .init(image), png: nil, name: "OhMyShot", scale: Double(scale), withFile: false,
-                    profile: plan.profile, ifUnchangedSince: changeCount
+                    profile: plan.profile, ifUnchangedSince: changeCount, announcesFailure: false
                 )
                 guard !Task.isCancelled else { return nil }
                 onCopyWithoutHistory?(copied)
+                if copied { probe.end() }
             } catch {
                 if !Task.isCancelled { reportCaptureFailure() }
             }
@@ -157,6 +163,7 @@ extension CaptureCoordinator {
         }
         defer { progress.releaseDelivery?() }
         do {
+            defer { probe.discard() }
             let encoded = try await ImageExporter.encode(frame.image, as: .png, pixelsPerPoint: Double(scale))
             try Task.checkCancellation()
             progress.png = encoded
@@ -251,6 +258,7 @@ extension CaptureCoordinator {
         )
         item.savedURL = saved.url
         item.ownSavedURL = saved.url
+        followUp.savedCopy?(saved.url != nil)
         return saved.failure
     }
 
@@ -264,7 +272,14 @@ extension CaptureCoordinator {
         Log.capture.notice("Captured \(frame.image.width, privacy: .public)x\(frame.image.height, privacy: .public) into history as \(entry.fileName, privacy: .private)\(marks.map { " with \($0.items.count) mark(s)" } ?? "", privacy: .public)")
         // Before the card, so a follow-up that holds the capture (an upload) is in place when the card
         // decides whether anything else still needs the file.
-        if plan.uploads { uploadKept?(entry, plan.hasCustomProfile ? plan.profile.output : nil) }
+        if plan.uploads {
+            let output = plan.hasCustomProfile ? plan.profile.output : nil
+            #if DEBUG
+            DebugUploadChecks.$current.withValue(followUp.debugUpload) { uploadKept?(entry, output) }
+            #else
+            uploadKept?(entry, output)
+            #endif
+        }
         if plan.opensEditor { openInEditor?(entry, scale) }
         if plan.pins {
             await pinDelivered(frame: frame, entry: entry, marks: marks, document: progress.document, shownPNG: shownPNG)
@@ -327,8 +342,6 @@ extension CaptureCoordinator {
         return screenshotPreset(for: options).map { .backdrop($0.backdrop) } ?? .none
     }
 
-    /// The capture as it is kept: with marks drawn in place and the background chosen for every new
-    /// screenshot set under them, and the document that recreates it; nil when it is kept as captured.
     /// What a window screenshot is put on: Settings' choice for windows, flipped by Option as it was clicked. Rounded
     /// Corners and Shadow is not put on a window, which keeps its own corners and shadow. The desktop picture is taken
     /// around the window as the display shows it now and kept with the pictures backgrounds use, so the capture can be
@@ -440,6 +453,10 @@ extension CaptureCoordinator {
 /// shortcut's action waiting for the capture.
 struct CaptureFollowUp {
     let requestID: UUID
+    #if DEBUG
+    var demo: DebugCaptureSource?
+    var debugUpload = DebugUploadChecks.current
+    #endif
     var action: CaptureAction?
     /// A request's own card delivery, before retention cleanup. The first-use practice shows one card even when
     /// the user's usual setting hides them; every other capture uses the coordinator's normal delivery.
@@ -454,6 +471,8 @@ struct CaptureFollowUp {
     var asksForName: Bool
     /// Already named on the in-place canvas, before committing any other effects of the capture.
     var preparedSave: ScreenshotFiles.PreparedSave?
+    /// Finishing Quit must distinguish a kept History entry from a successful Save.
+    var savedCopy: ((Bool) -> Void)?
     /// Per-shortcut capture and delivery overrides; nil inherits `SettingsStore` directly.
     var options: ResolvedCaptureOptions?
     /// URL commands can change cursor inclusion for one screenshot without changing the delivery policy.
@@ -464,6 +483,10 @@ struct CaptureFollowUp {
     private(set) var skipsHistory = false
 
     static var none: CaptureFollowUp { CaptureFollowUp() }
+
+    init(preset options: ResolvedCaptureOptions, from source: UsageTelemetry.Source) {
+        self.init(asksForName: source != .automation, options: options)
+    }
 
     init(
         action: CaptureAction? = nil, asksForName: Bool = true, deliverCard: ((QuickAccessItem, Bool) -> Void)? = nil,
@@ -495,6 +518,8 @@ struct CaptureFollowUp {
     func doing(_ choice: AllInOneChoice) -> CaptureFollowUp {
         var followUp = self
         followUp.action = choice.screenshotAction
+        // An explicit Save in the overlay is interactive, even when automation opened it.
+        if followUp.action == .save { followUp.asksForName = true }
         followUp.skipsHistory = choice == .copyWithoutHistory
         followUp.copiesAndCloses = choice == .copyAndClose || followUp.skipsHistory
         return followUp

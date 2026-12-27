@@ -19,5 +19,9 @@ let package = Package(
                 .enableUpcomingFeature("MemberImportVisibility"),
             ]
         ),
+        .testTarget(
+            name: "OCRBenchTests",
+            dependencies: ["ocr-bench", .product(name: "OMSOCR", package: "OhMyShotRuntime")]
+        ),
     ]
 )

@@ -22,12 +22,7 @@ struct BandedReadingTests {
 
     /// Black Helvetica of `size` pixels on white: each line's left edge at `x` and its top at `top`.
     private func render(width: Int, height: Int, size: CGFloat, _ lines: [(text: String, x: CGFloat, top: CGFloat)]) throws -> CGImage {
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try whiteOCRContext(width: width, height: height)
         let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
         for (text, x, top) in lines {
             let attributed = NSAttributedString(string: text, attributes: [
@@ -48,9 +43,7 @@ struct BandedReadingTests {
     @Test func aTallPictureIsReadInBandsEveryLineOnceInPlace() async throws {
         let image = try page()
         #expect(PictureText.pieces(width: image.width, height: image.height).count == 3)
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let result = try await VisionPipeline(options: options).recognize(image)
+        let result = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(image)
 
         #expect(result.lines.count == Self.lines.count)
         for (expected, line) in zip(Self.lines, result.lines) {
@@ -72,9 +65,7 @@ struct BandedReadingTests {
         #expect(CGImageDestinationFinalize(destination))
         #expect(PictureText.Bands(fileAt: url) != nil)
 
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let pipeline = VisionPipeline(options: options)
+        let pipeline = VisionPipeline(options: .init(timeout: .seconds(60)))
         let fromFile = try await pipeline.recognize(fileAt: url)
         let decoded = try await pipeline.recognize(PictureText.image(at: url))
         #expect(fromFile.lines.count == Self.lines.count)
@@ -91,9 +82,7 @@ struct BandedReadingTests {
         let pieces = PictureText.pieces(width: image.width, height: image.height)
         #expect(pieces.count == 3 && pieces[0].width == 2048)
 
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let result = try await VisionPipeline(options: options).recognize(image)
+        let result = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(image)
         #expect(result.lines.count == 1)
         #expect(result.text.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace })
         // From where it starts to where it ends, not to a column's edge.
@@ -114,9 +103,7 @@ struct BandedReadingTests {
         }
         let image = try render(width: 5120, height: 1440, size: 17, drawn)
         #expect(PictureText.pieces(width: image.width, height: image.height).count == 3)
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let result = try await VisionPipeline(options: options).recognize(image)
+        let result = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(image)
 
         #expect(result.lines.count == drawn.count)
         let expected = drawn.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }

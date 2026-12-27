@@ -18,7 +18,7 @@ struct SharingAndHistoryAuditTests {
         let target = UploadDestination(name: "DAV", fileNaming: naming, configuration: .webDAV(.init(baseURL: URL(string: "https://\(host)/home")!, username: "user")))
         let secrets = InMemorySecretStore()
         try secrets.setSecret("fixture", field: SecretField.webDAVPassword, of: target.id)
-        let uploader = Uploader(secrets: secrets, sessionConfiguration: StubURLProtocol.configuration)
+        let uploader = Uploader(secrets: secrets, resources: ActiveResources(), sessionConfiguration: StubURLProtocol.configuration)
         StubURLProtocol.install(host: host) { $0.method == "PUT" ? (201, [:], "") : (204, [:], "") }
         let first = try await uploader.testUpload(to: target), second = try await uploader.testUpload(to: target)
         #expect(first.remoteKey != second.remoteKey)
@@ -27,7 +27,7 @@ struct SharingAndHistoryAuditTests {
             #expect(UUID(uuidString: String(result.fileName.dropFirst("OhMyShot-test-".count).dropLast(4))) != nil)
         }
         let requests = StubURLProtocol.requests(host: host)
-        #expect(requests.map(\.method) == ["PUT", "DELETE", "PUT", "DELETE"])
+        try #require(requests.map(\.method) == ["PUT", "DELETE", "PUT", "DELETE"])
         #expect(requests.map(\.url.lastPathComponent) == [first.fileName, first.fileName, second.fileName, second.fileName])
         #expect(requests[0].headers["If-None-Match"] == "*")
         StubURLProtocol.install(host: host) { $0.method == "PUT" ? (201, [:], "") : (403, [:], "") }
@@ -57,7 +57,9 @@ struct SharingAndHistoryAuditTests {
             (dav, .webDAV(.init(baseURL: url.appending(path: "other"), username: "one"))),
             (dav, .webDAV(.init(baseURL: url, username: "two")))
         ]
-        let uploader = Uploader(secrets: InMemorySecretStore(), sessionConfiguration: StubURLProtocol.configuration)
+        let secrets = InMemorySecretStore()
+        for field in s3.secretFields + dav.secretFields { try secrets.setSecret("fixture", field: field, of: id) }
+        let uploader = Uploader(secrets: secrets, resources: ActiveResources(), sessionConfiguration: StubURLProtocol.configuration)
         StubURLProtocol.install(host: host) { _ in (204, [:], "") }
         for (old, new) in replacements {
             var changed = old
@@ -67,7 +69,7 @@ struct SharingAndHistoryAuditTests {
             let store = UploadRecordStore(fileURL: nil)
             store.add(current)
             store.add(record)
-            await #expect(throws: UploadError.self) { try await uploader.delete(record, from: changed) }
+            try await expectInvalidDeletion(record, from: changed, using: uploader)
             #expect(store.forgetDeleted(record).map(\.id) == [record.id])
             #expect(store.records == [current])
         }
@@ -76,8 +78,16 @@ struct SharingAndHistoryAuditTests {
         fields.removeValue(forKey: "storageIdentity")
         let legacy = try JSONDecoder().decode(UploadRecord.self, from: JSONSerialization.data(withJSONObject: fields))
         #expect(legacy.link == record.link && legacy.storageIdentity == nil && legacy.removal == nil)
-        await #expect(throws: UploadError.self) { try await uploader.delete(legacy, from: s3) }
+        try await expectInvalidDeletion(legacy, from: s3, using: uploader)
         #expect(StubURLProtocol.requests(host: host).isEmpty)
+
+        // Both backends have working credentials and can reach this stub for the original storage.
+        try await uploader.delete(record, from: s3)
+        let davRecord = UploadRecord(captureID: nil, date: .now, fileName: "photo.png", destination: dav, result: result)
+        try await uploader.delete(davRecord, from: dav)
+        let requests = StubURLProtocol.requests(host: host)
+        #expect(requests.map(\.method) == ["DELETE", "DELETE"])
+        #expect(requests.map { $0.url.path() } == ["/root/one/photo.png", "/root/photo.png"])
     }
 
     @MainActor @Test func manualQueryTemplatesAreMovedToKeychainRowsAndExistingDefaultsAreScrubbed() throws {
@@ -101,11 +111,20 @@ struct SharingAndHistoryAuditTests {
         #expect(migrated.destinations == again.destinations)
         #expect(again.defaultDestinationID == legacy.id)
         #expect(secrets.secret(SecretField.parameter("token"), of: legacy.id) == "s+v&x")
+        #expect(secrets.secret(SecretField.parameter("name"), of: legacy.id) == "{filename}")
         let json = try #require(defaults.data(forKey: "uploadDestinations"))
         #expect(!String(decoding: json, as: UTF8.self).contains("s%2Bv") && !String(decoding: json, as: UTF8.self).contains("s+v"))
-        let redraft = UploadDestinationDraft(destination: try #require(again.defaultDestination), storedSecrets: Set(built.secrets.keys))
+        let reopened = try #require(again.defaultDestination)
+        guard case .customHTTP(let migratedSettings) = reopened.configuration else { Issue.record("Wrong destination kind"); return }
+        #expect(migratedSettings.parameterNames.sorted() == ["name", "token"])
+        let stored = Set(reopened.secretFields.filter { again.hasSecret($0, of: reopened) })
+        let redraft = UploadDestinationDraft(destination: reopened, storedSecrets: stored)
+        try #require(redraft.parameters.map(\.name).sorted() == ["name", "token"])
         #expect(redraft.parameters.allSatisfy { $0.isStored && $0.value.isEmpty })
-        #expect(redraft.build()?.secrets.isEmpty == true)
+        let rebuilt = try #require(redraft.build())
+        #expect(rebuilt.secrets.isEmpty)
+        guard case .customHTTP(let rebuiltSettings) = rebuilt.destination.configuration else { Issue.record("Wrong destination kind"); return }
+        #expect(rebuiltSettings.parameterNames.sorted() == ["name", "token"])
     }
 
     @MainActor @Test func userInfoIsRejectedAndSavedWebDAVPasswordsStayOnTheirOrigin() throws {
@@ -174,7 +193,7 @@ struct SharingAndHistoryAuditTests {
         let target = UploadDestination(name: "Server", configuration: .customHTTP(.init(
             requestURL: "https://\(host)/upload", parameterNames: ["access"], headerNames: ["Authorization"], bodyType: .binary
         )))
-        let secrets = InMemorySecretStore(), uploader = Uploader(secrets: secrets, sessionConfiguration: StubURLProtocol.configuration)
+        let secrets = InMemorySecretStore(), uploader = Uploader(secrets: secrets, resources: ActiveResources(), sessionConfiguration: StubURLProtocol.configuration)
         try secrets.setSecret("upload-fixture", field: SecretField.parameter("access"), of: target.id)
         try secrets.setSecret("Bearer header-fixture", field: SecretField.header("Authorization"), of: target.id)
         for unsafe in ["https://user:pass@view.test/1", "https://view.test/1?other=upload-fixture", "https://view.test/1#key=header-fixture"] {
@@ -198,7 +217,7 @@ struct SharingAndHistoryAuditTests {
         let secrets = InMemorySecretStore()
         try secrets.setSecret("fixture", field: SecretField.s3AccessKeyID, of: target.id)
         try secrets.setSecret("fixture", field: SecretField.s3SecretAccessKey, of: target.id)
-        let uploader = Uploader(secrets: secrets, sessionConfiguration: StubURLProtocol.configuration,
+        let uploader = Uploader(secrets: secrets, resources: ActiveResources(), sessionConfiguration: StubURLProtocol.configuration,
                                 temporaryDirectory: folder, multipartThreshold: 1000, multipartPartSize: 1024)
         let snapshot = MultipartSource()
         let requests = Mutex(0)

@@ -2,33 +2,49 @@ import CoreGraphics
 import Foundation
 @testable import OMSCore
 @testable import OMSOCR
+import Synchronization
 import Testing
 @testable import OMSUI
 
 /// Reading with the cloud model in the OCR panel: the toolbar's Read with, or every picture while Settings says so;
 /// kept apart from this Mac's reading, and stopped by a new picture or by turning it off.
 struct OCRPanelCloudTests {
-    /// Answers each reading when the test says so.
-    private nonisolated final class Service: @unchecked Sendable {
-        private let lock = NSLock()
-        private var waiting: CheckedContinuation<CloudReading, any Error>?
-        private var _reads = 0
+    private let preferences = UITestPreferences()
 
-        var reads: Int { lock.withLock { _reads } }
-        var isWaiting: Bool { lock.withLock { waiting != nil } }
+    /// Answers each reading when the test says so.
+    private nonisolated final class Service: Sendable {
+        private typealias Reply = CheckedContinuation<CloudReading, any Error>
+        private struct State {
+            var reads = 0
+            var waiting: (id: UUID, reply: Reply)?
+        }
+        private let state = Mutex(State())
+
+        var reads: Int { state.withLock { $0.reads } }
+        var isWaiting: Bool { state.withLock { $0.waiting != nil } }
 
         @MainActor func cloud(_ store: CloudModelStore) -> TextRecognitionWindowController.Cloud {
             .init(store: store) { [self] _, _, progress in
+                let id = UUID()
                 progress(12)
                 return try await withTaskCancellationHandler {
                     try await withCheckedThrowingContinuation { continuation in
-                        lock.withLock {
-                            _reads += 1
-                            waiting = continuation
+                        let registered = state.withLock { state in
+                            state.reads += 1
+                            guard state.waiting == nil else { return false }
+                            state.waiting = (id, continuation)
+                            return true
+                        }
+                        if !registered {
+                            Issue.record("A new cloud read started before the previous read finished")
+                            continuation.resume(throwing: CancellationError())
+                        } else if Task.isCancelled {
+                            // Cancellation can precede registration of the continuation.
+                            take(id)?.resume(throwing: CancellationError())
                         }
                     }
                 } onCancel: {
-                    self.fail(CancellationError())
+                    self.take(id)?.resume(throwing: CancellationError())
                 }
             }
         }
@@ -41,36 +57,46 @@ struct OCRPanelCloudTests {
             take()?.resume(throwing: error)
         }
 
-        private func take() -> CheckedContinuation<CloudReading, any Error>? {
-            lock.withLock {
-                defer { waiting = nil }
-                return waiting
+        private func take(_ id: UUID? = nil) -> Reply? {
+            state.withLock { state in
+                guard let waiting = state.waiting, id == nil || waiting.id == id else { return nil }
+                state.waiting = nil
+                return waiting.reply
             }
+        }
+
+        @MainActor func unload(_ model: TextRecognitionModel) {
+            model.unload()
+            #expect(!isWaiting)
+            fail(CancellationError())
         }
     }
 
-    private static func image() -> CGImage {
-        let context = CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        return context.makeImage()!
-    }
-
-    private static func store(everyPicture: Bool = false, key: Bool = true) -> CloudModelStore {
-        let defaults = UserDefaults(suiteName: "OCRPanelCloudTests-\(UUID().uuidString)")!
-        let store = CloudModelStore(defaults: defaults, secrets: InMemorySecretStore())
+    private func store(everyPicture: Bool = false, key: Bool = true) throws -> CloudModelStore {
+        let store = CloudModelStore(defaults: try preferences.make(), secrets: InMemorySecretStore())
         store.choose(.anthropic)
-        if key { try? store.setKey("k") }
+        if key { try store.setKey("k") }
         store.readsInPanel = everyPicture
         return store
     }
 
-    private static func model(_ cloud: TextRecognitionWindowController.Cloud?) -> TextRecognitionModel {
-        let defaults = UserDefaults(suiteName: "OCRPanelCloudTests-\(UUID().uuidString)")!
-        return TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator(), cloud: cloud)
+    private func model(_ cloud: TextRecognitionWindowController.Cloud?) throws -> TextRecognitionModel {
+        ocrPanelModel(settings: SettingsStore(defaults: try preferences.make()), cloud: cloud)
+    }
+
+    private func beginManualRead() async throws -> (Service, TextRecognitionModel) {
+        let service = Service()
+        let model = try model(service.cloud(store()))
+        do {
+            model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+            try await requireEventually { model.phase == .ready }
+            model.readsInCloud = true
+            try await requireEventually { service.isWaiting }
+            return (service, model)
+        } catch {
+            service.unload(model)
+            throw error
+        }
     }
 
     private static func analysis(_ lines: [OCRLine] = [line]) -> @Sendable (CGImage) async throws -> TextAnalysis {
@@ -81,41 +107,40 @@ struct OCRPanelCloudTests {
 
     private static let line = OCRLine(text: "Plan Storage", box: CGRect(x: 10, y: 10, width: 120, height: 20), confidence: 1)
 
-    private static func settle(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
-    @Test func withoutAUsableModelThereIsNoReadWith() async {
-        let none = Self.model(nil)
-        none.load(image: Self.image(), scale: 2, analyze: Self.analysis())
+    @Test func withoutAUsableModelThereIsNoReadWith() async throws {
+        let none = try model(nil)
+        defer { none.unload() }
+        none.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
         #expect(none.cloudModel == nil)
         // Set up but without its key: it can't read, so it isn't offered.
-        let keyless = Self.model(Service().cloud(Self.store(key: false)))
-        keyless.load(image: Self.image(), scale: 2, analyze: Self.analysis())
+        let service = Service()
+        let keyless = try model(service.cloud(store(key: false)))
+        defer { service.unload(keyless) }
+        keyless.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
         #expect(keyless.cloudModel == nil)
         keyless.readsInCloud = true
         #expect(!keyless.readsInCloud)
     }
 
-    @Test func readWithShowsTheModelsTextAndOffShowsThisMacsAgain() async {
+    @Test func readWithShowsTheModelsTextAndOffShowsThisMacsAgain() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        let model = try model(service.cloud(store()))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
         #expect(model.cloudModel?.name == "Claude")
         #expect(service.reads == 0)
 
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         #expect(service.reads == 1)
-        await Self.settle { model.cloud == .reading(characters: 12) }
+        try await requireEventually { model.cloud == .reading(characters: 12) }
+        #expect(model.isReadingInCloud)
         // This Mac's text stays until the model's comes.
         #expect(model.text == "Plan Storage")
 
         service.answer("| Plan | Storage |\n|---|---|\n| Pro | 1 TB |")
-        await Self.settle { model.source == .cloud }
+        try await requireEventually { model.source == .cloud }
         #expect(model.text == "| Plan | Storage |\n|---|---|\n| Pro | 1 TB |")
         #expect(model.lineRanges.isEmpty)
         #expect(model.tables == [OCRTable(rows: [["Plan", "Storage"], ["Pro", "1 TB"]])])
@@ -130,125 +155,137 @@ struct OCRPanelCloudTests {
         #expect(service.reads == 1)
     }
 
-    @Test func everyPictureIsReadWhenSettingsSaysSo() async {
+    @Test func everyPictureIsReadWhenSettingsSaysSo() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store(everyPicture: true)))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
+        let model = try model(service.cloud(store(everyPicture: true)))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
         #expect(model.readsInCloud)
-        await Self.settle { service.isWaiting && model.phase == .ready }
+        try await requireEventually { service.isWaiting && model.phase == .ready }
         #expect(model.text == "Plan Storage")
         service.answer("Plan Storage, read in the cloud")
-        await Self.settle { model.source == .cloud }
+        try await requireEventually { model.source == .cloud }
         #expect(model.text == "Plan Storage, read in the cloud")
 
         // The next picture is read too, and the last one's reading is gone.
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { service.isWaiting && model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { service.isWaiting && model.phase == .ready }
         #expect(service.reads == 2)
         #expect(model.source == .device)
         #expect(model.text == "Plan Storage")
+        service.answer("Second picture")
+        try await requireEventually { model.source == .cloud }
+        #expect(model.text == "Second picture")
     }
 
-    @Test func aNewPictureStopsTheReadingAndIsntSentByItself() async {
-        let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
-        model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+    @Test func aNewPictureStopsTheReadingAndIsntSentByItself() async throws {
+        let (service, model) = try await beginManualRead()
+        defer { service.unload(model) }
 
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
+        let replacement = OCRLine(text: "New picture", box: Self.line.box, confidence: 1)
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([replacement]))
         // The request was cancelled: the service saw it go.
-        await Self.settle { !service.isWaiting }
+        try await requireEventually { !service.isWaiting }
         #expect(!service.isWaiting)
         #expect(model.cloud == .idle)
         #expect(!model.readsInCloud)
-        await Self.settle { model.phase == .ready }
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(service.reads == 1)
+        try await requireEventually { model.phase == .ready }
+        #expect(model.text == "New picture")
+        #expect(!model.isReadingInCloud && service.reads == 1)
     }
 
-    @Test func turningItOffStopsTheReading() async {
-        let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
-        model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+    @Test func turningItOffStopsTheReading() async throws {
+        let (service, model) = try await beginManualRead()
+        defer { service.unload(model) }
         model.readsInCloud = false
-        await Self.settle { !service.isWaiting }
+        try await requireEventually { !service.isWaiting }
         #expect(model.cloud == .idle)
+        #expect(!model.isReadingInCloud)
         #expect(model.text == "Plan Storage")
         // On again, it reads again.
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         #expect(service.reads == 2)
+        service.answer("Re-enabled")
+        try await requireEventually { model.source == .cloud }
+        #expect(model.text == "Re-enabled")
     }
 
-    @Test func aFailureSaysWhyAndKeepsThisMacsText() async {
-        let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
-        model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+    @Test func retryCancelsOnlyThePendingReadAndPublishesItsReplacement() async throws {
+        let (service, model) = try await beginManualRead()
+        defer { service.unload(model) }
+        model.retryCloudReading()
+        try await requireEventually { service.reads == 2 && service.isWaiting }
+        #expect(model.text == "Plan Storage")
+        service.answer("Replacement")
+        try await requireEventually { model.source == .cloud }
+        #expect(model.text == "Replacement" && !model.isReadingInCloud)
+    }
+
+    @Test func aFailureSaysWhyAndKeepsThisMacsText() async throws {
+        let (service, model) = try await beginManualRead()
+        defer { service.unload(model) }
         service.fail(CloudReadingError.overloaded(nil))
-        await Self.settle { if case .failed = model.cloud { true } else { false } }
+        try await requireEventually { if case .failed = model.cloud { true } else { false } }
         #expect(model.cloud == .failed(message: CloudReadingError.overloaded(nil).localizedDescription, canRetry: true))
         #expect(model.source == .device)
         #expect(model.text == "Plan Storage")
         model.retryCloudReading()
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         #expect(service.reads == 2)
+        service.answer("Retried")
+        try await requireEventually { model.source == .cloud }
+        #expect(model.text == "Retried")
     }
 
-    @Test func handwritingVisionMissedComesFromTheCloud() async {
+    @Test func handwritingVisionMissedComesFromTheCloud() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([]))
-        await Self.settle { model.phase == .empty }
+        let model = try model(service.cloud(store()))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([]))
+        try await requireEventually { model.phase == .empty }
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("Dear Ann,\nsee you Tuesday.")
-        await Self.settle { model.phase == .ready }
+        try await requireEventually { model.phase == .ready }
         #expect(model.source == .cloud)
         #expect(model.text == "Dear Ann,\nsee you Tuesday.")
     }
 
-    @Test func anEmptyAnswerLeavesThisMacsTextShown() async {
-        let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
-        model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+    @Test func anEmptyAnswerLeavesThisMacsTextShown() async throws {
+        let (service, model) = try await beginManualRead()
+        defer { service.unload(model) }
         service.answer("")
-        await Self.settle { if case .read = model.cloud { true } else { false } }
+        try await requireEventually { if case .read = model.cloud { true } else { false } }
+        guard case .read(let result) = model.cloud else { Issue.record("Expected a completed empty read"); return }
+        #expect(result.reading.isComplete && result.reading.text.isEmpty)
+        #expect(!model.isReadingInCloud)
         #expect(model.readsInCloud)
         #expect(model.source == .device)
         #expect(model.text == "Plan Storage")
     }
 
-    @Test func cloudReadingAndEditedTextSupportTextOnlyTranslation() async {
+    @Test func cloudReadingAndEditedTextSupportTextOnlyTranslation() async throws {
         let service = Service()
-        let defaults = UserDefaults(suiteName: "OCRPanelCloudTests-\(UUID().uuidString)")!
+        let defaults = try preferences.make()
         let settings = SettingsStore(defaults: defaults)
         settings.translationTarget = "zh-Hant"
-        let model = TextRecognitionModel(settings: settings, translator: Translator(), cloud: service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        let model = try ocrPanelModel(settings: settings, cloud: service.cloud(store()))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
 
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("简体中文第一段\n\n简体中文第二段")
-        await Self.settle { model.source == .cloud }
+        try await requireEventually { model.source == .cloud }
         // Changing the line breaks doesn't touch the cloud's text.
         model.joinLines = true
         #expect(model.text == "简体中文第一段\n\n简体中文第二段")
 
         // Translating Cloud OCR keeps Cloud mode active and produces a text-only paragraph translation.
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.readsInCloud)
         #expect(model.source == .cloud)
         #expect(model.translation?.isTextOnly == true)
@@ -260,7 +297,7 @@ struct OCRPanelCloudTests {
         model.readsInCloud = false
         model.textEdited("简体中文修改")
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.translation?.isTextOnly == true)
         #expect(model.translation?.image == nil)
         #expect(model.translation?.text == "簡體中文修改")
@@ -269,10 +306,11 @@ struct OCRPanelCloudTests {
 
     @Test func cloudModelRefreshesDynamicallyAndSupportsRereadAfterCompletion() async throws {
         let service = Service()
-        let store = Self.store(key: false)
-        let model = Self.model(service.cloud(store))
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        let store = try store(key: false)
+        let model = try model(service.cloud(store))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
         #expect(model.cloudModel == nil)
 
         // Setting a key in Settings makes cloudModel available immediately without reloading the image.
@@ -280,30 +318,31 @@ struct OCRPanelCloudTests {
         #expect(model.cloudModel != nil)
 
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("First truncated read", complete: false)
-        await Self.settle { model.source == .cloud }
+        try await requireEventually { model.source == .cloud }
         #expect(model.text == "First truncated read")
 
         // Re-read works even after a completed or truncated reading.
         model.retryCloudReading()
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         #expect(service.reads == 2)
         service.answer("Second complete read", complete: true)
-        await Self.settle { model.text == "Second complete read" }
+        try await requireEventually { model.text == "Second complete read" }
         #expect(model.text == "Second complete read")
 
         store.clearKey()
         #expect(model.cloudModel == nil)
     }
 
-    @Test func pureQRCodeImageCannotCopyEmptyText() async {
-        let model = Self.model(nil)
+    @Test func pureQRCodeImageCannotCopyEmptyText() async throws {
+        let model = try model(nil)
+        defer { model.unload() }
         let qr = OCRCode(payload: "https://example.com", kind: .qr, box: CGRect(x: 10, y: 10, width: 80, height: 80))
-        model.load(image: Self.image(), scale: 2, analyze: { _ in
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in
             TextAnalysis(result: OCRResult(lines: [], text: "", duration: .zero), tables: [], codes: [qr])
         })
-        await Self.settle { model.phase == .ready }
+        try await requireEventually { model.phase == .ready }
         #expect(model.codes == [qr])
         #expect(model.text.isEmpty)
         #expect(!model.canCopy)
@@ -311,10 +350,11 @@ struct OCRPanelCloudTests {
         #expect(!model.copied)
     }
 
-    @Test func confirmDiscardEditsGuardsReplacingEditedText() async {
-        let model = Self.model(nil)
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+    @Test func confirmDiscardEditsGuardsReplacingEditedText() async throws {
+        let model = try model(nil)
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
         model.textEdited("My edited notes")
         #expect(model.edited)
 
@@ -323,7 +363,7 @@ struct OCRPanelCloudTests {
             prompts += 1
             return false
         }
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([OCRLine(text: "Replacement", box: CGRect(x: 0, y: 0, width: 50, height: 20), confidence: 1)]))
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([OCRLine(text: "Replacement", box: CGRect(x: 0, y: 0, width: 50, height: 20), confidence: 1)]))
         #expect(prompts == 1)
         #expect(model.text == "My edited notes")
         #expect(model.edited)
@@ -332,90 +372,102 @@ struct OCRPanelCloudTests {
             prompts += 1
             return true
         }
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([OCRLine(text: "Replacement", box: CGRect(x: 0, y: 0, width: 50, height: 20), confidence: 1)]))
-        await Self.settle { model.text == "Replacement" }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([OCRLine(text: "Replacement", box: CGRect(x: 0, y: 0, width: 50, height: 20), confidence: 1)]))
+        try await requireEventually { model.text == "Replacement" }
         #expect(prompts == 2)
+        #expect(model.text == "Replacement")
         #expect(!model.edited)
     }
 
-    @Test func asyncSecondReadingRefinerUpdatesLinesAfterVisionShowsImmediately() async {
-        let model = Self.model(nil)
-        let release = Gate()
+    @Test func asyncSecondReadingRefinerUpdatesLinesAfterVisionShowsImmediately() async throws {
+        let model = try model(nil)
+        defer { model.unload() }
+        let release = OCRPanelGate()
+        defer { release.open() }
         let refinedLine = OCRLine(text: "Refined by L2", box: Self.line.box, confidence: 1)
-        model.secondReadingRefiner = { _, _ in
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis(), secondReadingRefiner: { _, _ in
             await release.wait()
             return [refinedLine]
-        }
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        })
+        try await requireEventually { model.phase == .ready }
         // Vision's text is visible immediately before L2 finishes.
         #expect(model.text == "Plan Storage")
 
         release.open()
-        await Self.settle { model.text == "Refined by L2" }
+        try await requireEventually { model.text == "Refined by L2" }
         #expect(model.text == "Refined by L2")
     }
 
-    @Test func seededCloudReadingAvoidsDuplicateRequest() async {
+    @Test func seededCloudReadingAvoidsDuplicateRequest() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store(everyPicture: true)))
+        let model = try model(service.cloud(store(everyPicture: true)))
+        defer { service.unload(model) }
         let seeded = CloudReading(text: "Seeded from Capture Text", model: "claude", isComplete: true)
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis(), seededCloudReading: seeded)
-        await Self.settle { model.phase == .ready && model.source == .cloud }
-        try? await Task.sleep(for: .milliseconds(30))
+        let provider = try #require(model.cloudModel)
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis(), seededCloudReading: seeded, seededCloudModel: provider)
+        try await requireEventually { model.phase == .ready && model.source == .cloud && model.lines == [Self.line] }
+        #expect(!model.isReadingInCloud)
         #expect(model.text == "Seeded from Capture Text")
         #expect(service.reads == 0)
     }
 
-    @Test func slowSelectionHighlightShowsPreparingStatusAfterDelay() async {
+    @Test func slowSelectionHighlightShowsPreparingStatusAfterDelay() async throws {
         let original = TextSelectionHighlight.slowNoticeDelay
         TextSelectionHighlight.slowNoticeDelay = .milliseconds(25)
         defer { TextSelectionHighlight.slowNoticeDelay = original }
 
         let highlight = TextSelectionHighlight()
+        defer { highlight.cancel() }
         highlight.show(CGRect(x: 100, y: 100, width: 160, height: 40))
         #expect(highlight.currentStatus == nil)
-        await Self.settle { highlight.currentStatus != nil }
-        #expect(highlight.currentStatus?.contains("Esc") == true)
+        try await requireEventually { highlight.currentStatus != nil }
+        #expect(!highlight.takesEscape)
+        #expect(highlight.currentStatus == TextSelectionHighlight.preparingStatus(takesEscape: false))
         highlight.hide()
         #expect(highlight.currentStatus == nil)
     }
 
-    @Test func formulasReadLaterGoIntoThisMacsTextOnly() async {
+    @Test func formulasReadLaterGoIntoThisMacsTextOnly() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
+        let model = try model(service.cloud(store()))
+        defer { service.unload(model) }
         let formula = FormulaMerge.Formula(kind: .display, box: CGRect(x: 10, y: 60, width: 200, height: 40), latex: "x^2")
+        let release = OCRPanelGate()
+        defer { release.open() }
         let formulas = TextRecognitionWindowController.Elements(
             read: { _, found in
                 found(.init(formulas: 1, tables: 0))
-                try? await Task.sleep(for: .milliseconds(150))
+                await release.wait()
                 return .init(formulas: [formula])
             },
             merge: { lines, formulas, _ in lines + formulas.map { OCRLine(text: "$\($0.latex)$", box: $0.box, confidence: 1, math: .display) } }
         )
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis(), elements: formulas)
-        await Self.settle { model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis(), elements: formulas)
+        try await requireEventually { model.phase == .ready }
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("Plan Storage\n$$x^2$$")
-        await Self.settle { model.source == .cloud }
-        await Self.settle { model.beingRead == nil && model.lines.count == 2 }
+        try await requireEventually { model.source == .cloud && model.beingRead != nil }
+        #expect(model.lines == [Self.line])
+        release.open()
+        try await requireEventually { model.beingRead == nil && model.lines.count == 2 }
         #expect(model.text == "Plan Storage\n$$x^2$$")
         model.readsInCloud = false
         #expect(model.text == "Plan Storage\n$x^2$")
     }
 
-    @Test func cloudReadingRecoversWhenVisionFailsFirst() async {
+    @Test func cloudReadingRecoversWhenVisionFailsFirst() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store()))
-        model.load(image: Self.image(), scale: 2, analyze: { _ in throw OCRError.timedOut })
-        await Self.settle { if case .failed = model.phase { true } else { false } }
+        let model = try model(service.cloud(store()))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in throw OCRError.timedOut })
+        try await requireEventually { if case .failed = model.phase { true } else { false } }
         guard case .failed = model.phase else { Issue.record("Expected failed phase"); return }
 
         model.readsInCloud = true
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("Recovered from cloud")
-        await Self.settle { model.phase == .ready }
+        try await requireEventually { model.phase == .ready }
         #expect(model.source == .cloud)
         #expect(model.text == "Recovered from cloud")
 
@@ -429,58 +481,35 @@ struct OCRPanelCloudTests {
         #expect(service.reads == 1)
     }
 
-    @Test func visionFailureWhileCloudIsReadingDoesNotHideCloudResult() async {
+    @Test func visionFailureWhileCloudIsReadingDoesNotHideCloudResult() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store(everyPicture: true)))
-        model.load(image: Self.image(), scale: 2, analyze: { _ in throw OCRError.timedOut })
-        await Self.settle { service.isWaiting }
+        let model = try model(service.cloud(store(everyPicture: true)))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in throw OCRError.timedOut })
+        try await requireEventually { service.isWaiting }
         try? await Task.sleep(for: .milliseconds(30))
         // Local Vision failure must not overwrite loading with .failed while Cloud is actively reading.
         #expect(model.phase == .loading)
 
         service.answer("Read by cloud despite Vision failure")
-        await Self.settle { model.phase == .ready }
+        try await requireEventually { model.phase == .ready }
         #expect(model.source == .cloud)
         #expect(model.text == "Read by cloud despite Vision failure")
     }
 
-    private nonisolated final class Gate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var opened = false
-        private var waiting: CheckedContinuation<Void, Never>?
-
-        func wait() async {
-            await withCheckedContinuation { continuation in
-                let immediate = lock.withLock { () -> Bool in
-                    if opened { return true }
-                    waiting = continuation
-                    return false
-                }
-                if immediate { continuation.resume() }
-            }
-        }
-
-        func open() {
-            let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-                opened = true
-                defer { waiting = nil }
-                return waiting
-            }
-            continuation?.resume()
-        }
-    }
-
-    @Test func visionFailureAfterCloudSucceededDoesNotOverwriteCloudResult() async {
+    @Test func visionFailureAfterCloudSucceededDoesNotOverwriteCloudResult() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store(everyPicture: true)))
-        let releaseVision = Gate()
-        model.load(image: Self.image(), scale: 2, analyze: { _ in
+        let model = try model(service.cloud(store(everyPicture: true)))
+        defer { service.unload(model) }
+        let releaseVision = OCRPanelGate()
+        defer { releaseVision.open() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in
             await releaseVision.wait()
             throw OCRError.timedOut
         })
-        await Self.settle { service.isWaiting }
+        try await requireEventually { service.isWaiting }
         service.answer("Fast cloud reading")
-        await Self.settle { model.phase == .ready && model.source == .cloud }
+        try await requireEventually { model.phase == .ready && model.source == .cloud }
         #expect(model.text == "Fast cloud reading")
 
         // Now let local Vision fail after Cloud already succeeded.
@@ -491,16 +520,17 @@ struct OCRPanelCloudTests {
         #expect(model.text == "Fast cloud reading")
     }
 
-    @Test func cloudFailureAfterVisionFailureSurfacesFailureInsteadOfStickingOnLoading() async {
+    @Test func cloudFailureAfterVisionFailureSurfacesFailureInsteadOfStickingOnLoading() async throws {
         let service = Service()
-        let model = Self.model(service.cloud(Self.store(everyPicture: true)))
-        model.load(image: Self.image(), scale: 2, analyze: { _ in throw OCRError.timedOut })
-        await Self.settle { service.isWaiting }
+        let model = try model(service.cloud(store(everyPicture: true)))
+        defer { service.unload(model) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in throw OCRError.timedOut })
+        try await requireEventually { service.isWaiting }
         try? await Task.sleep(for: .milliseconds(30))
         #expect(model.phase == .loading)
 
         service.fail(CloudReadingError.overloaded(nil))
-        await Self.settle { if case .failed = model.phase { true } else { false } }
+        try await requireEventually { if case .failed = model.phase { true } else { false } }
         guard case .failed = model.phase else { Issue.record("Expected failed phase when both Vision and Cloud fail"); return }
     }
 

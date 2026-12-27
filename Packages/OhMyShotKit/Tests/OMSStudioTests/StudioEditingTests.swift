@@ -26,7 +26,7 @@ struct StudioEditingTests {
         )
         let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
         #expect(zooms.count == 1)
-        #expect(zooms[0].scale == AutoZoom.standardScale)
+        #expect(zooms.first?.scale == AutoZoom.standardScale)
     }
 
     @Test func aProjectSavedBeforeASettingTakesItsDefault() throws {
@@ -92,45 +92,38 @@ struct StudioEditingTests {
         #expect(track.frame(at: 2.2).cursorOpacity > 0.99)
     }
 
-    @Test func aCameraThatWasNotKeptIsSaidSo() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString)")
-        func document(_ telemetry: StudioTelemetry) -> StudioDocument {
-            StudioDocument(
-                source: folder.appending(path: "none.mp4"), telemetry: telemetry, project: StudioProject(), duration: 4,
-                recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
-            )
-        }
+    @Test func aCameraThatWasNotKeptIsSaidSo() {
         var telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2)
         // No camera at all: nothing to say.
-        #expect(!document(telemetry).hasCamera && !document(telemetry).cameraFailed)
+        let none = document(telemetry)
+        #expect(!none.hasCamera && !none.cameraFailed)
         // The bubble showed, but no movie came.
         telemetry.cameraFailed = true
         #expect(document(telemetry).cameraFailed)
         // A camera written down whose movie is gone.
         telemetry.cameraFailed = nil
         telemetry.camera = .init(start: 0, bubble: StudioProject.Camera())
-        #expect(!document(telemetry).hasCamera && document(telemetry).cameraFailed)
+        let missing = document(telemetry)
+        #expect(!missing.hasCamera && missing.cameraFailed)
     }
 
-    private func document() throws -> StudioDocument {
+    private func document(
+        _ telemetry: StudioTelemetry = .init(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)]),
+        duration: Double = 4, project: StudioProject = StudioProject()
+    ) -> StudioDocument {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString)")
-        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
         return StudioDocument(
-            source: folder.appending(path: "none.mp4"), telemetry: telemetry, project: StudioProject(), duration: 4,
+            source: folder.appending(path: "none.mp4"), telemetry: telemetry, project: project, duration: duration,
             recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
         )
     }
 
-    @Test func everyChangeCanBeTakenBackAndADragAsOne() throws {
-        let document = try document()
+    @Test func everyChangeCanBeTakenBackAndADragAsOne() {
+        let document = document()
         defer { try? FileManager.default.removeItem(at: document.folder) }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
 
-        undo.beginUndoGrouping()
-        document.addZoom()
-        undo.endUndoGrouping()
+        undo.step { document.addZoom() }
         #expect(document.project.zooms.count == 1)
         #expect(undo.undoActionName == "Add Zoom")
 
@@ -151,8 +144,8 @@ struct StudioEditingTests {
     }
 
     /// Add Zoom says when it has no room rather than doing nothing: zooms filling the 4 s clip leave none.
-    @Test func addZoomSaysWhenItHasNoRoom() throws {
-        let document = try document()
+    @Test func addZoomSaysWhenItHasNoRoom() {
+        let document = document()
         defer { try? FileManager.default.removeItem(at: document.folder) }
         #expect(document.canAddZoom)
         document.addZoom()
@@ -164,7 +157,7 @@ struct StudioEditingTests {
         #expect(document.project.zooms == before)
     }
 
-    @Test func aZoomPlacedByHandBetweenTwoStretchesKeepsBothAutomaticZooms() {
+    @Test func aZoomPlacedByHandBetweenTwoStretchesKeepsBothAutomaticZooms() throws {
         // Two pairs of clicks close enough to join into one automatic zoom, and a zoom placed by hand between
         // them: turned on again, the automatic zooms go on either side of it, not away with it.
         let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString)")
@@ -182,13 +175,13 @@ struct StudioEditingTests {
         document.project.zooms = [StudioProject.Zoom(start: 2.8, end: 3.6, scale: 2, isAutomatic: false)]
         document.setAutomaticZooms(true)
         let zooms = document.project.zooms
-        #expect(zooms.count == 3, "\(zooms.map { ($0.start, $0.end, $0.isAutomatic) })")
+        try #require(zooms.count == 3, "\(zooms.map { ($0.start, $0.end, $0.isAutomatic) })")
         #expect(zooms.map(\.isAutomatic) == [true, false, true])
         #expect(abs(zooms[0].end - (1.3 + AutoZoom.hold)) < 1e-9 && abs(zooms[2].start - (4.3 - AutoZoom.leadIn)) < 1e-9)
     }
 
-    @Test func automaticZoomsAreASettingThatHoldsWithNothingToFollow() throws {
-        let document = try document()
+    @Test func automaticZoomsAreASettingThatHoldsWithNothingToFollow() {
+        let document = document()
         defer { try? FileManager.default.removeItem(at: document.folder) }
         // Nothing was clicked: the setting stays on, and places nothing.
         document.setAutomaticZooms(true)
@@ -220,50 +213,31 @@ struct StudioEditingTests {
     }
 
     @Test func resizingACutClampsToBoundsAndNeighborsAndSupportsUndo() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioCutResizeTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
-        let document = StudioDocument(
-            source: folder.appending(path: "none.mp4"), telemetry: telemetry,
-            project: StudioProject(cuts: [1.0...2.0, 4.0...5.0]), duration: 10,
-            recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
-        )
-        defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let document = document(duration: 10, project: StudioProject(cuts: [1.0...2.0, 4.0...5.0]))
+        defer { document.releasePreview(); try? FileManager.default.removeItem(at: document.folder) }
+        let undo = document.installUndoManager()
 
         // Resizing the start edge keeps the cut selected at its new lowerBound and records a named undo step.
         document.selection = .cut(1.0)
-        undo.beginUndoGrouping()
-        let widened = try #require(document.setCutEdge(at: 1.0, start: true, to: 0.5))
-        undo.endUndoGrouping()
+        let widened = try #require(undo.step { document.setCutEdge(at: 1.0, start: true, to: 0.5) })
         #expect(widened == 0.5...2.0)
         #expect(document.project.cuts == [0.5...2.0, 4.0...5.0])
         #expect(document.selection == .cut(0.5))
         #expect(undo.undoActionName == "Resize Cut")
 
         // Start clamps at 0; end clamps short of the adjacent cut so cuts never overlap or merge on drag.
-        undo.beginUndoGrouping()
-        #expect(document.setCutEdge(at: 0.5, start: true, to: -2.0) == 0.0...2.0)
-        undo.endUndoGrouping()
+        #expect(undo.step { document.setCutEdge(at: 0.5, start: true, to: -2.0) } == 0.0...2.0)
         #expect(document.selection == .cut(0.0))
 
-        undo.beginUndoGrouping()
-        let clampedToNeighbor = try #require(document.setCutEdge(at: 0.0, start: false, to: 4.5))
-        undo.endUndoGrouping()
+        let clampedToNeighbor = try #require(undo.step { document.setCutEdge(at: 0.0, start: false, to: 4.5) })
         #expect(abs(clampedToNeighbor.upperBound - (4.0 - StudioDocument.minimumCutGap)) < 1e-9)
         #expect(clampedToNeighbor.upperBound < 4.0)
 
         // Start dragged past end enforces shortestCut without moving the end; end clamps at duration.
-        undo.beginUndoGrouping()
-        let minWidth = try #require(document.setCutEdge(at: 4.0, start: true, to: 6.0))
-        undo.endUndoGrouping()
+        let minWidth = try #require(undo.step { document.setCutEdge(at: 4.0, start: true, to: 6.0) })
         #expect(abs(minWidth.lowerBound - (5.0 - StudioDocument.shortestCut)) < 1e-9 && minWidth.upperBound == 5.0)
 
-        undo.beginUndoGrouping()
-        let clampedEnd = try #require(document.setCutEdge(at: minWidth.lowerBound, start: false, to: 15.0))
-        undo.endUndoGrouping()
+        let clampedEnd = try #require(undo.step { document.setCutEdge(at: minWidth.lowerBound, start: false, to: 15.0) })
         #expect(clampedEnd.upperBound == 10.0)
 
         // Unknown cut returns nil.
@@ -281,11 +255,13 @@ struct StudioEditingTests {
         }
         document.endContinuousChange()
         undo.endUndoGrouping()
+        try #require(document.project.cuts.count == 2)
         #expect(abs(document.project.cuts[1].lowerBound - 4.2) < 1e-9)
 
         undo.undo()
         #expect(document.project.cuts == beforeDrag)
         undo.redo()
+        try #require(document.project.cuts.count == 2)
         #expect(abs(document.project.cuts[1].lowerBound - 4.2) < 1e-9)
     }
 
@@ -334,22 +310,18 @@ struct StudioEditingTests {
             hasBeenExported: false, background: { _, _ in nil }
         )
         defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
 
         #expect(document.matchesAutomaticZooms)
 
-        undo.beginUndoGrouping()
-        document.time = 5.0
-        document.addZoom()
-        undo.endUndoGrouping()
+        undo.step {
+            document.time = 5.0
+            document.addZoom()
+        }
         #expect(!document.matchesAutomaticZooms)
         #expect(document.project.zooms.count == auto.count + 1)
 
-        undo.beginUndoGrouping()
-        document.resetToAutomaticZooms()
-        undo.endUndoGrouping()
+        undo.step { document.resetToAutomaticZooms() }
         #expect(document.matchesAutomaticZooms)
         let allAutomatic = document.project.zooms.allSatisfy(\.isAutomatic)
         #expect(allAutomatic)
@@ -358,9 +330,7 @@ struct StudioEditingTests {
         undo.undo()
         #expect(document.project.zooms.count == auto.count + 1)
 
-        undo.beginUndoGrouping()
-        document.clearAllZooms()
-        undo.endUndoGrouping()
+        undo.step { document.clearAllZooms() }
         #expect(document.project.zooms.isEmpty)
         #expect(!document.project.automaticZooms)
         #expect(undo.undoActionName == "Clear All Zooms")
@@ -370,24 +340,12 @@ struct StudioEditingTests {
     }
 
     @Test func keepOnlyTrimsBothSidesInOneUndoableStep() {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioKeepOnlyTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
-        let document = StudioDocument(
-            source: folder.appending(path: "none.mp4"), telemetry: telemetry,
-            project: StudioProject(), duration: 10,
-            recordingSize: CGSize(width: 320, height: 200), folder: folder,
-            hasBeenExported: false, background: { _, _ in nil }
-        )
-        defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let document = document(duration: 10)
+        defer { document.releasePreview(); try? FileManager.default.removeItem(at: document.folder) }
+        let undo = document.installUndoManager()
 
         document.selection = .range(2.0...7.0)
-        undo.beginUndoGrouping()
-        document.keepOnly(2.0...7.0)
-        undo.endUndoGrouping()
+        undo.step { document.keepOnly(2.0...7.0) }
         #expect(document.project.cuts == [0.0...2.0, 7.0...10.0])
         #expect(document.selection == .none)
         #expect(undo.undoActionName == "Keep Only")
@@ -399,9 +357,7 @@ struct StudioEditingTests {
         document.undoManagerProvider = { nil }
         document.project.cuts = [4.0...5.0]
         document.undoManagerProvider = { undo }
-        undo.beginUndoGrouping()
-        document.keepOnly(2.0...7.0)
-        undo.endUndoGrouping()
+        undo.step { document.keepOnly(2.0...7.0) }
         #expect(document.project.cuts == [0.0...2.0, 4.0...5.0, 7.0...10.0])
 
         document.undoManagerProvider = { nil }

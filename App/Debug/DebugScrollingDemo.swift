@@ -6,6 +6,7 @@ import OMSCapture
 import OMSCore
 import OSLog
 import ScreenCaptureKit
+import Synchronization
 
 /// Scrolling capture on a window the app draws behind the desktop picture, nothing shown and nothing of the
 /// user's read: a scroll view of made-up text between two bars that stay put, scrolled step by step while the
@@ -13,6 +14,90 @@ import ScreenCaptureKit
 /// whole page between the bars.
 @MainActor
 enum DebugScrollingDemo {
+    private static func windowSource(
+        _ window: SCWindow, frame: CGRect, displayID: CGDirectDisplayID, crop: CGRect? = nil
+    ) -> ScrollingCapture.Source {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale = CGFloat(filter.pointPixelScale)
+        let rect = crop ?? filter.contentRect
+        return ScrollingCapture.Source(
+            filter: filter, sourceRect: crop, pixelWidth: Int((rect.width * scale).rounded()), pixelHeight: Int((rect.height * scale).rounded()),
+            pixelsPerPoint: scale, frame: frame, displayID: displayID
+        )
+    }
+
+    /// Reusing a label must never erase a previous replay or mix an active one's frames with this one.
+    static func replayFolder(in base: URL, name: String) throws -> URL {
+        guard !name.isEmpty, !name.contains("/"), !name.contains("\0"), name != ".", name != ".." else { throw CocoaError(.fileWriteInvalidFileName) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        var folder = base.appending(path: name, directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        } catch CocoaError.fileWriteFileExists {
+            folder = base.appending(path: "\(name)-\(UUID())", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        return folder
+    }
+
+    nonisolated static func stepName(_ step: ScrollStitcher.Step, why: String) -> String {
+        switch step {
+        case .started: "started"
+        case .unchanged: "unchanged"
+        case .scrolled(let offset): "scrolled \(offset)"
+        case .lost: "LOST (\(why))"
+        case .full: "full"
+        }
+    }
+
+    /// The stream lends its pixels only for the duration of onView. Keep the copy until its PNG has been written.
+    nonisolated struct FrameWriter: Sendable {
+        let folder: URL
+        let width: Int
+        let height: Int
+        let space: CGColorSpace
+        private let writing = DispatchQueue(label: "OhMyShot.scroll-e2e", qos: .utility, attributes: .concurrent)
+        private let group = DispatchGroup()
+        private let slots = DispatchSemaphore(value: 8)
+
+        @MainActor init(folder: URL, source: ScrollingCapture.Source) {
+            self.folder = folder
+            width = source.pixelWidth
+            height = source.pixelHeight
+            space = ScrollingCapture.colorSpace
+        }
+
+        @discardableResult
+        func enqueue(_ base: UnsafeRawPointer, bytesPerRow: Int, index: Int) -> Duration {
+            guard width > 0, height > 0, width <= bytesPerRow / 4, height <= ScrollStitcher.maximumBytes / 4 / width,
+                  let buffer = PageBuffer(byteCount: width * height * 4) else { return .zero }
+            for row in 0..<height { memcpy(buffer.baseAddress + row * width * 4, base + row * bytesPerRow, width * 4) }
+            let waiting = ContinuousClock.now
+            slots.wait()
+            let waited = ContinuousClock.now - waiting
+            group.enter()
+            writing.async {
+                defer { slots.signal(); group.leave() }
+                withExtendedLifetime(buffer) {
+                    guard let context = CGContext(
+                        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                    ), let image = context.makeImage(),
+                    let destination = CGImageDestinationCreateWithURL(
+                        folder.appending(path: String(format: "frame-%05d.png", index)) as CFURL, "public.png" as CFString, 1, nil
+                    ) else { return }
+                    CGImageDestinationAddImage(destination, image, nil)
+                    if !CGImageDestinationFinalize(destination) { Log.app.error("debug.scroll-e2e failed to write frame \(index)") }
+                }
+            }
+            return waited
+        }
+
+        func finish() async {
+            await withCheckedContinuation { continuation in group.notify(queue: .main) { continuation.resume() } }
+        }
+    }
+
     /// A bounded capture of the explicitly opened X test tab, using the production input and stitcher.
     /// Saves only in the debug snapshot folder, never to History or the clipboard.
     static func runXCheck() async {
@@ -28,11 +113,8 @@ enum DebugScrollingDemo {
             }
             let primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
             let frame = CGRect(x: target.frame.minX, y: primaryHeight - target.frame.maxY, width: target.frame.width, height: target.frame.height)
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
-            let source = ScrollingCapture.Source(filter: filter, sourceRect: nil,
-                pixelWidth: Int((filter.contentRect.width * scale).rounded()), pixelHeight: Int((filter.contentRect.height * scale).rounded()),
-                pixelsPerPoint: scale, frame: frame, displayID: CGMainDisplayID())
+            var source = windowSource(target, frame: frame, displayID: CGMainDisplayID())
+            source.diagnostics.dumpFolder = DebugHooks.snapshotDirectory
             guard let scroller = AutoScroller.debugWindow(area: frame, processID: processID, windowID: target.windowID, windowFrame: target.frame) else { return }
             let capture = ScrollingCapture(source, preview: (240, 1200))
             var started = false
@@ -44,8 +126,7 @@ enum DebugScrollingDemo {
                 if progress.step == .lost { lost += 1 }
                 if progress.lostInARow >= 2 { scroller.stop() }
             }
-            ScrollingCapture.debugDumpFolder = DebugHooks.snapshotDirectory
-            defer { ScrollingCapture.debugDumpFolder = nil; scroller.stop() }
+            defer { scroller.stop() }
             try await capture.start()
             try? await Task.sleep(for: .seconds(4))
             scroller.stop()
@@ -71,9 +152,6 @@ enum DebugScrollingDemo {
         title: String, processID wanted: pid_t?, label: String, seconds: Double, speed: Double, window: Bool, top: CGFloat, driver: String, stopsWhenLost: Bool,
         dumps: Bool, capturer: ScreenCapturer, layout: DisplayLayout
     ) async {
-        let folder = DebugHooks.snapshotDirectory.appending(path: "scroll-e2e-\(label)", directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let target = content.windows.first(where: {
@@ -86,6 +164,10 @@ enum DebugScrollingDemo {
             let primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
             // SCWindow frames are in Core Graphics' global space: points, y down from the primary display's top.
             let windowFrame = target.frame
+            guard top >= 0, top < windowFrame.height else {
+                Log.app.error("debug.scroll-e2e invalid window crop")
+                return
+            }
             let areaCG = CGRect(x: windowFrame.minX, y: windowFrame.minY + top, width: windowFrame.width, height: windowFrame.height - top)
             let area = CGRect(x: areaCG.minX, y: primaryHeight - areaCG.maxY, width: areaCG.width, height: areaCG.height)
             guard let display = layout.displays.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) }) else {
@@ -103,64 +185,30 @@ enum DebugScrollingDemo {
             }
             var source: ScrollingCapture.Source
             if window {
-                let filter = SCContentFilter(desktopIndependentWindow: target)
-                let scale = CGFloat(filter.pointPixelScale)
                 let rect = CGRect(x: 0, y: top, width: windowFrame.width, height: windowFrame.height - top)
-                source = ScrollingCapture.Source(
-                    filter: filter, sourceRect: rect, pixelWidth: Int((rect.width * scale).rounded()), pixelHeight: Int((rect.height * scale).rounded()),
-                    pixelsPerPoint: scale, frame: area, displayID: CGMainDisplayID()
-                )
+                source = windowSource(target, frame: area, displayID: CGMainDisplayID(), crop: rect)
             } else {
                 source = try await capturer.scrollingSource(for: area, on: display)
             }
             // As a window chosen with Space: its rounded corners the area shares, filled.
             source.corners = await capturer.windowCorners(for: source.frame, on: display, layout: layout, windowID: target.windowID)
 
-            // Every view as PNG, written off the stream's queue, at most 8 at a time.
-            let writing = DispatchQueue(label: "OhMyShot.scroll-e2e", qos: .utility, attributes: .concurrent)
-            let group = DispatchGroup()
-            let slots = DispatchSemaphore(value: 8)
-            let space = ScrollingCapture.colorSpace
-            let width = source.pixelWidth, height = source.pixelHeight
-            /// Touched on the stream's queue only, and read once the capture has finished.
-            nonisolated final class Record: @unchecked Sendable {
+            let folder = try replayFolder(in: DebugHooks.snapshotDirectory, name: "scroll-e2e-\(label)")
+            let writer = FrameWriter(folder: folder, source: source)
+            nonisolated struct Record: Sendable {
                 var steps: [String] = []
                 var skips: [String: Int] = [:]
             }
-            let record = Record()
-            ScrollingCapture.debugViewSink = { @Sendable base, bytesPerRow, step, why in
-                let index = record.steps.count
-                let name: String = switch step {
-                case .started: "started"
-                case .unchanged: "unchanged"
-                case .scrolled(let offset): "scrolled \(offset)"
-                case .lost: "LOST (\(why))"
-                case .full: "full"
+            let record = Mutex(Record())
+            source.diagnostics.onView = { @Sendable base, bytesPerRow, step, why in
+                let index = record.withLock { state in
+                    let index = state.steps.count
+                    state.steps.append("\(index) \(stepName(step, why: why))")
+                    return index
                 }
-                record.steps.append("\(index) \(name)")
-                guard dumps else { return }
-                nonisolated(unsafe) let buffer = UnsafeMutableRawPointer.allocate(byteCount: width * height * 4, alignment: 64)
-                for row in 0..<height { memcpy(buffer + row * width * 4, base + row * bytesPerRow, width * 4) }
-                slots.wait()
-                group.enter()
-                writing.async {
-                    defer { buffer.deallocate(); slots.signal(); group.leave() }
-                    guard let context = CGContext(
-                        data: buffer, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                    ), let image = context.makeImage(),
-                    let destination = CGImageDestinationCreateWithURL(
-                        folder.appending(path: String(format: "frame-%05d.png", index)) as CFURL, "public.png" as CFString, 1, nil
-                    ) else { return }
-                    CGImageDestinationAddImage(destination, image, nil)
-                    CGImageDestinationFinalize(destination)
-                }
+                if dumps { writer.enqueue(base, bytesPerRow: bytesPerRow, index: index) }
             }
-            ScrollingCapture.debugSkipSink = { @Sendable reason in record.skips[reason, default: 0] += 1 }
-            defer {
-                ScrollingCapture.debugViewSink = nil
-                ScrollingCapture.debugSkipSink = nil
-            }
+            source.diagnostics.onSkip = { @Sendable reason in record.withLock { $0.skips[reason, default: 0] += 1 } }
 
             let capture = ScrollingCapture(source, preview: (240, 1200))
             var scroller: AutoScroller?
@@ -192,19 +240,19 @@ enum DebugScrollingDemo {
             try? await Task.sleep(for: .milliseconds(300))
             let picture = await capture.finish()
             let summary = await capture.summary()
-            await withCheckedContinuation { continuation in group.notify(queue: .main) { continuation.resume() } }
+            await writer.finish()
             if let picture { try await ImageExporter.write(picture, to: folder.appending(path: "picture.png"), format: .png) }
-            let steps = record.steps
+            let (steps, skips) = record.withLock { ($0.steps, $0.skips) }
             // The corners filled come first, as a replay takes what the capture was told before the first view.
             let told = source.corners.map { ["- \($0.description)"] } ?? []
             try (told + steps).joined(separator: "\n").write(to: folder.appending(path: "steps.txt"), atomically: true, encoding: .utf8)
             let counts = Dictionary(grouping: steps.map { $0.split(separator: " ").dropFirst().first.map(String.init) ?? "" }, by: { $0 }).mapValues(\.count)
             let lost = steps.filter { $0.contains("LOST") }.prefix(12).joined(separator: " | ")
             Log.app.notice("""
-            debug.scroll-e2e \(label, privacy: .public): source \(width)x\(height) px over \(Int(area.width))x\(Int(area.height)) pt (\(window ? "window" : "area", privacy: .public)), \
+            debug.scroll-e2e \(label, privacy: .public): source \(source.pixelWidth)x\(source.pixelHeight) px over \(Int(area.width))x\(Int(area.height)) pt (\(window ? "window" : "area", privacy: .public)), \
             driver \(driver, privacy: .public) started \(started), took over \(tookOver.joined(separator: ","), privacy: .public); picture \(picture?.width ?? 0)x\(picture?.height ?? 0); \
             steps \(counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "), privacy: .public); \
-            skipped \(record.skips.map { "\($0.key)=\($0.value)" }.joined(separator: " "), privacy: .public); last progress \(progressLine, privacy: .public); \(summary, privacy: .public); lost: \(lost, privacy: .public); folder \(folder.path, privacy: .public)
+            skipped \(skips.map { "\($0.key)=\($0.value)" }.joined(separator: " "), privacy: .public); last progress \(progressLine, privacy: .public); \(summary, privacy: .public); lost: \(lost, privacy: .public); folder \(folder.path, privacy: .public)
             """)
         } catch {
             Log.app.error("debug.scroll-e2e failed: \(String(describing: error), privacy: .public)")
@@ -221,9 +269,7 @@ enum DebugScrollingDemo {
         title: String, processID wanted: pid_t?, label: String, seconds: Double, top: CGFloat, dumps: Bool,
         coordinator: ScrollingCaptureCoordinator, layout: DisplayLayout
     ) async {
-        let folder = DebugHooks.snapshotDirectory.appending(path: "scroll-e2e-flow-\(label)", directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard !coordinator.isCapturing else { return }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let target = content.windows.first(where: {
@@ -235,83 +281,52 @@ enum DebugScrollingDemo {
             }
             let primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
             let windowFrame = target.frame
+            guard top >= 0, top < windowFrame.height else {
+                Log.app.error("debug.scroll-e2e invalid window crop")
+                return
+            }
             let area = CGRect(x: windowFrame.minX, y: primaryHeight - windowFrame.maxY, width: windowFrame.width, height: windowFrame.height - top)
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
             let rect = CGRect(x: 0, y: top, width: windowFrame.width, height: windowFrame.height - top)
-            let source = ScrollingCapture.Source(
-                filter: filter, sourceRect: rect, pixelWidth: Int((rect.width * scale).rounded()), pixelHeight: Int((rect.height * scale).rounded()),
-                pixelsPerPoint: scale, frame: area, displayID: CGMainDisplayID()
-            )
+            var source = windowSource(target, frame: area, displayID: CGMainDisplayID(), crop: rect)
             guard let display = layout.displays.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) }) ?? layout.primary else { return }
-            /// Touched on the stream's queue only, and read once the capture has finished.
-            nonisolated final class Record: @unchecked Sendable {
+            guard !coordinator.isCapturing else { return }
+            let folder = try replayFolder(in: DebugHooks.snapshotDirectory, name: "scroll-e2e-flow-\(label)")
+            let writer = FrameWriter(folder: folder, source: source)
+            nonisolated struct Record: Sendable {
                 var steps: [String] = []
                 var views = 0
             }
-            let record = Record()
-            let writing = DispatchQueue(label: "OhMyShot.scroll-e2e-flow", qos: .utility, attributes: .concurrent)
-            let group = DispatchGroup()
-            let slots = DispatchSemaphore(value: 8)
-            let space = ScrollingCapture.colorSpace
-            let width = source.pixelWidth, height = source.pixelHeight
-            // When each view was taken in, and how long writing the views held the capture up, to tell a page standing
-            // still from the check itself.
+            let record = Mutex(Record())
             let began = ContinuousClock.now
-            ScrollingCapture.debugViewSink = { @Sendable base, bytesPerRow, step, why in
-                let index = record.views
-                record.views += 1
-                let name: String = switch step {
-                case .started: "started"
-                case .unchanged: "unchanged"
-                case .scrolled(let offset): "scrolled \(offset)"
-                case .lost: "LOST (\(why))"
-                case .full: "full"
+            source.diagnostics.onView = { @Sendable base, bytesPerRow, step, why in
+                let index = record.withLock { state in
+                    let index = state.views
+                    state.views += 1
+                    state.steps.append("\(index) \(stepName(step, why: why)) t=\(Int((ContinuousClock.now - began) / .milliseconds(1)))")
+                    return index
                 }
-                record.steps.append("\(index) \(name) t=\(Int((ContinuousClock.now - began) / .milliseconds(1)))")
                 guard dumps else { return }
-                nonisolated(unsafe) let buffer = UnsafeMutableRawPointer.allocate(byteCount: width * height * 4, alignment: 64)
-                for row in 0..<height { memcpy(buffer + row * width * 4, base + row * bytesPerRow, width * 4) }
-                let waiting = ContinuousClock.now
-                slots.wait()
-                let waited = ContinuousClock.now - waiting
-                if waited > .milliseconds(20) { record.steps.append("# view \(index) waited \(Int(waited / .milliseconds(1))) ms to be written") }
-                group.enter()
-                writing.async {
-                    defer { buffer.deallocate(); slots.signal(); group.leave() }
-                    guard let context = CGContext(
-                        data: buffer, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                    ), let image = context.makeImage(),
-                    let destination = CGImageDestinationCreateWithURL(
-                        folder.appending(path: String(format: "frame-%05d.png", index)) as CFURL, "public.png" as CFString, 1, nil
-                    ) else { return }
-                    CGImageDestinationAddImage(destination, image, nil)
-                    CGImageDestinationFinalize(destination)
-                }
+                let waited = writer.enqueue(base, bytesPerRow: bytesPerRow, index: index)
+                if waited > .milliseconds(20) { record.withLock { $0.steps.append("# view \(index) waited \(Int(waited / .milliseconds(1))) ms to be written") } }
             }
-            ScrollingCapture.debugEventSink = { @Sendable event in record.steps.append("- \(event)") }
-            defer {
-                ScrollingCapture.debugViewSink = nil
-                ScrollingCapture.debugEventSink = nil
-            }
-            coordinator.debugAutoScrollTarget = (processID, target.windowID, windowFrame)
-            defer { coordinator.debugAutoScrollTarget = nil }
+            source.diagnostics.onEvent = { @Sendable event in record.withLock { $0.steps.append("- \(event)") } }
             let started = ContinuousClock.now
-            await coordinator.debugStart(source, on: display, savingTo: folder, autoScrolls: true, cornersOf: target.windowID)
+            guard let demo = await coordinator.debugStart(
+                source, on: display, savingTo: folder, autoScrolls: true, cornersOf: target.windowID, target: (processID, target.windowID, windowFrame)
+            ) else { return }
             var ranAt: ContinuousClock.Instant?
             var stoppedAt: ContinuousClock.Instant?
-            while ContinuousClock.now - started < .seconds(seconds) {
+            while !Task.isCancelled, ContinuousClock.now - started < .seconds(seconds) {
                 try? await Task.sleep(for: .milliseconds(250))
-                if coordinator.debugAutoScrolling { ranAt = ranAt ?? .now } else if ranAt != nil, stoppedAt == nil { stoppedAt = .now }
+                guard let scrolling = coordinator.debugAutoScrolling(demo) else { return }
+                if scrolling { ranAt = ranAt ?? .now } else if ranAt != nil, stoppedAt == nil { stoppedAt = .now }
                 // Stopped by itself: Done a moment later, once the content has settled.
                 if let stoppedAt, ContinuousClock.now - stoppedAt > .milliseconds(1500) { break }
             }
             let ran = ranAt.map { (stoppedAt ?? .now) - $0 } ?? .zero
-            coordinator.finish()
-            try? await Task.sleep(for: .milliseconds(1500))
-            await withCheckedContinuation { continuation in group.notify(queue: .main) { continuation.resume() } }
-            let steps = record.steps
+            guard await coordinator.debugFinish(demo) else { return }
+            await writer.finish()
+            let steps = record.withLock { $0.steps }
             try steps.joined(separator: "\n").write(to: folder.appending(path: "steps.txt"), atomically: true, encoding: .utf8)
             let counts = Dictionary(grouping: steps.filter { !$0.hasPrefix("- ") && !$0.hasPrefix("# ") }.map { $0.split(separator: " ").dropFirst().first.map(String.init) ?? "" }, by: { $0 })
                 .mapValues(\.count)
@@ -347,13 +362,51 @@ enum DebugScrollingDemo {
         /// with their post, stick below the header while it scrolls on, and are pushed out by its end; and right of
         /// the page a timeline that never moves, `timeline` of the view's height, its handle creeping as the page
         /// scrolls. Steps vary as a trackpad's do. No footer.
-        var forum = false
+        var wantsForum = false
+        var forum: Bool { wantsForum && !horizontal }
         var timeline: CGFloat = 0.3
+        static let sidebarWidth: CGFloat = 160
+        static let timelineWidth: CGFloat = 120
+
+        var isValid: Bool {
+            guard step.isFinite, step >= 1, interval >= 0, header >= 0, footer >= 0,
+                  (1...8192).contains(size.width), (1...8192).contains(size.height) else { return false }
+            if horizontal { return size.width > header + footer }
+            let reserved = forum ? Self.sidebarWidth + Self.timelineWidth : sidebar ? Self.sidebarWidth : 0
+            return size.width > reserved && size.height > header + (forum ? 0 : footer)
+        }
+
+        func positions(until end: CGFloat, jumpDistance: CGFloat) -> [CGFloat] {
+            guard step >= 1, step.isFinite, end.isFinite, end > 0 else { return [] }
+            var offset: CGFloat = 0
+            var positions: [CGFloat] = []
+            var random = DemoRandom(seed: 5)
+            while offset < end {
+                // A one-point forum step may round down to zero.
+                let advance = forum ? max(1, (step * (0.4 + CGFloat(random(0...119)) / 100)).rounded()) : step
+                let next = min(offset + advance, end)
+                guard next > offset else { break }
+                offset = next
+                positions.append(offset)
+            }
+            if jump, positions.count > 8 {
+                let middle = positions.count / 2
+                positions.insert(contentsOf: [min(positions[middle] + jumpDistance, end), positions[middle]], at: middle + 1)
+            }
+            if back {
+                var position = end
+                while position > end * 0.6 {
+                    let next = max(0, position - step)
+                    guard next < position else { break }
+                    position = next
+                    positions.append(position)
+                }
+            }
+            return positions
+        }
     }
 
     static func run(_ options: Options) async {
-        ScrollingCapture.debugDumpFolder = DebugHooks.snapshotDirectory
-        defer { ScrollingCapture.debugDumpFolder = nil }
         let window = DemoWindow(options)
         window.orderFront(nil)
         defer { window.letGo() }
@@ -365,13 +418,9 @@ enum DebugScrollingDemo {
                 Log.app.error("debug.scroll-demo no window \(window.windowNumber, privacy: .public)")
                 return
             }
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
-            let source = ScrollingCapture.Source(
-                filter: filter, sourceRect: nil, pixelWidth: Int((filter.contentRect.width * scale).rounded()),
-                pixelHeight: Int((filter.contentRect.height * scale).rounded()), pixelsPerPoint: scale, frame: window.frame,
-                displayID: CGMainDisplayID()
-            )
+            var source = windowSource(target, frame: window.frame, displayID: CGMainDisplayID())
+            source.diagnostics.dumpFolder = DebugHooks.snapshotDirectory
+            let scale = source.pixelsPerPoint
             let capture = ScrollingCapture(source, preview: (240, 1200))
             var lost = 0
             var previews = 0
@@ -398,14 +447,7 @@ enum DebugScrollingDemo {
                 return
             }
             let reference = window.reference()
-            let skipped = options.scrollBars ? Int((18 * scale).rounded()) : 0
-            var comparison = reference.map { compare(picture, $0, skippingEnd: skipped, horizontal: options.horizontal) } ?? "no reference"
-            if options.forum, let reference {
-                // The timeline's column apart: whether it was taken for a column that stays put decides it.
-                let timeline = window.timelineColumns(scale: scale)
-                comparison = "page and sidebar: " + compare(picture, reference, skippingEnd: 0, horizontal: false, columns: 0 ..< timeline.lowerBound)
-                    + "; timeline column: " + compare(picture, reference, skippingEnd: 0, horizontal: false, columns: timeline)
-            }
+            let comparison = reference.map { compare(picture, $0, options: options, scale: scale) } ?? "no reference"
             try FileManager.default.createDirectory(at: DebugHooks.snapshotDirectory, withIntermediateDirectories: true)
             try await ImageExporter.write(picture, to: DebugHooks.snapshotDirectory.appending(path: "scroll-demo.png"), format: .png)
             if let reference {
@@ -429,30 +471,58 @@ enum DebugScrollingDemo {
         do {
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
-            let filter = SCContentFilter(desktopIndependentWindow: target)
-            let scale = CGFloat(filter.pointPixelScale)
-            let source = ScrollingCapture.Source(
-                filter: filter, sourceRect: nil, pixelWidth: Int((filter.contentRect.width * scale).rounded()),
-                pixelHeight: Int((filter.contentRect.height * scale).rounded()), pixelsPerPoint: scale, frame: window.frame, displayID: display.id
-            )
-            await coordinator.debugStart(source, on: display, savingTo: DebugHooks.snapshotDirectory, appearance: NSAppearance(named: dark ? .darkAqua : .aqua))
+            let source = windowSource(target, frame: window.frame, displayID: display.id)
+            guard let demo = await coordinator.debugStart(
+                source, on: display, savingTo: DebugHooks.snapshotDirectory, appearance: NSAppearance(named: dark ? .darkAqua : .aqua)
+            ) else { return }
             try? await Task.sleep(for: .milliseconds(300))
             await window.scrollThrough(options) {
-                await render(coordinator.debugPanelWindow, "scroll-panel")
+                guard let panel = coordinator.debugPanelWindow(demo) else { return }
+                await render(panel, "scroll-panel")
             }
             try? await Task.sleep(for: .milliseconds(500))
-            coordinator.finish()
-            try? await Task.sleep(for: .milliseconds(1500))
+            _ = await coordinator.debugFinish(demo)
         } catch {
             Log.app.error("debug.scroll-flow failed: \(String(describing: error), privacy: .public)")
         }
     }
 
-    /// A long scrolling capture made up in memory, nothing shown and nothing read: views `width` × `height` pixels
-    /// of a page `length` pixels long beside a sidebar that never moves, scrolled 96 to 128 pixels a view, through
-    /// the stitcher capped at `maxMB`, then the picture, its PNG, and the card's thumbnail, as a capture's
-    /// delivery makes them. Logs how long each took and the app's footprint at each; nothing is kept.
-    static func runLong(width: Int, height: Int, length: Int, maxMB: Int) async {
+    nonisolated struct LongPage: Sendable {
+        let width: Int
+        let height: Int
+        let length: Int
+        let maxBytes: Int
+
+        init?(width: Int, height: Int, length: Int, maxMB: Int) {
+            // The sidebar takes 640 columns, followed by 24 two-pixel row markers starting at 700.
+            guard (748...ScrollStitcher.maximumLength).contains(width),
+                  (1...ScrollStitcher.maximumLength).contains(height),
+                  height <= ScrollStitcher.maximumBytes / 4 / width,
+                  length >= height, length <= 1 << 24, maxMB > 0 else { return nil }
+            self.width = width
+            self.height = height
+            self.length = length
+            maxBytes = min(maxMB, ScrollStitcher.maximumBytes >> 20) << 20
+        }
+
+        /// The first view is part of the timed work, even when it immediately reaches the memory limit.
+        func stitch(_ add: (Int) -> ScrollStitcher.Step) -> (views: Int, lost: Int, full: Bool) {
+            var offset = 0, step = 96, views = 0, lost = 0
+            while true {
+                let result = add(offset)
+                views += 1
+                if result == .lost { lost += 1 }
+                guard result != .full, step <= length - height - offset else { return (views, lost, result == .full) }
+                offset += step
+                step = 96 + (step * 7 + 13) % 33
+            }
+        }
+    }
+
+    /// A long scrolling capture made up in memory through the stitcher, PNG and card thumbnail.
+    /// Logs how long each took and the app's footprint at each. Nothing is kept.
+    static func runLong(_ page: LongPage) async {
+        let width = page.width, height = page.height
         let before = Memory.footprint()
         // The footprint at its highest while each part runs.
         let peak = PeakWatch()
@@ -466,11 +536,7 @@ enum DebugScrollingDemo {
                   let viewBuffer = PageBuffer(byteCount: lineBytes * height) else { return "no memory" }
             let tile = UnsafeMutableBufferPointer(start: tileBuffer.bound(to: UInt32.self, count: width * tileRows), count: width * tileRows)
             tile.update(repeating: 0xFFFF_FFFF)
-            var seed: UInt64 = 17
-            func random(_ range: ClosedRange<Int>) -> Int {
-                seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
-            }
+            var random = DemoRandom(seed: 17)
             var top = 8
             while top + 30 < tileRows {
                 var x = 760 + random(0...40)
@@ -503,23 +569,14 @@ enum DebugScrollingDemo {
             }
             let space = CGColorSpace(name: CGColorSpace.displayP3)!
             var stitcher: ScrollStitcher? = ScrollStitcher(
-                width: width, height: height, pixelsPerPoint: 2, colorSpace: space, maxBytes: maxMB << 20
+                width: width, height: height, pixelsPerPoint: 2, colorSpace: space, maxBytes: page.maxBytes
             )
-            var offset = 0, views = 0, lost = 0, full = false
-            var step = 96
             let started = ContinuousClock.now
-            fill(at: 0)
-            _ = stitcher?.add(view, bytesPerRow: lineBytes)
-            while offset + step + height <= length, !full {
-                offset += step
-                step = 96 + (step * 7 + 13) % 33
-                fill(at: offset)
-                switch stitcher?.add(view, bytesPerRow: lineBytes) {
-                case .lost: lost += 1
-                case .full: full = true
-                default: break
+            let (views, lost, full) = withExtendedLifetime((tileBuffer, sidebarBuffer, viewBuffer)) {
+                page.stitch { offset in
+                    fill(at: offset)
+                    return stitcher?.add(view, bytesPerRow: lineBytes) ?? .full
                 }
-                views += 1
             }
             let stitched = ContinuousClock.now - started
             let stitchingPeak = peak.take()
@@ -530,7 +587,7 @@ enum DebugScrollingDemo {
             stitcher = nil
             let picturePeak = peak.take()
             let afterStitcher = Memory.footprint()
-            guard let image = picture else { return "no picture: \(summary)" }
+            guard let image = picture else { return "no picture from \(views) views: \(summary)" }
             let encoding = ContinuousClock.now
             var png: Data? = try? await ImageExporter.encode(image, as: .png)
             let encoded = ContinuousClock.now - encoding
@@ -544,7 +601,7 @@ enum DebugScrollingDemo {
             picture = nil
             png = nil
             let mb = { (value: UInt64) in value / 1_048_576 }
-            return "\(size) from \(views) views (\(lost) lost\(full ? ", full" : "")), \(summary); stitched in \(stitched) (\(stitched / max(views, 1)) a view), footprint at most \(mb(stitchingPeak)) MB; picture in \(made), at most \(mb(picturePeak)) MB, \(mb(afterStitcher)) MB once the stitcher went; PNG \(bytes / 1_048_576) MB in \(encoded), at most \(mb(encodingPeak)) MB; thumbnail \(thumbnail?.width ?? 0)x\(thumbnail?.height ?? 0) in \(thumbnailed), at most \(mb(thumbnailPeak)) MB"
+            return "\(size) from \(views) views (\(lost) lost\(full ? ", full" : "")), \(summary); stitched in \(stitched) (\(stitched / views) a view), footprint at most \(mb(stitchingPeak)) MB; picture in \(made), at most \(mb(picturePeak)) MB, \(mb(afterStitcher)) MB once the stitcher went; PNG \(bytes / 1_048_576) MB in \(encoded), at most \(mb(encodingPeak)) MB; thumbnail \(thumbnail?.width ?? 0)x\(thumbnail?.height ?? 0) in \(thumbnailed), at most \(mb(thumbnailPeak)) MB"
         }.value
         try? await Task.sleep(for: .milliseconds(500))
         peak.stop()
@@ -587,9 +644,8 @@ enum DebugScrollingDemo {
     }
 
     /// How two pictures of the same page differ: lines (rows, or columns sideways) past a small tolerance, and
-    /// the largest difference, leaving out `skippingEnd` pixels where a scroll bar shows at the end of each line;
-    /// only `columns` of each row, when given.
-    private static func compare(_ picture: CGImage, _ reference: CGImage, skippingEnd: Int, horizontal: Bool, columns: Range<Int>? = nil) -> String {
+    /// the largest difference. A vertical forum reports the fixed timeline separately from the rest of the page.
+    static func compare(_ picture: CGImage, _ reference: CGImage, options: Options, scale: CGFloat) -> String {
         guard picture.width == reference.width, picture.height == reference.height else { return "sizes differ" }
         let width = picture.width, height = picture.height
         func pixels(_ image: CGImage) -> [UInt8] {
@@ -604,28 +660,52 @@ enum DebugScrollingDemo {
             return bytes
         }
         let a = pixels(picture), b = pixels(reference)
-        let lines = horizontal ? width : height
-        var differing = 0
-        var largest = 0
-        var first: Int?
-        var last = 0
-        for line in 0..<lines {
-            var worst = 0
-            let across = horizontal ? height - skippingEnd : width - skippingEnd
-            for position in columns ?? 0..<max(across, 0) {
-                let (x, y) = horizontal ? (line, position) : (position, line)
-                let index = (y * width + x) * 4
-                for channel in 0..<3 { worst = max(worst, abs(Int(a[index + channel]) - Int(b[index + channel]))) }
+        let horizontal = options.horizontal
+        func differences(in columns: Range<Int>) -> String {
+            let lines = horizontal ? width : height
+            var differing = 0
+            var largest = 0
+            var first: Int?
+            var last = 0
+            for line in 0..<lines {
+                var worst = 0
+                for position in columns {
+                    let (x, y) = horizontal ? (line, position) : (position, line)
+                    let index = (y * width + x) * 4
+                    for channel in 0..<3 { worst = max(worst, abs(Int(a[index + channel]) - Int(b[index + channel]))) }
+                }
+                largest = max(largest, worst)
+                if worst > 24 {
+                    differing += 1
+                    if first == nil { first = line }
+                    last = line
+                }
             }
-            largest = max(largest, worst)
-            if worst > 24 {
-                differing += 1
-                if first == nil { first = line }
-                last = line
-            }
+            return "\(differing) of \(lines) lines differ past 24\(first.map { " (\($0)…\(last))" } ?? ""), largest difference \(largest)"
         }
-        return "\(differing) of \(lines) lines differ past 24\(first.map { " (\($0)…\(last))" } ?? ""), largest difference \(largest)"
+        if options.forum {
+            let boundary = min(width, max(0, Int(((options.size.width - Options.timelineWidth) * scale).rounded())))
+            return "page and sidebar: " + differences(in: 0..<boundary) + "; timeline column: " + differences(in: boundary..<width)
+        }
+        let skipped = options.scrollBars ? Int((18 * scale).rounded()) : 0
+        return differences(in: 0..<max(0, (horizontal ? height : width) - skipped))
     }
+}
+
+nonisolated private struct DemoRandom {
+    var seed: UInt64
+
+    mutating func callAsFunction(_ range: ClosedRange<Int>) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
+    }
+}
+
+private func demoBitmap(width: Int, height: Int) -> CGContext? {
+    CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    )
 }
 
 /// A borderless window behind the desktop picture: a bar, a scroll view of made-up text, a bar; or a forum.
@@ -644,15 +724,13 @@ private final class DemoWindow: NSWindow {
     private var avatars: [AvatarView] = []
     private let timeline = TimelineView()
     private var firstTimeline: CGImage?
-    private static let sidebarWidth: CGFloat = 160
-    private static let timelineWidth: CGFloat = 120
 
     init(_ options: DebugScrollingDemo.Options) {
         self.options = options
         let size = options.size
-        let forum = options.forum && !options.horizontal
-        let side = (options.sidebar || forum) && !options.horizontal ? Self.sidebarWidth : 0
-        let right = forum ? Self.timelineWidth : 0
+        let forum = options.forum
+        let side = (options.sidebar || forum) && !options.horizontal ? DebugScrollingDemo.Options.sidebarWidth : 0
+        let right = forum ? DebugScrollingDemo.Options.timelineWidth : 0
         posts = forum ? ForumPost.layout(height: 3200) : []
         page = PageView(frame: options.horizontal
             ? CGRect(x: 0, y: 0, width: 4200, height: size.height)
@@ -712,16 +790,11 @@ private final class DemoWindow: NSWindow {
         contentView = content
     }
 
-    /// The timeline's columns in the picture, in pixels.
-    func timelineColumns(scale: CGFloat) -> Range<Int> {
-        Int(((options.size.width - Self.timelineWidth) * scale).rounded()) ..< Int((options.size.width * scale).rounded())
-    }
-
     /// Puts the forum's avatars and the timeline's handle where they are with the page scrolled to `offset`: an
     /// avatar where its post begins, stuck 6 points below the header while its post goes on under it, pushed out
     /// by its post's end.
     private func arrange(offset: CGFloat) {
-        guard options.forum, !options.horizontal else { return }
+        guard options.forum else { return }
         for (avatar, post) in zip(avatars, posts) {
             let top = min(max(post.top + 8 - offset, 6), post.top + post.height - offset - AvatarView.size)
             avatar.frame = CGRect(x: 10, y: top, width: AvatarView.size, height: AvatarView.size)
@@ -742,29 +815,9 @@ private final class DemoWindow: NSWindow {
     func scrollThrough(_ options: DebugScrollingDemo.Options, halfway: (() async -> Void)? = nil) async {
         let clip = scrollView.contentView
         let end = options.horizontal ? page.frame.width - clip.bounds.width : page.frame.height - clip.bounds.height
-        var offset: CGFloat = 0
-        var positions: [CGFloat] = []
-        // A forum is scrolled in steps that vary, as a trackpad's do.
-        var seed: UInt64 = 5
-        while offset < end {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            let step = options.forum ? (options.step * (0.4 + Double((seed >> 33) % 120) / 100)).rounded() : options.step
-            offset = min(offset + step, end)
-            positions.append(offset)
-        }
-        if options.jump, positions.count > 8 {
-            // Far past the view and back to where it was.
-            let middle = positions.count / 2
-            positions.insert(contentsOf: [min(positions[middle] + 3 * clip.bounds.height, end), positions[middle]], at: middle + 1)
-        }
-        if options.back {
-            var back = end
-            while back > end * 0.6 {
-                back -= options.step
-                positions.append(back)
-            }
-        }
+        let positions = options.positions(until: end, jumpDistance: 3 * clip.bounds.height)
         for (index, position) in positions.enumerated() {
+            if Task.isCancelled { return }
             if index == positions.count / 2 { await halfway?() }
             let point = options.horizontal ? NSPoint(x: position, y: 0) : NSPoint(x: 0, y: position)
             clip.scroll(to: point)
@@ -778,7 +831,7 @@ private final class DemoWindow: NSWindow {
     /// The window's own drawing of what the picture should be: the bars around the whole page; with the
     /// sidebar, the sidebar and the badge once, as the first view showed them, and the sidebar's ground below.
     func reference() -> CGImage? {
-        if options.forum, !options.horizontal {
+        if options.forum {
             return forumReference()
         }
         guard let header = image(of: header), let page = page.picture, let footer = image(of: footer) else { return nil }
@@ -786,10 +839,7 @@ private final class DemoWindow: NSWindow {
             let scale = backingScaleFactor
             let width = side.width + page.width
             let height = header.height + page.height + footer.height
-            guard let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            ) else { return nil }
+            guard let context = demoBitmap(width: width, height: height) else { return nil }
             // y up: the footer at the bottom, the page over the rest, the sidebar beside its top.
             context.setFillColor(CGColor(gray: 1, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -804,10 +854,7 @@ private final class DemoWindow: NSWindow {
         let horizontal = options.horizontal
         let width = horizontal ? header.width + page.width + footer.width : page.width
         let height = horizontal ? page.height : header.height + page.height + footer.height
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
+        guard let context = demoBitmap(width: width, height: height) else { return nil }
         if horizontal {
             context.draw(header, in: CGRect(x: 0, y: 0, width: header.width, height: header.height))
             context.draw(page, in: CGRect(x: header.width, y: 0, width: page.width, height: page.height))
@@ -828,10 +875,7 @@ private final class DemoWindow: NSWindow {
         let scale = backingScaleFactor
         let width = side.width + page.width + timeline.width
         let height = header.height + page.height
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
+        guard let context = demoBitmap(width: width, height: height) else { return nil }
         // y up: the page under the header, the sidebar and the timeline beside its top.
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -889,10 +933,7 @@ private final class AvatarView: NSView {
     init(index: Int, letter: Bool, scale: CGFloat) {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
         let pixels = Int(Self.size * scale)
-        let context = CGContext(
-            data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        )
+        let context = demoBitmap(width: pixels, height: pixels)
         if let context {
             let bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
             context.setFillColor(CGColor(gray: 1, alpha: 1))
@@ -952,10 +993,7 @@ private final class TimelineView: NSView {
         super.init(frame: frame)
         let scale = NSScreen.screens.first?.backingScaleFactor ?? 2
         let size = CGSize(width: Self.handleSize.width * scale, height: Self.handleSize.height * scale)
-        if let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) {
+        if let context = demoBitmap(width: Int(size.width), height: Int(size.height)) {
             context.setFillColor(CGColor(gray: 1, alpha: 1))
             context.fill(CGRect(origin: .zero, size: size))
             context.setFillColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 0.9, alpha: 1))
@@ -1001,10 +1039,7 @@ private final class TimelineView: NSView {
     func picture(scale: CGFloat) -> CGImage? {
         guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
         cacheDisplay(in: bounds, to: bitmap)
-        guard let still = bitmap.cgImage, let handlePicture, let context = CGContext(
-            data: nil, width: still.width, height: still.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
+        guard let still = bitmap.cgImage, let handlePicture, let context = demoBitmap(width: still.width, height: still.height) else { return nil }
         context.draw(still, in: CGRect(x: 0, y: 0, width: still.width, height: still.height))
         // y up in the context: the handle's frame counts from the top.
         let frame = handle.frame
@@ -1107,10 +1142,7 @@ private final class PageView: NSView {
 
     private static func drawForum(size: CGSize, scale: CGFloat, posts: [ForumPost]) -> CGImage? {
         let width = Int(size.width * scale), height = Int(size.height * scale)
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
+        guard let context = demoBitmap(width: width, height: height) else { return nil }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.translateBy(x: 0, y: CGFloat(height))
@@ -1124,11 +1156,7 @@ private final class PageView: NSView {
             .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor(white: 0.15, alpha: 1),
         ]).draw(at: CGPoint(x: 30, y: 24))
         let words = "the forum keeps scrolling while every post is read once and the picture grows at its end 2026 42 3.14 reply quote".split(separator: " ")
-        var seed: UInt64 = 33
-        func random(_ range: ClosedRange<Int>) -> Int {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
-        }
+        var random = DemoRandom(seed: 33)
         let text: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 0.1, alpha: 1)]
         for (index, post) in posts.enumerated() {
             NSAttributedString(string: "member\(index * 7 + 3)", attributes: [.font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.darkGray])
@@ -1174,10 +1202,7 @@ private final class PageView: NSView {
 
     private static func draw(size: CGSize, scale: CGFloat) -> CGImage? {
         let width = Int(size.width * scale), height = Int(size.height * scale)
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
+        guard let context = demoBitmap(width: width, height: height) else { return nil }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         // Drawn in points from the top left, as a flipped view would.
@@ -1187,11 +1212,7 @@ private final class PageView: NSView {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         let words = "the screen keeps scrolling while every line is taken in once and the picture grows at its end with headers kept on top 2026 42 3.14 OhMyShot".split(separator: " ")
         let inks: [NSColor] = [.black, NSColor(srgbRed: 0.67, green: 0.05, blue: 0.57, alpha: 1), NSColor(srgbRed: 0.11, green: 0.27, blue: 0.82, alpha: 1), NSColor(srgbRed: 0.2, green: 0.5, blue: 0.2, alpha: 1)]
-        var seed: UInt64 = 21
-        func random(_ range: ClosedRange<Int>) -> Int {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
-        }
+        var random = DemoRandom(seed: 21)
         var y: CGFloat = 12
         var row = 0
         while y < size.height - 24 {

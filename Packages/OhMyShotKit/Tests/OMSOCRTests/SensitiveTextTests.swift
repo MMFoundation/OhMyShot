@@ -52,8 +52,29 @@ struct SensitiveTextFinderTests {
         #expect(found("token = \"t0k3n-value\"") == ["secret: t0k3n-value"])
     }
 
+    @Test func quotedValuesIncludeEveryWordAndInternalPunctuation() {
+        #expect(found(#"passphrase = "blue paper boat""#) == ["password: blue paper boat"])
+        #expect(found(#"token='blue, paper; boat' password=short"#) == ["secret: blue, paper; boat", "password: short"])
+        #expect(found(#""password": "blue \"paper\" boat""#) == [#"password: blue \"paper\" boat"#])
+        #expect(found("密码： “蓝色，纸 船”") == ["password: 蓝色，纸 船"])
+        #expect(found(#"token = "a&b#c password=inner""#) == ["secret: a&b#c password=inner"])
+        #expect(found(#"token=password="blue paper boat""#) == ["secret: password=", "password: blue paper boat"])
+        #expect(found(#"passphrase = "blue paper boat"#) == ["password: blue paper boat"])
+        #expect(found("password=blue&green#red, next") == ["password: blue&green#red"])
+        #expect(found(#"notpassword="ordinary text" password='' token=plain"#) == ["secret: plain"])
+    }
+
     @Test func linksGiveUpOnlyWhatTheyShouldNotCarry() {
         #expect(found("https://example.com/callback?code=abc123&state=xyz") == ["secret: abc123"])
+        #expect(found("https://example.com/?token=abc&state=xyz") == ["secret: abc"])
+        #expect(found("https://example.com/?password=abc&state=xyz") == ["password: abc"])
+        #expect(found("https://example.com/?password=abc)def&state=xyz") == ["password: abc)def"])
+        #expect(found("https://example.com/?password=abc!") == ["password: abc!"])
+        #expect(found("https://example.com/?token=abc&state=xyz&token=def#next") == ["secret: abc", "secret: def"])
+        #expect(found("https://example.com/?auth=token=abc&state=xyz") == ["secret: token=abc"])
+        #expect(found("https://example.com/?token=&state=xyz").isEmpty)
+        #expect(found(#"https://example.com/?token=abc&state=xyz password="blue & green""#) == ["secret: abc", "password: blue & green"])
+        #expect(found(#"password="go https://example.com/?token=abc&state=xyz now""#) == ["password: go https://example.com/?token=abc&state=xyz now"])
         #expect(found("https://user:pa55w0rd@files.example.com/report") == ["password: pa55w0rd"])
         #expect(found("ftp://user:pa55w0rd@files.example.com/report") == ["password: pa55w0rd"])
         #expect(found("Docs: https://example.com/docs").isEmpty)
@@ -116,16 +137,11 @@ struct SensitiveTextScannerTests {
         let size = CGSize(width: 900, height: 260)
         let lines = ["Mail: hello@example.com", "手机：138 1234 5678", "API_KEY=sk-proj-9fKq2LmXv8RtYp4WzNc7Ba1Qe"]
         let font = NSFont.systemFont(ofSize: 28)
-        let picture = NSImage(size: size, flipped: true) { rect in
-            NSColor.white.setFill()
-            rect.fill()
+        let image = try ocrTextImage(size: size, font: font) { attributes in
             for (index, line) in lines.enumerated() {
-                (line as NSString).draw(at: CGPoint(x: 30, y: 30 + CGFloat(index) * 70), withAttributes: [.font: font, .foregroundColor: NSColor.black])
+                (line as NSString).draw(at: CGPoint(x: 30, y: 30 + CGFloat(index) * 70), withAttributes: attributes)
             }
-            return true
         }
-        var rect = CGRect(origin: .zero, size: size)
-        let image = try #require(picture.cgImage(forProposedRect: &rect, context: nil, hints: nil))
         let scale = CGFloat(image.width) / size.width
         let found = try await SensitiveTextScanner().scan(image)
         let kinds = Set(found.map(\.kind))
@@ -157,6 +173,18 @@ struct SensitiveTextScannerTests {
             }
         }
         return try #require(context.makeImage())
+    }
+
+    @Test func aQuotedPassphraseGetsOneBoxSpanningBothWords() throws {
+        let line = #"passphrase = "a b""#
+        let start = try #require(line.range(of: "a b")).lowerBound
+        // The two ink blocks at x 60 and 74 stand for the two words.
+        let matches = SensitiveTextScanner.suggestions(in: line, image: try glyphs()) { range in
+            let offset = line.distance(from: start, to: range.lowerBound)
+            let width = line.distance(from: range.lowerBound, to: range.upperBound)
+            return CGRect(x: 60 + offset * 7, y: 2, width: width * 7, height: 26)
+        }
+        #expect(matches == [SensitiveText(kind: .password, box: CGRect(x: 60, y: 2, width: 24, height: 26), text: "a b")])
     }
 
     @Test func boxesAreFittedToTheInk() throws {
@@ -191,5 +219,12 @@ struct SensitiveTextScannerTests {
         ])
         #expect(merged.count == 2)
         #expect(merged[0].box == CGRect(x: 100, y: 10, width: 204, height: 32))
+    }
+
+    @Test func aSharedEdgeOrExactlyHalfDoesNotMergeTwoSuggestions() {
+        let items = [0, 10, 30].map { x in
+            SensitiveText(kind: .secret, box: CGRect(x: x, y: 0, width: 20, height: 10), text: "value")
+        }
+        #expect(SensitiveTextScanner.merged(items) == items)
     }
 }

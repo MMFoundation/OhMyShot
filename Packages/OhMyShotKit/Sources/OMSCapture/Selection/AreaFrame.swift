@@ -311,7 +311,6 @@ enum AreaFrame {
         let above = CGRect(x: x, y: drawn.minY - 12 - size.height, width: size.width, height: size.height)
         let inside = CGRect(x: x, y: drawn.maxY - 40 - size.height, width: size.width, height: size.height)
         var placed = [below, above].first { $0.minY >= room.minY && $0.maxY <= room.maxY } ?? inside
-        placed.origin.x = min(max(placed.minX, room.minX), max(room.minX, room.maxX - size.width))
         placed.origin.y = min(max(placed.minY, room.minY), max(room.minY, room.maxY - size.height))
         return placed.integral
     }

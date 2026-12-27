@@ -5,6 +5,7 @@ Usage: convert_coreml.py MODELS OUT_DIR"""
 import os
 import sys
 import time
+from pathlib import Path
 
 import coremltools as ct
 import numpy as np
@@ -17,17 +18,9 @@ os.makedirs(out, exist_ok=True)
 torch.set_grad_enabled(False)
 
 
-class Det(torch.nn.Module):
-    def __init__(self, model):
-        super().__init__()
-        self.model = model
-
-    def forward(self, x):
-        return self.model(pixel_values=x).last_hidden_state
-
-
-class Rec(torch.nn.Module):
-    def __init__(self, model, softmax):
+class TraceOutput(torch.nn.Module):
+    """Expose the tensor used by ONNX, adding softmax only for a recognizer that returns logits."""
+    def __init__(self, model, softmax=False):
         super().__init__()
         self.model = model
         self.softmax = softmax
@@ -48,16 +41,18 @@ det_onnx = ort.InferenceSession(os.path.join(models, "PP-OCRv6_small_det_onnx/in
 rec_onnx = ort.InferenceSession(os.path.join(models, "PP-OCRv6_small_rec_onnx/inference.onnx"), providers=["CPUExecutionProvider"])
 det_ref = det_onnx.run(None, {"x": det_x})[0]
 rec_ref = rec_onnx.run(None, {"x": rec_x})[0]
-det_torch = Det(det_model)(torch.from_numpy(det_x)).numpy()
+det_output = TraceOutput(det_model)
+det_torch = det_output(torch.from_numpy(det_x)).numpy()
 rec_raw = rec_model(pixel_values=torch.from_numpy(rec_x)).last_hidden_state.numpy()
 # The ONNX recognizer ends in a softmax; does the PyTorch head?
 softmax_in_head = np.allclose(rec_raw.sum(-1), 1, atol=1e-3)
-rec_torch = Rec(rec_model, not softmax_in_head)(torch.from_numpy(rec_x)).numpy()
+rec_output = TraceOutput(rec_model, softmax=not softmax_in_head)
+rec_torch = rec_output(torch.from_numpy(rec_x)).numpy()
 print(f"det parity: shape {det_torch.shape} vs {det_ref.shape}, max abs diff {np.abs(det_torch - det_ref).max():.2e}")
 print(f"rec parity: shape {rec_torch.shape} vs {rec_ref.shape}, max abs diff {np.abs(rec_torch - rec_ref).max():.2e}, softmax in head: {softmax_in_head}")
 
-det_traced = torch.jit.trace(Det(det_model), torch.from_numpy(det_x))
-rec_traced = torch.jit.trace(Rec(rec_model, not softmax_in_head), torch.from_numpy(rec_x[:1]))
+det_traced = torch.jit.trace(det_output, torch.from_numpy(det_x))
+rec_traced = torch.jit.trace(rec_output, torch.from_numpy(rec_x[:1]))
 
 
 def save(model, name):
@@ -70,38 +65,18 @@ def save(model, name):
 common = dict(convert_to="mlprogram", compute_precision=ct.precision.FLOAT16, minimum_deployment_target=ct.target.macOS15)
 
 # coremltools 9.0 casts a folded one-element array with int(), which NumPy 2.5 no longer allows.
-from coremltools.converters.mil.frontend.torch import ops as torch_ops  # noqa: E402
-from coremltools.converters.mil.mil import Builder as mb  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "l3-spike"))
+import ctfix  # noqa: E402, F401
 
 
-def _cast(context, node, dtype, dtype_name):
-    x = torch_ops._get_inputs(context, node, expected=1)[0]
-    if not (len(x.shape) == 0 or np.all([d == 1 for d in x.shape])):
-        raise ValueError("input to cast must be either a scalar or a length 1 tensor")
-    if x.can_be_folded_to_const():
-        res = x if isinstance(x.val, dtype) else mb.const(val=dtype(np.asarray(x.val).reshape(-1)[0]), name=node.name)
-    elif len(x.shape) > 0:
-        res = mb.cast(x=mb.squeeze(x=x, name=node.name + "_item"), dtype=dtype_name, name=node.name)
-    else:
-        res = mb.cast(x=x, dtype=dtype_name, name=node.name)
-    context.add(res, node.name)
-
-
-torch_ops._cast = _cast
-
-
-def exists(name):
-    return os.path.exists(os.path.join(out, name + ".mlpackage"))
-
+# Rebuild both models together so a reused output folder matches this run's weights and shapes.
 started = time.perf_counter()
-if not exists("det_small_range"):
-  det_range = ct.convert(det_traced, inputs=[ct.TensorType(name="x", shape=(1, 3, ct.RangeDim(32, 4000, default=736), ct.RangeDim(32, 4000, default=1312)))], outputs=[ct.TensorType(name="prob")], **common)
-  save(det_range, "det_small_range")
+det_range = ct.convert(det_traced, inputs=[ct.TensorType(name="x", shape=(1, 3, ct.RangeDim(32, 4000, default=736), ct.RangeDim(32, 4000, default=1312)))], outputs=[ct.TensorType(name="prob")], **common)
+save(det_range, "det_small_range")
 # Enumerated sizes: a fixed set the image is padded up to (here a grid of common region sizes).
 det_sizes = [(h, w) for h in (736, 960, 1280, 1600) for w in (736, 960, 1280, 1600, 2048, 2560)]
-if not exists("det_small_enum"):
-  det_enum = ct.convert(det_traced, inputs=[ct.TensorType(name="x", shape=ct.EnumeratedShapes(shapes=[(1, 3, h, w) for h, w in det_sizes], default=(1, 3, 736, 1280)))], outputs=[ct.TensorType(name="prob")], **common)
-  save(det_enum, "det_small_enum")
+det_enum = ct.convert(det_traced, inputs=[ct.TensorType(name="x", shape=ct.EnumeratedShapes(shapes=[(1, 3, h, w) for h, w in det_sizes], default=(1, 3, 736, 1280)))], outputs=[ct.TensorType(name="prob")], **common)
+save(det_enum, "det_small_enum")
 
 rec_range = ct.convert(rec_traced, inputs=[ct.TensorType(name="x", shape=(ct.RangeDim(1, 16, default=1), 3, 48, ct.RangeDim(48, 4000, default=320)))], outputs=[ct.TensorType(name="probs")], **common)
 save(rec_range, "rec_small_range")
@@ -109,5 +84,5 @@ rec_widths = [160, 320, 480, 640, 800, 960, 1280, 1600, 2000, 2400, 3200]
 rec_enum = ct.convert(rec_traced, inputs=[ct.TensorType(name="x", shape=ct.EnumeratedShapes(shapes=[(1, 3, 48, w) for w in rec_widths], default=(1, 3, 48, 320)))], outputs=[ct.TensorType(name="probs")], **common)
 save(rec_enum, "rec_small_enum")
 print(f"conversion took {time.perf_counter() - started:.0f} s; softmax_in_head={softmax_in_head}")
-open(os.path.join(out, "rec_widths.txt"), "w").write(" ".join(map(str, rec_widths)))
-open(os.path.join(out, "det_sizes.txt"), "w").write(" ".join(f"{h}x{w}" for h, w in det_sizes))
+(Path(out) / "rec_widths.txt").write_text(" ".join(map(str, rec_widths)))
+(Path(out) / "det_sizes.txt").write_text(" ".join(f"{h}x{w}" for h, w in det_sizes))

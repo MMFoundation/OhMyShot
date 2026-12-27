@@ -32,11 +32,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var canDeleteFromStorage: () -> Bool = { false }
     var pictureOffer: () -> PictureChangeOffer = { .unsupported }
     var cardCount: () -> Int = { 1 }
-    /// Optional overrides (primarily for tests); by default these read from the hosting `QuickAccessPanel`.
+    /// A recovery card must remain available after a drag or share until its draft is resolved.
     var closesAfterAction: (() -> Bool)?
-    var screenshotCardCount: (() -> Int)?
-    var onCombineAllIntoCollage: (() -> Void)?
-    var onExportAllAsPDF: (() -> Void)?
     /// The card is kept from closing, or let go (see `CardCountdown.Hold`).
     var onHold: ((CardCountdown.Hold, Bool) -> Void)?
     /// The card was clicked: the keyboard goes to it.
@@ -142,6 +139,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         didSet {
             guard isTrashing != oldValue else { return }
             if isTrashing {
+                setCountdownDisplay(nil)
                 setHovering(false)
                 noticeReset?.cancel()
                 noticeBadge.show(deletion.done, symbol: deletion.symbol)
@@ -165,7 +163,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var failure: ExportFailure? {
         didSet {
             guard failure != oldValue else { return }
-            noticeReset?.cancel()
             showRestingNotice()
             if item.savedURL == nil { saveButton.toolTip = failure?.detail }
             updateAccessibility()
@@ -175,9 +172,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     var item: QuickAccessItem {
         didSet {
-            if item.thumbnail !== oldValue.thumbnail {
-                picture.contents = Self.shownPart(of: item.thumbnail)
+            if item.thumbnail !== oldValue.thumbnail || item.fileURL != oldValue.fileURL || item.kind != oldValue.kind {
+                picture.contents = CardPicture.shownPart(of: item.thumbnail)
+                codeLookup?.cancel()
+                codeLookup = nil
+                foundCodes = []
+                if isHovering || isSelected { startLookingForCodes() }
             }
+            if item.savedURL != oldValue.savedURL { updateSavedState() }
             updateDuration()
             if item.recordingSizeReport != oldValue.recordingSizeReport {
                 showRestingNotice()
@@ -226,7 +228,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// A recording's length and a play mark, in a small capsule in the corner.
     private let durationBadge = DurationBadge()
     private let uploadBadge = CardUploadBadge()
-    private var displayOptions: (any NSObjectProtocol)?
+    private let displayOptions = DisplayOptionsObserver()
     private var finishedReset: Task<Void, Never>?
     private var mouseDownPoint: CGPoint?
     /// The swipe going on, from when this card saw the fingers land.
@@ -235,7 +237,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     weak var swipeLatch: CardSwipeLatch?
     var slidesFromLeft = true
     private(set) var swipeTranslation: CGFloat = 0
-    private(set) var countdownState: (remaining: TimeInterval, interval: TimeInterval)?
     private(set) var countdownDisplay: CountdownDisplay?
     var isCountdownRingVisible: Bool { !countdownRing.isHidden }
     var isCountdownRingPaused: Bool {
@@ -249,19 +250,16 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// selection went with the overlay, and this is where the capture went. Looked for once, the first time the pointer
     /// rests on the card (a menu comes after that), so a card nobody touches never decodes its picture.
     private(set) var foundCodes: [FoundCode] = []
-    private var findCodes: (() async -> [FoundCode])?
+    var findCodes: ((QuickAccessItem) async -> [FoundCode])?
     private var codeLookup: Task<Void, Never>?
 
-    /// Keeps `find` to look for the codes in the picture with, the first time the pointer rests on the card.
-    func lookForCodes(_ find: @escaping () async -> [FoundCode]) {
-        findCodes = find
-    }
-
-    /// Looks for the codes now, once.
-    func startLookingForCodes() {
-        guard codeLookup == nil, let findCodes else { return }
-        codeLookup = Task { [weak self] in
-            let codes = await findCodes()
+    /// Scan once per picture. Edits replace the old thumbnail with a blank until the new one is ready.
+    private func startLookingForCodes() {
+        guard codeLookup == nil, let findCodes, item.kind == .screenshot,
+              item.thumbnail !== QuickAccessController.hiddenThumbnail else { return }
+        codeLookup = Task { [weak self, item] in
+            guard !Task.isCancelled else { return }
+            let codes = await findCodes(item)
             guard !Task.isCancelled else { return }
             self?.foundCodes = codes
         }
@@ -280,7 +278,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         // The view is flipped, so a positive offset falls downward.
         layer.shadowOffset = CGSize(width: 0, height: Theme.Shadow.drop)
 
-        picture.contents = Self.shownPart(of: item.thumbnail)
+        picture.contents = CardPicture.shownPart(of: item.thumbnail)
         picture.contentsGravity = .resizeAspect
         picture.cornerRadius = Theme.Radius.card
         picture.cornerCurve = .continuous
@@ -335,7 +333,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         }
         savedBadge.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: String(localized: "Saved", bundle: .module))?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .semibold).applying(.init(paletteColors: [.white, .systemGreen])))
-        savedBadge.isHidden = item.savedURL == nil
+        updateSavedState()
         addSubview(savedBadge)
         addSubview(durationBadge)
         addSubview(uploadBadge)
@@ -367,12 +365,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// The picture keeps its proportions within sensible bounds; extreme shapes are letterboxed.
     static func preferredHeight(for item: QuickAccessItem, size: QuickAccessSize = .medium) -> CGFloat {
         size.cardHeight(pixelWidth: item.pixelWidth, pixelHeight: item.pixelHeight)
-    }
-
-    /// The part of a capture the card shows (`CardPicture`). Thumbnails made for cards are that part already.
-    static func shownPart(of image: CGImage?) -> CGImage? {
-        guard let image else { return nil }
-        return CardPicture.shownPart(of: image)
     }
 
     /// Every control that shows while the pointer is over the card.
@@ -416,7 +408,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private func updateExtras() {
         annotateButton.title = item.openTitle
         annotateButton.symbolName = item.openSymbolName
-        let available = CardControlLayout.available(onRecording: item.kind == .recording, uploads: !uploadMenu().isHidden)
+        let available = CardControlLayout.available(onRecording: item.kind == .recording, uploads: uploadMenu().hasDefault)
         arrangement = CardControlLayout.arrangement(of: available, in: buttons)
         // Upload keeps its place while an upload goes on or waits on Retry, so the column doesn't close up under the pointer.
         heldExtras = switch upload {
@@ -562,24 +554,16 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// Increase Contrast switched while the card is up: its picture's edge and its badges take it at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.applyAppearance()
-                for badge in [self.noticeBadge, self.durationBadge, self.uploadBadge] as [NSView] {
-                    badge.viewDidChangeEffectiveAppearance()
-                }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            guard let self else { return }
+            self.applyAppearance()
+            for badge in [self.noticeBadge, self.durationBadge, self.uploadBadge] as [NSView] {
+                badge.viewDidChangeEffectiveAppearance()
             }
         }
     }
 
     isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         codeLookup?.cancel()
     }
 
@@ -654,20 +638,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         item.kind == .screenshot && (hasTranslate?() ?? (onTranslate != nil))
     }
 
+    private var panel: QuickAccessPanel? { window as? QuickAccessPanel }
+
     private var resolvedClosesAfterAction: Bool {
-        closesAfterAction?() ?? (window as? QuickAccessPanel)?.closesAfterAction() ?? true
-    }
-
-    private var resolvedScreenshotCount: Int {
-        screenshotCardCount?() ?? (window as? QuickAccessPanel)?.screenshotCardCount() ?? 0
-    }
-
-    private var resolvedCombineAll: (() -> Void)? {
-        onCombineAllIntoCollage ?? (window as? QuickAccessPanel)?.onCombineAllIntoCollage
-    }
-
-    private var resolvedExportAllPDF: (() -> Void)? {
-        onExportAllAsPDF ?? (window as? QuickAccessPanel)?.onExportAllAsPDF
+        closesAfterAction?() ?? panel?.closesAfterAction() ?? true
     }
 
     /// The changes to the picture the menu and VoiceOver offer, with their names; Scale to 1× only above one pixel
@@ -709,14 +683,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         // a card without Copy, where the capsules make way for the notice under the pointer.
         if !isHovering || copyButton.isHidden, !isTrashing {
             noticeBadge.show(String(localized: "Copied", bundle: .module), symbol: "checkmark.circle.fill", colors: [.white, .systemGreen])
-            if isHovering { actions.isHidden = true }
-            noticeReset?.cancel()
-            noticeReset = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1.2))
-                guard !Task.isCancelled, let self, !isTrashing else { return }
-                showRestingNotice()
-                bringBackCapsules()
-            }
+            resetNotice(after: .seconds(1.2))
         }
         VoiceOver.announce(String(localized: "Copied", bundle: .module), from: self)
         copiedReset?.cancel()
@@ -732,7 +699,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// while that stands, in the upload badge's orange warning; else a recording's target file-size report when set;
     /// else nothing. A card under the pointer shows its controls instead, and one waiting to go to the Trash says so.
     private func showRestingNotice() {
-        guard !isHovering, !isTrashing else { return noticeBadge.hide() }
+        noticeReset?.cancel()
+        noticeReset = nil
+        guard !isTrashing else { return }
+        if isHovering {
+            noticeBadge.hide()
+            bringBackCapsules()
+            return
+        }
         if let failure {
             noticeBadge.toolTip = failure.detail
             noticeBadge.show(failure.summary, symbol: "exclamationmark.triangle.fill", colors: [.systemOrange])
@@ -761,13 +735,16 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             noticeBadge.show(message, symbol: "text.magnifyingglass")
         }
         VoiceOver.announce(message, from: self)
+        resetNotice(after: .seconds(1.6))
+    }
+
+    private func resetNotice(after duration: Duration) {
         if isHovering { actions.isHidden = true }
         noticeReset?.cancel()
         noticeReset = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self, !isTrashing else { return }
             showRestingNotice()
-            bringBackCapsules()
         }
     }
 
@@ -785,21 +762,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// What the notice over the card says while it shows.
     var notice: String? { noticeBadge.isHidden ? nil : noticeBadge.text }
 
-    func showSaved() {
-        saveButton.title = String(localized: "Saved", bundle: .module)
-        saveButton.symbolName = "checkmark"
-        saveButton.toolTip = String(localized: "Show in Finder", bundle: .module)
-        savedBadge.isHidden = false
-        updateAccessibility()
-    }
-
-    /// The saved copy is of an earlier picture: the card offers Save again.
-    func showUnsaved() {
-        saveButton.title = String(localized: "Save", bundle: .module)
-        saveButton.symbolName = "square.and.arrow.down"
-        saveButton.toolTip = failure?.detail
-        savedBadge.isHidden = true
-        updateAccessibility()
+    private func updateSavedState() {
+        let saved = item.savedURL != nil
+        saveButton.title = saved ? String(localized: "Saved", bundle: .module) : String(localized: "Save", bundle: .module)
+        saveButton.symbolName = saved ? "checkmark" : "square.and.arrow.down"
+        saveButton.toolTip = saved ? String(localized: "Show in Finder", bundle: .module) : failure?.detail
+        savedBadge.isHidden = !saved || isHovering
     }
 
     // MARK: Hover
@@ -888,8 +856,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             let shown = hoverControls
             for control in allHoverControls { control.isHidden = !shown.contains { $0 === control } }
             savedBadge.isHidden = true
-            noticeReset?.cancel()
-            noticeBadge.hide()
+            showRestingNotice()
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(duration)
@@ -1088,14 +1055,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         let lines = [countdownOutline, countdownRing]
         lines.forEach { $0.removeAllAnimations() }
         guard let display, !isTrashing else {
-            countdownState = nil
             lines.forEach { $0.isHidden = true }
             return
         }
         switch display {
-        case .paused(let fraction, let interval):
+        case .paused(let fraction, _):
             let clamped = CGFloat(min(max(fraction, 0), 1))
-            countdownState = (TimeInterval(clamped) * max(interval, 0.1), interval)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for line in lines {
@@ -1106,11 +1071,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             CATransaction.commit()
         case .running(let remaining, let interval, let startFraction):
             guard remaining > 0 else {
-                countdownState = nil
                 lines.forEach { $0.isHidden = true }
                 return
             }
-            countdownState = (remaining, interval)
             let safeInterval = max(interval, 0.1)
             let computed = CGFloat(min(max(remaining / safeInterval, 0), 1))
             let fraction = startFraction.map { CGFloat(min(max($0, 0), 1)) } ?? computed
@@ -1192,11 +1155,11 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         // What the whole stack can do, once there is more than one card.
         if cardCount() > 1 {
             menu.addItem(.separator())
-            if resolvedScreenshotCount >= 2 {
-                if resolvedCombineAll != nil {
+            if let panel, panel.screenshotCardCount() >= 2 {
+                if panel.onCombineAllIntoCollage != nil {
                     add(String(localized: "Combine All into Collage…", bundle: .module), "rectangle.grid.2x2", #selector(combineAllClicked))
                 }
-                if resolvedExportAllPDF != nil {
+                if panel.onExportAllAsPDF != nil {
                     add(String(localized: "Export All as PDF…", bundle: .module), "doc.richtext", #selector(exportAllPDFClicked))
                 }
             }
@@ -1230,11 +1193,11 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             var toolTip: String? = code.payload.count > 48 ? code.payload : nil
             switch code.structured {
             case .web(let url):
-                let shown = Self.shortened(url.absoluteString, to: 48)
+                let shown = CodeChipsView.shortened(url.absoluteString, to: 48)
                 title = String(localized: "Open Link “\(shown)”", bundle: .module)
                 symbol = code.isMatrix ? "qrcode" : "barcode"
             case .wifi(let ssid, let password, _, _):
-                let shown = Self.shortened(ssid, to: 36)
+                let shown = CodeChipsView.shortened(ssid, to: 36)
                 if let password, !password.isEmpty {
                     title = String(localized: "Copy Password for “\(shown)”", bundle: .module)
                 } else {
@@ -1243,18 +1206,18 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 symbol = "wifi"
                 toolTip = code.displaySummary
             case .mailto(let address, _, _):
-                let shown = Self.shortened(address, to: 40)
+                let shown = CodeChipsView.shortened(address, to: 40)
                 title = String(localized: "Open Mail “\(shown)”", bundle: .module)
                 symbol = "envelope"
                 toolTip = code.displaySummary
             case .phone(let number, _):
-                let shown = Self.shortened(number, to: 40)
+                let shown = CodeChipsView.shortened(number, to: 40)
                 title = String(localized: "Call “\(shown)”", bundle: .module)
                 symbol = "phone"
                 toolTip = code.displaySummary
             case .contact(let name, let organization, _, _, _):
                 if let label = name ?? organization {
-                    let shown = Self.shortened(label, to: 36)
+                    let shown = CodeChipsView.shortened(label, to: 36)
                     title = String(localized: "Copy Contact “\(shown)”", bundle: .module)
                 } else {
                     title = String(localized: "Copy Contact", bundle: .module)
@@ -1262,7 +1225,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 symbol = "person.crop.rectangle"
                 toolTip = code.displaySummary
             case nil:
-                let shown = Self.shortened(code.payload, to: 48)
+                let shown = CodeChipsView.shortened(code.payload, to: 48)
                 title = String(localized: "Copy Code “\(shown)”", bundle: .module)
                 symbol = code.isMatrix ? "qrcode" : "barcode"
             }
@@ -1275,23 +1238,27 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         }
     }
 
-    private static func shortened(_ text: String, to length: Int) -> String {
-        let flat = text.replacingOccurrences(of: "\n", with: " ")
-        guard flat.count > length else { return flat }
-        let head = flat.prefix(length * 2 / 3), tail = flat.suffix(length - head.count - 1)
-        return "\(head)…\(tail)"
+    @objc private func codeClicked(_ sender: NSMenuItem) {
+        if let message = performCodeAction(sender, open: { NSWorkspace.shared.open($0) }, copy: Self.copyString) {
+            VoiceOver.announce(message, from: self)
+        }
     }
 
-    @objc private func codeClicked(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? String, let code = foundCodes.first(where: { $0.payload == payload }) else { return }
+    /// A menu or VoiceOver action can outlive its picture. Only act on codes the current picture still offers.
+    func performCodeAction(_ sender: NSMenuItem, open: (URL) -> Void, copy: (String) -> Bool) -> String? {
+        guard !isTrashing, !isDeparting, let payload = sender.representedObject as? String,
+              let code = foundCodes.first(where: { $0.payload == payload }) else { return nil }
         if let url = code.openableURL {
-            NSWorkspace.shared.open(url)
-        } else {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(code.primaryCopyValue, forType: .string)
-            VoiceOver.announce(String(localized: "Copied", bundle: .module), from: self)
+            open(url)
+            return nil
         }
+        return copy(code.primaryCopyValue) ? String(localized: "Copied", bundle: .module) : String(localized: "Couldn’t copy", bundle: .module)
+    }
+
+    private static func copyString(_ text: String) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
     }
 
     /// Transform: turn, flip, or scale the picture. Offered to a screenshot whose picture the card can change;
@@ -1408,8 +1375,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// Puts the failure's sentence on the clipboard, for a bug report or a server's owner.
     private func copyError() {
         guard case .failed(let message)? = upload else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message, forType: .string)
+        _ = Self.copyString(message)
     }
     #if DEBUG
     func debugShare() { shareClicked() }
@@ -1450,27 +1416,18 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         reconcilePointerHover()
     }
 
-    /// As Share, the file in the format Settings choose; close only after the service succeeds.
-    @objc private func emailClicked() {
-        guard let file = handedOverFile() else { return }
-        guard let service = NSSharingService(named: .composeEmail), service.canPerform(withItems: [file]) else {
-            return NSSound.beep()
-        }
-        sharingService = service
-        service.delegate = self
-        service.subject = EmailSharing.subject(for: file)
-        onHold?(.sharing, true)
-        service.perform(withItems: [file])
-    }
+    @objc private func emailClicked() { share(using: .composeEmail) }
+    @objc private func airDropClicked() { share(using: .sendViaAirDrop) }
 
-    /// As Share, the file in the format Settings choose, straight to AirDrop; close only after it is sent.
-    @objc private func airDropClicked() {
+    /// Share in the chosen file format, closing the card only after the service succeeds.
+    private func share(using name: NSSharingService.Name) {
         guard let file = handedOverFile() else { return }
-        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [file]) else {
+        guard let service = NSSharingService(named: name), service.canPerform(withItems: [file]) else {
             return NSSound.beep()
         }
         sharingService = service
         service.delegate = self
+        if name == .composeEmail { service.subject = EmailSharing.subject(for: file) }
         onHold?(.sharing, true)
         service.perform(withItems: [file])
     }
@@ -1502,8 +1459,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     @objc private func quickLookClicked() { onCommand?(.quickLook) }
     @objc private func saveAllClicked() { onCommand?(.saveAll) }
     @objc private func closeAllClicked() { onCommand?(.closeAll) }
-    @objc private func combineAllClicked() { resolvedCombineAll?() }
-    @objc private func exportAllPDFClicked() { resolvedExportAllPDF?() }
+    @objc private func combineAllClicked() { panel?.onCombineAllIntoCollage?() }
+    @objc private func exportAllPDFClicked() { panel?.onExportAllAsPDF?() }
     @objc private func pictureChangeClicked(_ sender: NSMenuItem) {
         guard let change = sender.representedObject as? PictureChange else { return }
         onCommand?(.picture(change))
@@ -1584,12 +1541,8 @@ private final class DurationBadge: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.shadowOpacity = 0.18
-        layer?.shadowRadius = 4
-        layer?.shadowOffset = CGSize(width: 0, height: 1)
+        BadgeMaterial.configure(self, label: label)
         updateMark()
-        label.font = Theme.Typeface.reading(size: 10.5, weight: .semibold)
         addSubview(mark)
         addSubview(label)
         setAccessibilityElement(false)

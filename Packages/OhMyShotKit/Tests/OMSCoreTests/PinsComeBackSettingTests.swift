@@ -5,11 +5,8 @@ import Testing
 @MainActor
 struct PinsComeBackSettingTests {
     @Test func untilChosenItFollowsKeepCaptures() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.pinsComeBack)
         settings.historyRetention = .never
         #expect(!settings.pinsComeBack)
@@ -19,11 +16,8 @@ struct PinsComeBackSettingTests {
     }
 
     @Test func aChoiceStaysWhateverKeepCapturesSays() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         settings.historyRetention = .never
         settings.pinsComeBack = true
         #expect(settings.pinsComeBack)
@@ -40,10 +34,8 @@ struct PinsComeBackSettingTests {
     }
 
     @Test func includingPinsInScreenshotsNeverOptsIntoSavingTheirGroups() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         settings.historyRetention = .never
         settings.pinsAppearInCaptures = true
         #expect(!SettingsStore(defaults: defaults).pinsComeBack)

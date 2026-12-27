@@ -36,7 +36,7 @@ struct SnappingDemo {
         guard overlay.measurement == "120 × 36 pt" else { throw failure("Crosshair fixture measurement mismatch: \(overlay.measurement ?? "nil")") }
         var rendered: [(CGImage, Double)] = []
         var records: [[String: Any]] = []
-        func snapshot(_ phase: String, caption: String, delay: Double, pointer: CGPoint?) throws {
+        func snapshot(_ phase: String, caption: String, delay: Double, pointer: CGPoint) throws {
             let out = try render(image: image, overlay: overlay, size: size, caption: caption, pointer: pointer)
             let index = rendered.count
             try png(out, to: root.appendingPathComponent(String(format: "frame-%02d.png", index)))
@@ -129,7 +129,7 @@ struct SnappingDemo {
     }
 
     @MainActor
-    static func render(image: CGImage, overlay: MeasureOverlay, size: CGSize, caption: String, pointer: CGPoint?) throws -> CGImage {
+    static func render(image: CGImage, overlay: MeasureOverlay, size: CGSize, caption: String, pointer: CGPoint) throws -> CGImage {
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw failure("Render context unavailable") }
         context.draw(image, in: CGRect(origin: .zero, size: size))
         let annotations = CALayer()
@@ -150,15 +150,13 @@ struct SnappingDemo {
         label("Card/background contrast: 9 levels • gentle background gradient • 1× pixels", x: 24, y: 61, font: 12)
         annotations.render(in: context)
         overlay.layer.render(in: context)
-        if let pointer {
-            context.saveGState()
-            context.setFillColor(CGColor(gray: 0.12, alpha: 1))
-            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
-            context.setLineWidth(1.5)
-            context.fillEllipse(in: CGRect(x: pointer.x - 3, y: pointer.y - 3, width: 6, height: 6))
-            context.strokeEllipse(in: CGRect(x: pointer.x - 3, y: pointer.y - 3, width: 6, height: 6))
-            context.restoreGState()
-        }
+        context.saveGState()
+        context.setFillColor(CGColor(gray: 0.12, alpha: 1))
+        context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        context.setLineWidth(1.5)
+        context.fillEllipse(in: CGRect(x: pointer.x - 3, y: pointer.y - 3, width: 6, height: 6))
+        context.strokeEllipse(in: CGRect(x: pointer.x - 3, y: pointer.y - 3, width: 6, height: 6))
+        context.restoreGState()
         guard let result = context.makeImage() else { throw failure("Rendered image unavailable") }
         return result
     }

@@ -105,7 +105,9 @@ public final class AutoScroller {
             self?.heard(event)
             return event
         }
-        leases = (0..<3).map { _ in ActiveResources.shared.acquire(.eventMonitor) } + [ActiveResources.shared.acquire(.timer)]
+        leases = [ActiveResources.shared.acquire(.timer)]
+        if monitor != nil { leases.append(ActiveResources.shared.acquire(.eventMonitor)) }
+        if keyMonitor != nil { leases.append(ActiveResources.shared.acquire(.eventMonitor)) }
         task = Task { [weak self] in
             var last = ContinuousClock.now
             while !Task.isCancelled {
@@ -227,7 +229,7 @@ final class AutoScrollWheelMonitor {
     private let observesPointer: Bool
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private(set) var observedEvents = 0
+    private var tapLease: ActiveResources.Lease?
     private(set) var pointerEvents = 0
 
     init(observesPointer: Bool = false, onWheel: @escaping (NSEvent) -> Void) {
@@ -240,6 +242,7 @@ final class AutoScrollWheelMonitor {
     }
 
     func start() -> Bool {
+        guard tap == nil else { return true }
         guard let tap = CGEvent.tapCreate(
             tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1 << CGEventType.scrollWheel.rawValue) | (observesPointer ? CGEventMask(1 << CGEventType.mouseMoved.rawValue) : 0),
@@ -252,11 +255,15 @@ final class AutoScrollWheelMonitor {
                 return Unmanaged.passUnretained(event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return false }
+        guard let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+            CFMachPortInvalidate(tap)
+            return false
+        }
         self.tap = tap
-        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        tapLease = ActiveResources.shared.acquire(.eventTap)
         return true
     }
 
@@ -267,6 +274,7 @@ final class AutoScrollWheelMonitor {
         CFMachPortInvalidate(tap)
         self.tap = nil
         runLoopSource = nil
+        tapLease = nil
     }
 
     /// Whether a hardware wheel event is the user scrolling: it moves, and it is a wheel's click or a gesture's
@@ -288,7 +296,6 @@ final class AutoScrollWheelMonitor {
             if event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
                event.getIntegerValueField(.mouseEventDeltaX) != 0 || event.getIntegerValueField(.mouseEventDeltaY) != 0 { pointerEvents += 1 }
         } else if type == .scrollWheel {
-            observedEvents += 1
             guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
                   event.getIntegerValueField(.eventSourceUserData) != AutoScroller.mark,
                   Self.isScrolling(event),
@@ -347,9 +354,7 @@ struct AutoScrollDestination {
     static func at(
         _ location: CGPoint, windowID: CGWindowID?, in windows: [[String: Any]],
         application: (pid_t) -> NSRunningApplication?,
-        activationPolicy: (pid_t) -> NSApplication.ActivationPolicy? = {
-            NSRunningApplication(processIdentifier: $0)?.activationPolicy
-        }
+        activationPolicy: (NSRunningApplication) -> NSApplication.ActivationPolicy = { $0.activationPolicy }
     ) -> Self? {
         var frontmost: Self?
         for window in windows {
@@ -360,7 +365,7 @@ struct AutoScrollDestination {
                   frontmost == nil || id == windowID,
                   let app = application(pid),
                   WindowCatalog.isSelectableWindow(
-                    info: window, isRegularApplication: activationPolicy(pid) == .regular,
+                    info: window, isRegularApplication: activationPolicy(app) == .regular,
                     isOwnApplication: false, allowsVisibleHelperWindows: windowID == id
                   )
             else { continue }

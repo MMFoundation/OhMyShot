@@ -104,12 +104,18 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         try #require(condition(), "Timed out waiting for the window state", sourceLocation: sourceLocation)
     }
 
-    private func withQuickLookFixture(_ run: (QuickLookFixtureContext) async throws -> Void) async throws {
-        try await fixture { cards, make in
+    private func withQuickLookFixture(
+        copies: CopyRecorder? = nil, _ run: (QuickLookFixtureContext) async throws -> Void
+    ) async throws {
+        try await fixture(configure: { actions in
+            guard let copies else { return }
+            actions.copy = { copies.record($0) }
+            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
+        }) { cards, make in
             defer { cards.dismissAll() }
             let scenario = try makeQuickLookScenario(cards: cards, make: make)
             let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let panel = try #require(stack.window as? QuickAccessPanel)
             let originalFiles = try Dictionary(uniqueKeysWithValues: scenario.captures.map { capture in
                 (capture.id, try Data(contentsOf: capture.fileURL))
             })
@@ -195,29 +201,21 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         }
     }
 
-    @Test func quickLookBecameHiddenClosesVisibleSessionOnce() async throws {
+    @Test(arguments: [
+        (QuickLookPresentationLifecycle.Event.becameHidden, QuickLookPresentationLifecycle.Event.willClose, true),
+        (.willClose, .becameHidden, false)
+    ])
+    func quickLookClosesVisibleSessionOnce(
+        first: QuickLookPresentationLifecycle.Event, second: QuickLookPresentationLifecycle.Event, externalOwnerOnSecond: Bool
+    ) async throws {
         try await withQuickLookFixture { context in
             let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
             let sessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
-            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
-            #expect(callbacks.closed == 1)
-            #expect(callbacks.ownershipLost == 0)
-            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: true)
-            #expect(callbacks.closed == 1)
-            #expect(callbacks.ownershipLost == 0)
-            try expectDisposableHistoryUnchanged(context)
-        }
-    }
-
-    @Test func quickLookWillCloseClosesVisibleSessionOnce() async throws {
-        try await withQuickLookFixture { context in
-            let callbacks = observeQuickLookCallbacks(context.stack.quickLook)
-            let sessionID = try await beginVisibleStackQuickLookSession(context, for: context.scenario.focused)
-            context.stack.quickLook.receivePresentationEvent(.willClose, for: sessionID, hasExternalOwner: false)
-            #expect(callbacks.closed == 1)
-            #expect(callbacks.ownershipLost == 0)
-            context.stack.quickLook.receivePresentationEvent(.becameHidden, for: sessionID, hasExternalOwner: false)
-            #expect(callbacks.closed == 1)
+            for (event, external) in [(first, false), (second, externalOwnerOnSecond)] {
+                context.stack.quickLook.receivePresentationEvent(event, for: sessionID, hasExternalOwner: external)
+                #expect(callbacks.closed == 1)
+                #expect(callbacks.ownershipLost == 0)
+            }
             try expectDisposableHistoryUnchanged(context)
         }
     }
@@ -298,21 +296,10 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
             actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
         }) { cards, make in
             defer { cards.dismissAll() }
-            cards.maximumCards = 5
-            let captures = try (1...7).map {
-                try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
-            }
-            captures.forEach(cards.add)
-            let visibleIDs = [captures[0].id, captures[1].id, captures[3].id, captures[5].id, captures[6].id]
-            let overflowIDs = [captures[2].id, captures[4].id]
-            #expect(cards.selectOverflowItem(captures[0].id))
-            #expect(cards.selectOverflowItem(captures[1].id))
-            #expect(cards.selectOverflowItem(captures[3].id))
-            #expect(cards.visibleItems.map(\.id) == visibleIDs)
-            #expect(cards.overflowItems.map(\.id) == overflowIDs)
+            let (captures, visibleIDs, overflowIDs) = try make.promotedStack(in: cards)
 
             let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let panel = try #require(stack.window as? QuickAccessPanel)
             let deletions = [(captures[3], captures[5]), (captures[6], captures[5])]
             for (focused, neighbor) in deletions {
                 try await focusCard(focused.id, in: stack)
@@ -353,14 +340,9 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
 
     @Test func stackQuickLookReturnRestoresFocusAfterHistoryBecomesKey() async throws {
         let copies = CopyRecorder()
-        try await fixture(configure: { actions in
-            actions.copy = { copies.record($0) }
-            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
-        }) { cards, make in
-            defer { cards.dismissAll() }
-            let scenario = try makeQuickLookScenario(cards: cards, make: make)
-            let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+        try await withQuickLookFixture(copies: copies) { context in
+            let cards = context.cards, scenario = context.scenario
+            let stack = context.stack, panel = context.panel
             let historyWindow = keyableWindow()
             let previewWindow = keyableWindow()
             defer { previewWindow.orderOut(nil); historyWindow.orderOut(nil) }
@@ -409,7 +391,7 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
             let capture = try make(pixelValue: 4, pixelWidth: 1_000, pixelHeight: 100)
             cards.add(capture)
             let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+            let panel = try #require(stack.window as? QuickAccessPanel)
             let historyWindow = keyableWindow()
             defer { historyWindow.orderOut(nil) }
 
@@ -431,11 +413,9 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
     }
 
     @Test func replacedReturnAndExternalQuickLookOwnershipCancelStaleFocus() async throws {
-        try await fixture { cards, make in
-            defer { cards.dismissAll() }
-            let scenario = try makeQuickLookScenario(cards: cards, make: make)
-            let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+        try await withQuickLookFixture { context in
+            let cards = context.cards, scenario = context.scenario
+            let stack = context.stack, panel = context.panel
             let historyWindow = keyableWindow()
             defer { historyWindow.orderOut(nil) }
 
@@ -696,14 +676,9 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
 
     private func exerciseEscape() async throws {
         let copies = CopyRecorder()
-        try await fixture(configure: { actions in
-            actions.copy = { copies.record($0) }
-            actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
-        }) { cards, make in
-            defer { cards.dismissAll() }
-            let scenario = try makeQuickLookScenario(cards: cards, make: make)
-            let stack = try #require(cards.stack)
-            let panel = try #require(cards.debugPanel as? QuickAccessPanel)
+        try await withQuickLookFixture(copies: copies) { context in
+            let cards = context.cards, scenario = context.scenario
+            let stack = context.stack, panel = context.panel
             let previewPanel: QLPreviewPanel = QLPreviewPanel.shared()
             defer { if previewPanel.isVisible { previewPanel.orderOut(nil) } }
             try await focusAndOpenQuickLook(scenario, cards: cards, stack: stack, panel: panel, previewPanel: previewPanel)

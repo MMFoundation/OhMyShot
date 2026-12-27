@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Creates and updates small Liquid Glass capsule containers on macOS 26+, falling back cleanly to a solid capsule
@@ -8,9 +9,14 @@ public enum GlassSurface {
     public static func makeContainer(
         reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     ) -> NSView {
+        makeContainer(reduceTransparency: reduceTransparency, reusing: nil)
+    }
+
+    fileprivate static func makeContainer(reduceTransparency: Bool, reusing current: NSView?) -> NSView {
         if !reduceTransparency, #available(macOS 26, *) {
-            return NSGlassEffectView()
+            return current as? NSGlassEffectView ?? NSGlassEffectView()
         }
+        if let current, !isGlass(current) { return current }
         let solid = NSView()
         solid.wantsLayer = true
         return solid
@@ -53,19 +59,52 @@ public enum GlassSurface {
         }
     }
 
+    private static func surface(of container: NSView, backing: NSView) -> NSView {
+        isGlass(container) ? backing : container
+    }
+
     public static func contentBounds(of container: NSView, backing: NSView) -> CGRect {
-        if #available(macOS 26, *), container is NSGlassEffectView {
-            return backing.bounds
-        }
-        return container.bounds
+        surface(of: container, backing: backing).bounds
     }
 
     public static func setBackgroundColor(_ color: CGColor, container: NSView, backing: NSView) {
-        if #available(macOS 26, *), container is NSGlassEffectView {
-            backing.layer?.backgroundColor = color
-        } else {
-            container.layer?.backgroundColor = color
-        }
+        surface(of: container, backing: backing).layer?.backgroundColor = color
+    }
+}
+
+package extension NSView {
+    /// Keep the controls and their state when the floating toolbar changes material.
+    func installToolbarCapsule(
+        container: inout NSView, backing: NSView,
+        reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    ) {
+        let next = GlassSurface.makeContainer(reduceTransparency: reduceTransparency, reusing: container.superview === self ? container : nil)
+        guard next !== container else { return }
+        container.removeFromSuperview()
+        backing.removeFromSuperview()
+        container = next
+        GlassSurface.attach(backing: backing, to: container)
+        addSubview(container, positioned: .below, relativeTo: nil)
+        needsLayout = true
+    }
+
+    /// Center the toolbar at its fitting size inside the room for its shadow.
+    func layoutToolbarCapsule(container: NSView, backing: NSView, stack: NSStackView, rim: CAShapeLayer) {
+        let size = fittingSize
+        let capsule = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let radius = capsule.height / 2
+        container.frame = capsule
+        GlassSurface.layout(container: container, cornerRadius: radius)
+        backing.frame = container.bounds
+        backing.layer?.cornerRadius = radius
+        stack.frame = backing.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rim.frame = backing.bounds
+        let inset = rim.lineWidth / 2
+        rim.path = CGPath(roundedRect: backing.bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil)
+        CATransaction.commit()
+        layer?.shadowPath = CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 }
 

@@ -23,9 +23,9 @@ final class MeasureCoordinator {
 
     /// Shows the overlay with the ruler.
     /// - Parameter copiesToClipboard: false for scripted checks, which never touch the clipboard.
-    func measure(copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil) {
+    func measure(copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil, asksForName: Bool = true) {
         guard !overlay.isActive else { return }
-        configureOverlay(copiesToClipboard: copiesToClipboard, options: options)
+        configureOverlay(copiesToClipboard: copiesToClipboard, followUp: .init(asksForName: asksForName, options: options))
         overlay.begin(mode: .area, purpose: .measure) { [weak self] outcome in
             guard let self else { return }
             overlay.onMeasureUnitChange = nil
@@ -40,7 +40,7 @@ final class MeasureCoordinator {
 
     /// The ruler as Settings have it, and what remembers a change to it and copies its measurement: for Measure, and for
     /// All-In-One turning into Measure in its own session (whose end hands any color taken on, as a capture's does).
-    func configureOverlay(copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil) {
+    func configureOverlay(copiesToClipboard: Bool, followUp: CaptureFollowUp) {
         overlay.measureUnit = settings.measureUnit
         overlay.measureTolerance = settings.measureTolerance
         overlay.measureSnapsToContent = settings.measureSnapsToContent
@@ -58,7 +58,7 @@ final class MeasureCoordinator {
             let marks = AnnotationDocument(pixelSize: CGSize(width: frame.image.width, height: frame.image.height), measurement: measurement)
             Task {
                 await self.captures.deliverMeasured(
-                    frame, marks: marks, appName: app, windowTitle: title, copiesToClipboard: copiesToClipboard, options: options
+                    frame, marks: marks, appName: app, windowTitle: title, copiesToClipboard: copiesToClipboard, followUp: followUp
                 )
             }
         }

@@ -6,12 +6,10 @@ import Foundation
 /// A bitmap drawn like a Retina screenshot: laid out in points with a top-left origin, rendered at 2×.
 final class Canvas {
     let size: CGSize
-    let scale: CGFloat
     private let context: CGContext
 
     init(width: CGFloat, height: CGFloat, background: CGColor, scale: CGFloat = 2) {
         size = CGSize(width: width, height: height)
-        self.scale = scale
         context = CGContext(
             data: nil,
             width: Int(width * scale),
@@ -29,14 +27,11 @@ final class Canvas {
         context.scaleBy(x: 1, y: -1)
     }
 
-    /// Draws one line of text whose top edge is at `top`. Returns the line's width and height.
-    @discardableResult
-    func draw(_ text: NSAttributedString, x: CGFloat, top: CGFloat) -> CGSize {
+    /// Draws one line of text whose top edge is at `top`.
+    func draw(_ text: NSAttributedString, x: CGFloat, top: CGFloat) {
         let line = CTLineCreateWithAttributedString(text)
         var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        CTLineGetTypographicBounds(line, &ascent, nil, nil)
         context.saveGState()
         context.translateBy(x: x, y: top + ascent)
         // Core Text draws with y pointing up.
@@ -45,7 +40,6 @@ final class Canvas {
         context.textPosition = .zero
         CTLineDraw(line, context)
         context.restoreGState()
-        return CGSize(width: width, height: ascent + descent)
     }
 
     /// The width and height a line of text takes.
@@ -53,8 +47,7 @@ final class Canvas {
         let line = CTLineCreateWithAttributedString(text)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
         return CGSize(width: width, height: ascent + descent)
     }
 

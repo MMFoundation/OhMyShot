@@ -29,14 +29,15 @@ struct EditorLayoutTests {
 
     @Test func theWidestCapsuleFitsBesideTheRailInTheSmallestWindow() {
         let capsule = makeCapsule()
-        // What the capsules can carry besides their controls: a reading under way, one that failed, and the
-        // most redaction suggestions a two-digit count makes.
+        capsule.onPickCanvasColor = {}
+        // A partial scan can retain its suggestions while a retry is in progress.
         let statuses: [(name: String, reading: ReadingStatus, suggestions: Int)] = [
             ("resting", .resting, 0), ("finding", .finding, 0), ("failed", .failed, 0), ("suggestions", .resting, 99),
+            ("partial", .partial, 0), ("partial with suggestions", .partial, 99), ("retrying", .finding, 99),
         ]
         var widest: (state: String, width: CGFloat) = ("", 0)
         for tool in AnnotationTool.allCases where tool != .select && tool != .background {
-            for status in statuses {
+            for status in statuses where tool == .redact || status.reading != .partial {
                 var settings = ToolSettings.defaults(for: tool)
                 // A color of one's own, unsaved, with the kept colors full: the dot and the dimmed plus.
                 settings.color = RGBA(red: 0.31, green: 0.42, blue: 0.53)

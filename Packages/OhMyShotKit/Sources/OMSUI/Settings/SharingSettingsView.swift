@@ -13,6 +13,7 @@ struct SharingSettingsView: View {
     let actions: SettingsDependencies.UploadRecordActions
     @State private var editing: UploadDestinationDraft?
     @State private var removing: UploadDestination?
+    @State private var failedRemovalID: UUID?
     @State private var showsAllRecords = false
     @State private var confirmingForgetAll = false
     @State private var importProblem: String?
@@ -21,9 +22,7 @@ struct SharingSettingsView: View {
     @State private var debugRunsTest = false
     #endif
 
-    private struct ImportNotes: Identifiable {
-        let id = UUID()
-        let name: String
+    private struct ImportNotes {
         let notes: [String]
         let destination: UploadDestination
     }
@@ -42,6 +41,14 @@ struct SharingSettingsView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         list
+                        if let failedRemovalID, let destination = destinations.destination(id: failedRemovalID) {
+                            HStack(alignment: .firstTextBaseline) {
+                                SettingsWarning(Text("Couldn’t remove all saved keys and passwords from the Keychain. The destination is still listed.", bundle: .module))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button { removing = destination } label: { Text("Retry", bundle: .module) }
+                            }
+                            .frame(maxWidth: 360, alignment: .leading)
+                        }
                     }
                     addMenu
                 }
@@ -124,7 +131,7 @@ struct SharingSettingsView: View {
             presenting: removing
         ) { destination in
             Button(role: .destructive) {
-                destinations.remove(id: destination.id)
+                failedRemovalID = destinations.remove(id: destination.id) ? nil : destination.id
             } label: {
                 Text("Remove", bundle: .module)
             }
@@ -162,7 +169,7 @@ struct SharingSettingsView: View {
             Text(importProblem ?? "")
         }
         .alert(
-            Text("Imported “\(importNotes?.name ?? "")”", bundle: .module),
+            Text("Imported “\(importNotes?.destination.name ?? "")”", bundle: .module),
             isPresented: Binding(get: { importNotes != nil }, set: { if !$0 { importNotes = nil } })
         ) {
             Button {
@@ -229,7 +236,7 @@ struct SharingSettingsView: View {
             let imported = try ShareXImporter.importUploader(fromFileAt: url)
             try destinations.add(imported)
             if !imported.notes.isEmpty {
-                importNotes = ImportNotes(name: imported.destination.name, notes: imported.notes, destination: imported.destination)
+                importNotes = ImportNotes(notes: imported.notes, destination: imported.destination)
             } else {
                 edit(imported.destination)
             }
@@ -337,15 +344,7 @@ private struct DestinationRow: View {
                 menuItems
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: edit)
-        .contextMenu {
-            Button(action: edit) { Text("Edit…", bundle: .module) }
-            Divider()
-            menuItems
-        }
+        .editableSettingsRow(edit: edit) { menuItems }
     }
 
     @ViewBuilder

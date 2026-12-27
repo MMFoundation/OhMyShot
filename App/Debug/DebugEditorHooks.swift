@@ -1,21 +1,10 @@
 #if DEBUG
-import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
-import ImageIO
 import OMSAnnotate
-import OMSCapture
 import OMSCore
-import OMSOCR
-import OMSRecording
-import OMSStudio
-import OMSUI
 import OSLog
-import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 /// Endpoints for the annotation editor, and for the readings its tools wait on, slowed or failing when a hook asks.
 extension DebugHooks {
@@ -50,7 +39,7 @@ extension DebugHooks {
             // wallpaper (editor-demo?hidden=1), so nothing shows.
             if let window = DebugEditorDemo.window {
                 let name = Self.parameter("name", in: url) ?? "editor-render"
-                Task { await captureHiddenWindow(window, name: name) }
+                Task { await captureHiddenWindow(window, name: name) { DebugEditorDemo.window === window } }
             } else {
                 Log.app.error("debug.editor-render: no demo editor")
             }
@@ -76,21 +65,17 @@ extension DebugHooks {
             Self.readingFailures = (times, times)
             Self.wrapReadings()
             Log.app.notice("debug.reading-fail \(times, privacy: .public)")
-        case "redact-scan":
-            // Reads the drawn demo page for redaction suggestions and logs them; nothing is shown.
-            if let image = DebugPanelDemo.image(), let read = AnnotationSession.readText {
-                Task {
-                    let found = ((try? await read(image).redactionSuggestions()) ?? []).map { "\($0.label)@\(NSStringFromRect($0.rect))" }
-                    Log.app.notice("debug.redact-scan \(found.joined(separator: "; "), privacy: .public)")
-                }
+        case "redact-scan", "textlines-scan":
+            guard let image = DebugPanelDemo.image(), let read = AnnotationSession.readText else {
+                Log.app.error("debug.\(hook, privacy: .public) failed: missing demo page or reader")
+                break
             }
-        case "textlines-scan":
-            // Reads the drawn demo page for the lines the highlighter snaps to and logs where they lie (each
-            // line's rect and word count); nothing is shown.
-            if let image = DebugPanelDemo.image(), let read = AnnotationSession.readText {
-                Task {
-                    let found = ((try? await read(image).textLines()) ?? []).map { "\(NSStringFromRect($0.rect))/\($0.words.count)" }
-                    Log.app.notice("debug.textlines-scan \(found.count, privacy: .public): \(found.joined(separator: "; "), privacy: .public)")
+            Task {
+                do {
+                    let result = try await Self.scanSummary(read(image), redactions: hook == "redact-scan")
+                    Log.app.notice("debug.\(hook, privacy: .public) \(result, privacy: .public)")
+                } catch {
+                    Log.app.error("debug.\(hook, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
         case "reading-scan":
@@ -109,6 +94,17 @@ extension DebugHooks {
             return false
         }
         return true
+    }
+
+    /// A successful scan may find nothing. Keep a failed reading distinct in the probe's log.
+    static func scanSummary(_ reading: CaptureReading, redactions: Bool) async throws -> String {
+        if redactions {
+            let found = try await reading.redactionSuggestions()
+            return found.map { "\($0.label)@\(NSStringFromRect($0.rect))" }.joined(separator: "; ")
+        }
+        let lines = try await reading.textLines()
+        let found = lines.map { "\(NSStringFromRect($0.rect))/\($0.words.count)" }
+        return "\(lines.count): \(found.joined(separator: "; "))"
     }
 
     /// Makes the tools' readings take `readingDelays` longer and fail `readingFailures` times, the real

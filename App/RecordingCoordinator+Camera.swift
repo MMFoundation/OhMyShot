@@ -86,24 +86,8 @@ extension RecordingCoordinator {
         let paused = screen.pauses.reduce(CMTime.zero) { $0 + $1.duration }
         let end = start + screen.duration + paused
         guard let statistics = try? await recorder.finish(at: end), let cameraStart = statistics.start else { return nil }
-        let fills = cameraFillIntervals(changes, endingAt: end.seconds)
+        let fills = StudioDraftTelemetry.cameraFillIntervals(changes, endingAt: end.seconds)
         return StudioTelemetry.Camera(start: cameraStart.seconds, fills: fills, bubble: bubble)
-    }
-
-    private func cameraFillIntervals(_ changes: [StudioDraftTelemetry.CameraFillChange], endingAt end: Double) -> [ClosedRange<Double>] {
-        var fills: [ClosedRange<Double>] = []
-        var since: Double?
-        for change in changes {
-            if change.fills {
-                if since == nil { since = change.time }
-                continue
-            }
-            guard let began = since else { continue }
-            if change.time > began { fills.append(began...change.time) }
-            since = nil
-        }
-        if let began = since, end > began { fills.append(began...end) }
-        return fills
     }
 
     /// The host clock's time now, in seconds: the clock recordings' samples are stamped with.

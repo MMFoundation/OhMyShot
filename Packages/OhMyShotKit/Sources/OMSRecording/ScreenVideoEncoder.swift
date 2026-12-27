@@ -23,8 +23,11 @@ final class ScreenVideoEncoder {
     private var started = false
     private var invalidated = false
 
-    init?(format: RecordingFormat, input: AVAssetWriterInput) {
-        let codec = format.codec == .h264 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC
+    static func makeCompressionSession(_ format: RecordingFormat) -> (OSStatus, VTCompressionSession?) {
+        let codec: CMVideoCodecType = switch format.codec {
+        case .h264: kCMVideoCodecType_H264
+        case .hevc: kCMVideoCodecType_HEVC
+        }
         let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         var created: VTCompressionSession?
         let status = VTCompressionSessionCreate(
@@ -32,6 +35,11 @@ final class ScreenVideoEncoder {
             encoderSpecification: spec, imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: nil, refcon: nil, compressionSessionOut: &created
         )
+        return (status, created)
+    }
+
+    init?(format: RecordingFormat, input: AVAssetWriterInput) {
+        let (status, created) = Self.makeCompressionSession(format)
         guard status == noErr, let created else { return nil }
         let profile = format.codec == .h264 ? kVTProfileLevel_H264_High_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel
         let properties: [CFString: Any] = [

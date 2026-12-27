@@ -9,39 +9,6 @@ import Testing
 struct GroupResizeTests {
     private let scratch = ScratchDefaults()
 
-    private func makeCanvas() throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, session, window)
-    }
-
-    /// A press, a drag and a release, at points in the capture's pixels, as one undo group as an event makes it.
-    private func drag(_ canvas: AnnotationCanvasView, in window: NSWindow, session: AnnotationSession, from start: CGPoint, to end: CGPoint, shift: Bool = false) throws {
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: shift ? .shift : [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        session.undoManager.beginUndoGrouping()
-        defer { session.undoManager.endUndoGrouping() }
-        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
-        canvas.mouseDragged(with: try event(.leftMouseDragged, at: end))
-        canvas.mouseUp(with: try event(.leftMouseUp, at: end))
-    }
-
     private func add(_ marks: [Annotation], to session: AnnotationSession) {
         session.undoManager.beginUndoGrouping()
         var document = session.document
@@ -58,16 +25,15 @@ struct GroupResizeTests {
     }
 
     @Test func draggingACornerOfSeveralMarksStretchesThemFromTheOppositeCornerAsOneUndoStep() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         session.undoManager.groupsByEvent = false
         let box = Annotation(shape: .rectangle(Box(rect: CGRect(x: 40, y: 40, width: 60, height: 40))), style: Style(lineWidth: 4))
         let oval = Annotation(shape: .ellipse(Box(rect: CGRect(x: 120, y: 80, width: 40, height: 40))), style: Style(lineWidth: 4))
         add([box, oval], to: session)
         session.select([box.id, oval.id])
-        // The two lie in one box from (38, 38) to (162, 122), drawn line and all; its bottom right corner is dragged
-        // 62 pt right and 42 down, doubling it from its top left.
-        let group = try #require([box, oval].map { $0.bounds(scale: 1) }.reduce(CGRect.null) { $0.union($1) } as CGRect?)
+        // The four-point strokes extend the group's bounds by two points on each side.
+        let group = CGRect(x: 38, y: 38, width: 124, height: 84)
         let corner = CGPoint(x: group.maxX, y: group.maxY)
         try drag(canvas, in: window, session: session, from: corner, to: CGPoint(x: group.maxX + group.width, y: group.maxY + group.height))
 
@@ -92,7 +58,7 @@ struct GroupResizeTests {
     }
 
     @Test func textAndCountersKeepTheirSizeAndMoveWithTheRest() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let block = TextBlock(origin: CGPoint(x: 40, y: 40), string: "Look here", fontSize: 20, look: .label, width: 90)
         let text = Annotation(shape: .text(block), style: Style())
@@ -117,7 +83,7 @@ struct GroupResizeTests {
     }
 
     @Test func shiftKeepsTheBoxsShape() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let one = Annotation(shape: .rectangle(Box(rect: CGRect(x: 40, y: 40, width: 40, height: 20))), style: Style(lineWidth: 2))
         let two = Annotation(shape: .rectangle(Box(rect: CGRect(x: 100, y: 60, width: 40, height: 20))), style: Style(lineWidth: 2))
@@ -131,7 +97,7 @@ struct GroupResizeTests {
     }
 
     @Test func aCornerDraggedPastTheOppositeOneStopsShortOfIt() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let one = Annotation(shape: .rectangle(Box(rect: CGRect(x: 40, y: 40, width: 40, height: 20))), style: Style(lineWidth: 2))
         let two = Annotation(shape: .rectangle(Box(rect: CGRect(x: 100, y: 60, width: 40, height: 20))), style: Style(lineWidth: 2))
@@ -147,7 +113,7 @@ struct GroupResizeTests {
     }
 
     @Test func aSingleMarkKeepsItsOwnHandles() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let one = Annotation(shape: .rectangle(Box(rect: CGRect(x: 40, y: 40, width: 60, height: 40))), style: Style(lineWidth: 4))
         add([one], to: session)

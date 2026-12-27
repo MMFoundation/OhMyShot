@@ -70,8 +70,7 @@ public enum PictureChange: Equatable, Sendable {
     /// A bitmap in `image`'s color space (a wide-gamut capture stays wide), opaque when the picture is, with 16 bits
     /// to a channel when the picture has them and 8 otherwise; sRGB when its own space is not one a bitmap can have.
     private static func context(width: Int, height: Int, like image: CGImage) -> CGContext? {
-        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let bitmapInfo = (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue
+        let bitmapInfo = (image.hasAlpha ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue
         let depth = image.bitsPerComponent == 16 && !image.bitmapInfo.contains(.floatComponents) ? 16 : 8
         if let space = image.colorSpace, space.model == .rgb,
            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: depth, bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) {

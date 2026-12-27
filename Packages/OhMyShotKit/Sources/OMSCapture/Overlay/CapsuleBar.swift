@@ -7,7 +7,6 @@ import OMSDesign
 /// capsule with Reduce Transparency, chips concentric with the capsule that fill under the pointer, and a
 /// hairline that Increase Contrast firms up.
 class CapsuleBar: NSView {
-    static let height: CGFloat = 42
     static let inset: CGFloat = 6
     static let chip: CGFloat = 30
 
@@ -22,14 +21,7 @@ class CapsuleBar: NSView {
     init() {
         container = GlassSurface.makeContainer()
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-        addSubview(container)
+        CapsuleBar.installShell(on: self, container: container)
         stack.orientation = .horizontal
         stack.spacing = 2
         stack.alignment = .centerY
@@ -55,12 +47,7 @@ class CapsuleBar: NSView {
 
     override func layout() {
         super.layout()
-        let radius = bounds.height / 2
-        container.frame = bounds
-        GlassSurface.layout(container: container, backing: backing, cornerRadius: radius)
-        stack.place(in: GlassSurface.contentBounds(of: container, backing: backing))
-        layer?.cornerRadius = radius
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        CapsuleBar.layoutShell(on: self, container: container, backing: backing, stack: stack)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -73,36 +60,24 @@ class CapsuleBar: NSView {
         let image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: title == nil ? help : nil) }?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         let button = BarButton(title: "", image: image ?? NSImage(), target: target, action: action)
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.cornerRadius = Self.chip / 2
-        button.contentTintColor = .labelColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: Self.chip).isActive = true
+        button.configureChip { [weak self] button, inside in
+            guard let self else { return }
+            if inside { hovered = button } else if hovered === button { hovered = nil }
+            applyAppearance()
+        }
         if let title {
             button.imagePosition = symbol == nil ? .noImage : .imageLeading
             button.imageHugsTitle = true
             // The All-In-One bar's padding, so the highlight does not end at the title's last letter.
             button.horizontalPadding = 11
             setTitle(title, of: button)
-            button.setAccessibilityLabel(title)
         } else {
             button.imagePosition = .imageOnly
             button.widthAnchor.constraint(equalToConstant: Self.chip).isActive = true
         }
         button.toolTip = help
         button.setAccessibilityHelp(help)
-        button.onHover = { [weak self, weak button] inside in
-            guard let self, let button else { return }
-            if inside {
-                hovered = button
-            } else if hovered === button {
-                hovered = nil
-            }
-            applyAppearance()
-        }
-        if let last = stack.arrangedSubviews.last, !(last is NSBox) { stack.setCustomSpacing(2, after: last) }
-        stack.addArrangedSubview(button)
+        addView(button)
         chips.append(button)
         applyAppearance()
         return button
@@ -129,6 +104,10 @@ class CapsuleBar: NSView {
     }
 
     func addDivider() {
+        Self.addDivider(to: stack)
+    }
+
+    static func addDivider(to stack: NSStackView) {
         let divider = NSBox()
         divider.boxType = .separator
         divider.translatesAutoresizingMaskIntoConstraints = false
@@ -151,13 +130,7 @@ class CapsuleBar: NSView {
     private func applyAppearance() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            GlassSurface.setBackgroundColor(NSColor.windowBackgroundColor.cgColor, container: container, backing: backing)
-            let dark = effectiveAppearance.isDark
-            layer?.borderWidth = contrast ? 1 : 0.5
-            layer?.borderColor = contrast
-                ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
-                : NSColor.separatorColor.cgColor
-            let (selected, hover) = CapsuleBar.chipFills(dark: dark, increasedContrast: contrast)
+            let (selected, hover) = CapsuleBar.paintShell(on: self, container: container, backing: backing, contrast: contrast)
             var fillsAll = false
             #if DEBUG
             fillsAll = debugFillsAll
@@ -167,6 +140,40 @@ class CapsuleBar: NSView {
                     : (chip === hovered || fillsAll) && chip.isEnabled ? hover : .clear
             }
         }
+    }
+
+    // MARK: Capsule shared with the capture mode and recording bars
+
+    static func installShell(on bar: NSView, container: NSView) {
+        bar.wantsLayer = true
+        bar.layer?.masksToBounds = false
+        bar.layer?.borderWidth = 0.5
+        bar.layer?.shadowColor = .black
+        bar.layer?.shadowOpacity = 0.16
+        bar.layer?.shadowRadius = 10
+        bar.layer?.shadowOffset = CGSize(width: 0, height: -3)
+        bar.addSubview(container)
+    }
+
+    static func layoutShell(on bar: NSView, container: NSView, backing: NSView, stack: NSStackView) {
+        let radius = bar.bounds.height / 2
+        container.frame = bar.bounds
+        GlassSurface.layout(container: container, backing: backing, cornerRadius: radius)
+        stack.place(in: GlassSurface.contentBounds(of: container, backing: backing))
+        bar.layer?.cornerRadius = radius
+        bar.layer?.shadowPath = CGPath(roundedRect: bar.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
+    /// The hairline keeps the capsule's edge on white pages, where the glass alone fades out. Increase Contrast
+    /// firms it up and doubles the chip fills. Resolve the colors in the bar's drawing appearance.
+    static func paintShell(on bar: NSView, container: NSView, backing: NSView, contrast: Bool) -> (selected: CGColor, hover: CGColor) {
+        GlassSurface.setBackgroundColor(NSColor.windowBackgroundColor.cgColor, container: container, backing: backing)
+        let dark = bar.effectiveAppearance.isDark
+        bar.layer?.borderWidth = contrast ? 1 : 0.5
+        bar.layer?.borderColor = contrast
+            ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
+            : NSColor.separatorColor.cgColor
+        return chipFills(dark: dark, increasedContrast: contrast)
     }
 
     /// The fill of a chip that is on, and of one under the pointer: the design's chip fills, which every capsule bar's

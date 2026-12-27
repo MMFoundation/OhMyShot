@@ -1,17 +1,9 @@
 #if DEBUG
-import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
 import ImageIO
-import OMSAnnotate
-import OMSCapture
 import OMSCore
-import OMSOCR
-import OMSRecording
-import OMSStudio
 import OMSUI
 import OSLog
 import ScreenCaptureKit
@@ -38,7 +30,8 @@ extension DebugHooks {
             // The newest card to the Trash as its button does: it waits under Undo, then its capture goes.
             quickAccess.debugTrashLatest()
         case "qa-undo":
-            Log.app.notice("debug.qa-undo \(quickAccess.undoTrash(), privacy: .public)")
+            let restored = quickAccess.undoTrash()
+            Log.app.notice("debug.qa-undo \(restored, privacy: .public)")
         case "qa-render":
             // The Quick Access panel captured on its own (only this app's cards, nothing else of the screen)
             // into qa-cards.png. It holds every card showing: run it only when the cards are the checks' own.
@@ -64,7 +57,9 @@ extension DebugHooks {
                 }
             }
         case "history-restore-latest":
-            restoreLatestFromHistory()
+            if let entry = captures.history.items().first {
+                Task { await restoreFromHistory(entry) }
+            }
         case "history-area-check":
             // The drawn page kept as a capture of an area, another area taken after it, then the page restored from
             // Capture History: logs the area the record keeps and what Capture Previous Area takes before and after
@@ -73,18 +68,18 @@ extension DebugHooks {
             let kept = CGRect(x: display.frame.minX + 120, y: display.frame.minY + 140, width: 400, height: 260)
             let later = CGRect(x: display.frame.minX + 10, y: display.frame.minY + 10, width: 50, height: 50)
             Task { [self] in
-                guard let entry = await captures.deliverDemo(image, displayID: display.id, area: kept) else {
+                guard let keptEntry = await captures.deliverDemo(image, displayID: display.id, area: kept, followUp: checkFollowUp()),
+                      let entry = checkCaptures.current(keptEntry) else {
                     return Log.app.notice("debug.history-area-check failed to keep the page")
                 }
                 captures.noteLastArea(later)
                 let before = captures.previousArea.map(NSStringFromRect) ?? "none"
                 // Restore reads the record back from disk, so "after" shows what was written.
                 let record = entry.area.map { NSStringFromRect($0.area) } ?? "none"
-                restoreLatestFromHistory()
-                try? await Task.sleep(for: .milliseconds(500))
+                await restoreFromHistory(entry)
                 let after = captures.previousArea.map(NSStringFromRect) ?? "none"
                 Log.app.notice("debug.history-area-check kept=\(NSStringFromRect(kept), privacy: .public) record=\(record, privacy: .public) before=\(before, privacy: .public) after=\(after, privacy: .public)")
-                deleteLatestFromHistory()
+                checkCaptures.remove(entry)
             }
         case "retention":
             // value=never|oneDay|threeDays|oneWeek|oneMonth
@@ -133,7 +128,7 @@ extension DebugHooks {
         case "qa-demo":
             // The drawn page delivered as a capture: into the history and a card, never the clipboard.
             if let image = DebugPanelDemo.image(), let display = displays.layout.primary {
-                Task { await captures.deliverDemo(image, displayID: display.id) }
+                Task { await captures.deliverDemo(image, displayID: display.id, followUp: checkFollowUp()) }
             }
         case "qa-fill":
             // count= numbered drawn captures (8 unless given) as Quick Access cards, a minute apart, every third a
@@ -171,7 +166,8 @@ extension DebugHooks {
                 }
             case "choose":
                 let index = Self.parameter("index", in: url).flatMap(Int.init) ?? 0
-                Log.app.notice("debug.qa-overflow chose=\(self.quickAccess.debugChooseOverflow(at: index), privacy: .public)")
+                let chose = quickAccess.debugChooseOverflow(at: index)
+                Log.app.notice("debug.qa-overflow chose=\(chose, privacy: .public)")
             default: quickAccess.debugOpenOverflowPicker()
             }
         case "qa-screen":
@@ -198,7 +194,8 @@ extension DebugHooks {
         case "history-print":
             // The selected screenshot printed as File › Print… prints it, the panel a sheet on the window.
             let controller = historyWindow()?.windowController as? HistoryWindowController
-            Log.app.notice("debug.history-print started=\(controller?.debugPrintSelection() ?? false, privacy: .public)")
+            let started = controller?.debugPrintSelection() ?? false
+            Log.app.notice("debug.history-print started=\(started, privacy: .public)")
         case "qa-annotate":
             quickAccess.annotateLatest()
         case "history-annotate-latest":
@@ -213,8 +210,6 @@ extension DebugHooks {
         return true
     }
 
-    /// Captures each of this app's on-screen windows to a PNG, so UI can be reviewed from scripts
-    /// without granting the terminal Screen Recording permission.
     private func sendKey(_ key: String, to window: NSWindow?) {
         guard let window else {
             Log.app.error("debug.history-key: no history window")
@@ -241,7 +236,9 @@ extension DebugHooks {
             // A ⌘ key is a menu key equivalent: find its item in the main menu, then send the item's
             // action to the key window's responder chain, as the menu does.
             let characters = key == "cmd-delete" ? "\u{8}" : entry.characters
-            let item = NSApp.mainMenu.flatMap { Self.menuItem(withKeyEquivalent: characters, in: $0) }
+            let item = NSApp.mainMenu.flatMap { menu in
+                Self.menuItem(in: menu) { $0.keyEquivalent == characters && $0.keyEquivalentModifierMask == .command }
+            }
             window.makeKeyAndOrderFront(nil)
             // Up the window's own responder chain, as the menu would while it is the key window (an app
             // opened in the background may not be let in front).
@@ -391,14 +388,6 @@ extension DebugHooks {
         } catch {
             Log.app.error("debug.qa-screen failed: \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    private static func menuItem(withKeyEquivalent characters: String, in menu: NSMenu) -> NSMenuItem? {
-        for item in menu.items {
-            if item.keyEquivalent == characters, item.keyEquivalentModifierMask == .command { return item }
-            if let submenu = item.submenu, let found = menuItem(withKeyEquivalent: characters, in: submenu) { return found }
-        }
-        return nil
     }
 }
 #endif

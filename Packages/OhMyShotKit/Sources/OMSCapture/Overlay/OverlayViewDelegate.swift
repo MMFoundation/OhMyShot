@@ -2,6 +2,7 @@ import AppKit
 import OMSCore
 
 protocol OverlayViewDelegate: AnyObject {
+    var allInOneMode: AllInOneChoice? { get }
     /// A press in area mode, at a point in global space: a selection begins. The selection is the
     /// controller's, shared by every display, since a drag may carry it onto another one.
     func overlayView(_ view: OverlayView, didPressAt point: CGPoint)
@@ -22,7 +23,7 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidRequestDisplayCapture(_ view: OverlayView)
     func overlayView(_ view: OverlayView, didSelect rect: CGRect, modifiers: NSEvent.ModifierFlags)
     /// A part of a window chosen with the scroll wheel, in global points.
-    func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, modifiers: NSEvent.ModifierFlags)
+    func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, in target: WindowTarget, modifiers: NSEvent.ModifierFlags)
     func overlayView(_ view: OverlayView, didSelectWindow target: WindowTarget, modifiers: NSEvent.ModifierFlags)
     func overlayView(_ view: OverlayView, didSelectWindows targets: [WindowTarget], modifiers: NSEvent.ModifierFlags)
     /// Multi-window selection changed on one display; the controller mirrors it across all displays.
@@ -79,12 +80,13 @@ protocol OverlayViewDelegate: AnyObject {
 }
 
 extension OverlayViewDelegate {
+    var allInOneMode: AllInOneChoice? { nil }
     func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) {}
     func minimumKeyboardAreaSide(for view: OverlayView) -> CGFloat { 0 }
     func overlayViewDidRequestDisplayCapture(_ view: OverlayView) {
         overlayView(view, didSelect: view.display.frame, modifiers: [])
     }
-    func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, modifiers: NSEvent.ModifierFlags) {
+    func overlayView(_ view: OverlayView, didSelectElement rect: CGRect, in target: WindowTarget, modifiers: NSEvent.ModifierFlags) {
         overlayView(view, didSelect: rect, modifiers: modifiers)
     }
     func overlayView(_ view: OverlayView, didSelectWindows targets: [WindowTarget], modifiers: NSEvent.ModifierFlags) {

@@ -58,25 +58,35 @@ public enum CloudPicture {
 
     /// The pieces a picture of `width` × `height` pixels is cut into, drawn at most at `maxScale`.
     public static func plan(width: Int, height: Int, limits: Limits, maxScale: Double = 1) -> Plan {
-        guard width > 0, height > 0 else { return Plan(scale: 1, pieces: [], scaledHeight: 0) }
-        var scale = min(maxScale, 1, Double(limits.longEdge) / Double(width))
+        let empty = Plan(scale: 1, pieces: [], scaledHeight: 0)
+        guard width > 0, height > 0, maxScale.isFinite, maxScale > 0, limits.longEdge > 0,
+              limits.pixels > 0, limits.pieces > 0, limits.overlap >= 0 else { return empty }
+        var scale = min(maxScale, 1, Double(min(limits.longEdge, limits.pixels)) / Double(width))
         while true {
-            let scaledWidth = max(1, Int((Double(width) * scale).rounded()))
-            let scaledHeight = max(1, Int((Double(height) * scale).rounded()))
-            let tallest = max(limits.overlap * 2 + 1, min(limits.longEdge, limits.pixels / scaledWidth))
-            let count = scaledHeight <= tallest ? 1 : Int((Double(scaledHeight - limits.overlap) / Double(tallest - limits.overlap)).rounded(.up))
-            if count <= limits.pieces || scale < 0.05 {
-                return Plan(scale: scale, pieces: rows(scaledHeight: scaledHeight, count: count, overlap: limits.overlap, scale: scale, height: height), scaledHeight: scaledHeight)
+            guard let scaledWidth = Int(exactly: max(1, (Double(width) * scale).rounded())),
+                  let scaledHeight = Int(exactly: max(1, (Double(height) * scale).rounded())) else { return empty }
+            let tallest = min(limits.longEdge, limits.pixels / scaledWidth)
+            if scaledHeight <= tallest {
+                return Plan(scale: scale, pieces: [0...(height - 1)], scaledHeight: scaledHeight)
             }
+            if tallest > limits.overlap {
+                let remaining = scaledHeight - limits.overlap
+                let count = 1 + (remaining - 1) / (tallest - limits.overlap)
+                if count <= limits.pieces {
+                    let pieceHeight = limits.overlap + 1 + (remaining - 1) / count
+                    let pieces = rows(scaledHeight: scaledHeight, pieceHeight: pieceHeight, count: count,
+                                      overlap: limits.overlap, scale: scale, height: height)
+                    return Plan(scale: scale, pieces: pieces, scaledHeight: pieceHeight)
+                }
+            }
+            // Even with a very large overlap, a single pixel always fits the validated limits.
             scale *= 0.9
         }
     }
 
     /// `count` pieces of one height, each reaching `overlap` rows into the next, in the picture's own rows.
-    private static func rows(scaledHeight: Int, count: Int, overlap: Int, scale: Double, height: Int) -> [ClosedRange<Int>] {
-        guard count > 1 else { return [0...(height - 1)] }
-        let pieceHeight = Int((Double(scaledHeight + (count - 1) * overlap) / Double(count)).rounded(.up))
-        return (0..<count).map { index in
+    private static func rows(scaledHeight: Int, pieceHeight: Int, count: Int, overlap: Int, scale: Double, height: Int) -> [ClosedRange<Int>] {
+        (0..<count).map { index in
             let top = min(index * (pieceHeight - overlap), scaledHeight - pieceHeight)
             let first = Int((Double(top) / scale).rounded(.down))
             // The last piece reaches the bottom, whatever the rounding of the scaled height left.
@@ -108,11 +118,13 @@ public enum CloudPicture {
     /// piece whose PNG is over the service's size. When all of them together are over what a request takes, every
     /// piece goes as JPEG, and then the picture is made smaller until they fit.
     public static func prepare(_ image: CGImage, limits: Limits) throws -> Prepared {
+        guard limits.bytes > 0, limits.requestBytes > 0 else { throw PictureError.unencodable }
         var maxScale = 1.0
         var allJPEG = false
         for _ in 0..<8 {
             let plan = plan(width: image.width, height: image.height, limits: limits, maxScale: maxScale)
-            let pieces = try plan.pieces.map { rows in try piece(of: image, rows: rows, scale: plan.scale, limits: limits, allJPEG: allJPEG) }
+            guard !plan.pieces.isEmpty, plan.pieces.count <= limits.pieces else { throw PictureError.unencodable }
+            let pieces = try plan.pieces.map { rows in try piece(of: image, rows: rows, plan: plan, limits: limits, allJPEG: allJPEG) }
             let carried = pieces.reduce(0) { $0 + ($1.data.count + 2) / 3 * 4 }
             if carried <= limits.requestBytes { return Prepared(pieces: pieces, scale: plan.scale) }
             if allJPEG {
@@ -124,12 +136,12 @@ public enum CloudPicture {
         throw PictureError.unencodable
     }
 
-    private static func piece(of image: CGImage, rows: ClosedRange<Int>, scale: Double, limits: Limits, allJPEG: Bool) throws -> Piece {
+    private static func piece(of image: CGImage, rows: ClosedRange<Int>, plan: Plan, limits: Limits, allJPEG: Bool) throws -> Piece {
         let crop = CGRect(x: 0, y: rows.lowerBound, width: image.width, height: rows.count)
         guard let cropped = image.cropping(to: crop) else { throw PictureError.unencodable }
-        let width = max(1, Int((Double(image.width) * scale).rounded()))
-        let height = max(1, Int((Double(rows.count) * scale).rounded()))
-        let drawn = scale >= 1 ? cropped : try scaled(cropped, width: width, height: height)
+        // Draw at the planned height. Scaling the outward-rounded source crop again can add an extra row.
+        let width = max(1, Int((Double(image.width) * plan.scale).rounded()))
+        let drawn = plan.scale >= 1 ? cropped : try scaled(cropped, width: width, height: plan.scaledHeight)
         if !allJPEG, let png = try? ImageExporter.encoded(drawn, as: .png), png.count <= limits.bytes {
             return Piece(data: png, mediaType: "image/png", width: drawn.width, height: drawn.height)
         }

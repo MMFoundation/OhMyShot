@@ -99,37 +99,20 @@ public enum QuickAccessPlacement {
         let clampedPeek = max(4, min(peek, resting.width - margin * 2))
         let tuckedWidth = min(clampedPeek + margin, screen.width)
         let cardHeight = max(0, resting.height - margin * 2)
-        if corner.slidesFromLeft {
-            let animMinX = screen.minX
-            let animMaxX = max(resting.maxX, animMinX + tuckedWidth)
-            let animatedPanel = CGRect(x: animMinX, y: resting.minY, width: animMaxX - animMinX, height: resting.height)
-            let tuckedPanel = CGRect(x: animMinX, y: resting.minY, width: tuckedWidth, height: resting.height)
-            let tuckedStackScreenX = screen.minX + clampedPeek - (resting.width - margin)
-            let visiblePeek = CGRect(x: screen.minX, y: resting.minY + margin, width: clampedPeek, height: cardHeight)
-            return EdgeTuckLayout(
-                tuckedPanelFrame: tuckedPanel,
-                animatedPanelFrame: animatedPanel,
-                restingStackOffsetX: resting.minX - animMinX,
-                tuckedStackOffsetX: tuckedStackScreenX - animMinX,
-                tuckedStackOriginXInTuckedPanel: tuckedStackScreenX - tuckedPanel.minX,
-                visiblePeekFrame: visiblePeek
-            )
-        } else {
-            let animMaxX = screen.maxX
-            let animMinX = min(resting.minX, animMaxX - tuckedWidth)
-            let animatedPanel = CGRect(x: animMinX, y: resting.minY, width: animMaxX - animMinX, height: resting.height)
-            let tuckedPanel = CGRect(x: animMaxX - tuckedWidth, y: resting.minY, width: tuckedWidth, height: resting.height)
-            let tuckedStackScreenX = screen.maxX - clampedPeek - margin
-            let visiblePeek = CGRect(x: screen.maxX - clampedPeek, y: resting.minY + margin, width: clampedPeek, height: cardHeight)
-            return EdgeTuckLayout(
-                tuckedPanelFrame: tuckedPanel,
-                animatedPanelFrame: animatedPanel,
-                restingStackOffsetX: resting.minX - animMinX,
-                tuckedStackOffsetX: tuckedStackScreenX - animMinX,
-                tuckedStackOriginXInTuckedPanel: tuckedStackScreenX - tuckedPanel.minX,
-                visiblePeekFrame: visiblePeek
-            )
-        }
+        let left = corner.slidesFromLeft
+        let tuckedX = left ? screen.minX : screen.maxX - tuckedWidth
+        let peekX = left ? screen.minX : screen.maxX - clampedPeek
+        let animMinX = left ? screen.minX : min(resting.minX, tuckedX)
+        let animMaxX = left ? max(resting.maxX, tuckedX + tuckedWidth) : screen.maxX
+        let tuckedStackScreenX = left ? screen.minX + clampedPeek - (resting.width - margin) : peekX - margin
+        return EdgeTuckLayout(
+            tuckedPanelFrame: CGRect(x: tuckedX, y: resting.minY, width: tuckedWidth, height: resting.height),
+            animatedPanelFrame: CGRect(x: animMinX, y: resting.minY, width: animMaxX - animMinX, height: resting.height),
+            restingStackOffsetX: resting.minX - animMinX,
+            tuckedStackOffsetX: tuckedStackScreenX - animMinX,
+            tuckedStackOriginXInTuckedPanel: tuckedStackScreenX - tuckedX,
+            visiblePeekFrame: CGRect(x: peekX, y: resting.minY + margin, width: clampedPeek, height: cardHeight)
+        )
     }
 
     /// The display the stack goes to for a capture taken on `capture`: the one with the pointer when that is
@@ -221,9 +204,8 @@ public enum CardControlLayout {
     /// How many buttons fit in a column of a card `height` tall below its corner button, with `reserve` points
     /// kept free at the bottom.
     public static func rows(height: CGFloat, reserve: CGFloat = 0) -> Int {
-        let room = height - inset * 2 - reserve - buttonSize
-        guard room >= buttonSize else { return 0 }
-        return Int((room + gap) / (buttonSize + gap))
+        let room = max(0, height - inset * 2 - reserve - buttonSize)
+        return Int(exactly: (room / (buttonSize + gap)).rounded(.down)) ?? 0
     }
 
     /// A button's place, whether or not the card has room for it, among `arrangement`: the side buttons the card has, in

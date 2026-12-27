@@ -275,16 +275,13 @@ nonisolated public struct VideoInspectorInfo: Equatable, Sendable {
             VideoTrackInfo(
                 id: 1,
                 codec: "GIF",
-                codecFourCC: nil,
                 encodedWidth: width,
                 encodedHeight: height,
                 displayWidth: width,
                 displayHeight: height,
                 aspectRatio: aspectRatioText(width: width, height: height),
                 encodedFPS: fps,
-                dataRateBitsPerSecond: rate,
-                colorProfile: nil,
-                isHDR: false
+                dataRateBitsPerSecond: rate
             ),
         ] : []
         return VideoInspectorInfo(
@@ -306,10 +303,10 @@ nonisolated public struct VideoInspectorInfo: Equatable, Sendable {
             let natural = (try? await track.load(.naturalSize)) ?? .zero
             let transform = (try? await track.load(.preferredTransform)) ?? .identity
             let shown = CGRect(origin: .zero, size: natural).applying(transform)
-            let encodedWidth = max(0, Int(abs(natural.width).rounded()))
-            let encodedHeight = max(0, Int(abs(natural.height).rounded()))
-            let displayWidth = max(0, Int(abs(shown.width).rounded()))
-            let displayHeight = max(0, Int(abs(shown.height).rounded()))
+            let encodedWidth = Int(exactly: abs(natural.width).rounded()) ?? 0
+            let encodedHeight = Int(exactly: abs(natural.height).rounded()) ?? 0
+            let displayWidth = Int(exactly: abs(shown.width).rounded()) ?? 0
+            let displayHeight = Int(exactly: abs(shown.height).rounded()) ?? 0
 
             let nominal = (try? await track.load(.nominalFrameRate)) ?? 0
             let fps: Double? = nominal > 0 && nominal.isFinite ? Double(nominal) : nil
@@ -565,13 +562,11 @@ nonisolated public struct VideoInspectorInfo: Equatable, Sendable {
     }
 
     private static func gcd(_ a: Int, _ b: Int) -> Int {
-        var x = abs(a), y = abs(b)
+        var x = a, y = b
         while y != 0 {
-            let r = x % y
-            x = y
-            y = r
+            (x, y) = (y, x % y)
         }
-        return max(x, 1)
+        return x
     }
 
     private static func trimmedTwoDecimals(_ value: Double) -> String {

@@ -4,3 +4,9 @@ self-hosted-runner:
     - namespace-profile-ohmyshot-build
     # GitHub-hosted Xcode 27 image. Remove when bundled with actionlint.
     - xcode-27
+
+paths:
+  .github/workflows/clickup-sync.yml:
+    # GitHub supports queue: max. Remove when actionlint supports it (rhysd/actionlint#657).
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'

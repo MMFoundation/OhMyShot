@@ -17,6 +17,7 @@ enum FormulaMathML {
 
     private struct Parser {
         var input: Substring
+        var upright = false
 
         mutating func row(endingAt end: Character? = nil, depth: Depth) -> String? {
             guard depth.allowsParsing else { return nil }
@@ -80,7 +81,7 @@ enum FormulaMathML {
             case "{": return row(endingAt: "}", depth: depth.nested)
             case "\\": return command(depth: depth.nested)
             case _ where character.isNumber: return number(startingWith: character, single: single)
-            case _ where character.isLetter: return "<mi>\(character)</mi>"
+            case _ where character.isLetter: return identifier(String(character))
             case _ where "+-=<>/()[]|,.!:;×⋅±≤≥≠∞".contains(character):
                 return "<mo>\(Self.escape(String(character)))</mo>"
             default: return nil
@@ -111,7 +112,8 @@ enum FormulaMathML {
             switch name {
             case "frac", "tfrac", "dfrac": return fraction(depth: depth)
             case "sqrt": return root(depth: depth)
-            case "mathrm", "operatorname", "text": return textCommand(name)
+            case "mathrm", "operatorname": return uprightGroup(depth: depth)
+            case "text": return textCommand()
             default: return symbol(name)
             }
         }
@@ -131,7 +133,27 @@ enum FormulaMathML {
             return "<msqrt>\(body)</msqrt>"
         }
 
-        private mutating func textCommand(_ name: Substring) -> String? {
+        private func identifier(_ value: String) -> String {
+            upright ? "<mi mathvariant=\"normal\">\(value)</mi>" : "<mi>\(value)</mi>"
+        }
+
+        /// A math font changes identifiers, not the meaning of scripts, fractions or nested groups.
+        private mutating func uprightGroup(depth: Depth) -> String? {
+            guard peek() == "{" else { return nil }
+            input.removeFirst()
+            let previous = upright
+            upright = true
+            defer { upright = previous }
+            // Preserve a simple name such as \operatorname{rank} as one identifier.
+            let name = input.prefix(while: \.isLetter)
+            if !name.isEmpty, name.endIndex < input.endIndex, input[name.endIndex] == "}" {
+                input = input[input.index(after: name.endIndex)...]
+                return identifier(String(name))
+            }
+            return row(endingAt: "}", depth: depth)
+        }
+
+        private mutating func textCommand() -> String? {
             guard peek() == "{" else { return nil }
             input.removeFirst()
             let text = input.prefix { $0 != "}" && $0 != "{" && $0 != "\\" && !$0.isNewline }
@@ -139,8 +161,7 @@ enum FormulaMathML {
             guard input.first == "}", !text.isEmpty,
                   text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
             input.removeFirst()
-            let value = Self.escape(String(text))
-            return name == "text" ? "<mtext>\(value)</mtext>" : "<mi mathvariant=\"normal\">\(value)</mi>"
+            return "<mtext>\(Self.escape(String(text)))</mtext>"
         }
 
         private mutating func symbol(_ name: Substring) -> String? {
@@ -150,13 +171,13 @@ enum FormulaMathML {
                 input.removeFirst()
                 return "<mo stretchy=\"true\">\(delimiter)</mo>"
             case "sin", "cos", "tan", "log", "ln", "lim", "exp", "min", "max":
-                return "<mi>\(name)</mi>"
+                return identifier(String(name))
             case "":
                 guard let escaped = input.first, "{}%$#&_".contains(escaped) else { return nil }
                 input.removeFirst()
                 return "<mo>\(Self.escape(String(escaped)))</mo>"
             default:
-                if let letter = Self.letters[String(name)] { return "<mi>\(letter)</mi>" }
+                if let letter = Self.letters[String(name)] { return identifier(letter) }
                 if let symbol = Self.operators[String(name)] { return "<mo>\(symbol)</mo>" }
                 return nil
             }

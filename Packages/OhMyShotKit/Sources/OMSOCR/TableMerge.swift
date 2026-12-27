@@ -140,7 +140,9 @@ public enum TableMerge {
             merged.tables.append(OCRTable(rows: rows))
             merged.taken.append(index)
             merged.regions.append(table.box)
-            merged.cutRows += read.rows.filter { row in row.contains { !$0.isEmpty } }.count - rows.count
+            if read.kind == .table {
+                merged.cutRows += read.rows.count { row in row.contains { !$0.isEmpty } } - rows.count
+            }
         }
         merged.lines = lines
         return merged
@@ -375,16 +377,14 @@ public enum TableText {
     public static func rows(otsl text: String) -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
-        var rest = Substring(text)
-        while let open = rest.firstIndex(of: "<") {
-            guard let close = rest[open...].firstIndex(of: ">") else { break }
-            let tag = rest[rest.index(after: open)..<close]
-            rest = rest[rest.index(after: close)...]
-            let content = rest.prefix { $0 != "<" }
-            switch tag {
+        // Only a complete tag ends the cell's text. A comparison like "x < 5" may precede the next <fcel>.
+        let tags = text.matches(of: /<(\/?[A-Za-z][\w:.-]*(?:\s+[\w:.-]+\s*=[^<>]*)?\s*\/?)>/)
+        for (index, tag) in tags.enumerated() {
+            let end = index + 1 < tags.count ? tags[index + 1].range.lowerBound : text.endIndex
+            let content = text[tag.range.upperBound..<end]
+            switch tag.1 {
             case "fcel":
                 row.append(unwrapped(content.trimmingCharacters(in: .whitespacesAndNewlines)))
-                rest = rest.dropFirst(content.count)
             case "ecel", "lcel", "ucel", "xcel":
                 row.append("")
             case "nl":
@@ -395,13 +395,11 @@ public enum TableText {
                 if !row.isEmpty {
                     let more = content.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !more.isEmpty { row[row.count - 1] += row[row.count - 1].isEmpty ? more : " " + more }
-                    rest = rest.dropFirst(content.count)
                 }
             }
         }
         if !row.isEmpty { rows.append(row) }
-        let width = rows.map(\.count).max() ?? 0
-        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+        return OCRTable(rows: rows).paddedRows
     }
 
     /// A cell's text with the line breaks the model writes inside it (a backslash and an n: a cell drawn on two lines,
@@ -437,8 +435,7 @@ public enum TableText {
             guard !cells.allSatisfy({ $0.isEmpty || $0.allSatisfy { "-:".contains($0) } }) else { return nil }
             return cells
         }
-        let width = rows.map(\.count).max() ?? 0
-        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+        return OCRTable(rows: rows).paddedRows
     }
 }
 

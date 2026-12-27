@@ -105,11 +105,9 @@ nonisolated extension RGBA {
     /// that light text over it stays readable. A color darker than that already is kept.
     public var deepTint: RGBA {
         let target = 0.1
-        guard luminance > target else { return self }
-        let factor = target / luminance
-        func linear(_ value: Double) -> Double {
-            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
+        let brightness = luminance
+        guard brightness > target else { return self }
+        let factor = target / brightness
         func encoded(_ value: Double) -> Double {
             value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
         }

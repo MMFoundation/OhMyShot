@@ -6,6 +6,8 @@ import Testing
 /// Reproducible synthetic history; opt in because creating thousands of sidecars is not a unit test.
 @MainActor
 struct HistoryAsyncBenchmarks {
+    private let preferences = UITestPreferences()
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_HISTORY_ASYNC_BENCHMARK"] == "1"))
     func directoryAndSearchLeaveTheMainActorFree() async throws {
         for count in [300, 1_000, 3_000] { try await measure(count) }
@@ -24,12 +26,9 @@ struct HistoryAsyncBenchmarks {
             last = item.id
         }
         let frozen = entries
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        let actions = HistoryActions.inert
         let model = HistoryModel(
-            store: store, settings: SettingsStore(defaults: UserDefaults()), actions: actions,
+            store: store, settings: SettingsStore(defaults: try preferences.make()), actions: actions,
             textLoader: { _, _ in frozen }, searchDelay: .zero
         )
         defer { model.release() }

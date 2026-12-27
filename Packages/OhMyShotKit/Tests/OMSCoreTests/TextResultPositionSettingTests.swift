@@ -5,8 +5,7 @@ import Testing
 @MainActor
 struct TextResultPositionSettingTests {
     @Test func newAndUnknownPreferencesKeepTheCardByItsSelection() throws {
-        let suite = "TextResultPositionTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextResultPositionTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(SettingsStore(defaults: defaults).textResultPosition == .belowSelection)
         defaults.set("future-position", forKey: "textResultPosition")
@@ -14,8 +13,7 @@ struct TextResultPositionSettingTests {
     }
 
     @Test func eachChoicePersistsWithoutEnablingTheOptionalPopup() throws {
-        let suite = "TextResultPositionTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextResultPositionTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         for position in TextResultPosition.allCases {
@@ -27,8 +25,7 @@ struct TextResultPositionSettingTests {
     }
 
     @Test func theTextCardKeepsItsFourSecondsUnlessTheUserChoosesOtherwise() throws {
-        let suite = "TextResultCloseTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextResultCloseTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.textResultCloseAfter == 4)
@@ -38,8 +35,7 @@ struct TextResultPositionSettingTests {
     }
 
     @Test func everyCloseDelayPersistsIncludingExplicitNever() throws {
-        let suite = "TextResultCloseTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextResultCloseTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.textResultPosition = .bottomLeft
@@ -54,8 +50,7 @@ struct TextResultPositionSettingTests {
     }
 
     @Test func unknownCloseDelaysFallBackToFourSeconds() throws {
-        let suite = "TextResultCloseTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextResultCloseTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         for invalid in [-1, 6, 7, Int.max] {
             defaults.set(invalid, forKey: "textResultCloseAfter")
@@ -72,8 +67,7 @@ struct TextResultPositionSettingTests {
     }
 
     @Test func textPopupAndScreenshotRecordingCardsKeepIndependentDelays() throws {
-        let suite = "IndependentPopupCloseTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "IndependentPopupCloseTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.quickAccessCloseAfter = 10

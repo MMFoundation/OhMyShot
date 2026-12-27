@@ -1,8 +1,15 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSAnnotate
+
+@MainActor
+func capsuleChips(in view: NSView) -> [CapsuleChip] {
+    if let chip = view as? CapsuleChip { return [chip] }
+    return view.subviews.flatMap(capsuleChips(in:))
+}
 
 /// The kept-color chips in the style capsule, pressed directly: nothing is shown on screen.
 @MainActor
@@ -22,10 +29,17 @@ struct KeptColorChipTests {
     }
 
     private func chips(in capsule: StyleCapsule, labeled label: String) -> [CapsuleChip] {
-        func walk(_ view: NSView) -> [CapsuleChip] {
-            (view as? CapsuleChip).map { [$0] } ?? view.subviews.flatMap(walk)
-        }
-        return walk(capsule).filter { $0.accessibilityLabel() == label }
+        capsuleChips(in: capsule).filter { $0.accessibilityLabel() == label }
+    }
+
+    private let hostLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+
+    private func host(_ capsule: StyleCapsule, level: NSWindow.Level) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.level = level
+        window.contentView?.addSubview(capsule)
+        return window
     }
 
     @Test func aColorOfOneIsKeptFromItsPlusChip() throws {
@@ -114,11 +128,7 @@ struct KeptColorChipTests {
     @Test func colorPanelElevatesAboveHighLevelHostWindowAndRestoresOnRelease() throws {
         _ = NSApplication.shared
         let capsule = makeCapsule()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let hostLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
-        window.level = hostLevel
-        window.contentView?.addSubview(capsule)
+        let window = host(capsule, level: hostLevel)
         defer {
             capsule.releaseColorPanel()
             window.close()
@@ -147,17 +157,9 @@ struct KeptColorChipTests {
     @Test func colorPanelRestoresWhenTakenOverByANormalLevelWindow() throws {
         _ = NSApplication.shared
         let elevatedCapsule = makeCapsule()
-        let elevatedWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        elevatedWindow.isReleasedWhenClosed = false
-        let hostLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
-        elevatedWindow.level = hostLevel
-        elevatedWindow.contentView?.addSubview(elevatedCapsule)
-
+        let elevatedWindow = host(elevatedCapsule, level: hostLevel)
         let normalCapsule = makeCapsule()
-        let normalWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        normalWindow.isReleasedWhenClosed = false
-        normalWindow.level = .normal
-        normalWindow.contentView?.addSubview(normalCapsule)
+        let normalWindow = host(normalCapsule, level: .normal)
 
         defer {
             elevatedCapsule.releaseColorPanel()
@@ -184,11 +186,7 @@ struct KeptColorChipTests {
     @Test func savedColorContextMenuLowersHighLevelHostWindowWhileTracking() throws {
         _ = NSApplication.shared
         let capsule = makeCapsule(keeping: [kept])
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let hostLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
-        window.level = hostLevel
-        window.contentView?.addSubview(capsule)
+        let window = host(capsule, level: hostLevel)
         defer { window.close() }
 
         capsule.show(kind: .arrow, settings: ToolSettings.defaults(for: .arrow), hasSelection: false)
@@ -221,21 +219,15 @@ struct KeptColorChipTests {
 
     @Test func finishingInPlaceAnnotationReleasesElevatedColorPanel() throws {
         _ = NSApplication.shared
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let image = try #require(context.makeImage())
+        let image = try whiteCapture()
         var cancelled = false
         let annotator = InPlaceAnnotationView(
             frame: image, scale: 1, size: CGSize(width: 400, height: 200), selection: CGRect(x: 40, y: 40, width: 120, height: 80),
-            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true })
+            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true }),
+            toolPreferences: EditorToolPreferences(defaults: scratch.make())
         )
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        let hostLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         window.level = hostLevel
         window.contentView = annotator
         defer {

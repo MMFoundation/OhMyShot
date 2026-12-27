@@ -20,21 +20,17 @@ actor RecognitionSlots {
     /// this call: the slot stays occupied until the actual operation ends, even if it ignores cancellation.
     nonisolated func run<T>(_ operation: () async throws -> T) async throws -> T {
         try await acquire()
-        do {
-            try Task.checkCancellation()
-            let value = try await operation()
-            await release()
-            return value
-        } catch {
-            await release()
-            throw error
-        }
+        return try await runInAcquiredSlot(operation)
     }
 
     /// Background warmup is useful only when it can start now. It must never queue ahead of a real
     /// recognition. As with `run`, a started native operation owns the slot until it actually ends.
     nonisolated func runIfAvailable<T>(_ operation: () async throws -> T) async throws -> T? {
         guard try await acquireIfAvailable() else { return nil }
+        return try await runInAcquiredSlot(operation)
+    }
+
+    private nonisolated func runInAcquiredSlot<T>(_ operation: () async throws -> T) async throws -> T {
         do {
             try Task.checkCancellation()
             let value = try await operation()

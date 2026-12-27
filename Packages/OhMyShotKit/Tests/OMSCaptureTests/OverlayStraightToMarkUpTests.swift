@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSCapture
-@testable import OMSCore
 
+#if DEBUG
 /// Settings › Capture › All-In-One › Go straight to Mark Up: a window clicked or an area dragged over with nothing chosen
 /// first is marked up in place at once, as Mark Up chosen first would have it, instead of framed with the bar.
 @MainActor
@@ -24,17 +25,56 @@ struct OverlayStraightToMarkUpTests: OverlayControllerTestSupport {
         return view
     }
 
-    private func click(_ view: OverlayView, on controller: OverlayController, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) {
-        controller.overlayView(view, didMovePointerTo: point)
-        controller.overlayView(view, didPressAt: point)
-        controller.overlayView(view, didReleaseWith: modifiers)
-    }
-
     private func drag(_ view: OverlayView, on controller: OverlayController, from start: CGPoint, to end: CGPoint) {
         controller.overlayView(view, didMovePointerTo: start)
         controller.overlayView(view, didPressAt: start)
         controller.overlayView(view, didDragTo: end, modifiers: [])
         controller.overlayView(view, didReleaseWith: [])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func autoAnnouncementsMatchTheWindowAndAreaActions(oneClick: Bool, marksUp: Bool) throws {
+        let automatic: String? = switch (oneClick, marksUp) {
+        case (false, false): nil
+        case (false, true): String(localized: "All-In-One. Click a window or drag over an area to mark it up in place.", bundle: .module)
+        case (true, true): String(localized: "All-In-One. Click a window to capture it, or drag over an area to mark it up in place.", bundle: .module)
+        case (true, false): String(localized: "All-In-One. Click a window to capture it immediately, or drag over an area and choose what to do with it.", bundle: .module)
+        }
+        let opening = automatic ?? String(localized: "All-In-One. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
+        let returning = automatic ?? String(localized: "Capture. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
+        for drags in [false, true] {
+            let controller = try makeController()
+            defer { controller.cancel() }
+            let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
+            var annotated: CGRect?
+            var outcome: OverlayController.Outcome?
+            let view = try begin(
+                controller, marksUp: marksUp, capturesClickedWindow: oneClick, windows: [target],
+                annotated: { annotated = $0.area }, outcome: { outcome = $0 }
+            )
+            #expect(controller.announcement == opening)
+            view.keyDown(with: try key("o", code: 31))
+            #expect(controller.allInOneMode == .text)
+            view.keyDown(with: try key("o", code: 31))
+            #expect(controller.allInOneMode == nil)
+            #expect(controller.allInOneSelectionAnnouncement == returning)
+            if drags {
+                drag(view, on: controller, from: frame.origin, to: CGPoint(x: frame.maxX, y: frame.maxY))
+            } else {
+                click(view, on: controller, at: CGPoint(x: frame.midX, y: frame.midY))
+            }
+            if oneClick && !drags {
+                guard case .allInOneWindows(.screenshot(nil), let chosen, let taken, _, _) = outcome else {
+                    Issue.record("A one-click window capture should complete immediately")
+                    return
+                }
+                #expect(chosen == [target] && taken == frame && annotated == nil)
+            } else {
+                #expect(outcome == nil && controller.isActive)
+                #expect(annotated == (marksUp ? frame : nil))
+                #expect(controller.allInOneSetup?.area == (marksUp ? nil : frame))
+            }
+        }
     }
 
     @Test(arguments: [false, true])
@@ -172,3 +212,4 @@ struct OverlayStraightToMarkUpTests: OverlayControllerTestSupport {
         #expect(annotated.isEmpty)
     }
 }
+#endif

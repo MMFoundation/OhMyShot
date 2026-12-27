@@ -15,6 +15,9 @@ struct ModelPacksRow: View {
     @State private var consenting: ModelPack?
     @State private var reading: ModelPack?
     @State private var removing: ModelPack?
+    #if DEBUG
+    @Environment(SettingsSearchTarget.self) private var debugTarget: SettingsSearchTarget?
+    #endif
 
     private var secondReadingActive: Bool {
         guard case .installed = center.state(of: ModelPackCatalog.ppocrV6Small) else { return false }
@@ -73,10 +76,11 @@ struct ModelPacksRow: View {
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: .debugOpenModelPackConsent)) { note in
-            guard center.loadState == .loaded else { return }
+            guard let debugTarget, note.object as? SettingsSearchTarget === debugTarget, center.loadState == .loaded else { return }
             consenting = (note.userInfo?["id"] as? String).flatMap { id in center.packs.first { $0.id == id && center.state(of: $0) == .available } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .debugOpenModelPackLicense)) { note in
+            guard let debugTarget, note.object as? SettingsSearchTarget === debugTarget else { return }
             reading = (note.userInfo?["id"] as? String).flatMap { id in center.packs.first { $0.id == id } }
         }
         #endif
@@ -97,7 +101,7 @@ struct ModelPacksRow: View {
             if pack.id == ModelPackCatalog.ppFormulaNetPlusL.id {
                 Text("Its \(ModelPackRow.size(pack.size)) are deleted from this Mac. Capture Formula is unavailable until it’s downloaded again.", bundle: .module)
             } else if pack.id == ModelPackCatalog.paddleOCRVL.id {
-                Text("Its \(ModelPackRow.size(pack.size)) are deleted from this Mac. Tables and charts are read as plain text until it’s downloaded again.", bundle: .module)
+                Text("\(ModelPackRow.size(pack.size)) will be removed from this Mac. Enhanced table and chart recognition and the pack’s handwriting option will be unavailable. macOS may still recognize some tables.", bundle: .module)
             } else {
                 Text("Its \(ModelPackRow.size(pack.size)) are deleted from this Mac. Text is read without it until it’s downloaded again.", bundle: .module)
             }
@@ -300,12 +304,10 @@ struct ModelPackMirrorRow: View {
         )
     }
 
-    enum Preset: String, CaseIterable, Identifiable {
+    enum Preset: Hashable {
         case defaultHost
         case hfMirror
         case custom
-
-        var id: String { rawValue }
 
         static func matching(_ raw: String) -> Preset {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -535,11 +537,24 @@ private struct ModelPackLicense: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             LicenseWell(license: license, height: 260, retry: nil)
-            HStack {
-                Spacer()
-                Button(action: done) { Text("Done", bundle: .module) }
-                    .keyboardShortcut(.defaultAction)
-            }
+            SettingsDocumentFooter(done: done)
+        }
+        .padding(20)
+        .frame(width: 440)
+        .task {
+            if let text = await center.installedLicense(of: pack) { license = .success(text) } else { license = .failure(Missing()) }
+        }
+    }
+}
+
+struct SettingsDocumentFooter: View {
+    let done: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(action: done) { Text("Done", bundle: .module) }
+                .keyboardShortcut(.defaultAction)
         }
         .background {
             Button(action: done) { EmptyView() }
@@ -547,11 +562,6 @@ private struct ModelPackLicense: View {
                 .frame(width: 0, height: 0)
                 .opacity(0)
                 .accessibilityHidden(true)
-        }
-        .padding(20)
-        .frame(width: 440)
-        .task {
-            if let text = await center.installedLicense(of: pack) { license = .success(text) } else { license = .failure(Missing()) }
         }
     }
 }
@@ -626,7 +636,6 @@ public extension Notification.Name {
     static let debugOpenModelPackConsent = Notification.Name("OhMyShotDebugOpenModelPackConsent")
     /// Opens the installed pack's license sheet, as License… in its menu does.
     static let debugOpenModelPackLicense = Notification.Name("OhMyShotDebugOpenModelPackLicense")
-    /// Asks to turn cloud reading off, as choosing Off with a key saved does, so its confirmation shows.
     static let debugOpenCloudSwitch = Notification.Name("OhMyShotDebugOpenCloudSwitch")
 }
 #endif

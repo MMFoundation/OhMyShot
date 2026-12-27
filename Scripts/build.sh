@@ -5,6 +5,11 @@ set -eu
 cd -P "$(dirname "$0")/.."
 
 CONFIGURATION=${1:-Debug}
+case "$CONFIGURATION" in
+  Debug) product="OhMyShot Dev" ;;
+  Release) product="OhMyShot" ;;
+  *) echo "Usage: Scripts/build.sh [Debug|Release]" >&2; exit 2 ;;
+esac
 
 # The project is generated from project.yml: make it when it is missing and again when project.yml has changed
 # since, or a checkout that was generated before (before the Share extension target, say) would build without
@@ -45,4 +50,10 @@ if [ "$CONFIGURATION" = Release ]; then
   python3 -I Scripts/compact-frameworks.py --local-build
 fi
 
-find "build/Build/Products/$CONFIGURATION" -maxdepth 1 -name '*.app' -print
+# An older product name may still exist beside this build.
+app="build/Build/Products/$CONFIGURATION/$product.app"
+if [ ! -x "$app/Contents/MacOS/$product" ]; then
+  echo "Build did not produce the expected executable in $app" >&2
+  exit 1
+fi
+printf '%s\n' "$app"

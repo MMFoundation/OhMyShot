@@ -47,6 +47,30 @@ struct FilenameTemplateTests {
         #expect(bothEmpty.name(date: date, appName: nil, windowTitle: nil, timeZone: utc) == "OhMyShot")
     }
 
+    @Test func optionalTokensInsidePairedBracketsKeepBothBracketsOrNeither() {
+        let pair = FilenameTemplate(pattern: "({app} {window})")
+        #expect(pair.name(date: date, appName: "Safari") == "(Safari)")
+        #expect(pair.name(date: date, windowTitle: "Docs") == "(Docs)")
+        #expect(pair.name(date: date) == "OhMyShot")
+        #expect(pair.name(date: date, appName: "Safari", windowTitle: "Docs") == "(Safari Docs)")
+
+        let nested = FilenameTemplate(pattern: "Shot [({app} - {window})] + {counter}")
+        #expect(nested.name(date: date, appName: "Safari") == "Shot [(Safari)] + 1")
+        #expect(nested.name(date: date, windowTitle: "Docs") == "Shot [(Docs)] + 1")
+        #expect(nested.name(date: date) == "Shot 1")
+        let literals = FilenameTemplate(pattern: "[] (fixed) - {app}_({window})")
+        #expect(literals.name(date: date, windowTitle: "Docs") == "[] (fixed)_(Docs)")
+        #expect(literals.name(date: date) == "[] (fixed)")
+    }
+
+    @Test func leadingDotsAndWhitespaceCannotHideAName() {
+        #expect(FilenameTemplate.typedName(". .receipt.png", fallback: "fallback") == "receipt")
+        #expect(FilenameTemplate.typedName(".\u{200B}.receipt.png", fallback: "fallback") == "receipt")
+        #expect(FilenameTemplate.typedName(" .. \u{2003}. .jpg", fallback: "fallback") == "fallback")
+        #expect(FilenameTemplate.sanitized(".. .\t ..  report.v2.1  ") == "report.v2.1")
+        #expect(FilenameTemplate.sanitized(". . .") == "")
+    }
+
     @Test func aLongWindowTitleIsCutAndANameNeverPassesWhatTheFileSystemTakes() {
         let title = String(repeating: "a", count: 300)
         let name = FilenameTemplate(pattern: "{window}").name(date: date, windowTitle: title, timeZone: utc)

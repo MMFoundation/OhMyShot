@@ -95,11 +95,10 @@ extension AnnotationCanvasView {
     /// none with neither, or for a kind that takes no color.
     var keyedColors: [RGBA] {
         guard !session.selection.isEmpty || session.tool != .select else { return [] }
-        if session.hasMixedSelection {
-            guard session.selectionSupportsColor else { return [] }
-            return StyleCapsule.keyedColors(for: .arrow, settings: session.currentSettings, saved: SavedColors.shared.colors)
-        }
-        return StyleCapsule.keyedColors(for: session.currentKind, settings: session.currentSettings, saved: SavedColors.shared.colors)
+        return StyleCapsule.keyedColors(
+            for: session.currentKind, settings: session.currentSettings, saved: savedColors.colors,
+            mixedSupportsColor: session.hasMixedSelection ? session.selectionSupportsColor : nil
+        )
     }
 
     /// 1 to 9: the capsule's color of that number, as its chip would choose it. False when there is none.
@@ -112,17 +111,20 @@ extension AnnotationCanvasView {
         return true
     }
 
+    /// The menu and the keys offer the same sizes as the capsule. Mixed selections change only widths.
+    var sizeSteps: (values: [CGFloat], isText: Bool)? {
+        guard !isEditingText, !session.selection.isEmpty || session.tool != .select, session.sizeApplies else { return nil }
+        let mixed = session.hasMixedSelection
+        let kind = session.currentKind
+        let sizes = StyleCapsule.sizes(for: kind, mixedSupportsLineWidth: mixed ? session.selectionSupportsLineWidth : nil)
+        return sizes.isEmpty ? nil : (sizes, !mixed && kind == .text)
+    }
+
     /// [ and ]: the capsule's next size down or up for the selected marks or the tool in hand, a width or for text
     /// a type size, stepping from the chip the capsule shows chosen; at either end nothing changes. False where no
     /// size applies.
     func stepSize(by step: Int) -> Bool {
-        guard !session.selection.isEmpty || session.tool != .select, session.sizeApplies else { return false }
-        let mixed = session.hasMixedSelection
-        if mixed, !session.selectionSupportsLineWidth { return false }
-        let kind: AnnotationTool = mixed ? .arrow : session.currentKind
-        let sizes = StyleCapsule.sizes(for: kind)
-        guard !sizes.isEmpty else { return false }
-        let isText = !mixed && kind == .text
+        guard let (sizes, isText) = sizeSteps else { return false }
         let current = isText ? session.currentSettings.fontSize : session.currentSettings.lineWidth
         let index = sizes.firstIndex(of: StyleCapsule.nearest(current, in: sizes)) ?? 0
         let next = min(max(index + step, 0), sizes.count - 1)

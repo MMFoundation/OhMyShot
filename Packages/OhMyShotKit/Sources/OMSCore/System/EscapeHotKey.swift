@@ -20,7 +20,6 @@ public final class EscapeHotKey {
     private static var handler: EventHandlerRef?
     private static var sharedHotKey: EventHotKeyRef?
     private static var stack: [Weak] = []
-    private static var armedByID: [UInt32: Weak] = [:]
     private static var lastID: UInt32 = 0
 
     private struct Weak {
@@ -60,9 +59,7 @@ public final class EscapeHotKey {
             Self.sharedHotKey = hotKey
         }
         isArmed = true
-        let weakSelf = Weak(key: self)
-        Self.stack.append(weakSelf)
-        Self.armedByID[id] = weakSelf
+        Self.stack.append(Weak(key: self))
         return true
     }
 
@@ -70,7 +67,6 @@ public final class EscapeHotKey {
     public func disarm() {
         guard isArmed else { return }
         isArmed = false
-        Self.armedByID[id] = nil
         Self.stack.removeAll { $0.key == nil || $0.key === self }
         if Self.stack.isEmpty, let hotKey = Self.sharedHotKey {
             UnregisterEventHotKey(hotKey)
@@ -106,7 +102,7 @@ public final class EscapeHotKey {
             if id == sharedHotKeyID {
                 target = stack.last?.key
             } else {
-                target = armedByID[id]?.key
+                target = stack.first(where: { $0.key?.id == id })?.key
             }
             guard let key = target, key.isArmed else { return }
             if let forwardTarget = escapeForwardTarget() {

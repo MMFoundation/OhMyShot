@@ -47,7 +47,10 @@ struct SavePanelTests {
         let png = try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2)
         let entry = try history.add(data: png, name: "Source name", fileExtension: "png", kind: .screenshot,
                                     pixelWidth: 1200, pixelHeight: 760, appName: nil, pixelsPerPoint: 2)
-        try Data("CACHED-12345".utf8).write(to: history.textURL(for: entry))
+        let sentinel = "CACHED-12345"
+        let stamp = try #require(history.stamp(of: entry))
+        try history.setText(sentinel, of: entry, readFrom: stamp)
+        try #require(history.text(of: entry) == sentinel)
         let batch = try HistoryImageBatch([entry], store: history)
         let file = folder.appending(path: "Public.pdf")
         var output = ScreenshotOutput.standard
@@ -70,7 +73,7 @@ struct SavePanelTests {
         #expect((160...218).contains(chinese.bounds(for: page).midY))
         #expect(pdf.findString("lantern", withOptions: .caseInsensitive).isEmpty)
         let selected = try #require(pdf.selectionForEntireDocument?.string)
-        #expect(!selected.contains("CACHED-12345"))
+        #expect(!selected.contains(sentinel))
     }
 
     @Test func aScreenshotKeepsTheExtensionEveryOtherWayOfSavingItUses() {

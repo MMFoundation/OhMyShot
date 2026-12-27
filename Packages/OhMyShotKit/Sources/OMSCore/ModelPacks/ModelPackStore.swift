@@ -12,8 +12,6 @@ import OSLog
 /// not at all. A download's folder outlives the app, so a download paused or cut off goes on where it stopped,
 /// even after a relaunch. An installed version's folder never moves, so what is made from its files there (a
 /// compiled Core ML model, whose Neural Engine compilation the system keeps by its path) stays valid.
-///
-/// Nothing here runs by itself: every method reads or changes the disk when called, off the main actor.
 public struct ModelPackStore: Sendable {
     public let root: URL
 
@@ -114,6 +112,10 @@ public struct ModelPackStore: Sendable {
         }
     }
 
+    func hasAllFiles(_ pack: ModelPack) -> Bool {
+        pack.files.allSatisfy { Self.size(of: url(of: $0, in: pack)) == $0.size }
+    }
+
     public func invalidateInstalledPack(_ pack: ModelPack) throws {
         if let problem = pack.problem { throw ModelPackError.invalid(problem) }
         let folder = folder(of: pack), manager = FileManager.default
@@ -161,35 +163,47 @@ public struct ModelPackStore: Sendable {
     func prepareDownload(of pack: ModelPack) throws -> URL {
         let staging = downloadFolder(of: pack)
         let manager = FileManager.default
+        guard Self.contains(root, staging) else { throw CocoaError(.fileWriteNoPermission) }
         if manager.fileExists(atPath: staging.appending(path: Self.repairMarker).path(percentEncoded: false)) {
             do { try manager.removeItem(at: staging.appending(path: "Compiled", directoryHint: .isDirectory)) }
             catch CocoaError.fileNoSuchFile {}
         }
         for file in pack.files {
-            try manager.createDirectory(at: Self.place(file.path, under: staging).deletingLastPathComponent(), withIntermediateDirectories: true)
+            let target = Self.place(file.path, under: staging)
+            guard Self.contains(staging, target) else { throw CocoaError(.fileWriteNoPermission) }
+            try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         return staging
     }
 
-    /// Writes the receipt into the finished download's folder, then moves the folder into place. A folder
-    /// already there without a receipt (left by a version cut off while it was being installed) is replaced.
-    func install(_ pack: ModelPack, now: Date = .now) throws -> Receipt {
+    /// Preparation needs the final path for compilation. Keep the receipt under the repair marker's name until
+    /// preparation succeeds, so cleanup and even a relaunch keep using a compatible earlier version meanwhile.
+    func install(_ pack: ModelPack, now: Date = .now, pendingPreparation: Bool = false) throws -> Receipt {
         let staging = downloadFolder(of: pack), target = folder(of: pack)
         clearUpdateOrigin(of: pack)
-        let marker = staging.appending(path: Self.repairMarker)
-        if FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)) {
-            try FileManager.default.removeItem(at: marker)
-        }
+        let obsolete = staging.appending(path: pendingPreparation ? Self.receiptName : Self.repairMarker)
+        do { try FileManager.default.removeItem(at: obsolete) }
+        catch CocoaError.fileNoSuchFile {}
         // To the second, as the receipt keeps it.
         let installed = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         let receipt = Receipt(id: pack.id, version: pack.version, size: pack.size, installed: installed)
-        try JSONEncoder.records.encode(receipt).write(to: staging.appending(path: Self.receiptName), options: .atomic)
+        let name = pendingPreparation ? Self.repairMarker : Self.receiptName
+        try JSONEncoder.records.encode(receipt).write(to: staging.appending(path: name), options: .atomic)
         let manager = FileManager.default
         if manager.fileExists(atPath: target.path(percentEncoded: false)) {
             try manager.removeItem(at: target)
         }
         try manager.moveItem(at: staging, to: target)
         return receipt
+    }
+
+    func finishPreparation(of pack: ModelPack, receipt: Receipt) throws {
+        let folder = folder(of: pack)
+        let marker = folder.appending(path: Self.repairMarker)
+        guard try JSONDecoder.records.decode(Receipt.self, from: Data(contentsOf: marker)) == receipt, hasAllFiles(pack) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try FileManager.default.moveItem(at: marker, to: folder.appending(path: Self.receiptName))
     }
 
     /// Removes the pack: every version, installed or on its way.
@@ -237,9 +251,11 @@ public struct ModelPackStore: Sendable {
             for entry in (try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [] where !entry.hasPrefix(".") {
                 guard entry != pack.version, entry != "\(pack.version).download" else { continue }
                 let old = folder.appending(path: entry, directoryHint: .isDirectory)
-                if !entry.hasSuffix(".download"), receipt(of: pack) == nil,
+                let kept = pack.readsEarlier?.contains(entry) == true
+                let installed = receipt(of: pack) != nil
+                if kept, needsRepair(pack) || (installed && !hasAllFiles(pack)) { continue }
+                if !entry.hasSuffix(".download"), !installed,
                    manager.fileExists(atPath: old.appending(path: Self.receiptName).path(percentEncoded: false)) {
-                    let kept = pack.readsEarlier?.contains(entry) == true
                     if !kept || !manager.fileExists(atPath: downloadFolder(of: pack).path(percentEncoded: false)) {
                         let carried = carryOver(from: old, to: pack)
                         recordUpdateOrigin(entry, for: pack)
@@ -303,11 +319,26 @@ public struct ModelPackStore: Sendable {
         return url
     }
 
-    /// Whether `file` lies inside `folder`, once both are standardized.
+    /// Compare components before consulting the disk. Standardizing an existing /private/tmp parent can strip
+    /// /private while its not-yet-created child keeps it. Refuse links at every existing step, including the leaf.
     static func contains(_ folder: URL, _ file: URL) -> Bool {
-        let base = folder.standardizedFileURL.path(percentEncoded: false)
-        let path = file.standardizedFileURL.path(percentEncoded: false)
-        return path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+        let base = folder.pathComponents, path = file.pathComponents
+        var remaining = path.dropFirst(base.count)
+        guard folder.isFileURL, file.isFileURL, path.starts(with: base), !remaining.isEmpty,
+              remaining.allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("/") && !$0.contains("\0") })
+        else { return false }
+        var current = folder
+        while true {
+            do {
+                guard try current.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { return false }
+            } catch CocoaError.fileReadNoSuchFile {
+                return true
+            } catch {
+                return false
+            }
+            guard let next = remaining.popFirst() else { return true }
+            current.append(path: next, directoryHint: .notDirectory)
+        }
     }
 
     static func partial(of file: URL) -> URL {

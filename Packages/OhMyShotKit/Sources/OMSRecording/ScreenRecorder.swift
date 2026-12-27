@@ -55,13 +55,11 @@ public final class ScreenRecorder {
         case request(Request)
         /// Sound alone, from a stream of `filter`, which takes pictures whatever it is asked for.
         case sound(filter: SCContentFilter, audio: RecordingAudio)
-        case headless(format: RecordingFormat?, audio: RecordingAudio)
 
         var format: RecordingFormat? {
             switch self {
             case .request(let request): request.format
             case .sound: nil
-            case .headless(let format, _): format
             }
         }
 
@@ -69,7 +67,6 @@ public final class ScreenRecorder {
             switch self {
             case .request(let request): request.audio
             case .sound(_, let audio): audio
-            case .headless(_, let audio): audio
             }
         }
     }
@@ -92,7 +89,7 @@ public final class ScreenRecorder {
 
     private var target: Target
     let writer: RecordingWriter
-    private let queue = DispatchSerialQueue(label: "OhMyShot.recording", qos: .userInitiated)
+    let queue = DispatchSerialQueue(label: "OhMyShot.recording", qos: .userInitiated)
     private let output: StreamOutput
     private var windowAcknowledgement: (generation: Int, time: CMTime)?
     private var motionBridge: Task<Void, Never>?
@@ -106,7 +103,7 @@ public final class ScreenRecorder {
     private var startedAt: ContinuousClock.Instant?
     private var pausedFor: Duration = .zero
     private var pausedSince: ContinuousClock.Instant?
-    private var pendingWriterFailure: RecordingWriter.Failure?
+    private(set) var pendingWriterFailure: RecordingWriter.Failure?
     private(set) var pendingStreamInterruption: (any Error)?
 
     public init(_ request: Request) throws {
@@ -127,17 +124,7 @@ public final class ScreenRecorder {
         output = StreamOutput(writer: writer, takesFrames: false)
     }
 
-    init(movieURL: URL, format: RecordingFormat?, audio: RecordingAudio) throws {
-        self.target = .headless(format: format, audio: audio)
-        writer = try RecordingWriter(url: movieURL, format: format, audio: audio, queue: queue)
-        output = StreamOutput(writer: writer, takesFrames: format != nil)
-    }
-
     isolated deinit { stopWindowTracking() }
-
-    var hasPendingWriterFailure: Bool {
-        pendingWriterFailure != nil
-    }
 
     /// Returns and clears any writer failure that arrived while `start()` was awaiting capture startup.
     public func takePendingWriterFailure() -> RecordingWriter.Failure? {
@@ -170,12 +157,7 @@ public final class ScreenRecorder {
         configuration.ignoreShadowsSingleWindow = !request.usesDisplayBoundWindowFilter
         configuration.ignoreShadowsDisplay = request.usesDisplayBoundWindowFilter
         if request.usesDisplayBoundWindowFilter { configuration.includeChildWindows = false }
-        configuration.capturesAudio = request.audio.system
-        configuration.excludesCurrentProcessAudio = true
-        configuration.sampleRate = RecordingAudio.sampleRate
-        configuration.channelCount = 2
-        configuration.captureMicrophone = request.audio.microphone != nil
-        configuration.microphoneCaptureDeviceID = request.audio.microphone?.deviceID
+        configureAudio(request.audio, on: configuration)
         configuration.streamName = "OhMyShot Recording"
         return configuration
     }
@@ -189,14 +171,18 @@ public final class ScreenRecorder {
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         configuration.queueDepth = 3
         configuration.showsCursor = false
+        configureAudio(audio, on: configuration)
+        configuration.streamName = "OhMyShot Audio Recording"
+        return configuration
+    }
+
+    private static func configureAudio(_ audio: RecordingAudio, on configuration: SCStreamConfiguration) {
         configuration.capturesAudio = audio.system
         configuration.excludesCurrentProcessAudio = true
         configuration.sampleRate = RecordingAudio.sampleRate
         configuration.channelCount = 2
         configuration.captureMicrophone = audio.microphone != nil
         configuration.microphoneCaptureDeviceID = audio.microphone?.deviceID
-        configuration.streamName = "OhMyShot Audio Recording"
-        return configuration
     }
 
     /// Starts recording. Throws when the stream cannot start; nothing is left behind then.
@@ -204,7 +190,6 @@ public final class ScreenRecorder {
         let (filter, configuration, audio): (SCContentFilter, SCStreamConfiguration, RecordingAudio) = switch target {
         case .request(let request): (request.filter, Self.configuration(for: request), request.audio)
         case .sound(let filter, let audio): (filter, Self.soundConfiguration(for: audio), audio)
-        case .headless: preconditionFailure("ScreenRecorder was created without a stream to start")
         }
         try await start { delegate in
             let stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
@@ -265,8 +250,10 @@ public final class ScreenRecorder {
         state = .paused
         pausedSince = .now
         let time = Self.hostTime()
+        queue.async { [writer] in
+            writer.assumeIsolated { $0.pause(at: time) }
+        }
         output.pauseWatchingAudio()
-        Task { await writer.pause(at: time) }
     }
 
     public func resume() {
@@ -275,8 +262,10 @@ public final class ScreenRecorder {
         if let since = pausedSince { pausedFor += .now - since }
         pausedSince = nil
         let time = Self.hostTime()
+        queue.async { [writer] in
+            writer.assumeIsolated { $0.resume(at: time) }
+        }
         output.resumeWatchingAudio(at: time.seconds)
-        Task { await writer.resume(at: time) }
     }
 
     /// Changes what the stream takes in while it records, as when a window it must show (Draw on Screen's canvas)
@@ -535,10 +524,6 @@ public final class ScreenRecorder {
     /// the microphone isn't recorded.
     public func takeMicrophoneLevel() -> Double? {
         guard target.audio.microphone != nil else { return nil }
-        guard !isMicrophoneMuted else {
-            _ = output.takeMicrophoneLevel()
-            return 0
-        }
         return AudioLevel.meterValue(rms: output.takeMicrophoneLevel())
     }
 

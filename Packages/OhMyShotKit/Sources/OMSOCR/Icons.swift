@@ -78,7 +78,6 @@ enum Icons {
         guard start != text.startIndex || end != text.endIndex else { return nil }
         while start < end, text[start].isWhitespace { start = text.index(after: start) }
         while end > start, text[text.index(before: end)].isWhitespace { end = text.index(before: end) }
-        guard start < end else { return nil }
         return Trimmed(text: text[start..<end], span: span)
     }
 

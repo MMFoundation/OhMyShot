@@ -64,6 +64,7 @@ struct PinViewTests {
         }
     }
 
+    #if DEBUG
     @Test func aPicturesTextTakesPressesOnlyWhereThereIsText() async throws {
         // A line of text near the top that starts at the left edge, and nothing below it.
         let image = try #require(Self.picture(size: CGSize(width: 600, height: 200)) {
@@ -91,7 +92,21 @@ struct PinViewTests {
         let edge = CGPoint(x: 4, y: 162)
         #expect(view.debugHasText(at: edge))
         #expect(view.hitTest(edge) === view)
+
+        let name = String(localized: "Copy Text", bundle: .module)
+        func commandCount() -> Int { view.accessibilityCustomActions()?.filter { $0.name == name }.count ?? 0 }
+        #expect(commandCount() == 1)
+        let scale = CGFloat(image.width) / 600
+        view.updateImage(image, scale: scale)
+        #expect(commandCount() == 0)
+        #expect(await view.debugReadText(selectAll: false) > 0)
+        #expect(commandCount() == 1)
+        let blank = try #require(Self.picture(size: CGSize(width: 600, height: 200)) {})
+        view.updateImage(blank, scale: scale)
+        #expect(await view.debugReadText(selectAll: false) == 0)
+        #expect(commandCount() == 0)
     }
+    #endif
 
     /// A white picture at 1 pixel per point with `draw` run in it, from its top left.
     private static func picture(size: CGSize, draw: @escaping () -> Void) -> CGImage? {
@@ -123,6 +138,8 @@ extension PinViewTests {
         let pictureWindow = try #require(controller.window(for: photo))
         pictureWindow.transformImage(.rotateRight)
         pictureWindow.transformImage(.flipHorizontal)
+        let revision = pictureWindow.pin.imageRevision
+        #expect(revision != 0)
         pictureWindow.setZoom(1.25)
         pictureWindow.setOpacity(0.8)
         pictureWindow.setLocked(true)
@@ -154,7 +171,7 @@ extension PinViewTests {
         while restored.count < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(restored.count == 3 && restored.areHidden && restored.capturedWindowIDs.isEmpty)
         let picture = try #require(restored.window(for: photo))
-        #expect(picture.groupID == one && picture.pin.imageRevision == 2 && picture.isTransformed)
+        #expect(picture.groupID == one && picture.pin.imageRevision == revision && picture.isTransformed)
         #expect(picture.isLocked && picture.opacity == 0.8 && picture.zoom == 1.25)
         restored.setHidden(false)
         #expect(restored.capturedWindowIDs.count == 2 && restored.window(for: color)?.isVisible == false)
@@ -234,6 +251,31 @@ extension PinViewTests {
         #expect(controller.groups.first?.name == "Other")
     }
 
+    @Test func quittingWhileRestoringKeepsEarlierPicturesAndNewPinsTogether() throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let image = try #require(Self.picture(size: CGSize(width: 100, height: 60)) {})
+        let background = try ImageExporter.encoded(image, as: .png)
+        let old = fixture.controller()
+        let id = old.pin(image, scale: 1, origin: .capture(UUID()), onBackground: background)
+        let group = try #require(old.createGroup(named: "Kept", moving: id))
+        old.setHidden(true)
+        old.finishKeeping()
+
+        // Don't yield to the main actor between restore, the intervening changes and quit.
+        let next = fixture.controller()
+        next.restore()
+        let new = next.pin(text: "Opened at launch")
+        let added = try #require(next.createGroup(named: "New", moving: new))
+        next.finishKeeping()
+        #expect(next.count == 1)
+        let (kept, pictures, backgrounds) = try #require(PinArchive(folder: fixture.archive.folder).loadNow())
+        #expect(!kept.hidden && kept.pins.map(\.id) == [id, new])
+        #expect(kept.groups?.map(\.id) == [group, added])
+        #expect(kept.pins.map(\.groupID) == [group, added])
+        #expect(pictures[id]?.width == image.width && backgrounds[id] == background)
+    }
+
     /// A text card at `zoom` in its pin window, which is never shown.
     private func card(_ text: String, zoom: CGFloat = 1) throws -> (view: PinView, text: PinTextView) {
         let content = PinController.Content.text(text)
@@ -270,8 +312,9 @@ extension PinViewTests {
         #expect(PinWindow(pin: pin, frame: frame, zoom: 1, appearance: Self.appearance, actions: actions).fileForDrag() == nil)
         // Left to itself, a pin hands over its own picture.
         actions.fileForDrag = nil
-        let own = try #require(PinWindow(pin: pin, frame: frame, zoom: 1, appearance: Self.appearance, actions: actions).fileForDrag())
-        defer { try? FileManager.default.removeItem(at: own) }
+        let fallback = PinWindow(pin: pin, frame: frame, zoom: 1, appearance: Self.appearance, actions: actions)
+        defer { fallback.tearDown() }
+        let own = try #require(fallback.fileForDrag())
         #expect(FileManager.default.fileExists(atPath: own.path(percentEncoded: false)))
     }
 
@@ -307,15 +350,43 @@ extension PinViewTests {
         }
     }
 
+    @Test func twoEditsOfOneCommittedPinCannotReuseEachOthersDragFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "PinDrag-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let archive = PinArchive(folder: folder.appending(path: "Pins"))
+        let image = try #require(Self.picture(size: CGSize(width: 120, height: 80)) {})
+        let pin = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .clipboard)
+        let frame = CGRect(origin: .zero, size: PinWindow.baseSize(of: pin.content))
+        let record = try #require(PinArchive.Record(pin, frame: frame, zoom: 1, opacity: 1, locked: false))
+        archive.save(.init(hidden: false, pins: [record]), pictures: [pin.id: image], waits: true)
+        let actions = PinController.Actions(copy: { _ in }, save: { _ in }, saveAs: { _ in }, annotate: { _ in }, recognizeText: { _ in })
+        func exportAfterRelaunch(_ change: PictureChange) throws -> URL {
+            let (manifest, pictures, _) = try #require(archive.loadNow())
+            let reopened = try #require(manifest.pins.first?.pin(picture: pictures[pin.id]))
+            #expect(reopened.imageRevision == 0)
+            let window = PinWindow(pin: reopened, frame: frame, zoom: 1, appearance: Self.appearance, actions: actions)
+            defer { window.tearDown() }
+            window.transformImage(change)
+            return try ExportedFiles.file(forPin: pin.id, revision: window.pin.imageRevision, named: "Pin", pixelsPerPoint: 1,
+                                          output: .standard, in: folder.appending(path: "Exports")) {
+                guard case .image(let transformed, _) = window.pin.content else { throw ImageExporter.ExportError.cannotRead }
+                return transformed
+            }
+        }
+        let rotated = try exportAfterRelaunch(.rotateRight)
+        // The first export survived, but the first edit's manifest was never written.
+        let flipped = try exportAfterRelaunch(.flipHorizontal)
+        #expect(rotated != flipped)
+        #expect(ImageLoader.load(contentsOf: rotated)?.image.width == image.height)
+        #expect(ImageLoader.load(contentsOf: flipped)?.image.width == image.width)
+    }
+
     /// A picture resized in the editor to fewer pixels than points pins at the size the editor shows it; a scale that is
     /// none at all pins at one point a pixel.
     @Test func aPictureKeepsAScaleBelowOne() throws {
-        let suite = "PinViewTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let actions = PinController.Actions(copy: { _ in }, save: { _ in }, saveAs: { _ in }, annotate: { _ in }, recognizeText: { _ in })
-        let pins = PinController(settings: SettingsStore(defaults: defaults), actions: actions)
-        defer { pins.closeAll() }
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let pins = fixture.controller()
         let image = try #require(Self.picture(size: CGSize(width: 200, height: 100)) {})
 
         let resized = pins.pin(image, scale: 0.5, origin: .clipboard)
@@ -323,10 +394,8 @@ extension PinViewTests {
 
         // The picture has as many pixels as the screen it was drawn for gives it.
         let pixels = CGSize(width: image.width, height: image.height)
-        let pinned = NSApplication.shared.windows.compactMap { $0 as? PinWindow }
-        let size = { (id: UUID) in pinned.first { $0.pin.id == id }.map { PinWindow.baseSize(of: $0.pin.content) } }
-        #expect(size(resized) == CGSize(width: pixels.width * 2, height: pixels.height * 2))
-        #expect(size(unknown) == pixels)
+        #expect(pins.window(for: resized)?.baseSize == CGSize(width: pixels.width * 2, height: pixels.height * 2))
+        #expect(pins.window(for: unknown)?.baseSize == pixels)
     }
 
     @Test func aCardsTextBreaksWhereItsSizeWasMeasured() throws {
@@ -512,6 +581,12 @@ extension PinViewTests {
         let frame = pin.frame
         pin.setZoom(pin.zoom / 1.25)
         #expect(pin.zoom == 0.05 && pin.frame == frame)
+        let anchor = CGPoint(x: frame.midX, y: frame.midY)
+        pin.toggleZoom(around: anchor)
+        #expect(pin.zoom == 1)
+        pin.toggleZoom(around: anchor)
+        #expect(pin.zoom == 0.05)
+        #expect(abs(pin.frame.midX - anchor.x) <= 1 && abs(pin.frame.midY - anchor.y) <= 1)
         pin.setZoom(0.08)
         #expect(pin.zoom == 0.08)
     }
@@ -580,24 +655,39 @@ extension PinViewTests {
         let visible = CGRect(x: 0, y: 0, width: 300, height: 200)
         let first = CGRect(x: 240, y: 10, width: 50, height: 50)
         let second = PinGeometry.cascaded(first, avoiding: [first], in: visible)
-        #expect(visible.contains(second))
+        #expect(second != first && visible.contains(second))
 
-        // Pin on a disconnected display is relocated onto the fallback visible frame.
+        let screens = [(frame: visible, visible: visible)]
         let offscreen = CGRect(x: 2500, y: 400, width: 120, height: 80)
-        let rescued = PinGeometry.rescuedFrame(for: offscreen, screens: [visible], fallback: visible)
-        #expect(rescued != nil)
-        if let rescued { #expect(visible.contains(rescued)) }
-        // Pin already intersecting a connected screen stays put.
-        #expect(PinGeometry.rescuedFrame(for: first, screens: [visible], fallback: visible) == nil)
+        #expect(PinGeometry.recovered(offscreen, on: screens) == CGRect(x: 180, y: 120, width: 120, height: 80))
+        #expect(PinGeometry.recovered(first, on: screens) == nil)
+        let left = visible.offsetBy(dx: -300, dy: -100)
+        let oversized = CGRect(x: -1200, y: 400, width: 450, height: 300)
+        #expect(PinGeometry.recovered(oversized, on: screens + [(left, left)]) == CGRect(x: -300, y: -200, width: 450, height: 300))
+    }
+
+    @Test(arguments: [true, false])
+    func closeAllCancelsPictureUndoBeforeEncodingFinishes(anotherWindow: Bool) async throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        if anotherWindow { controller.pin(text: "Still open") }
+        let image = try #require(Self.picture(size: CGSize(width: 120, height: 80)) {})
+        let id = controller.pin(image, scale: 1, origin: .clipboard)
+        #expect(controller.close(id: id))
+        #expect(controller.restoreLastClosedPin())
+        let pending = try #require(controller.pendingRestores[id])
+        controller.closeAll()
+        await pending.value
+        #expect(controller.isEmpty && controller.pendingRestores.isEmpty)
+        controller.finishKeeping()
+        #expect(fixture.archive.loadNow() == nil)
     }
 
     @Test func pinControllerRestoresUpToFiveRecentlyClosedPinsLIFOWithState() throws {
-        let suite = "OMSUITests-PinUndo-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let actions = PinController.Actions(copy: { _ in }, save: { _ in }, saveAs: { _ in }, annotate: { _ in }, recognizeText: { _ in })
-        let controller = PinController(settings: SettingsStore(defaults: defaults), actions: actions)
-        defer { controller.closeAll() }
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
 
         #expect(!controller.canRestoreClosedPin)
         #expect(!controller.restoreLastClosedPin())
@@ -643,7 +733,10 @@ extension PinViewTests {
     }
 
     @Test func imagePinTransformsShadowBorderOverridesTranslateAndColorCopyFormats() throws {
-        let image = try #require(Self.picture(size: CGSize(width: 200, height: 120)) {})
+        let image = try #require(Self.picture(size: CGSize(width: 200, height: 120)) {
+            NSColor.black.setFill()
+            NSRect(x: 0, y: 0, width: 20, height: 20).fill()
+        })
         let content = PinController.Content.image(image, scale: 2)
         var translatedPins: [UUID] = []
         let actions = PinController.Actions(
@@ -672,14 +765,24 @@ extension PinViewTests {
         window.translatePin()
         #expect(translatedPins == [pin.id])
 
-        // Rotating 90° swaps width & height and marks transformed; flips toggle flags cleanly.
+        // Follow the marked top-left corner in the actual pixels after each change.
+        func isMarked(right: Bool, bottom: Bool) throws -> Bool {
+            guard case .image(let visible, _) = window.pin.content else { return false }
+            let corner = CGRect(x: right ? visible.width - 3 : 2, y: bottom ? visible.height - 3 : 2, width: 1, height: 1)
+            let pixel = try #require(visible.cropping(to: corner))
+            let color = try #require(NSBitmapImageRep(cgImage: pixel).colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+            return color.redComponent < 0.1
+        }
+        #expect(try isMarked(right: false, bottom: false))
         let beforeSize = window.baseSize
         window.transformImage(.rotateRight)
         #expect(window.baseSize == CGSize(width: beforeSize.height, height: beforeSize.width))
-        #expect(window.rotationSteps == 1 && window.isTransformed)
+        #expect(window.isTransformed)
+        #expect(try isMarked(right: true, bottom: false))
         window.transformImage(.flipHorizontal)
+        #expect(try isMarked(right: false, bottom: false))
         window.transformImage(.flipVertical)
-        #expect(window.flippedHorizontal && window.flippedVertical)
+        #expect(try isMarked(right: false, bottom: true))
 
         // Per-pin Shadow and Border overrides survive global appearance updates.
         window.toggleShadow()

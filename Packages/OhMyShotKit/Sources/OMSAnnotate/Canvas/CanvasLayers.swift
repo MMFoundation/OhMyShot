@@ -47,11 +47,6 @@ nonisolated final class MarkLayer: StillLayer {
             if bounds != oldValue { updateFilteredCompositingFilter() }
         }
     }
-    override var contentsScale: CGFloat {
-        didSet {
-            if contentsScale != oldValue { updateFilteredCompositingFilter() }
-        }
-    }
 
     var mark: Annotation {
         didSet { if mark != oldValue { setNeedsDisplay() } }
@@ -126,10 +121,7 @@ nonisolated final class MarkLayer: StillLayer {
     }
 
     private func updateFilteredCompositingFilter() {
-        guard case .filtered = coverage else {
-            filteredMaskExtent = nil
-            return
-        }
+        guard case .filtered = coverage else { return }
         let width = bounds.width
         let height = bounds.height
         let x = frame.minX
@@ -207,18 +199,8 @@ nonisolated final class BackdropLayer: StillLayer {
     }
 }
 
-/// The spotlight dimming, shared by every spot.
-nonisolated final class SpotlightLayer: StillLayer {
-    var spots: [Spot] = [] {
-        didSet { if spots != oldValue { setNeedsDisplay() } }
-    }
-    var canvas: CGRect = .zero {
-        didSet { if canvas != oldValue { setNeedsDisplay() } }
-    }
-    var mapping = LayerMapping(origin: .zero, zoom: 1) {
-        didSet { if mapping != oldValue { setNeedsDisplay() } }
-    }
-
+/// Canvas overlays redraw at their new size, unlike the plain containers and image layers.
+nonisolated class DrawingLayer: StillLayer {
     override init() {
         super.init()
         needsDisplayOnBoundsChange = true
@@ -232,6 +214,19 @@ nonisolated final class SpotlightLayer: StillLayer {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
+}
+
+/// The spotlight dimming, shared by every spot.
+nonisolated final class SpotlightLayer: DrawingLayer {
+    var spots: [Spot] = [] {
+        didSet { if spots != oldValue { setNeedsDisplay() } }
+    }
+    var canvas: CGRect = .zero {
+        didSet { if canvas != oldValue { setNeedsDisplay() } }
+    }
+    var mapping = LayerMapping(origin: .zero, zoom: 1) {
+        didSet { if mapping != oldValue { setNeedsDisplay() } }
+    }
 
     override func draw(in context: CGContext) {
         guard !spots.isEmpty else { return }
@@ -241,7 +236,7 @@ nonisolated final class SpotlightLayer: StillLayer {
 }
 
 /// The watermark, tiled over the canvas above every mark as exports draw it, over the part of the canvas on screen.
-nonisolated final class WatermarkLayer: StillLayer {
+nonisolated final class WatermarkLayer: DrawingLayer {
     var watermark: Watermark? {
         didSet { if watermark != oldValue { setNeedsDisplay() } }
     }
@@ -257,20 +252,6 @@ nonisolated final class WatermarkLayer: StillLayer {
         didSet { if mapping != oldValue { setNeedsDisplay() } }
     }
 
-    override init() {
-        super.init()
-        needsDisplayOnBoundsChange = true
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
     override func draw(in context: CGContext) {
         guard let watermark else { return }
         prepareDocumentSpace(context, mapping: mapping)
@@ -280,7 +261,7 @@ nonisolated final class WatermarkLayer: StillLayer {
 
 /// The selection, drawn in view points so its lines and handles keep their size at any zoom: a hairline
 /// box in the accent, and distinct handles for corners, edges, arrow heads/tails, controls, and rotation.
-nonisolated final class SelectionLayer: StillLayer {
+nonisolated final class SelectionLayer: DrawingLayer {
     enum HandleKind: Equatable {
         /// Corner resize handle: crisp white rounded square ringed in the accent.
         case corner
@@ -352,20 +333,6 @@ nonisolated final class SelectionLayer: StillLayer {
     }
 
     static let handleSize: CGFloat = 9
-
-    override init() {
-        super.init()
-        needsDisplayOnBoundsChange = true
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
 
     override func draw(in context: CGContext) {
         if !contentsAreFlipped() {
@@ -540,17 +507,7 @@ nonisolated final class SelectionLayer: StillLayer {
     }
 
     private func drawRotationKnob(at point: CGPoint, line: CGFloat, in context: CGContext) {
-        let size: CGFloat = 13
-        let rect = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
-        let shadowY: CGFloat = contentsAreFlipped() ? 1 : -1
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: shadowY), blur: 2, color: CGColor(gray: 0, alpha: 0.3))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fillEllipse(in: rect)
-        context.restoreGState()
-        context.setStrokeColor(accent)
-        context.setLineWidth(line)
-        context.strokeEllipse(in: rect.insetBy(dx: line / 2, dy: line / 2))
+        drawRoundHandle(at: point, size: 13, line: line, in: context)
         // Crisp curved rotation icon inside the knob.
         context.saveGState()
         context.setStrokeColor(accent)
@@ -576,7 +533,7 @@ nonisolated final class SelectionLayer: StillLayer {
 /// The crop frame, drawn as the capture overlay draws a selection: the picture outside it dimmed 26%
 /// (45% with Increase Contrast), a 1.5 pt white edge over a soft dark outline so it holds on white
 /// pages, thirds while dragging, and thick corners.
-nonisolated final class CropLayer: StillLayer {
+nonisolated final class CropLayer: DrawingLayer {
     /// The kept area, in view points.
     var frameRect: CGRect = .zero {
         didSet { if frameRect != oldValue { setNeedsDisplay() } }
@@ -597,20 +554,6 @@ nonisolated final class CropLayer: StillLayer {
     /// Live pixel dimensions pill text (e.g., "1200 × 720 px") anchored beside the crop frame.
     var dimensionText: String? {
         didSet { if dimensionText != oldValue { setNeedsDisplay() } }
-    }
-
-    override init() {
-        super.init()
-        needsDisplayOnBoundsChange = true
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
     }
 
     override func draw(in context: CGContext) {
@@ -645,19 +588,7 @@ nonisolated final class CropLayer: StillLayer {
             }
         }
         // Thick white corners, the way Photos marks a crop, over the same dark outline.
-        let arm = min(18, frame.width / 3, frame.height / 3)
-        let corners: [(CGPoint, CGFloat, CGFloat)] = [
-            (CGPoint(x: frame.minX - 1.5, y: frame.minY - 1.5), 1, 1),
-            (CGPoint(x: frame.maxX + 1.5, y: frame.minY - 1.5), -1, 1),
-            (CGPoint(x: frame.maxX + 1.5, y: frame.maxY + 1.5), -1, -1),
-            (CGPoint(x: frame.minX - 1.5, y: frame.maxY + 1.5), 1, -1),
-        ]
-        let arms = CGMutablePath()
-        for (corner, dx, dy) in corners {
-            arms.move(to: CGPoint(x: corner.x + dx * arm, y: corner.y))
-            arms.addLine(to: corner)
-            arms.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * arm))
-        }
+        let arms = SelectionChromeView.cornerPath(for: frame)
         context.setLineCap(.round)
         context.setLineJoin(.round)
         context.setStrokeColor(outline)

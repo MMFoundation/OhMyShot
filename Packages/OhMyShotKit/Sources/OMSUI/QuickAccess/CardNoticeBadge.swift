@@ -16,11 +16,7 @@ final class CardNoticeBadge: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.shadowOpacity = 0.18
-        layer?.shadowRadius = 4
-        layer?.shadowOffset = CGSize(width: 0, height: 1)
-        label.font = Theme.Typeface.reading(size: 10.5, weight: .semibold)
+        BadgeMaterial.configure(self, label: label)
         label.lineBreakMode = .byTruncatingTail
         addSubview(mark)
         addSubview(label)
@@ -98,11 +94,7 @@ final class CardNoticeBadge: NSView {
         }
     }
 
-    private var labelSize: NSSize {
-        let size = label.attributedStringValue.size()
-        // A text field's cell wants a few points of its own around the text, or it shortens it.
-        return NSSize(width: ceil(size.width) + 6, height: ceil(size.height))
-    }
+    private var labelSize: NSSize { BadgeMaterial.naturalSize(of: label) }
 
     override var fittingSize: NSSize {
         NSSize(width: min(8 + 13 + 5 + labelSize.width + 9, widest), height: Self.height)

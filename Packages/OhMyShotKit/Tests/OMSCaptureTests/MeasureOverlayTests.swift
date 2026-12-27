@@ -8,12 +8,7 @@ struct MeasureOverlayTests {
     private func fixture(scale: Int, faint: Bool = false, size: CGSize = CGSize(width: 100, height: 60)) throws -> (DisplayInfo, CapturedFrame) {
         let frame = CGRect(origin: .zero, size: size)
         let width = Int(size.width) * scale, height = Int(size.height) * scale
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try OverlayPanelTestFixtures.filledContext(width: width, height: height)
         let level = faint ? 245.0 / 255 : 0
         context.setFillColor(CGColor(srgbRed: level, green: level, blue: level, alpha: 1))
         context.fill(CGRect(x: 30 * scale, y: 30 * scale, width: 40 * scale, height: 20 * scale))
@@ -60,6 +55,22 @@ struct MeasureOverlayTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         try #require(!overlay.isFindingEdges, "Synthetic selection edge detection did not finish")
+    }
+
+    @Test func movingTheCrosshairKeepsTheOverlayAccessibilityValueCurrent() async throws {
+        let (display, frame) = try fixture(scale: 2)
+        let view = OverlayView(display: display)
+        defer { view.clear() }
+        let center = CGPoint(x: 45.25, y: 40.25)
+        view.reset(pointer: center, mode: .area, windows: [], showsToolbar: false, purpose: .measure)
+        view.show(frame, frozen: true)
+        let ruler = try #require(view.measure)
+        try await waitForPixels(ruler)
+        let initial = try #require(ruler.accessibilityValue)
+        #expect(view.accessibilityValue() as? String == initial)
+        view.movePointer(to: CGPoint(x: 20, y: 20))
+        let moved = try #require(ruler.accessibilityValue)
+        #expect(initial != moved && view.accessibilityValue() as? String == moved)
     }
 
     @Test func keyboardCornersReachTheLastPixelWithoutLeavingTheDisplay() throws {
@@ -118,12 +129,7 @@ struct MeasureOverlayTests {
         defer { overlay.clear() }
         try await waitForPixels(overlay)
         try dragLargeArea(overlay)
-        let context = try #require(CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        let context = try OverlayPanelTestFixtures.filledContext(width: 800, height: 600)
         overlay.show(CapturedFrame(
             image: try #require(context.makeImage()), hdrImage: nil, displayID: 1,
             frame: CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -250,12 +256,7 @@ struct MeasureOverlayTests {
             let width = Int(100 * scale), height = Int(60 * scale)
             for offset in 0..<8 {
                 let dark = CGRect(x: 30 + offset * 3, y: 25 + offset * 2, width: 37 + offset, height: 23 + offset)
-                let context = try #require(CGContext(
-                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ))
-                context.setFillColor(CGColor(gray: 1, alpha: 1))
-                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                let context = try OverlayPanelTestFixtures.filledContext(width: width, height: height)
                 context.setFillColor(CGColor(gray: 0, alpha: 1))
                 // Core Graphics counts up from the bottom, the measurement down from the top.
                 context.fill(CGRect(x: dark.minX, y: CGFloat(height) - dark.maxY, width: dark.width, height: dark.height))

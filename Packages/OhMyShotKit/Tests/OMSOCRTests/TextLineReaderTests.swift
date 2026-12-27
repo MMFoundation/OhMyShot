@@ -53,7 +53,8 @@ struct TextLineReaderTests {
         let image = try glyphs()
         // Vision's box leaves out the descender; its word cells meet edge to edge, the space in the first.
         let placed = TextLineReader.Placed(box: CGRect(x: 16, y: 12, width: 76, height: 32), cells: [16...60, 60...92])
-        let ink = try #require(TextLineReader.ink(of: placed, in: image))
+        let shades = try #require(TextLineReader.Shades(image))
+        let ink = try #require(TextLineReader.ink(of: placed, in: shades))
         #expect(ink.top == 10)
         #expect(ink.bottom == 48)
         #expect(ink.baseline == 40)
@@ -89,19 +90,12 @@ struct TextLineReaderTests {
 
     @Test func aPicturesLinesAndWordsAreFound() async throws {
         let size = CGSize(width: 520, height: 160)
-        let font = NSFont.systemFont(ofSize: 15)
-        let picture = NSImage(size: size, flipped: true) { rect in
-            NSColor.white.setFill()
-            rect.fill()
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
+        let image = try ocrTextImage(size: size, font: .systemFont(ofSize: 15)) { attributes in
             // A paragraph of two lines, the second without descenders, and a line of Chinese.
             ("Every capture keeps one copy" as NSString).draw(at: CGPoint(x: 30, y: 24), withAttributes: attributes)
             ("The text in a" as NSString).draw(at: CGPoint(x: 30, y: 48), withAttributes: attributes)
             ("截图完成后可以直接拖出" as NSString).draw(at: CGPoint(x: 30, y: 100), withAttributes: attributes)
-            return true
         }
-        var rect = CGRect(origin: .zero, size: size)
-        let image = try #require(picture.cgImage(forProposedRect: &rect, context: nil, hints: nil))
         let scale = CGFloat(image.width) / size.width
         let lines = try await TextLineReader().read(image).sorted { $0.box.minY < $1.box.minY }
         #expect(lines.map(\.words.count) == [5, 4, 11], "\(lines)")

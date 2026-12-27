@@ -5,15 +5,11 @@ import Foundation
 /// Reads an asset's audio off the main actor into normalized peak amplitude bins (`0...1`) for rendering
 /// a lightweight waveform silhouette along the Studio timeline.
 nonisolated public enum StudioWaveform {
-    /// Target mono sample rate used by `AVAssetReader` when computing timeline peaks.
-    private static let analysisSampleRate = 8_000.0
-
     /// Extracts `binCount` normalized peak amplitude bins (`0...1`) across the duration of `url` (or `duration` when specified).
     /// Returns an empty array when `url` has no audio tracks, cannot be read, or the task is cancelled.
     @concurrent
     public static func extract(from url: URL, binCount: Int = 200, duration: Double? = nil) async -> [Float] {
-        guard let raw = await rawPeaks(from: url, binCount: binCount, referenceDuration: duration) else { return [] }
-        return normalize(peaks: raw)
+        await extract(from: [url], binCount: binCount, duration: duration)
     }
 
     /// Extracts `binCount` normalized peak amplitude bins (`0...1`) combined across all readable audio assets in `urls`
@@ -34,87 +30,17 @@ nonisolated public enum StudioWaveform {
                 combined = peaks
             }
         }
-        guard let combined else { return [] }
+        guard let combined, !Task.isCancelled else { return [] }
         return normalize(peaks: combined)
     }
 
     private static func rawPeaks(from url: URL, binCount: Int, referenceDuration: Double?) async -> [Float]? {
-        guard binCount > 0, !Task.isCancelled else { return nil }
-        let asset = AVURLAsset(url: url)
-        guard
-            let tracks = try? await asset.loadTracks(withMediaType: .audio),
-            !tracks.isEmpty,
-            let assetDuration = try? await asset.load(.duration).seconds,
-            assetDuration.isFinite, assetDuration > 0
-        else { return nil }
-        let duration = referenceDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? assetDuration
-        guard !Task.isCancelled else { return nil }
-
-        guard let reader = try? AVAssetReader(asset: asset) else { return nil }
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: analysisSampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsNonInterleaved: false,
-            AVLinearPCMIsBigEndianKey: false,
-        ])
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { return nil }
-        reader.add(output)
-        guard reader.startReading() else { return nil }
-
         var bins = [Float](repeating: 0, count: binCount)
-        var scratch: [Float] = []
-        var buffersRead = 0
-        let invDuration = Double(binCount) / duration
-        let invSampleRate = 1.0 / analysisSampleRate
-
-        while let sample = output.copyNextSampleBuffer() {
-            buffersRead += 1
-            if buffersRead.isMultiple(of: 16), Task.isCancelled {
-                reader.cancelReading()
-                return nil
-            }
-            guard let blockBuffer = CMSampleBufferGetDataBuffer(sample) else { continue }
-            let pts = sample.presentationTimeStamp.seconds
-            guard pts.isFinite else { continue }
-            let byteLength = CMBlockBufferGetDataLength(blockBuffer)
-            let floatCount = byteLength / MemoryLayout<Float>.stride
-            guard floatCount > 0 else { continue }
-            if scratch.count < floatCount {
-                scratch = [Float](repeating: 0, count: floatCount)
-            }
-            let status = scratch.withUnsafeMutableBytes { destination in
-                guard let baseAddress = destination.baseAddress else { return OSStatus(-1) }
-                return CMBlockBufferCopyDataBytes(
-                    blockBuffer,
-                    atOffset: 0,
-                    dataLength: floatCount * MemoryLayout<Float>.stride,
-                    destination: baseAddress
-                )
-            }
-            guard status == kCMBlockBufferNoErr else { continue }
-
-            for index in 0..<floatCount {
-                let value = scratch[index]
-                guard value.isFinite else { continue }
-                let time = pts + Double(index) * invSampleRate
-                guard time >= 0 else { continue }
-                let bin = min(max(Int(time * invDuration), 0), binCount - 1)
-                let magnitude = abs(value)
-                if magnitude > bins[bin] {
-                    bins[bin] = magnitude
-                }
-            }
+        let complete = await StudioAudioReader.read(from: url, duration: referenceDuration) { time, value, duration in
+            let bin = min(Int(time / duration * Double(binCount)), binCount - 1)
+            bins[bin] = max(bins[bin], abs(value))
         }
-
-        if Task.isCancelled {
-            reader.cancelReading()
-            return nil
-        }
-        return bins
+        return complete ? bins : nil
     }
 
     /// Downsamples linear PCM mono `samples` into `binCount` normalized peak amplitude bins (`0...1`).
@@ -138,7 +64,6 @@ nonisolated public enum StudioWaveform {
     /// Normalizes raw peak amplitudes into `0...1`. Non-finite and negative values clamp to `0`;
     /// silent inputs (peak `<= 1e-6`) return all zeros.
     public static func normalize(peaks: [Float]) -> [Float] {
-        guard !peaks.isEmpty else { return [] }
         var maximum: Float = 0
         for value in peaks where value.isFinite && value > maximum {
             maximum = value
@@ -150,5 +75,66 @@ nonisolated public enum StudioWaveform {
             guard value.isFinite, value > 0 else { return 0 }
             return min(max(value / maximum, 0), 1)
         }
+    }
+}
+
+/// Streams a timed 8 kHz mono mix. Reductions must discard their partial results on failure.
+nonisolated enum StudioAudioReader {
+    private static let analysisSampleRate = 8_000.0
+
+    static func read(
+        from url: URL, duration referenceDuration: Double?, sample: (_ time: Double, _ value: Float, _ duration: Double) -> Void
+    ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let asset = AVURLAsset(url: url)
+        guard
+            let tracks = try? await asset.loadTracks(withMediaType: .audio),
+            !tracks.isEmpty,
+            let assetDuration = try? await asset.load(.duration).seconds,
+            assetDuration.isFinite, assetDuration > 0
+        else { return false }
+        let duration = referenceDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? assetDuration
+        guard !Task.isCancelled else { return false }
+
+        guard let reader = try? AVAssetReader(asset: asset) else { return false }
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: analysisSampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return false }
+        reader.add(output)
+        guard reader.startReading() else { return false }
+
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        var scratch: [Float] = []
+        var buffersRead = 0
+        while let buffer = output.copyNextSampleBuffer() {
+            buffersRead += 1
+            if buffersRead.isMultiple(of: 16), Task.isCancelled { return false }
+            let pts = buffer.presentationTimeStamp.seconds
+            guard pts.isFinite, let block = CMSampleBufferGetDataBuffer(buffer) else { return false }
+            let byteLength = CMBlockBufferGetDataLength(block)
+            let count = byteLength / MemoryLayout<Float>.stride
+            guard count > 0, count == buffer.numSamples, byteLength.isMultiple(of: MemoryLayout<Float>.stride) else { return false }
+            if scratch.count < count { scratch = [Float](repeating: 0, count: count) }
+            let status = scratch.withUnsafeMutableBytes { destination in
+                guard let address = destination.baseAddress else { return OSStatus(-1) }
+                return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: byteLength, destination: address)
+            }
+            guard status == kCMBlockBufferNoErr else { return false }
+            for index in 0..<count {
+                let value = scratch[index]
+                guard value.isFinite else { return false }
+                let time = pts + Double(index) / analysisSampleRate
+                if time >= 0, time < duration { sample(time, value, duration) }
+            }
+        }
+        return buffersRead > 0 && reader.status == .completed && !Task.isCancelled
     }
 }

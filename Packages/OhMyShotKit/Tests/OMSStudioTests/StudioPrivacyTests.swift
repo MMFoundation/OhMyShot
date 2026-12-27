@@ -34,24 +34,28 @@ struct StudioPrivacyTests {
 
     @Test func pausedAcquisitionKeepsNoEventsAndReseedsThePointer() {
         let recorder = TelemetryRecorder()
-        let now = CACurrentMediaTime()
+        let now = 100.0
         recorder.begin(area: CGRect(x: 0, y: 0, width: 300, height: 200), pixelsPerPoint: 2)
         recorder.keyMode = .all
         recorder.isSecureInputOn = { false }
         recorder.sample(at: now, location: .zero, cursor: 0)
         recorder.pause()
         let key = Keystroke(keyCode: 0, modifiers: [], characters: "private", keyCharacters: "private")
-        recorder.press(key)
+        recorder.press(key, at: now + 1)
         recorder.click(.primary, number: 0, at: now, location: .zero)
         recorder.move(at: now + 1, location: CGPoint(x: 10, y: 10))
         recorder.sample(at: now + 1, location: CGPoint(x: 20, y: 20), cursor: 0)
         #expect(recorder.isRecording && recorder.isPaused)
         #expect(recorder.snapshot().samples.count == 1 && recorder.snapshot().keys.isEmpty && recorder.snapshot().clicks.isEmpty)
         recorder.keyMode = nil
-        recorder.resume()
+        recorder.resume(at: now + 2) {
+            recorder.sample(at: now + 2, location: CGPoint(x: 50, y: 60), cursor: 0)
+        }
+        recorder.resume(at: now + 3) { Issue.record("A duplicate resume would install another listener") }
         recorder.click(.primary, number: 0, at: now, location: .zero)
         let captured = recorder.stop()
         #expect(captured.samples.last?.beginsActiveInterval == true)
+        #expect(captured.samples.last?.time == now + 2)
         #expect(captured.samples.count == 2 && captured.clicks.isEmpty && captured.keys.isEmpty)
         #expect(!recorder.isRecording && !recorder.isPaused)
     }
@@ -118,16 +122,10 @@ struct StudioPrivacyTests {
         #expect(kept.keys.isEmpty && kept.keystrokeMode == nil && kept.clicks == telemetry.clicks)
         #expect(try JSONDecoder().decode(StudioTelemetry.self, from: Data(contentsOf: telemetryURL)) == telemetry)
         #expect(try Data(contentsOf: package.appending(path: StudioPackage.movieFileName)) == data)
-        nonisolated final class ProgressLog: @unchecked Sendable {
-            private let lock = NSLock()
-            private var events: [Double] = []
-            var values: [Double] { lock.withLock { events } }
-            func note(_ value: Double) { lock.withLock { events.append(value) } }
-        }
-        let progress = ProgressLog()
+        let progress = StudioProgressLog()
         let cancel = Task.detached {
             try StudioPackage.export(sourceMovie: source, studioFolder: folder, project: StudioProject(), to: package) { fraction in
-                progress.note(fraction)
+                progress.add(fraction)
                 if fraction > 0 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }

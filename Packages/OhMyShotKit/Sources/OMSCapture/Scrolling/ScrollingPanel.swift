@@ -68,7 +68,6 @@ public final class ScrollingPanel {
     private var contentOffset: CGPoint = .zero
     private var contentSize: CGSize = .zero
     private var isLayingOut = false
-    private var axis: ScrollStitcher.Axis?
     private var preview: CGImage?
     private var size: (width: Int, height: Int)?
     /// What the hint is made from, most pressing first: the limit, losing track, the app scrolling,
@@ -91,9 +90,10 @@ public final class ScrollingPanel {
     private var lastHint: Hint? = .scrollToBegin
     private var lease: ActiveResources.Lease?
 
-    public init(hasPendingPicture: @escaping () -> Bool = { false }) {
+    public init(lockedAxis: ScrollStitcher.Axis? = nil, hasPendingPicture: @escaping () -> Bool = { false }) {
         self.hasPendingPicture = hasPendingPicture
         window = PanelWindow(contentRect: .zero)
+        bar.lockedAxis = lockedAxis
         window.contentView = content
         window.delegate = moveObserver
         moveObserver.onDidMove = { [weak self] in self?.panelDidMove() }
@@ -119,15 +119,8 @@ public final class ScrollingPanel {
     /// Shows the panel beside `area` (global points) on the display whose frame is `displayFrame`. `doneKeys` are
     /// the keys of the shortcut that also ends the capture, when it has one.
     public func show(beside area: CGRect, displayFrame: CGRect, doneKeys: String?) {
-        hasEnded = false
-        self.area = area
-        self.displayFrame = displayFrame
-        userTopLeft = nil
-        axis = nil
-        bar.lockedAxis = nil
-        bar.setDoneKeys(doneKeys)
+        prepareToShow(beside: area, displayFrame: displayFrame, doneKeys: doneKeys)
         window.orderFrontRegardless()
-        layout()
         lease = ActiveResources.shared.acquire(.window)
         let announcement = doneKeys.map {
             String(localized: "Scroll what is under the area to capture it. Click Done, or press \($0) again, when you have all of it.", bundle: .module)
@@ -135,13 +128,20 @@ public final class ScrollingPanel {
         VoiceOver.announce(announcement, from: card)
     }
 
+    /// Position the panel before ordering it on screen, using any progress received during startup.
+    func prepareToShow(beside area: CGRect, displayFrame: CGRect, doneKeys: String?) {
+        hasEnded = false
+        self.area = area
+        self.displayFrame = displayFrame
+        userTopLeft = nil
+        bar.setDoneKeys(doneKeys)
+        layout()
+    }
+
     /// Shows how the capture is going.
     public func update(_ progress: ScrollingCapture.Progress) {
         if let image = progress.preview { preview = image }
-        if progress.axis != nil {
-            axis = progress.axis
-            bar.lockedAxis = progress.axis
-        }
+        if let axis = progress.axis { bar.lockedAxis = axis }
         size = (progress.pictureWidth, progress.pictureHeight)
         isFull = progress.isFull
         lostInARow = progress.lostInARow
@@ -254,7 +254,6 @@ public final class ScrollingPanel {
         setCancelDeadline(nil)
         tookOverShown?.cancel()
         userTopLeft = nil
-        axis = nil
         bar.lockedAxis = nil
         preview = nil
         size = nil
@@ -272,7 +271,7 @@ public final class ScrollingPanel {
         if needsAccessibility { return .needsAccessibility }
         if let tookOver { return .autoScrollStopped(tookOver) }
         if hasAutoControls { return .autoScrollPaused }
-        return axis == nil ? .scrollToBegin : nil
+        return bar.lockedAxis == nil ? .scrollToBegin : nil
     }
 
     private func announce(_ hint: Hint) {
@@ -299,12 +298,12 @@ public final class ScrollingPanel {
 
     private func layout() {
         // Progress can come before the panel is shown, while it has no area to stand beside: it waits.
-        guard window.isVisible, !area.isEmpty, !displayFrame.isEmpty else { return }
+        guard !hasEnded, !area.isEmpty, !displayFrame.isEmpty else { return }
         let hint = self.hint
         // What changed for the worse, Accessibility being off, or Auto-scroll handing back is said once as it shows.
         if hint != lastHint, let hint, hint == .scrollBack || hint == .full || hint == .needsAccessibility || hint == .confirmCancel || hint.isAutoScrollStopped { announce(hint) }
         lastHint = hint
-        let sideways = axis == .horizontal
+        let sideways = bar.lockedAxis == .horizontal
         // The picture at its own size in points, within the preview's bounds.
         let scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : 2
         var picture = preview.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
@@ -421,8 +420,6 @@ public final class ScrollingPanel {
         bar.selectDirection(direction)
     }
 
-    /// Whether the panel is anchored to a user-dragged position, for tests.
-    var debugHasUserPosition: Bool { userTopLeft != nil }
     #endif
 }
 
@@ -754,6 +751,7 @@ private final class ScrollingControls: CapsuleBar, NSMenuDelegate {
     }
 
     func selectDirection(_ chosen: AutoScroller.Direction) {
+        guard allows(chosen) else { return }
         setDirection(chosen)
         onDirectionChanged?(chosen)
     }
@@ -763,12 +761,7 @@ private final class ScrollingControls: CapsuleBar, NSMenuDelegate {
     /// The arrow Auto-scroll wears on the bar before the capture, turned the way the app will scroll: the same
     /// command in both places, and no triangle that reads as a pop-up menu's.
     private static func symbol(for direction: AutoScroller.Direction) -> String {
-        switch direction {
-        case .down: "arrow.down.circle"
-        case .up: "arrow.up.circle"
-        case .left: "arrow.left.circle"
-        case .right: "arrow.right.circle"
-        }
+        directionArrowSymbol(for: direction) + ".circle"
     }
 
     private static func directionArrowSymbol(for direction: AutoScroller.Direction) -> String {
@@ -813,6 +806,11 @@ private final class ScrollingControls: CapsuleBar, NSMenuDelegate {
 
     var lockedAxis: ScrollStitcher.Axis?
 
+    private func allows(_ direction: AutoScroller.Direction) -> Bool {
+        guard let lockedAxis else { return true }
+        return direction.isVertical == (lockedAxis == .vertical)
+    }
+
     @objc private func directionClicked(_ sender: NSButton) {
         let menu = NSMenu()
         menu.delegate = self
@@ -823,9 +821,7 @@ private final class ScrollingControls: CapsuleBar, NSMenuDelegate {
             item.target = self
             item.tag = index
             item.state = option == direction ? .on : .off
-            if let lockedAxis {
-                item.isEnabled = option.isVertical == (lockedAxis == .vertical)
-            }
+            item.isEnabled = allows(option)
             item.image = NSImage(systemSymbolName: Self.directionArrowSymbol(for: option), accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
             menu.addItem(item)

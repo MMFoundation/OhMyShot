@@ -1,6 +1,19 @@
 import Foundation
 
 extension Uploader {
+    private func webDAVTarget(key: String, destination: UploadDestination, settings: WebDAVSettings) throws
+        -> (base: String, authorization: String, target: URL) {
+        guard let base = UploadAddress.base(settings.baseURL)?.absoluteString else {
+            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an http or https address", bundle: .module))
+        }
+        let password = try secret(SecretField.webDAVPassword, of: destination)
+        let credentials = Data("\(settings.username):\(password)".utf8).base64EncodedString()
+        guard let target = URL(string: "\(base)/\(SigV4Signer.encodePath(key))") else {
+            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an address", bundle: .module))
+        }
+        return (base, "Basic \(credentials)", target)
+    }
+
     func uploadToWebDAV(
         _ fileURL: URL,
         name: String,
@@ -9,22 +22,14 @@ extension Uploader {
         settings: WebDAVSettings,
         transport: Transport, isProbe: Bool
     ) async throws -> UploadResult {
-        guard let base = UploadAddress.base(settings.baseURL)?.absoluteString else {
-            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an http or https address", bundle: .module))
-        }
-        let password = try secret(SecretField.webDAVPassword, of: destination)
-        let credentials = Data("\(settings.username):\(password)".utf8).base64EncodedString()
-
         let folders = Self.normalizedFolder(settings.keyPrefix).split(separator: "/").map(String.init)
         let relativeKey = (folders + [directory, name].compactMap { $0 }).joined(separator: "/")
-        guard let target = URL(string: "\(base)/\(SigV4Signer.encodePath(relativeKey))") else {
-            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an address", bundle: .module))
-        }
+        let (base, authorization, target) = try webDAVTarget(key: relativeKey, destination: destination, settings: settings)
 
         func request(_ method: String, _ url: URL) -> URLRequest {
             var request = URLRequest(url: url)
             request.httpMethod = method
-            request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
             return request
         }
         func put() -> URLRequest {
@@ -73,17 +78,10 @@ extension Uploader {
     }
 
     func deleteFromWebDAV(key: String, destination: UploadDestination, settings: WebDAVSettings, transport: Transport) async throws {
-        guard let base = UploadAddress.base(settings.baseURL)?.absoluteString else {
-            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an http or https address", bundle: .module))
-        }
-        let password = try secret(SecretField.webDAVPassword, of: destination)
-        let credentials = Data("\(settings.username):\(password)".utf8).base64EncodedString()
-        guard let target = URL(string: "\(base)/\(SigV4Signer.encodePath(key))") else {
-            throw UploadError.invalidConfiguration(String(localized: "the WebDAV address isn’t an address", bundle: .module))
-        }
+        let (_, authorization, target) = try webDAVTarget(key: key, destination: destination, settings: settings)
         var request = URLRequest(url: target)
         request.httpMethod = "DELETE"
-        request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
         let response = try await transport.send(request)
         guard response.url == target else {
             throw UploadError.invalidConfiguration(String(localized: "The server didn’t confirm deletion at the original address.", bundle: .module))

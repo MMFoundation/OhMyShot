@@ -57,14 +57,15 @@ struct DebugAboutHooks {
                 }
             }
             try? await Task.sleep(for: .milliseconds(600))
-            guard let window = controller.window else { return }
+            guard Self.settings === controller, let window = controller.window, window.isVisible else { return }
             let name = value("name") ?? "about"
             guard value("acknowledgments") == "1" else {
                 await capture(window, name)
                 return
             }
-            NotificationCenter.default.post(name: .debugOpenAcknowledgments, object: nil)
+            controller.debugOpenSheet(.debugOpenAcknowledgments)
             try? await Task.sleep(for: .milliseconds(Int(value("wait") ?? "") ?? 1000))
+            guard Self.settings === controller, window.isVisible else { return }
             guard let sheet = window.attachedSheet else {
                 Log.app.error("debug.about-render no sheet")
                 return
@@ -80,6 +81,7 @@ struct DebugAboutHooks {
                         textView.scrollRangeToVisible(range)
                         textView.showFindIndicator(for: range)
                         try? await Task.sleep(for: .milliseconds(300))
+                        guard Self.settings === controller, window.attachedSheet === sheet else { return }
                     }
                 }
             } else {
@@ -114,7 +116,7 @@ struct DebugAboutHooks {
                 }
             }
             try? await Task.sleep(for: .milliseconds(800))
-            guard let window = controller.window else { return }
+            guard Self.settings === controller, let window = controller.window, window.isVisible else { return }
             await capture(window, name ?? "settings-\(tab.rawValue)-\(dark ? "dark" : "light")")
         }
     }
@@ -126,21 +128,11 @@ struct DebugAboutHooks {
         Self.invite?.close()
         let controller = CommunityInviteWindowController()
         Self.invite = controller
-        if render || dark {
-            controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        }
-        guard render else { return controller.show() }
-        controller.showBehindWallpaper()
-        Task {
-            defer {
-                if Self.invite === controller {
-                    controller.close()
-                    Self.invite = nil
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(600))
-            guard let window = controller.window else { return }
-            await capture(window, name ?? "community-invite-\(dark ? "dark" : "light")")
+        present(controller, render: render, dark: dark, name: name ?? "community-invite-\(dark ? "dark" : "light")",
+                show: controller.show, hidden: controller.showBehindWallpaper) {
+            guard Self.invite === controller else { return }
+            controller.close()
+            Self.invite = nil
         }
     }
 
@@ -149,21 +141,26 @@ struct DebugAboutHooks {
         Self.donationInvite?.close()
         let controller = DonationInviteWindowController()
         Self.donationInvite = controller
-        if render || dark {
-            controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        present(controller, render: render, dark: dark, name: name ?? "donation-invite-\(dark ? "dark" : "light")",
+                show: controller.show, hidden: controller.showBehindWallpaper) {
+            guard Self.donationInvite === controller else { return }
+            controller.close()
+            Self.donationInvite = nil
         }
-        guard render else { return controller.show() }
-        controller.showBehindWallpaper()
+    }
+
+    private func present(
+        _ controller: NSWindowController, render: Bool, dark: Bool, name: String,
+        show: () -> Void, hidden: () -> Void, close: @escaping () -> Void
+    ) {
+        if render || dark { controller.window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+        guard render else { return show() }
+        hidden()
         Task {
-            defer {
-                if Self.donationInvite === controller {
-                    controller.close()
-                    Self.donationInvite = nil
-                }
-            }
+            defer { close() }
             try? await Task.sleep(for: .milliseconds(600))
-            guard let window = controller.window else { return }
-            await capture(window, name ?? "donation-invite-\(dark ? "dark" : "light")")
+            guard let window = controller.window, window.isVisible else { return }
+            await capture(window, name)
         }
     }
 

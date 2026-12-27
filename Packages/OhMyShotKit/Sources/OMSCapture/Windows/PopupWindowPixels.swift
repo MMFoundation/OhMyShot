@@ -66,7 +66,7 @@ nonisolated public enum PopupWindowPixels {
         let height = image.height
         guard width >= 3 else { return nil }
         guard height >= 3 else { return nil }
-        guard let context = alphaContext(for: image, width: width, height: height) else { return nil }
+        guard let context = WindowPicture.rgbaContext(for: image) else { return nil }
         return contentPixelBounds(in: context, width: width, height: height)
     }
 
@@ -79,20 +79,9 @@ nonisolated public enum PopupWindowPixels {
         }
     }
 
-    private static func alphaContext(for image: CGImage, width: Int, height: Int) -> CGContext? {
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else { return nil }
-        guard context.data != nil else { return nil }
-        context.setBlendMode(.copy)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context
-    }
-
     private static func contentPixelBounds(in context: CGContext, width: Int, height: Int) -> CGRect? {
         guard let data = context.data else { return nil }
+        defer { withExtendedLifetime(context) {} }
         let bytes = data.assumingMemoryBound(to: UInt8.self)
         let stride = context.bytesPerRow
         let threshold: UInt8 = 120

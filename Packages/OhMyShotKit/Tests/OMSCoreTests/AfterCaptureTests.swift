@@ -4,13 +4,8 @@ import Testing
 
 @MainActor
 struct AfterCaptureTests {
-    private func suite() throws -> (defaults: UserDefaults, name: String) {
-        let name = "OMSCoreTests-\(UUID().uuidString)"
-        return (try #require(UserDefaults(suiteName: name)), name)
-    }
-
     @Test func recordingsAreKeptAsCapturesAreByDefault() throws {
-        let (defaults, name) = try suite()
+        let (defaults, name) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = SettingsStore(defaults: defaults)
         let expected = AfterCapture(copies: true, showsQuickAccess: true, saves: false, uploads: false)
@@ -20,7 +15,7 @@ struct AfterCaptureTests {
 
     /// Whoever turned Save on for captures had recordings saved too, so recordings start saved.
     @Test func recordingsStartAsTheChoicesForCapturesWere() throws {
-        let (defaults, name) = try suite()
+        let (defaults, name) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(false, forKey: "copyAfterCapture")
         defaults.set(false, forKey: "showQuickAccess")
@@ -31,20 +26,36 @@ struct AfterCaptureTests {
     }
 
     @Test func recordingsAndScreenshotsGoOnApartOnceTheyHaveTheirOwn() throws {
-        let (defaults, name) = try suite()
+        let (defaults, name) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = SettingsStore(defaults: defaults)
+        let screenshot = AfterCapture(copies: true, showsQuickAccess: true, saves: false, uploads: false)
+        let recording = AfterCapture(copies: false, showsQuickAccess: false, saves: true, uploads: true)
         settings.copyAfterRecording = false
         settings.showRecordingQuickAccess = false
         settings.saveAfterRecording = true
         settings.uploadAfterRecording = true
-        #expect(settings.afterCapture(for: .screenshot) == AfterCapture(copies: true, showsQuickAccess: true, saves: false, uploads: false))
-        #expect(settings.afterCapture(for: .recording) == AfterCapture(copies: false, showsQuickAccess: false, saves: true, uploads: true))
+        #expect(settings.afterCapture(for: .screenshot) == screenshot)
+        #expect(settings.afterCapture(for: .recording) == recording)
 
-        // What is chosen for screenshots afterwards leaves the recordings alone, and the other way round.
+        // Change every screenshot choice twice so a setter that also writes to recordings is observable.
+        settings.copyAfterCapture = false
+        settings.showQuickAccess = false
+        settings.saveAfterCapture = true
+        settings.uploadAfterCapture = true
+        #expect(settings.afterCapture(for: .screenshot) == recording)
+        settings.copyAfterCapture = true
+        settings.showQuickAccess = true
+        settings.saveAfterCapture = false
+        settings.uploadAfterCapture = false
+        for store in [settings, SettingsStore(defaults: defaults)] {
+            #expect(store.afterCapture(for: .screenshot) == screenshot)
+            #expect(store.afterCapture(for: .recording) == recording)
+        }
+
         settings.saveAfterCapture = true
         settings.copyAfterCapture = false
-        #expect(settings.afterCapture(for: .recording) == AfterCapture(copies: false, showsQuickAccess: false, saves: true, uploads: true))
+        #expect(settings.afterCapture(for: .recording) == recording)
         settings.copyAfterRecording = true
         #expect(settings.afterCapture(for: .screenshot) == AfterCapture(copies: false, showsQuickAccess: true, saves: true, uploads: false))
 
@@ -56,7 +67,7 @@ struct AfterCaptureTests {
     /// The recordings' own choices begin at the first launch that knows them and stay: a choice for screenshots
     /// changed later does not move them, even before they were ever touched.
     @Test func theStartIsKeptFromTheFirstLaunch() throws {
-        let (defaults, name) = try suite()
+        let (defaults, name) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         _ = SettingsStore(defaults: defaults)
         defaults.set(true, forKey: "saveAfterCapture")

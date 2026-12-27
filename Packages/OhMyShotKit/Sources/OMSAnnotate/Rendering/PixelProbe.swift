@@ -6,29 +6,11 @@ nonisolated enum PixelProbe {
     /// The color of the pixel at `point` (pixels from the picture's top-left corner), converted to sRGB and
     /// un-premultiplied; nil off the picture or on a completely transparent pixel.
     static func color(at point: CGPoint, in image: CGImage) -> RGBA? {
-        let x = Int(point.x.rounded(.down))
-        let y = Int(point.y.rounded(.down))
-        guard x >= 0, y >= 0, x < image.width, y < image.height,
-              let crop = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1))
-        else { return nil }
+        guard point.x >= 0, point.y >= 0, point.x < CGFloat(image.width), point.y < CGFloat(image.height) else { return nil }
+        let origin = CGPoint(x: point.x.rounded(.down), y: point.y.rounded(.down))
         var pixel = [UInt8](repeating: 0, count: 4)
-        let drawn = pixel.withUnsafeMutableBytes { raw -> Bool in
-            guard let context = CGContext(
-                data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-            ) else { return false }
-            context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard drawn else { return nil }
-        let alpha = pixel[3]
-        guard alpha > 0 else { return nil }
-        if alpha == 255 {
-            return RGBA(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255, alpha: 1)
-        }
-        let a = Double(alpha)
+        guard read(origin, in: image, into: &pixel, order: .byteOrder32Big), pixel[3] > 0 else { return nil }
+        let a = Double(pixel[3])
         return RGBA(
             red: min(1, Double(pixel[0]) / a),
             green: min(1, Double(pixel[1]) / a),
@@ -45,17 +27,21 @@ nonisolated enum PixelProbe {
         }
         var pixel = [UInt8](repeating: 0, count: 4)
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: image.width - 1, y: 0), CGPoint(x: 0, y: image.height - 1), CGPoint(x: image.width - 1, y: image.height - 1)]
-        return corners.allSatisfy { corner in
-            guard let crop = image.cropping(to: CGRect(origin: corner, size: CGSize(width: 1, height: 1))) else { return false }
-            return pixel.withUnsafeMutableBytes { raw -> Bool in
-                guard let context = CGContext(
-                    data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return false }
-                context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
-                context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                return raw[3] == 255
-            }
+        return corners.allSatisfy { read($0, in: image, into: &pixel, order: []) && pixel[3] == 255 }
+    }
+
+    private static func read(_ origin: CGPoint, in image: CGImage, into pixel: inout [UInt8], order: CGBitmapInfo) -> Bool {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard let crop = image.cropping(to: CGRect(origin: origin, size: unit.size)) else { return false }
+        return pixel.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | order.rawValue
+            ) else { return false }
+            context.clear(unit)
+            context.draw(crop, in: unit)
+            return true
         }
     }
 }

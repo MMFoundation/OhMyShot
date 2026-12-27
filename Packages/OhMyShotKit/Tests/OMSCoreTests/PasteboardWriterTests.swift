@@ -10,19 +10,8 @@ struct PasteboardWriterTests {
         NSPasteboard(name: NSPasteboard.Name("OMSCoreTests-\(UUID().uuidString)"))
     }
 
-    private func picture() throws -> (image: CGImage, png: Data) {
-        let context = try #require(CGContext(
-            data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 6, height: 4))
-        let image = try #require(context.makeImage())
-        let data = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, image, nil)
-        #expect(CGImageDestinationFinalize(destination))
-        return (image, data as Data)
+    private func picture() throws -> (image: CGImage, data: Data) {
+        try encodedTestImage(width: 6, height: 4, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1), type: "public.png")
     }
 
     @Test func thePictureAloneIsThePictureAndNothingElse() throws {

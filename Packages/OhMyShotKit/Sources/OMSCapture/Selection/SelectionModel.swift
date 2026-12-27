@@ -171,6 +171,8 @@ public struct SelectionModel: Equatable, Sendable {
     /// Moves the whole selection, as when Space is held during a drag. It stops at the display edges.
     public mutating func move(by delta: CGVector) {
         guard let rect else { return }
+        // The pointer still moves when a display edge blocks the selection.
+        pointer = pointer.map { CGPoint(x: $0.x + delta.dx, y: $0.y + delta.dy) }
         var moved = rect.offsetBy(dx: delta.dx, dy: delta.dy)
         moved.origin.x = min(max(moved.minX, bounds.minX), bounds.maxX - moved.width)
         moved.origin.y = min(max(moved.minY, bounds.minY), bounds.maxY - moved.height)
@@ -184,7 +186,8 @@ public struct SelectionModel: Equatable, Sendable {
                 } else {
                     let unionMinY = xSpan.map(\.frame.minY).min() ?? bounds.minY
                     let unionMaxY = xSpan.map(\.frame.maxY).max() ?? bounds.maxY
-                    moved.origin.y = min(max(moved.minY, unionMinY), max(unionMinY, unionMaxY - moved.height))
+                    guard moved.height <= unionMaxY - unionMinY else { return }
+                    moved.origin.y = min(max(moved.minY, unionMinY), unionMaxY - moved.height)
                 }
             }
             let ySpan = displays.filter { $0.frame.maxY > moved.minY && $0.frame.minY < moved.maxY }
@@ -196,15 +199,21 @@ public struct SelectionModel: Equatable, Sendable {
                 } else {
                     let unionMinX = ySpan.map(\.frame.minX).min() ?? bounds.minX
                     let unionMaxX = ySpan.map(\.frame.maxX).max() ?? bounds.maxX
-                    moved.origin.x = min(max(moved.minX, unionMinX), max(unionMinX, unionMaxX - moved.width))
+                    guard moved.width <= unionMaxX - unionMinX else { return }
+                    moved.origin.x = min(max(moved.minX, unionMinX), unionMaxX - moved.width)
                 }
             }
         }
-        self.rect = snapped(moved)
+        let candidate = snapped(moved)
+        if displays.count > 1 {
+            // The second clamp or pixel rounding can change which displays are involved. A single
+            // display must hold the whole crop, whereas several are stitched on the full canvas.
+            let involved = displays.filter { !$0.frame.intersection(candidate).isEmpty }
+            guard bounds.contains(candidate), involved.count > 1 || involved.first?.frame.contains(candidate) == true else { return }
+        }
+        self.rect = candidate
         snappedEdges = []
         anchor = anchor.map { CGPoint(x: $0.x + (moved.minX - rect.minX), y: $0.y + (moved.minY - rect.minY)) }
-        // The pointer is moving the selection along with it: the dragged corner follows both.
-        pointer = pointer.map { CGPoint(x: $0.x + delta.dx, y: $0.y + delta.dy) }
     }
 
     public mutating func reset() {

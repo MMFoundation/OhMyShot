@@ -55,18 +55,4 @@ enum RulerMarks: Equatable {
             return .lines(across: across, down: down)
         }
     }
-
-    /// Where the lines lie, their caps included, or the box: in its display's points.
-    var bounds: CGRect {
-        switch self {
-        case .box(let rect, _):
-            return rect
-        case .lines(let across, let down):
-            let cap = RulerDrawing.capLength / 2
-            var bounds = CGRect.null
-            if let across { bounds = bounds.union(CGRect(x: across.from, y: across.at - cap, width: across.to - across.from, height: 2 * cap)) }
-            if let down { bounds = bounds.union(CGRect(x: down.at - cap, y: down.from, width: 2 * cap, height: down.to - down.from)) }
-            return bounds
-        }
-    }
 }

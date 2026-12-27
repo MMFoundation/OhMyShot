@@ -44,21 +44,10 @@ struct TextSettingsView: View {
                 .fixedSize()
             }
             SettingsRow(String(localized: "Close text card", bundle: .module)) {
-                Picker(selection: $settings.textResultCloseAfter) {
-                    ForEach(SettingsStore.textResultCloseDelays, id: \.self) { seconds in
-                        if seconds == 0 {
-                            Text("Never", bundle: .module).tag(seconds)
-                        } else if seconds == 1 {
-                            Text("After 1 second", bundle: .module).tag(seconds)
-                        } else {
-                            Text("After \(seconds) seconds", bundle: .module).tag(seconds)
-                        }
-                    }
-                } label: {
-                    Text("Close text card", bundle: .module)
-                }
-                .labelsHidden()
-                .fixedSize()
+                CardCloseDelayPicker(
+                    delays: SettingsStore.textResultCloseDelays, selection: $settings.textResultCloseAfter,
+                    label: Text("Close text card", bundle: .module)
+                )
                 .disabled(!settings.showTextResult)
             }
 
@@ -69,8 +58,8 @@ struct TextSettingsView: View {
                 HelpTopic(String(localized: "Wrap text to window", bundle: .module), Text("Sets the default for new Recognized Text windows. You can change wrapping in each window without changing this setting. Wrapping only changes the display.", bundle: .module)),
                 HelpTopic(String(localized: "Recognition languages", bundle: .module), Text("Automatic uses your macOS preferred languages. Choose a language preset or enter comma-separated BCP-47 tags (such as ko-KR, ru-RU, ar-SA, fr-FR) to read scripts Vision does not run by default.", bundle: .module)),
                 AppTextSetting.help,
-                HelpTopic(String(localized: "Translate into", bundle: .module), Text("Automatic picks the first of your preferred languages that the text isn’t already in. Translation runs on this Mac; a language is downloaded the first time it’s needed.", bundle: .module)),
-                HelpTopic(String(localized: "Live Translate", bundle: .module), Text("Continuously translates text on your screen—including vertical manga speech bubbles—without re-selecting each page. Replace original text overlays the translation in place; Beside original text floats callouts next to each block. Turn on Show live translations in recordings to include the overlay in screen recordings.", bundle: .module)),
+                HelpTopic(String(localized: "Translate into", bundle: .module), Text("Automatic chooses the first preferred language different from the source. On-device translation downloads languages as needed. If you select a translation service, it can receive text from this Mac.", bundle: .module)),
+                HelpTopic(String(localized: "Live Translate", bundle: .module), Text("Live Translate repeatedly reads the selected area and sends recognized text to your chosen translation service when enabled. Place translations over or beside the original text. You can include them in OhMyShot area and display recordings.", bundle: .module)),
             ] + (cloudModels == nil ? [] : [CloudTranslationSetting.help])) {
                 Picker(selection: $settings.textRecognitionKeepsLineBreaks) {
                     Text("Keep line breaks", bundle: .module).tag(true)
@@ -174,7 +163,7 @@ private struct CloudTranslationSetting: View {
 
     /// Its part of its group's help, which the Image line breaks row holds.
     static var help: HelpTopic {
-        HelpTopic(String(localized: "Cloud translation", bundle: .module), Text("Translates with DeepL or Lara Translate, or with a model you set up under Cloud reading, in place of this Mac: Translate Area and the Recognized Text window send the text read from the picture, never the picture, from this Mac straight to the service, which may charge for it. A model under Local AI runs on this Mac or your local network, and the text goes no further. When the service can’t translate, this Mac translates and says why.", bundle: .module))
+        HelpTopic(String(localized: "Cloud translation", bundle: .module), Text("When enabled, Translate Area, Live Translate and Recognized Text send text, including edited text, to the chosen service for translation. Translate Text automatically sends eligible edits as you type. These requests contain text only. Services may charge. Local AI uses this Mac or your local network. On-device translation can take over if the service fails.", bundle: .module))
     }
 
     var body: some View {
@@ -202,20 +191,10 @@ private struct CloudTranslationSetting: View {
                 EmptyView()
             }
         }
-        .confirmationDialog(
-            Text("Remove saved API key?", bundle: .module),
-            isPresented: $confirmingClearKey,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) {
-                store.clearDeepLKey()
-                key = ""
-                cancelTest()
-            } label: {
-                Text("Remove Key", bundle: .module)
-            }
-        } message: {
-            Text("The API key saved for \(CloudModel.Preset.deepL.title) will be deleted from the Keychain.", bundle: .module)
+        .confirmCloudKeyRemoval($confirmingClearKey, service: CloudModel.Preset.deepL.title) {
+            cancelTest()
+            guard store.clearDeepLKey() else { test = .keyRemovalFailed; return }
+            key = ""
         }
         .onDisappear {
             cancelTest()
@@ -254,16 +233,7 @@ private struct CloudTranslationSetting: View {
             keyField
                 .frame(width: 250)
         }
-        if let issue = store.deepLModel?.issue(hasKey: store.hasDeepLKey || keyTyped) {
-            SettingsWarning(Text(issue))
-                .frame(maxWidth: 340, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if keyTyped {
-            // A key is kept only once DeepL has taken it, which nothing else here says.
-            SettingsWarning(Text("This key isn’t saved yet. Press Test to check it and save it.", bundle: .module))
-                .frame(maxWidth: 340, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        CloudKeyWarning(issue: store.deepLModel?.issue(hasKey: store.hasDeepLKey || keyTyped), pending: keyTyped)
         SettingsTestRow(state: test, title: Text("Test", bundle: .module), cancel: cancelTest, run: runTest)
     }
 
@@ -281,17 +251,7 @@ private struct CloudTranslationSetting: View {
                 .labelsHidden()
                 .onSubmit(runTest)
             if store.hasDeepLKey {
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(.secondary)
-                    .help(Text("Saved in the Keychain. Type a new key to replace it.", bundle: .module))
-                    .accessibilityHidden(true)
-                Button {
-                    confirmingClearKey = true
-                } label: {
-                    Text("Clear", bundle: .module)
-                }
-                .controlSize(.small)
-                .help(Text("Remove saved API key from the Keychain", bundle: .module))
+                SavedCloudKeyControls(confirming: $confirmingClearKey)
             }
         }
     }
@@ -339,9 +299,9 @@ private struct CloudTranslationSetting: View {
     private static func sentence(for usage: DeepLUsage) -> String {
         let used = usage.characterCount.formatted()
         guard usage.isLimited else {
-            return String(localized: "DeepL accepted the key: \(used) characters used this billing period.", bundle: .module)
+            return String(localized: "DeepL key verified. Character usage this billing period · \(used)", bundle: .module)
         }
-        return String(localized: "DeepL accepted the key: \(used) of \(usage.characterLimit.formatted()) characters used this billing period.", bundle: .module)
+        return String(localized: "DeepL key verified. Character usage this billing period · \(used) / \(usage.characterLimit.formatted())", bundle: .module)
     }
 }
 
@@ -460,10 +420,7 @@ private struct OCRLanguagesSetting: View {
             syncFromSettings()
         }
         .onChange(of: settings.ocrLanguages) { _, newValue in
-            let parsed = customText
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+            let parsed = parsedTags
             if Preset.matching(newValue) == .custom {
                 customMode = true
                 if parsed != newValue {
@@ -496,12 +453,14 @@ private struct OCRLanguagesSetting: View {
         }
     }
 
-    private func commitCustom() {
-        let tags = customText
-            .split(separator: ",")
+    private var parsedTags: [String] {
+        customText.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        settings.ocrLanguages = tags
+    }
+
+    private func commitCustom() {
+        settings.ocrLanguages = parsedTags
     }
 }
 

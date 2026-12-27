@@ -44,23 +44,23 @@ public enum TextAssembler {
         // In code, a piece on the same row as the line before continues it: Vision sometimes returns one
         // line of code as two pieces side by side. Elsewhere the pieces are the fields of a row (`rowPieces`).
         let continuations: [Int?] = isCode ? rowContinuations(lines) : rowPieces(lines)
-        let starts = lines.indices.filter { continuations[$0] == nil }
         var indents = Array(repeating: 0, count: lines.count)
         if isCode {
+            let starts = lines.indices.filter { continuations[$0] == nil && !standsAlone(lines[$0]) }
             for (index, indent) in zip(starts, indentation(starts.map { lines[$0] })) { indents[index] = indent }
         }
         let texts = zip(lines, indents).map { line, indent in
             let text = line.math != nil ? withMath(line.text)
-                : line.isExact ? line.text
+                : line.isExact || line.isTableRow ? line.text
                 : isCode || isCodeLike(line.text) ? asCode(line.text) : asProse(line.text)
             return String(repeating: " ", count: indent) + text
         }
-        let guesses = options.joinsWrappedLines && !isCode ? inferredWraps(lines) : []
+        let items = options.joinsWrappedLines && !isCode ? Bullets.items(lines) : []
+        let guesses = items.isEmpty ? [] : inferredWraps(lines, items: items)
         let joins: [Join] = lines.indices.map { index in
             guard index + 1 < lines.count else { return .newLine }
             if let spaces = continuations[index + 1] { return .spaces(spaces) }
-            guard !guesses.isEmpty, lines[index].math != .display, lines[index + 1].math != .display,
-                  !lines[index].isTableRow, !lines[index + 1].isTableRow else { return .newLine }
+            guard !guesses.isEmpty, !items[index + 1], !standsAlone(lines[index]), !standsAlone(lines[index + 1]) else { return .newLine }
             return lines[index].wrapsToNextLine ?? guesses[index] ? .wrap : .newLine
         }
         var assembly = build(texts, joins: joins)
@@ -68,17 +68,28 @@ public enum TextAssembler {
         return assembly
     }
 
+    private static func standsAlone(_ line: OCRLine) -> Bool {
+        line.isTableRow || line.math == .display
+    }
+
+    /// Degenerate boxes can imply an unbounded number of spaces even when their coordinates are finite.
+    private static func spaces(for gap: CGFloat, characterWidth: CGFloat) -> Int {
+        let columns = (gap / characterWidth).rounded()
+        guard columns >= 0, columns <= 65_536 else { return 0 }
+        return Int(columns)
+    }
+
     /// For each line, the spaces that join it to the line before when it continues that line's row (its
     /// middle within half a line of the other's, starting to its right), or nil when it starts a row.
     static func rowContinuations(_ lines: [OCRLine]) -> [Int?] {
         let characterWidth = medianCharacterWidth(lines) ?? 1
         return lines.indices.map { index in
-            guard index > 0 else { return nil }
+            guard index > 0, !standsAlone(lines[index]), !standsAlone(lines[index - 1]) else { return nil }
             let previous = lines[index - 1].box
             let box = lines[index].box
             guard abs(box.midY - previous.midY) < min(box.height, previous.height) / 2,
                   box.minX >= previous.maxX - characterWidth else { return nil }
-            return max(1, Int(((box.minX - previous.maxX) / characterWidth).rounded()))
+            return max(1, spaces(for: box.minX - previous.maxX, characterWidth: characterWidth))
         }
     }
 
@@ -113,7 +124,7 @@ public enum TextAssembler {
         return lines.indices.map { index in
             guard continuations[index] != nil else { return nil }
             let line = lines[index], previous = lines[index - 1]
-            guard !line.isTableRow, !previous.isTableRow, line.math == nil, previous.math == nil,
+            guard line.math == nil, previous.math == nil,
                   !ReadingOrder.isVertical(line), !ReadingOrder.isVertical(previous) else { return nil }
             let row = previous.box.union(line.box)
             let isBetweenBlocks = breaks[index].map { apart in
@@ -143,11 +154,14 @@ public enum TextAssembler {
         return words >= 4 && words * 4 >= tokens.count * 3 || text.count(where: Script.isCJK) >= 8
     }
 
-    private static func medianCharacterWidth(_ lines: [OCRLine]) -> CGFloat? {
-        let widths = lines
-            .filter { !Script.containsCJK($0.text) && $0.text.count >= 4 }
-            .map { $0.box.width / CGFloat($0.text.count) }
-            .sorted()
+    static func medianCharacterWidth(_ lines: [OCRLine]) -> CGFloat? {
+        let widths = lines.compactMap { line -> CGFloat? in
+            guard !standsAlone(line), !Script.containsCJK(line.text) else { return nil }
+            let count = line.text.count
+            guard count >= 4 else { return nil }
+            let width = line.box.width / CGFloat(count)
+            return width.isFinite && width > 0 ? width : nil
+        }.sorted()
         return widths.isEmpty ? nil : widths[widths.count / 2]
     }
 
@@ -161,8 +175,9 @@ public enum TextAssembler {
         return lines.count >= 2 && Double(codeLines) >= Double(lines.count) * 0.4
     }
 
-    /// A formula in a line's text, as `FormulaMerge` writes it.
-    nonisolated(unsafe) static let mathSpan = /\$\$[^$]+\$\$|\$[^$]+\$/
+    /// Inline formulas have no space just inside either sign, and no digit after the closing sign.
+    /// Test those bounds while matching so a price in "Price $5 with $x$" leaves the opening sign of $x$ free.
+    nonisolated(unsafe) static let mathSpan = /\$\$[^$]+\$\$|\$[^\s$](?:[^$]*[^\s$])?\$(?!\d)/
 
     /// The line's text, each formula it holds a space.
     static func withoutMath(_ line: OCRLine) -> String {
@@ -228,8 +243,8 @@ public enum TextAssembler {
     /// of a character, then snapped to steps of 4 or 2 when every line allows it.
     static func indentation(_ lines: [OCRLine]) -> [Int] {
         guard let characterWidth = medianCharacterWidth(lines) else { return Array(repeating: 0, count: lines.count) }
-        let left = lines.map(\.box.minX).min() ?? 0
-        let raw = lines.map { max(0, Int((($0.box.minX - left) / characterWidth).rounded())) }
+        let left = lines.lazy.map(\.box.minX).filter(\.isFinite).min() ?? 0
+        let raw = lines.map { spaces(for: $0.box.minX - left, characterWidth: characterWidth) }
         for step in [4, 2] where raw.allSatisfy({ abs($0 - Int((Double($0) / Double(step)).rounded()) * step) <= 1 }) {
             return raw.map { Int((Double($0) / Double(step)).rounded()) * step }
         }
@@ -273,12 +288,15 @@ public enum TextAssembler {
             }
         }
         var result: [Character] = []
-        for (index, character) in characters.enumerated() {
-            if character == " ", let last = result.last, Script.isHanOrKana(last), index + 1 < characters.count, Script.isHanOrKana(characters[index + 1]) {
-                continue
+        var gapStart = 0
+        for index in characters.indices where characters[index] != " " {
+            if gapStart < index, result.last.map(Script.isHanOrKana) != true || !Script.isHanOrKana(characters[index]) {
+                result.append(contentsOf: characters[gapStart..<index])
             }
-            result.append(character)
+            result.append(characters[index])
+            gapStart = index + 1
         }
+        result.append(contentsOf: characters[gapStart...])
         return String(result)
     }
 

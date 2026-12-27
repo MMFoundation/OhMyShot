@@ -43,8 +43,7 @@ public enum PasteboardWriter {
     @MainActor
     @discardableResult
     public static func write(fileURL: URL, to pasteboard: NSPasteboard = .general) -> Bool {
-        pasteboard.clearContents()
-        return pasteboard.writeObjects([fileURL as NSURL])
+        write(fileURLs: [fileURL], to: pasteboard)
     }
 
     /// Puts several files on the clipboard, as Finder's Copy does with a selection.

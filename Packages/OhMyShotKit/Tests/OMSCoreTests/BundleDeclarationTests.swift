@@ -24,10 +24,11 @@ struct BundleDeclarationTests {
         var raw: [String: String] = [:]
         func read(_ name: String) throws {
             for line in try String(contentsOf: Self.configURL(name), encoding: .utf8).split(separator: "\n") {
-                let line = line.trimmingCharacters(in: .whitespaces)
+                let end = line.range(of: "//")?.lowerBound ?? line.endIndex
+                let line = line[..<end].trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("#include ") {
                     try read(line.dropFirst("#include ".count).trimmingCharacters(in: CharacterSet(charactersIn: "\" ")))
-                } else if !line.hasPrefix("//"), let equals = line.firstIndex(of: "=") {
+                } else if let equals = line.firstIndex(of: "=") {
                     raw[line[..<equals].trimmingCharacters(in: .whitespaces)] = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
                 }
             }

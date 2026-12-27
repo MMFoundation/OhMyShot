@@ -14,6 +14,7 @@ struct OverlayPanelTests {
         #expect(!panel.collectionBehavior.contains(.fullScreenAuxiliary))
     }
 
+    #if DEBUG
     @Test func preparedPanelsAreReusedAcrossCaptureSessions() throws {
         let displays = OverlayPanelTestFixtures.displays()
         let controller = OverlayController(
@@ -63,6 +64,7 @@ struct OverlayPanelTests {
 
         #expect(OverlayPanelTestFixtures.haveDifferentInstances(prepared, refreshed))
     }
+    #endif
 
     @Test func prepareRebuildsPanelsWhenDisplayGeometryChanges() throws {
         let firstDisplay = DisplayInfo(
@@ -75,12 +77,14 @@ struct OverlayPanelTests {
         )
         var layout = DisplayLayout(displays: [firstDisplay])
         let controller = OverlayController(
-            layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache())
+            layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: NotificationCenter()
         )
+        controller.presentsPanels = false
         defer { controller.cancel() }
 
         controller.prepare()
-        let prepared = try #require(controller.debugPanel(for: firstDisplay.id))
+        let prepared = try #require(controller.entries[firstDisplay.id]?.panel)
         let addedDisplay = DisplayInfo(
             id: 2, name: "Added", frame: CGRect(x: 1000, y: 0, width: 800, height: 600),
             pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
@@ -88,14 +92,14 @@ struct OverlayPanelTests {
         layout = DisplayLayout(displays: [secondDisplay, addedDisplay])
         controller.prepare()
 
-        let refreshed = try #require(controller.debugPanel(for: secondDisplay.id))
-        let added = try #require(controller.debugPanel(for: addedDisplay.id))
+        let refreshed = try #require(controller.entries[secondDisplay.id]?.panel)
+        let added = try #require(controller.entries[addedDisplay.id]?.panel)
         #expect(prepared !== refreshed)
         #expect(refreshed.frame == secondDisplay.frame)
 
         layout = DisplayLayout(displays: [addedDisplay])
         controller.prepare()
-        #expect(controller.debugPanel(for: secondDisplay.id) == nil)
-        #expect(controller.debugPanel(for: addedDisplay.id) === added)
+        #expect(controller.entries[secondDisplay.id]?.panel == nil)
+        #expect(controller.entries[addedDisplay.id]?.panel === added)
     }
 }

@@ -39,8 +39,31 @@ struct LegacyWindowShotTests {
         ScreenCapturer.configureLegacyWindowShot(plain, shadow: false, sourceRect: nil, size: nil, content: window, pixelsPerPoint: 1)
         #expect(plain.ignoreShadowsSingleWindow)
         #expect(plain.width == 800 + 2 * 64 && plain.height == 500 + 2 * 64)
-        // Never the stream's own 1920 × 1080.
-        #expect(plain.width != 1920 && plain.height != 1080)
+    }
+
+    @Test func theScrollProbeReadsAllFourCornersAtTheWindowsNativeScale() async throws {
+        for scale: CGFloat in [1, 2] {
+            for size in [CGSize(width: 320, height: 200), CGSize(width: 2048, height: 1200)] {
+                let window = CGRect(x: 0, y: 0, width: size.width / scale, height: size.height / scale)
+                let canvasSize = ScreenCapturer.legacyShotSize(
+                    content: window, pixelsPerPoint: scale, room: ScreenCapturer.legacyWindowRoom
+                )
+                let context = try Shot.context(canvasSize)
+                let radius = 12 * scale
+                let topLeft = CGRect(x: 0, y: canvasSize.height - size.height, width: size.width, height: size.height)
+                context.addPath(CGPath(roundedRect: topLeft, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.setFillColor(CGColor(gray: 1, alpha: 1))
+                context.fillPath()
+                let canvas = try #require(context.makeImage())
+                #expect(ViewCorners(alphaOf: canvas, most: Int(64 * scale))?.bottomRight.isEmpty == true)
+                let image = await WindowPicture.cornered(canvas, size: size)
+                #expect(image.width == Int(size.width) && image.height == Int(size.height))
+                let corners = try #require(ViewCorners(alphaOf: image, most: Int(64 * scale)))
+                for insets in [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight] {
+                    #expect(abs(insets.count - Int(radius)) <= 1)
+                }
+            }
+        }
     }
 
     @Test func aDisplayBoundWindowIsItsPartOfTheDisplayAtItsOwnPixels() {

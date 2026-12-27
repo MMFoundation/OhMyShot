@@ -22,12 +22,7 @@ struct PinnedMeasurementsTests {
     private func frame(of display: DisplayInfo) throws -> CapturedFrame {
         let scale = Int(display.backingScale)
         let width = Int(display.frame.width) * scale, height = Int(display.frame.height) * scale
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try OverlayPanelTestFixtures.filledContext(width: width, height: height)
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 30 * scale, y: 30 * scale, width: 40 * scale, height: 20 * scale))
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
@@ -84,7 +79,8 @@ struct PinnedMeasurementsTests {
         #expect(panel.level == PinnedWindow.level && panel.level == .floating)
         #expect(panel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary])
         #expect(!panel.isOpaque && panel.backgroundColor == .clear && !panel.hasShadow)
-        #expect(panel.styleMask.contains(.borderless) && panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.styleMask.isDisjoint(with: [.titled, .closable, .miniaturizable, .resizable]))
         #expect(!panel.canBecomeKey && !panel.canBecomeMain && !panel.hidesOnDeactivate)
         #expect(panel.frame == display.frame)
     }
@@ -170,6 +166,7 @@ struct PinnedMeasurementsTests {
 /// the measurements outlive the session, and Measure's keys do as they did.
 @MainActor
 struct MeasurePinningSessionTests {
+    private typealias Fixtures = OverlayPanelTestFixtures
     private static let display = DisplayInfo(
         id: 301, name: "Fixture", frame: CGRect(x: 2_000, y: -300, width: 400, height: 300), pixelSize: CGSize(width: 800, height: 600),
         backingScale: 2, maximumPotentialEDR: 1
@@ -187,12 +184,7 @@ struct MeasurePinningSessionTests {
 
     /// The display's frame: white, with a dark block 120 × 60 points large at (100, 100) from its bottom-left corner.
     private func frame() throws -> CapturedFrame {
-        let context = try #require(CGContext(
-            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        let context = try OverlayPanelTestFixtures.filledContext(width: 800, height: 600)
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 200, y: 200, width: 240, height: 120))
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.display.id, frame: Self.display.frame)
@@ -216,20 +208,6 @@ struct MeasurePinningSessionTests {
         return view
     }
 
-    private func key(_ code: UInt16, _ character: String, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code
-        ))
-    }
-
-    private func rightClick() throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: CGPoint(x: 150, y: 150), modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-    }
-
     private func choose(_ title: String, in view: OverlayView) throws {
         let menu = try #require(view.measureMenu())
         let index = menu.indexOfItem(withTitle: title)
@@ -244,7 +222,7 @@ struct MeasurePinningSessionTests {
         var view = try await measure(with: controller)
         #expect(view.keyHelp.contains("P pins the measurement to the screen."))
 
-        view.keyDown(with: try key(35, "p"))
+        view.keyDown(with: try Fixtures.key(35, "p"))
         #expect(store.count == 1)
         #expect(view.debugPinnedMarks == store.marks(on: Self.display.id))
         // While Measure is up, its shortcut closes it rather than clear what is pinned.
@@ -258,7 +236,7 @@ struct MeasurePinningSessionTests {
         // menu rather than cancel.
         view = try await measure(with: controller)
         #expect(view.debugPinnedMarks.count == 1)
-        view.rightMouseDown(with: try rightClick())
+        view.rightMouseDown(with: try overlayMouseEvent(.rightMouseDown, at: CGPoint(x: 150, y: 150)))
         #expect(controller.isActive)
         #expect(try #require(view.measureMenu()).items.map(\.title) == [
             "Pin Measurement", "Pin Width", "Pin Height", "", "Clear Pinned Measurements",
@@ -286,16 +264,16 @@ struct MeasurePinningSessionTests {
         var captured: RulerMeasurement?
         controller.onCaptureMeasurement = { _, measurement in captured = measurement }
         let view = try await measure(with: controller)
-        view.keyDown(with: try key(35, "p"))
+        view.keyDown(with: try Fixtures.key(35, "p"))
         let pinned = store.marks(on: Self.display.id)
 
-        view.keyDown(with: try key(17, "t"))
+        view.keyDown(with: try Fixtures.key(17, "t"))
         #expect(controller.measureTolerance == MeasureTolerance.medium.next)
-        view.keyDown(with: try key(32, "u"))
+        view.keyDown(with: try Fixtures.key(32, "u"))
         #expect(controller.measureUnit == .pixels)
         #expect(store.marks(on: Self.display.id) == pinned)
 
-        view.keyDown(with: try key(3, "f"))
+        view.keyDown(with: try Fixtures.key(3, "f"))
         #expect(!controller.isActive)
         guard case .lines(_, _, let across, let down)? = captured?.shape else {
             Issue.record("F captures the ruler's lines, got \(String(describing: captured))")
@@ -312,9 +290,9 @@ struct MeasurePinningSessionTests {
         let view = try await measure(with: controller)
         #expect(view.measureMenu() == nil)
         #expect(!view.keyHelp.contains("P pins"))
-        view.keyDown(with: try key(35, "p"))
+        view.keyDown(with: try Fixtures.key(35, "p"))
         #expect(view.debugPinnedMarks.isEmpty && controller.isActive)
-        view.rightMouseDown(with: try rightClick())
+        view.rightMouseDown(with: try overlayMouseEvent(.rightMouseDown, at: CGPoint(x: 150, y: 150)))
         #expect(!controller.isActive)
     }
 }

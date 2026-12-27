@@ -27,16 +27,6 @@ struct CanvasFittingTests {
         return context.makeImage()!
     }
 
-    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) {
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let context = CGContext(
-            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        return (bytes[0], bytes[1], bytes[2], bytes[3])
-    }
-
     private func box(_ rect: CGRect) -> Annotation {
         Annotation(shape: .rectangle(Box(rect: rect, filled: true)), style: Style(color: .red, shadow: false))
     }
@@ -191,8 +181,11 @@ struct CanvasFittingTests {
             session.beginLiveChange()
             session.updateLive(document)
             session.fitCanvas(holding: [mark.id])
+            #expect(session.document.items == [mark])
+            #expect(session.document.canvas == document.canvas)
+            #expect(session.document.canvasBeforeGrowing == nil)
             session.cancelLiveChange()
-            #expect(session.document.canvas == session.document.imageBounds)
+            #expect(session.document.items.isEmpty && session.document.canvas == session.document.imageBounds)
         }
     }
 
@@ -206,14 +199,9 @@ struct CanvasFittingTests {
         #expect(edges.edgeColor == nil)
         let navy = edges.canvasColor
         #expect(navy.map { $0.blue > $0.red && $0.red < 0.15 } == true)
-        #expect(document(past: edges).canvasMatte(edges: edges) == navy)
-    }
-
-    /// A document whose canvas reaches past its capture.
-    private func document(past edges: EdgeAnalysis) -> AnnotationDocument {
         var document = AnnotationDocument(pixelSize: CGSize(width: 100, height: 100), scale: 1)
         document.canvas = CGRect(x: -10, y: 0, width: 110, height: 100)
-        return document
+        #expect(document.canvasMatte(edges: edges) == navy)
     }
 
     @Test func likeColorsCountTogether() {

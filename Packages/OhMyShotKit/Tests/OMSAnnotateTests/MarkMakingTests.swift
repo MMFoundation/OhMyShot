@@ -12,35 +12,11 @@ struct MarkMakingTests {
 
     /// A canvas of 400 × 200 pt on a capture of `pixels`, which a larger capture is zoomed out to fit.
     private func makeCanvas(pixels: CGSize = CGSize(width: 400, height: 200), scale: CGFloat = 1, tool: AnnotationTool? = nil) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow, UserDefaults) {
-        let context = try #require(CGContext(
-            data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(origin: .zero, size: pixels))
+        let image = try whiteCapture(width: Int(pixels.width), height: Int(pixels.height))
         let defaults = scratch.make()
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: scale, tool: tool, defaults: defaults)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
+        let session = AnnotationSession(image: image, scale: scale, tool: tool, defaults: defaults)
+        let (canvas, window) = mountCanvas(session, size: CGSize(width: 400, height: 200))
         return (canvas, session, window, defaults)
-    }
-
-    /// A press, a drag when `end` differs, and a release, at points in the capture's pixels.
-    private func press(_ canvas: AnnotationCanvasView, in window: NSWindow, from start: CGPoint, to end: CGPoint? = nil) throws {
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
-        if let end { canvas.mouseDragged(with: try event(.leftMouseDragged, at: end)) }
-        canvas.mouseUp(with: try event(.leftMouseUp, at: end ?? start))
     }
 
     private func field(in canvas: AnnotationCanvasView) throws -> NSTextView {
@@ -153,15 +129,7 @@ struct MarkMakingTests {
 
         // Holding ⌘ while holding `.rectangle` temporarily grabs and moves the existing rectangle instead of drawing a new mark.
         session.tool = .rectangle
-        func cmdEvent(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: .command, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        canvas.mouseDown(with: try cmdEvent(.leftMouseDown, at: CGPoint(x: 90, y: 40)))
-        canvas.mouseDragged(with: try cmdEvent(.leftMouseDragged, at: CGPoint(x: 110, y: 50)))
-        canvas.mouseUp(with: try cmdEvent(.leftMouseUp, at: CGPoint(x: 110, y: 50)))
+        try press(canvas, in: window, from: CGPoint(x: 90, y: 40), to: CGPoint(x: 110, y: 50), modifiers: .command)
         #expect(session.document.items.count == 2)
         guard case .rectangle(let moved) = session.document.item(existing.id)?.shape else {
             Issue.record("Expected rectangle")
@@ -197,10 +165,7 @@ struct MarkMakingTests {
         window.makeFirstResponder(canvas)
 
         // ⌘1 zooms to actual size (1 / scale == 0.5).
-        let cmd1 = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18
-        ))
+        let cmd1 = try key("1", keyCode: 18, modifiers: .command, windowNumber: window.windowNumber)
         #expect(canvas.performKeyEquivalent(with: cmd1))
         #expect(canvas.zoom == 0.5)
 
@@ -210,18 +175,12 @@ struct MarkMakingTests {
         let textField = try field(in: canvas)
         textField.insertText("Committed", replacementRange: NSRange(location: NSNotFound, length: 0))
 
-        let cmd0 = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "0", charactersIgnoringModifiers: "0", isARepeat: false, keyCode: 29
-        ))
+        let cmd0 = try key("0", keyCode: 29, modifiers: .command, windowNumber: window.windowNumber)
         #expect(canvas.performKeyEquivalent(with: cmd0))
         #expect(canvas.zoom == 0.25)
         #expect(canvas.isEditingText)
 
-        let cmdReturn = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
+        let cmdReturn = try key("\r", keyCode: 36, modifiers: .command, windowNumber: window.windowNumber)
         #expect(canvas.performKeyEquivalent(with: cmdReturn))
         #expect(!canvas.isEditingText)
         guard case .text(let block) = session.document.items.first?.shape else {

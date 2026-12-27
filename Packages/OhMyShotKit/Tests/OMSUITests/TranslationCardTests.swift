@@ -232,7 +232,7 @@ struct TranslationCardModelTests {
         let model = TranslationCardModel(typingPause: .zero)
         #expect(!model.canDownload)
         model.onClose = { closed += 1 }
-        model.onDownload = { asked.append([$0, $1]) }
+        model.onDownload = { source, target, _ in asked.append([source, target]) }
         #expect(model.canDownload)
         fill(model, with: "Bonjour", translations)
         await model.translation?.value
@@ -248,87 +248,137 @@ struct TranslationCardModelTests {
         let translations = Translations()
         var asked = 0
         let model = TranslationCardModel(typingPause: .zero)
-        model.onDownload = { _, _ in asked += 1 }
+        model.onDownload = { _, _, _ in asked += 1 }
         fill(model, with: "Developer", translations)
         await model.translation?.value
         model.download()
         #expect(asked == 0)
         #expect(!model.isPinned)
     }
+
+    enum ChangeDuringDownload: CaseIterable { case edit, source, target, refill, close, reopen }
+
+    @Test(arguments: ChangeDuringDownload.allCases)
+    func aDownloadCannotRestartAnotherTranslation(_ change: ChangeDuringDownload) async throws {
+        let translations = Translations()
+        translations.needs = english
+        let model = TranslationCardModel(typingPause: .zero)
+        var completion: ((Bool) -> Void)?
+        model.onDownload = { _, _, finished in completion = finished }
+        fill(model, with: "First", translations)
+        await model.translation?.value
+        model.download()
+        let finished = try #require(completion)
+        switch change {
+        case .edit: model.edit("Edited")
+        case .source: model.chooseSource("en")
+        case .target: model.chooseTarget("ja")
+        case .refill: fill(model, with: "Second", translations)
+        case .close: model.stop()
+        case .reopen:
+            model.stop()
+            fill(model, with: "First", translations)
+        }
+        let replacement = model.translation
+        finished(true)
+        #expect(model.translation == replacement)
+        await model.translation?.value
+        // Even a replacement with the same text and pair cannot be retried by the old download.
+        finished(true)
+        await model.translation?.value
+        #expect(translations.asked.count == (change == .close ? 1 : 2))
+    }
+
+    @Test func aDownloadRetriesOnlyItsOwnUnchangedTranslationOnce() async throws {
+        let translations = Translations()
+        translations.needs = english
+        let model = TranslationCardModel(typingPause: .zero)
+        var completions: [(Bool) -> Void] = []
+        model.onDownload = { _, _, finished in completions.append(finished) }
+        fill(model, with: "First", translations)
+        await model.translation?.value
+        model.download()
+        model.download()
+        try #require(completions.count == 2)
+        completions[0](true)
+        await model.translation?.value
+        #expect(translations.asked.count == 1)
+        translations.needs = nil
+        completions[1](true)
+        await model.translation?.value
+        completions[1](true)
+        await model.translation?.value
+        #expect(translations.asked.map(\.text) == ["First", "First"])
+        #expect(model.summary != nil)
+    }
 }
 
 /// The Recognized Text window's download, as the Translation Card asks for it.
 @MainActor
 struct TranslationDownloadRequestTests {
-    @Test func whoeverAskedIsToldOnceWhenTheDownloadIsDropped() throws {
-        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
+    private func withDownload(_ exercise: (TextRecognitionModel, Locale.Language, Locale.Language) -> Void) throws {
+        let suite = "TranslationDownloadRequestTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
+        let model = ocrPanelModel(settings: SettingsStore(defaults: defaults))
         defer { model.unload() }
-        let french = Locale.Language(identifier: "fr")
-        let hans = Locale.Language(identifier: "zh-Hans")
-        var told: [Bool] = []
-        model.requestDownload(french, into: hans) { told.append($0) }
-        #expect(model.download?.source == french && model.download?.target == hans)
-        // Another download asked for over it: this one didn't come in.
-        model.requestDownload(Locale.Language(identifier: "de"), into: hans)
-        #expect(told == [false])
-        // Turning the translation off drops the download, and says so once.
-        model.requestDownload(french, into: hans) { told.append($0) }
-        model.translates = true
-        model.translates = false
-        #expect(model.download == nil)
-        #expect(told == [false, false])
-        model.translates = true
-        model.translates = false
-        #expect(told == [false, false])
+        exercise(model, Locale.Language(identifier: "fr"), Locale.Language(identifier: "zh-Hans"))
+    }
+
+    @Test func whoeverAskedIsToldOnceWhenTheDownloadIsDropped() throws {
+        try withDownload { model, french, hans in
+            var told: [Bool] = []
+            model.requestDownload(french, into: hans) { told.append($0) }
+            #expect(model.download?.source == french && model.download?.target == hans)
+            // Another download asked for over it: this one didn't come in.
+            model.requestDownload(Locale.Language(identifier: "de"), into: hans)
+            #expect(told == [false])
+            // Turning the translation off drops the download, and says so once.
+            model.requestDownload(french, into: hans) { told.append($0) }
+            model.translates = true
+            model.translates = false
+            #expect(model.download == nil)
+            #expect(told == [false, false])
+            model.translates = true
+            model.translates = false
+            #expect(told == [false, false])
+        }
     }
 
     @Test func aDownloadAskedForOverAnotherIsLeftToItsOwnSession() throws {
-        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
-        defer { model.unload() }
-        let french = Locale.Language(identifier: "fr")
-        let german = Locale.Language(identifier: "de")
-        let hans = Locale.Language(identifier: "zh-Hans")
-        var told: [String] = []
-        model.requestDownload(french, into: hans) { told.append("fr \($0)") }
-        let first = model.downloadRequestID
-        model.requestDownload(german, into: hans) { told.append("de \($0)") }
-        #expect(told == ["fr false"])
-        // The first download's session comes back after the second was asked for, done or cancelled: the second stands.
-        model.prepared(first, succeeded: true)
-        model.prepared(first, succeeded: false)
-        #expect(model.download?.source == german)
-        #expect(told == ["fr false"])
-        model.prepared(model.downloadRequestID, succeeded: true)
-        #expect(told == ["fr false", "de true"])
-        #expect(model.download == nil)
+        try withDownload { model, french, hans in
+            let german = Locale.Language(identifier: "de")
+            var told: [String] = []
+            model.requestDownload(french, into: hans) { told.append("fr \($0)") }
+            let first = model.downloadRequestID
+            model.requestDownload(german, into: hans) { told.append("de \($0)") }
+            #expect(told == ["fr false"])
+            // The first download's session comes back after the second was asked for, done or cancelled: the second stands.
+            model.prepared(first, succeeded: true)
+            model.prepared(first, succeeded: false)
+            #expect(model.download?.source == german)
+            #expect(told == ["fr false"])
+            model.prepared(model.downloadRequestID, succeeded: true)
+            #expect(told == ["fr false", "de true"])
+            #expect(model.download == nil)
+        }
     }
 
     @Test func theSameLanguagesAskedForAgainAreToldByTheSessionAlreadyPreparingThem() throws {
-        let suite = "TranslationDownloadRequestTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
-        defer { model.unload() }
-        let french = Locale.Language(identifier: "fr")
-        let hans = Locale.Language(identifier: "zh-Hans")
-        var told: [String] = []
-        model.requestDownload(french, into: hans) { told.append("card \($0)") }
-        let preparing = model.downloadRequestID
-        let configuration = model.download
-        // Asked again, from the card and from the window's own button, before the first is in.
-        model.requestDownload(french, into: hans) { told.append("card again \($0)") }
-        model.requestDownload(french, into: hans)
-        #expect(model.downloadRequestID == preparing)
-        #expect(model.download == configuration)
-        #expect(told.isEmpty)
-        model.prepared(preparing, succeeded: true)
-        #expect(told == ["card true", "card again true"])
-        #expect(model.download == nil)
+        try withDownload { model, french, hans in
+            var told: [String] = []
+            model.requestDownload(french, into: hans) { told.append("card \($0)") }
+            let preparing = model.downloadRequestID
+            let configuration = model.download
+            // Asked again, from the card and from the window's own button, before the first is in.
+            model.requestDownload(french, into: hans) { told.append("card again \($0)") }
+            model.requestDownload(french, into: hans)
+            #expect(model.downloadRequestID == preparing)
+            #expect(model.download == configuration)
+            #expect(told.isEmpty)
+            model.prepared(preparing, succeeded: true)
+            #expect(told == ["card true", "card again true"])
+            #expect(model.download == nil)
+        }
     }
 }

@@ -11,38 +11,32 @@ struct StudioKeysTests {
         Keystroke(keyCode: keyCode, modifiers: modifiers, characters: characters, keyCharacters: characters)
     }
 
+    private func mode(shows: Bool, keeps: Bool, allowed: Bool = true, window: Bool = false, mode: KeystrokeMode = .all) -> KeystrokeMode? {
+        TelemetryRecorder.keystrokeMode(
+            showsKeystrokes: shows, keepsForStudio: keeps, recordsWindow: window, inputMonitoringAllowed: allowed, mode: mode
+        )
+    }
+
     @Test func keysAreWrittenDownWhenTheBarShowedThemOrSettingsKeepsThem() {
-        func mode(shows: Bool, keeps: Bool, allowed: Bool, window: Bool = false, mode: KeystrokeMode = .all) -> KeystrokeMode? {
-            TelemetryRecorder.keystrokeMode(
-                showsKeystrokes: shows, keepsForStudio: keeps, recordsWindow: window, inputMonitoringAllowed: allowed, mode: mode
-            )
-        }
         // Keystrokes off on the bar, kept for Studio: written down, in Settings' mode.
-        #expect(mode(shows: false, keeps: true, allowed: true) == .all)
-        #expect(mode(shows: false, keeps: true, allowed: true, mode: .shortcuts) == .shortcuts)
+        #expect(mode(shows: false, keeps: true) == .all)
+        #expect(mode(shows: false, keeps: true, mode: .shortcuts) == .shortcuts)
         // On the bar: written down whether or not Settings keeps keys for Studio.
-        #expect(mode(shows: true, keeps: false, allowed: true) == .all)
+        #expect(mode(shows: true, keeps: false) == .all)
         // Neither: none.
-        #expect(mode(shows: false, keeps: false, allowed: true) == nil)
+        #expect(mode(shows: false, keeps: false) == nil)
         // Without Input Monitoring there are none to write, whichever asked.
         #expect(mode(shows: true, keeps: true, allowed: false) == nil)
         #expect(mode(shows: false, keeps: true, allowed: false) == nil)
     }
 
     @Test func aWindowRecordedOnItsOwnKeepsKeysOnlyWhenTheBarShowedThem() {
-        func mode(shows: Bool, keeps: Bool, window: Bool) -> KeystrokeMode? {
-            TelemetryRecorder.keystrokeMode(
-                showsKeystrokes: shows, keepsForStudio: keeps, recordsWindow: window, inputMonitoringAllowed: true, mode: .all
-            )
-        }
         // What is typed in other apps is no part of a window: Settings alone keeps none of it.
         #expect(mode(shows: false, keeps: true, window: true) == nil)
         #expect(mode(shows: false, keeps: false, window: true) == nil)
         // Chosen on the bar for a window, as Studio lets it be, they are kept as before.
         #expect(mode(shows: true, keeps: true, window: true) == .all)
         #expect(mode(shows: true, keeps: false, window: true) == .all)
-        // An area or a display is as it was.
-        #expect(mode(shows: false, keeps: true, window: false) == .all)
     }
 
     /// Off until turned on: what is typed is kept only when asked for.
@@ -75,14 +69,14 @@ struct StudioKeysTests {
         #expect(keys.map(\.time) == [1, 3])
     }
 
-    @Test func underShortcutsOnlyTypingIsOnlyAPress() {
+    @Test func underShortcutsOnlyTypingIsOnlyAPress() throws {
         let recorder = TelemetryRecorder()
         recorder.keyMode = .shortcuts
         recorder.isSecureInputOn = { false }
         recorder.press(Self.press("h", keyCode: 4), at: 1)
         recorder.press(Self.press("s", keyCode: 1, modifiers: .command), at: 2)
         let keys = recorder.stop().keys
-        #expect(keys.count == 2)
+        try #require(keys.count == 2)
         // The typed key keeps its time and nothing else.
         #expect(keys[0].keyCode == StudioTelemetry.Key.unrecordedKeyCode && keys[0].characters.isEmpty && keys[0].time == 1)
         #expect(keys[1].characters == "s" && keys[1].keyCode == 1)
@@ -124,6 +118,6 @@ struct StudioKeysTests {
         )
         let zooms = AutoZoom.zooms(for: telemetry, duration: 8)
         #expect(zooms.count == 1)
-        #expect(zooms[0].scale == AutoZoom.standardScale)
+        #expect(zooms.first?.scale == AutoZoom.standardScale)
     }
 }

@@ -21,25 +21,34 @@
         results).
 
 Run with the Python environment of Tools/l3-spike (its README), from outside the models' folder.
+Fetch both PP-FormulaNet_plus-L_safetensors and PP-DocLayoutV3_safetensors with fetch.sh at the revisions below.
+Each folder under MODELS may have the PaddlePaddle_ prefix (preferred) or omit it. Keep the two *.sources.json
+records in OUT with the conversions until assembly.
 """
 
-import hashlib
 import json
 import os
+from pathlib import Path
 import re
-import shutil
 import sys
 import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "l3-spike"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pack_support import PADDLEOCR_LICENSE, checked_source, record_conversion, staged_pack, verified_conversion, versions  # noqa: E402
 
 # The upstream revisions the pack is made from (Hugging Face, PaddlePaddle organization, Apache-2.0).
 UPSTREAM = {
     "PP-FormulaNet_plus-L_safetensors": "6cc004a8e91ea3f3819b05317f40b290cbe99c2b",
     "PP-DocLayoutV3_safetensors": "e4f489dc536556fc1be02b973ba06756e0d4a2ac",
 }
+FORMULA = "PP-FormulaNet_plus-L_safetensors"
+LAYOUT = "PP-DocLayoutV3_safetensors"
+FORMULA_FILES = ("encoder.mlpackage", "decoder.mlpackage", "tokens.txt")
+LAYOUT_FILES = ("layout.mlpackage",)
+VARIANTS = {"s2": "2x (192 dpi)", "s1": "1x (96 dpi)", "d2": "dark mode (inverted first)",
+            "x2": "STIX Two Math", "p2": "TeX Gyre Pagella Math"}
 
 # The layout model reads a LAYOUT_SIZE × LAYOUT_SIZE picture: the picture (a tile of a large one, in the app) scaled to
 # it whatever its aspect, as Paddle prepares it. Of its 25 classes, these two are formulas: one set apart on its own
@@ -68,12 +77,12 @@ CROP_GRAY = 200
 DARK_BORDER = 128
 
 
-def load_model(models):
+def load_model(source):
     import torch
     from transformers import PPFormulaNetForConditionalGeneration
 
     torch.set_grad_enabled(False)
-    model = PPFormulaNetForConditionalGeneration.from_pretrained(os.path.join(models, "PP-FormulaNet_plus-L_safetensors"), dtype=torch.float32)
+    model = PPFormulaNetForConditionalGeneration.from_pretrained(source, dtype=torch.float32, local_files_only=True)
     model.eval().requires_grad_(False)
     model.config._attn_implementation = "eager"
     return model
@@ -146,6 +155,7 @@ def step_inputs(token, position, cross_k, cross_v):
 
 
 def convert(models, out):
+    source = checked_source(models, FORMULA, UPSTREAM[FORMULA])
     import coremltools as ct
     import torch
 
@@ -153,7 +163,7 @@ def convert(models, out):
     from coremltools.optimize.coreml import OpLinearQuantizerConfig, OptimizationConfig, linear_quantize_weights
 
     os.makedirs(out, exist_ok=True)
-    model = load_model(models)
+    model = load_model(source)
     encoder, step = modules(model)
     rng = np.random.default_rng(0)
     pixels = torch.from_numpy(rng.standard_normal((1, 3, SIZE, SIZE), dtype=np.float32))
@@ -223,28 +233,29 @@ def convert(models, out):
     assert cosine > 0.99 and agree >= len(tokens) - 1
 
     from transformers import AutoTokenizer
-    tokenizer = AutoTokenizer.from_pretrained(os.path.join(models, "PP-FormulaNet_plus-L_safetensors"))
+    tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
     vocabulary = tokenizer.get_vocab()
     by_id = sorted(vocabulary.items(), key=lambda item: item[1])
     assert [i for _, i in by_id] == list(range(len(by_id))), "the token ids have gaps"
     assert all("\n" not in t for t, _ in by_id)
     # Decoding leaves out every added token marked special (<s>, <pad>, </s>, <unk>, and 19 markup tokens).
-    added = json.load(open(os.path.join(models, "PP-FormulaNet_plus-L_safetensors", "tokenizer.json")))["added_tokens"]
+    added = json.loads((source / "tokenizer.json").read_text())["added_tokens"]
     special = sorted(a["id"] for a in added if a["special"])
     assert special == list(range(SPECIAL)), f"special ids {special}"
     with open(os.path.join(out, "tokens.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(t for t, _ in by_id) + "\n")
     print(f"{len(by_id)} tokens, the first {SPECIAL} special")
+    record_conversion(out, "formula", {FORMULA: UPSTREAM[FORMULA]}, FORMULA_FILES)
 
 
 # ---------------------------------------------------------------- the layout model, which finds the formulas
 
-def load_layout(models):
+def load_layout(source):
     import torch
     from transformers import PPDocLayoutV3ForObjectDetection
 
     torch.set_grad_enabled(False)
-    model = PPDocLayoutV3ForObjectDetection.from_pretrained(os.path.join(models, "PP-DocLayoutV3_safetensors"), dtype=torch.float32)
+    model = PPDocLayoutV3ForObjectDetection.from_pretrained(source, dtype=torch.float32, local_files_only=True)
     model.eval().requires_grad_(False)
     return model
 
@@ -349,6 +360,7 @@ def iou(a, b):
 
 
 def convert_layout(models, out):
+    source = checked_source(models, LAYOUT, UPSTREAM[LAYOUT])
     import coremltools as ct
     import torch
 
@@ -369,8 +381,8 @@ def convert_layout(models, out):
     os.makedirs(out, exist_ok=True)
     rng = np.random.default_rng(0)
     pixels = torch.from_numpy(rng.random((1, 3, LAYOUT_SIZE, LAYOUT_SIZE), dtype=np.float32))
-    reference = [t.numpy() for t in (lambda o: (o.logits, o.pred_boxes))(load_layout(models)(pixel_values=pixels))]
-    layout = layout_module(load_layout(models))
+    reference = [t.numpy() for t in (lambda o: (o.logits, o.pred_boxes))(load_layout(source)(pixel_values=pixels))]
+    layout = layout_module(load_layout(source))
     mine = [t.numpy() for t in layout(pixels)]
     diffs = [float(np.abs(m - r).max()) for m, r in zip(mine, reference)]
     print(f"the pack's layout module against transformers' model: max logit difference {diffs[0]:.6f}, max box difference {diffs[1]:.6f}")
@@ -388,22 +400,63 @@ def convert_layout(models, out):
     ml.short_description = "PP-DocLayoutV3 (layout detection: each query's class logits and box), converted to Core ML for OhMyShot"
     ml.license = "Apache-2.0"
     ml.save(os.path.join(out, "layout.mlpackage"))
+    record_conversion(out, "layout", {LAYOUT: UPSTREAM[LAYOUT]}, LAYOUT_FILES)
     print(f"converted in {time.perf_counter() - started:.0f} s")
+
+
+def layout_matches(want, got):
+    """Assign each same-class box once, preferring high IoU but allowing reassignment to avoid false misses."""
+    choices = []
+    for kind, _, box in want:
+        candidates = [(iou(box, other), j) for j, (label, _, other) in enumerate(got) if label == kind]
+        choices.append(sorted(((overlap, j) for overlap, j in candidates if overlap >= 0.5), reverse=True))
+    assigned = {}
+
+    def match(i, seen):
+        for overlap, j in choices[i]:
+            if j in seen:
+                continue
+            seen.add(j)
+            if j not in assigned or match(assigned[j][0], seen):
+                assigned[j] = i, overlap
+                return True
+        return False
+
+    for i in range(len(want)):
+        match(i, set())
+    return [overlap for _, overlap in assigned.values()]
+
+
+def layout_summary(cases):
+    if not cases:
+        raise ValueError("Layout check needs at least one picture")
+    wanted = found = 0
+    overlaps = []
+    for case in cases:
+        want, got = case["transformers"], case["coreml"]
+        wanted += len(want)
+        found += len(got)
+        overlaps.extend(layout_matches(want, got))
+    matched = len(overlaps)
+    return {"pictures": len(cases), "formulas": wanted, "missed": wanted - matched, "extra": found - matched,
+            "worstIoU": min(overlaps, default=None)}
 
 
 def check_layout(out, models, out_json, pictures):
     """The formulas the pack's layout model finds on the CPU against those transformers' model and post-processing find,
     picture by picture, each picture prepared as transformers' processor prepares it."""
+    if not pictures:
+        raise ValueError("Layout check needs at least one picture")
+    source = checked_source(models, LAYOUT, UPSTREAM[LAYOUT])
     import coremltools as ct
-    import torch
     from PIL import Image
     from transformers import AutoImageProcessor
 
-    model = load_layout(models)
-    processor = AutoImageProcessor.from_pretrained(os.path.join(models, "PP-DocLayoutV3_safetensors"))
+    model = load_layout(source)
+    processor = AutoImageProcessor.from_pretrained(source, local_files_only=True)
     names = {index: kind for kind, index in LAYOUT_CLASSES.items()}
     layout = ct.models.MLModel(os.path.join(out, "layout.mlpackage"), compute_units=ct.ComputeUnit.CPU_ONLY)
-    cases, times, wanted, missed, extra, worst = [], [], 0, 0, 0, 1.0
+    cases, times = [], []
     for path in pictures:
         image = Image.open(path).convert("RGB")
         result = processor.post_process_object_detection(model(**processor(images=image, return_tensors="pt")), threshold=LAYOUT_THRESHOLD,
@@ -414,19 +467,16 @@ def check_layout(out, models, out_json, pictures):
         prediction = layout.predict({"pixel_values": layout_picture(image)})
         times.append(time.perf_counter() - started)
         got = layout_formulas(prediction["logits"], prediction["boxes"], image.size)
-        matches = [max((iou(w[2], g[2]) for g in got if g[0] == w[0]), default=0.0) for w in want]
-        wanted += len(want)
-        missed += sum(m < 0.5 for m in matches)
-        extra += sum(max((iou(g[2], w[2]) for w in want if w[0] == g[0]), default=0.0) < 0.5 for g in got)
-        worst = min([worst] + matches)
         cases.append({"picture": os.path.basename(path), "size": image.size, "transformers": want, "coreml": got})
         print(f"{os.path.basename(path):24} {image.size[0]:5}×{image.size[1]:<5} {len(want):2} formulas, Core ML {len(got):2}, "
-              f"IoU ≥ {min(matches, default=1.0):.3f}, {times[-1] * 1000:.0f} ms")
-    summary = {"pictures": len(pictures), "formulas": wanted, "missed": missed, "extra": extra, "worstIoU": worst,
-               "medianMs": float(np.median(times[1:] if len(times) > 1 else times)) * 1000}
-    print(f"{wanted} formulas in {len(pictures)} pictures: {missed} missed, {extra} extra, every box IoU ≥ {worst:.3f}; "
-          f"{summary['medianMs']:.0f} ms a picture at the median (Python, CPU)")
-    json.dump({"summary": summary, "cases": cases}, open(out_json, "w"), indent=1)
+              f"{times[-1] * 1000:.0f} ms")
+    summary = layout_summary(cases)
+    summary["medianMs"] = float(np.median(times[1:] if len(times) > 1 else times)) * 1000
+    worst = summary["worstIoU"]
+    overlap = f"minimum matched IoU {worst:.3f}" if worst is not None else "no matched boxes"
+    print(f"{summary['formulas']} formulas in {len(pictures)} pictures: {summary['missed']} missed, {summary['extra']} extra, "
+          f"{overlap}, {summary['medianMs']:.0f} ms a picture at the median (Python, CPU)")
+    Path(out_json).write_text(json.dumps({"summary": summary, "cases": cases}, indent=1))
 
 
 # ---------------------------------------------------------------- decoding and tidying, as the app will
@@ -464,15 +514,11 @@ def tidy(text):
     """PPFormulaNetProcessor.post_process_generation without ftfy (`check` shows it changes nothing here): Chinese
     unwrapped from \\text{}, quotes dropped, and the spaces between tokens taken out but for those a command needs."""
     text = CHINESE_TEXT.sub(lambda m: m.group(1), text).replace('"', "")
-    names = []
     for match in TEXT_COMMAND.findall(text):
         for macro in MACRO.findall(match[0]):
             if macro not in PROTECTED and macro.strip() != "":
                 text = text.replace(macro, macro + "XXXXXXX")
                 text = text.replace(" ", "")
-                names.append(text)
-    if names:
-        text = TEXT_COMMAND.sub(lambda m: str(names.pop(0)), text)
     while True:
         new = NOLETTER_NOLETTER.sub(r"\1\2", text)
         new = NOLETTER_LETTER.sub(r"\1\2", new)
@@ -499,7 +545,8 @@ class Reader:
         import coremltools as ct
         from transformers import AutoProcessor
 
-        self.processor = AutoProcessor.from_pretrained(os.path.join(models, "PP-FormulaNet_plus-L_safetensors"))
+        source = checked_source(models, FORMULA, UPSTREAM[FORMULA])
+        self.processor = AutoProcessor.from_pretrained(source, local_files_only=True)
         self.encoder = ct.models.MLModel(os.path.join(out, "encoder.mlpackage"), compute_units=ct.ComputeUnit.CPU_ONLY)
         self.step = ct.models.MLModel(os.path.join(out, "decoder.mlpackage"), compute_units=ct.ComputeUnit.CPU_ONLY)
         self.tokens = open(os.path.join(out, "tokens.txt"), encoding="utf-8").read().split("\n")[:-1]
@@ -527,15 +574,43 @@ class Reader:
         return ids, repeated, self.processor.post_process(np.array([ids]))[0]
 
 
+def variant_scores(cases):
+    import render
+
+    expected = {formula for formula, _ in render.load()}
+    groups = {}
+    if not cases:
+        raise ValueError("Formula check needs at least one picture")
+    for case in cases:
+        formula, variant = case["case"].rsplit("_", 1)
+        group = groups.setdefault(variant, {})
+        if formula not in expected or case["variant"] != variant or formula in group:
+            raise ValueError(f"Invalid or duplicate formula case {case['case']}")
+        if "renderFailed" not in case or (case["renderFailed"] and case["same"]):
+            raise ValueError("Re-run the formula check to verify rendered pixels")
+        group[formula] = case
+    result = {}
+    for variant, group in groups.items():
+        result[variant] = {
+            "count": len(group), "complete": group.keys() == expected,
+            "same": sum(c["same"] for c in group.values()) / len(group),
+            "ter": sum(c["ter"] for c in group.values()) / len(group),
+            "renderFailures": sum(c["renderFailed"] for c in group.values()),
+        }
+    return result
+
+
 def check(out, models, corpus, out_json):
     from PIL import Image
 
     import render
     import score
 
-    reader = Reader(out, models)
     truth = dict(render.load())
     pictures = sorted(n[:-4] for n in os.listdir(corpus) if re.fullmatch(r"f\d\d_[a-z]\d\.png", n))
+    if not pictures:
+        raise ValueError("Formula check needs at least one picture")
+    reader = Reader(out, models)
     keys, cases = {}, []
     for name in pictures:
         formula, variant = name.rsplit("_", 1)
@@ -546,22 +621,20 @@ def check(out, models, corpus, out_json):
         # The app's decoding and tidying, against upstream's (ftfy included).
         assert text == upstream, f"{name}: {text!r} against upstream's {upstream!r}"
         t, q = score.tokens(truth[formula]), score.tokens(text)
-        if formula not in keys:
-            keys[formula] = render.render_key(truth[formula])
-        same = t == q or render.render_key(text) == keys[formula]
+        same = score.same_render(truth[formula], text, keys)
         cases.append({"case": name, "variant": variant, "ids": ids, "text": text, "repeated": repeated, "ms": seconds * 1000,
-                      "ter": score.edit(t, q) / max(1, len(t)), "same": same})
+                      "ter": score.edit(t, q) / max(1, len(t)), "same": bool(same), "renderFailed": same is None})
         print(f"{name:7} {seconds * 1000:5.0f} ms  {len(ids):4} tokens  {'same' if same else 'off '}  {text}")
-    variants = {}
-    for variant in sorted({c["variant"] for c in cases}):
-        mine = [c for c in cases if c["variant"] == variant]
-        variants[variant] = {"count": len(mine), "same": sum(c["same"] for c in mine) / len(mine), "ter": sum(c["ter"] for c in mine) / len(mine)}
-        print(f"{variant}: same render {variants[variant]['same'] * 100:.1f}%, token error {variants[variant]['ter'] * 100:.1f}% ({len(mine)})")
+    variants = variant_scores(cases)
+    for variant, result in sorted(variants.items()):
+        scope = "complete" if result["complete"] else "partial"
+        print(f"{variant}: same render {result['same'] * 100:.1f}%, token error {result['ter'] * 100:.1f}%, "
+              f"failed renders {result['renderFailures']} ({result['count']}, {scope})")
     times = sorted(c["ms"] for c in cases)
     print(f"{len(cases)} pictures, p50 {times[len(times) // 2]:.0f} ms, p95 {times[int(len(times) * 0.95)]:.0f} ms, "
           f"longest {max(len(c['ids']) for c in cases)} tokens, {sum(c['repeated'] for c in cases)} stopped on a repeat; "
           "the app's decoding and tidying matched upstream's on every one")
-    json.dump({"variants": variants, "cases": cases}, open(out_json, "w"), ensure_ascii=False, indent=1)
+    Path(out_json).write_text(json.dumps({"variants": variants, "cases": cases}, ensure_ascii=False, indent=1))
 
 
 def main():
@@ -579,11 +652,6 @@ def main():
         assemble(sys.argv[2], sys.argv[3], option("--license"), option("--checked"), option("--layout-checked"))
     else:
         raise SystemExit(__doc__)
-
-
-# Where the license text comes from: PaddleOCR's own LICENSE (Apache-2.0 with its copyright line; it has no NOTICE), as
-# for the PP-OCRv6 pack (ppocr_pack.py). The upstream model's repository has no LICENSE file of its own.
-PADDLEOCR_LICENSE = ("https://github.com/PaddlePaddle/PaddleOCR/blob/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/LICENSE", "dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf")
 
 
 def config():
@@ -624,30 +692,22 @@ def config():
     }
 
 
-def versions():
-    import coremltools
-    import torch
-    import transformers
-    return {"coremltools": coremltools.__version__, "torch": torch.__version__, "transformers": transformers.__version__}
-
-
 def assemble(out, pack, license_file, checked, layout_checked):
-    variants = json.load(open(checked))["variants"]
-    found = json.load(open(layout_checked))["summary"]
-    os.makedirs(pack, exist_ok=True)
-    # A reader compiles the models into the folder it loads (Compiled/): never into the pack that is published.
-    assert not os.path.exists(os.path.join(pack, "Compiled")), f"{pack} was read from"
-    for name in ("encoder.mlpackage", "decoder.mlpackage", "layout.mlpackage"):
-        target = os.path.join(pack, name)
-        if os.path.exists(target):
-            shutil.rmtree(target)
-        shutil.copytree(os.path.join(out, name), target)
-    shutil.copyfile(os.path.join(out, "tokens.txt"), os.path.join(pack, "tokens.txt"))
+    inputs = {name: Path(out) / name for name in FORMULA_FILES + LAYOUT_FILES}
+    revisions = verified_conversion(out, "formula", {FORMULA: UPSTREAM[FORMULA]}, FORMULA_FILES)
+    revisions.update(verified_conversion(out, "layout", {LAYOUT: UPSTREAM[LAYOUT]}, LAYOUT_FILES))
+    variants = variant_scores(json.loads(Path(checked).read_text())["cases"])
+    found = layout_summary(json.loads(Path(layout_checked).read_text())["cases"])
+    with staged_pack(out, pack, inputs, [license_file, checked, layout_checked]) as stage:
+        write_pack(stage, license_file, revisions, variants, found)
+
+
+def write_pack(pack, license_file, revisions, variants, found):
     with open(os.path.join(pack, "config.json"), "w") as f:
         json.dump(config(), f, indent=2)
         f.write("\n")
     tools = versions()
-    source = "\n".join(f"    https://huggingface.co/PaddlePaddle/{repo}/tree/{revision}" for repo, revision in UPSTREAM.items())
+    source = "\n".join(f"    https://huggingface.co/PaddlePaddle/{repo}/tree/{revision}" for repo, revision in revisions.items())
     notice = f"""PP-FormulaNet_plus-L and PP-DocLayoutV3, converted to Core ML for OhMyShot
 
 The models in this repository are PaddlePaddle's PP-FormulaNet_plus-L formula recognition model and PP-DocLayoutV3
@@ -668,17 +728,20 @@ each query's class logits and box, without its masks and reading order; its defo
 starts its decoder from are computed in other operations that give the same values. The weights were not trained or
 tuned. tokens.txt is the tokenizer's vocabulary in id order. config.json describes the reading the app does with them.
 
-The license text below is PaddleOCR's own ({PADDLEOCR_LICENSE[0]}).
+The license text below is PaddleOCR's own ({PADDLEOCR_LICENSE}).
 
 --------------------------------------------------------------------------------
 
 """
     with open(os.path.join(pack, "LICENSE.txt"), "w", encoding="utf-8") as f:
-        f.write(notice + open(license_file, encoding="utf-8").read())
+        f.write(notice + Path(license_file).read_text(encoding="utf-8"))
 
-    def scored(variant):
-        v = variants[variant]
-        return f"{v['same'] * 100:.1f}%"
+    complete = VARIANTS.keys() <= variants.keys() and all(result["complete"] for result in variants.values())
+    scope = f"{variants['s2']['count']} formulas per variant" if complete else "partial corpus"
+    scores = ", ".join(f"{VARIANTS.get(key, key)} {result['same'] * 100:.1f}% ({result['count']} pictures)"
+                       for key, result in variants.items())
+    worst = found["worstIoU"]
+    overlap = f"minimum matched IoU {worst:.2f}" if worst is not None else "no matched boxes"
 
     readme = f"""---
 license: apache-2.0
@@ -719,28 +782,14 @@ Made with `Tools/model-packs/formula_pack.py` from these upstream revisions:
 
 {source.replace("    ", "- ")}
 
-Checked against the OhMyShot formula corpus (Tools/l3-spike: 40 formulas drawn with LaTeX): read through these models
-on the CPU, with the app's own decoding, the share whose LaTeX draws exactly the formula drawn, by picture: {scored("s2")} at
-2x (192 dpi), {scored("s1")} at 1x (96 dpi), {scored("d2")} in dark mode (inverted first, as config.json has it), {scored("x2")} in STIX Two Math, and
-{scored("p2")} in TeX Gyre Pagella Math.
+Checked against the OhMyShot formula corpus (Tools/l3-spike, {scope}). Using the app's decoding on the CPU,
+the share of readings whose rendered formula matched the reference was {scores}.
 
-The layout model, on the CPU, against transformers' model and post-processing on {found["pictures"]} screen-sized pictures
-(Tools/model-packs/layout_pages.py: web pages, a chat in dark mode, Chinese, a paper; and screenshots without formulas):
-{found["formulas"] - found["missed"]} of their {found["formulas"]} formulas found, {found["extra"]} more, every box within IoU {found["worstIoU"]:.2f} of transformers'.
+On {found["pictures"]} test pictures, the CPU layout model matched {found["formulas"] - found["missed"]} of the
+{found["formulas"]} formulas reported by transformers, with {found["extra"]} extra detections and {overlap}.
 """
     with open(os.path.join(pack, "README.md"), "w", encoding="utf-8") as f:
         f.write(readme)
-    listing = []
-    for root, _, files in os.walk(pack):
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            listing.append({"path": os.path.relpath(path, pack), "size": os.path.getsize(path), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()})
-    listing.sort(key=lambda f: f["path"])
-    with open(os.path.join(out, "files.json"), "w") as f:
-        json.dump(listing, f, indent=2)
-    for item in listing:
-        print(f"{item['size']:>10}  {item['sha256']}  {item['path']}")
-    print(f"{sum(i['size'] for i in listing)} bytes in {len(listing)} files")
 
 
 if __name__ == "__main__":

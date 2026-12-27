@@ -15,37 +15,9 @@ export function commandURL(
   return `${scheme}://${command}${query ? `?${query}` : ""}`;
 }
 
-export interface RegionParameters {
-  x?: string;
-  y?: string;
-  width?: string;
-  height?: string;
-  display?: string;
+export function captureFormulaURL(scheme: string): string {
+  return commandURL(scheme, "capture-formula");
 }
-
-function regionQuery(region: RegionParameters): Record<string, string | undefined> {
-  return {
-    x: region.x,
-    y: region.y,
-    width: region.width,
-    height: region.height,
-    display: region.display,
-  };
-}
-
-export function annotateAreaURL(scheme: string, region: RegionParameters = {}): string {
-  return commandURL(scheme, "annotate-area", regionQuery(region));
-}
-
-export function translateAreaURL(scheme: string, region: RegionParameters = {}): string {
-  return commandURL(scheme, "translate-area", regionQuery(region));
-}
-
-function withoutParameters(command: string): (scheme: string) => string {
-  return (scheme) => commandURL(scheme, command);
-}
-
-export const captureFormulaURL = withoutParameters("capture-formula");
 
 export function runPresetURL(scheme: string, preset: string): string {
   const value = preset.trim();
@@ -53,13 +25,3 @@ export function runPresetURL(scheme: string, preset: string): string {
   const isUUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
   return commandURL(scheme, "run-preset", isUUID ? { id: value } : { name: value });
 }
-
-export const pickColorURL = withoutParameters("pick-color");
-
-export const measureURL = withoutParameters("measure");
-
-export const drawOnScreenURL = withoutParameters("draw-on-screen");
-
-export const screenGuidesURL = withoutParameters("screen-guides");
-
-export const saveReplayURL = withoutParameters("save-replay");

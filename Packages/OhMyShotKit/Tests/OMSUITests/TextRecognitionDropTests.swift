@@ -59,9 +59,7 @@ struct TextRecognitionDropTests {
         let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
         var widths: [Int] = []
         model.onOpenImage = { image, _, _ in widths.append(image.width) }
-        await model.openDropped(file: NSItemProvider(item: file as NSURL, typeIdentifier: UTType.fileURL.identifier), picture: picture)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while widths.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        await model.openDropped(file: NSItemProvider(item: file as NSURL, typeIdentifier: UTType.fileURL.identifier), picture: picture).value
         return try #require(widths.first)
     }
 

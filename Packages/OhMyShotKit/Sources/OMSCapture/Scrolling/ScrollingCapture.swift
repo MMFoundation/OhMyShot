@@ -28,6 +28,13 @@ public final class ScrollingCapture {
         public let windowID: CGWindowID?
         /// The rounded corners of the window the area shares with it, filled in each view.
         public var corners: ViewCorners?
+        #if DEBUG
+        public var diagnostics = DebugDiagnostics()
+        #endif
+
+        static func accepts(width: Int, height: Int) -> Bool {
+            width >= 8 && height >= 8 && !ScrollStitcher.supportedAxes(width: width, height: height).isEmpty
+        }
 
         public init(
             filter: SCContentFilter, sourceRect: CGRect?, pixelWidth: Int, pixelHeight: Int, pixelsPerPoint: CGFloat, frame: CGRect,
@@ -163,17 +170,14 @@ public final class ScrollingCapture {
     private var activity: (any NSObjectProtocol)?
 
     #if DEBUG
-    /// Where the views are written when the capture first loses track, for checks.
-    nonisolated(unsafe) public static var debugDumpFolder: URL?
-    /// Told every view the stitcher takes in, on the stream's queue, with what it made of it: the pixels (valid only
-    /// during the call), their bytes per row, the step, and why it lined up with nothing. For end-to-end checks that
-    /// replay the very views offline.
-    nonisolated(unsafe) public static var debugViewSink: (@Sendable (UnsafeRawPointer, Int, ScrollStitcher.Step, String) -> Void)?
-    /// Told every frame left out before the stitcher: its status or its size, for checks.
-    nonisolated(unsafe) public static var debugSkipSink: (@Sendable (String) -> Void)?
-    /// Told, on the stream's queue between views, what the capture was told about the scrolling (driven, and where
-    /// the gesture lands; the overscroll let go of), for checks that replay a run offline.
-    nonisolated(unsafe) public static var debugEventSink: (@Sendable (String) -> Void)?
+    /// Each stream reports only to its own replay, whose frame dimensions match this source.
+    nonisolated public struct DebugDiagnostics: Sendable {
+        public var dumpFolder: URL?
+        /// Pixels are valid only during this callback on the stream's queue.
+        public var onView: (@Sendable (UnsafeRawPointer, Int, ScrollStitcher.Step, String) -> Void)?
+        public var onSkip: (@Sendable (String) -> Void)?
+        public var onEvent: (@Sendable (String) -> Void)?
+    }
     #endif
 
     /// The pictures are made in Display P3: the stream is asked for it, so nothing the display shows is lost.
@@ -187,6 +191,9 @@ public final class ScrollingCapture {
         )
         stitcher.corners = source.corners
         output = Output(stitcher: stitcher, preview: preview, queue: queue)
+        #if DEBUG
+        output.diagnostics = source.diagnostics
+        #endif
     }
 
     static func configuration(for source: Source) -> SCStreamConfiguration {
@@ -210,6 +217,9 @@ public final class ScrollingCapture {
     /// Starts streaming. Throws when the stream cannot start; nothing is left running then.
     public func start() async throws {
         guard !isRunning, stream == nil else { return }
+        guard Source.accepts(width: source.pixelWidth, height: source.pixelHeight) else {
+            throw CaptureError.emptyResult
+        }
         let stream = SCStream(filter: source.filter, configuration: Self.configuration(for: source), delegate: output)
         output.onProgress = { [weak self] progress in
             Task { @MainActor in self?.onProgress?(progress) }
@@ -239,13 +249,20 @@ public final class ScrollingCapture {
             // After every frame the stream had handed over: the queue runs them in order.
             queue.async {
                 output.applyPending()
-                continuation.resume(returning: output.picture())
+                let picture = output.picture()
+                #if DEBUG
+                output.diagnostics = .init()
+                #endif
+                continuation.resume(returning: picture)
             }
         }
     }
 
     /// Stops streaming and lets everything go.
     public func cancel() async {
+        #if DEBUG
+        queue.async { [output] in output.diagnostics = .init() }
+        #endif
         await stop()
         Log.capture.notice("Scrolling capture cancelled")
     }
@@ -310,6 +327,9 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
     /// Set before the stream starts.
     var onProgress: (@Sendable (ScrollingCapture.Progress) -> Void)?
     var onStop: (@Sendable (any Error) -> Void)?
+    #if DEBUG
+    var diagnostics = ScrollingCapture.DebugDiagnostics()
+    #endif
     /// Touched only on the stream's queue, and after it stops.
     private let stitcher: ScrollStitcher
     private let preview: (across: Int, along: Int)
@@ -358,7 +378,7 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
         let status = info?[.status] as? Int
         guard status == SCFrameStatus.complete.rawValue, let pixels = sampleBuffer.imageBuffer else {
         #if DEBUG
-            ScrollingCapture.debugSkipSink?("status \(status.map(String.init) ?? "none")")
+            diagnostics.onSkip?("status \(status.map(String.init) ?? "none")")
         #endif
             return
         }
@@ -366,7 +386,7 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
         // out before it is copied and hashed.
         if ScrollingCapture.skipsSliver(info?[.dirtyRects] as? [Any], after: views, width: stitcher.width, height: stitcher.height) {
             #if DEBUG
-            ScrollingCapture.debugSkipSink?("sliver")
+            diagnostics.onSkip?("sliver")
             #endif
             return
         }
@@ -375,18 +395,18 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
         guard let base = CVPixelBufferGetBaseAddress(pixels),
               CVPixelBufferGetWidth(pixels) == stitcher.width, CVPixelBufferGetHeight(pixels) == stitcher.height else {
             #if DEBUG
-            ScrollingCapture.debugSkipSink?("size \(CVPixelBufferGetWidth(pixels))x\(CVPixelBufferGetHeight(pixels)), stitcher \(stitcher.width)x\(stitcher.height)")
+            diagnostics.onSkip?("size \(CVPixelBufferGetWidth(pixels))x\(CVPixelBufferGetHeight(pixels)), stitcher \(stitcher.width)x\(stitcher.height)")
             #endif
             return
         }
         let started = ContinuousClock.now
         load.withLock { $0.takingSince = started }
         #if DEBUG
-        if views == 0, let corners = stitcher.corners { ScrollingCapture.debugEventSink?(corners.description) }
+        if views == 0, let corners = stitcher.corners { diagnostics.onEvent?(corners.description) }
         #endif
         let step = stitcher.add(base, bytesPerRow: CVPixelBufferGetBytesPerRow(pixels))
         #if DEBUG
-        ScrollingCapture.debugViewSink?(base, CVPixelBufferGetBytesPerRow(pixels), step, step == .lost ? stitcher.lostBecause : "")
+        diagnostics.onView?(base, CVPixelBufferGetBytesPerRow(pixels), step, step == .lost ? stitcher.lostBecause : "")
         #endif
         views += 1
         let wasLost = lostInARow > 0
@@ -432,7 +452,7 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
             if lostInARow == 0 {
                 Log.capture.notice("Scrolling capture lost track at view \(self.views, privacy: .public): \(self.stitcher.lostBecause, privacy: .public)")
                 #if DEBUG
-                if let folder = ScrollingCapture.debugDumpFolder { stitcher.debugDump(to: folder) }
+                if let folder = diagnostics.dumpFolder { stitcher.debugDump(to: folder) }
                 #endif
             }
             lostInARow += 1
@@ -481,28 +501,24 @@ nonisolated private final class Output: NSObject, SCStreamOutput, SCStreamDelega
         }
         for control in controls {
             switch control {
-            case .prefer(let axis): prefer(axis)
+            case .prefer(let axis): stitcher.preferredAxis = axis
             case .driven(let driven, let point): setDriven(driven, at: point)
             case .trim: trimOverscroll()
             }
         }
     }
 
-    private func prefer(_ axis: ScrollStitcher.Axis?) {
-        stitcher.preferredAxis = axis
-    }
-
     private func setDriven(_ driven: Bool, at point: CGPoint?) {
         stitcher.isDriven = driven
         stitcher.drivenAt = driven ? point : nil
         #if DEBUG
-        ScrollingCapture.debugEventSink?("driven \(driven) " + (stitcher.drivenAt.map { String(format: "%.3f,%.3f", $0.x, $0.y) } ?? "-"))
+        diagnostics.onEvent?("driven \(driven) " + (stitcher.drivenAt.map { String(format: "%.3f,%.3f", $0.x, $0.y) } ?? "-"))
         #endif
     }
 
     private func trimOverscroll() {
         #if DEBUG
-        ScrollingCapture.debugEventSink?("trim pulled \(stitcher.isPulled)")
+        diagnostics.onEvent?("trim pulled \(stitcher.isPulled)")
         #endif
         guard !madePicture, stitcher.isPulled else { return }
         stitcher.trimOverscroll()

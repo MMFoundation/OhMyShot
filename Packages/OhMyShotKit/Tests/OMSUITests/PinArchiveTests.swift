@@ -105,6 +105,72 @@ struct PinArchiveTests {
         #expect(!back.shows(fileChangedAt: pinnedAt.addingTimeInterval(0.25)))
     }
 
+    @Test func aReplacementKeepsTheCommittedBackgroundUntilItsOwnManifestIsWritten() throws {
+        let archive = archive()
+        defer { try? FileManager.default.removeItem(at: archive.folder) }
+        let image = try picture(), replacement = try picture(width: 9)
+        let background = try ImageExporter.encoded(picture(width: 12), as: .png)
+        let pin = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .capture(UUID()), onBackground: background)
+        let original = try record(pin)
+        archive.save(.init(hidden: false, pins: [original]), pictures: [pin.id: image], onBackground: [pin.id: background], waits: true)
+        archive.keepPicture(replacement, id: pin.id, revision: 1)
+        archive.finish()
+
+        // Relaunch after writing the replacement PNG, before its manifest was committed.
+        let next = PinArchive(folder: archive.folder)
+        let (prior, images, backgrounds) = try #require(next.loadNow())
+        #expect(prior.pins == [original] && images[pin.id]?.width == image.width)
+        #expect(backgrounds[pin.id] == background)
+
+        var edited = original
+        edited.imageRevision = 1
+        edited.requiresBackground = false
+        let blocked = archive.folder.appending(path: "\(pin.id.uuidString)-1.png")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        next.save(.init(hidden: false, pins: [edited]), pictures: [pin.id: replacement], waits: true)
+        let (unchanged, _, afterFailure) = try #require(next.loadNow())
+        #expect(unchanged.pins == [original] && afterFailure[pin.id] == background)
+        try? FileManager.default.removeItem(at: blocked)
+        next.save(.init(hidden: false, pins: [edited]), pictures: [pin.id: replacement], waits: true)
+        let sidecar = archive.folder.appending(path: "\(pin.id.uuidString)-background.png")
+        #expect(!FileManager.default.fileExists(atPath: sidecar.path))
+        // Even if cleanup failed, the explicit flag wins over a stale background.
+        try background.write(to: sidecar)
+        let (saved, visible, stale) = try #require(next.loadNow())
+        #expect(saved.pins == [edited] && visible[pin.id]?.width == replacement.width)
+        #expect(stale[pin.id] == nil && edited.pin(picture: visible[pin.id], onBackground: background)?.onBackground == nil)
+
+        // Older archives inferred the flag from the sidecar.
+        edited.requiresBackground = nil
+        try background.write(to: sidecar)
+        next.save(.init(hidden: false, pins: [edited]), waits: true)
+        let (legacy, pictures, kept) = try #require(next.loadNow())
+        let restored = try #require(legacy.pins.first?.pin(picture: pictures[pin.id], onBackground: kept[pin.id]))
+        #expect(restored.requiresBackground && restored.onBackground == background)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: sidecar.path)
+        let (unreadable, _, missing) = try #require(next.loadNow())
+        #expect(unreadable.pins.first?.requiresBackground == true && missing[pin.id] == nil)
+        next.save(unreadable, waits: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar.path)
+        #expect(try #require(next.loadNow()).2[pin.id] == background)
+    }
+
+    @Test func invalidStoredPictureScalesFallBackWithoutChangingHealthyPins() throws {
+        let archive = archive()
+        defer { try? FileManager.default.removeItem(at: archive.folder) }
+        let image = try picture()
+        let records = try [CGFloat(0), -1, 1e-300, 1e-30, 0.5, 2].map { scale in
+            try record(PinController.Pin(id: UUID(), content: .image(image, scale: scale), origin: .clipboard))
+        }
+        archive.save(.init(hidden: false, pins: records), pictures: Dictionary(uniqueKeysWithValues: records.map { ($0.id, image) }), waits: true)
+        let (loaded, pictures, _) = try #require(archive.loadNow())
+        let scales = loaded.pins.compactMap { record -> CGFloat? in
+            guard case .image(_, let scale) = record.pin(picture: pictures[record.id])?.content else { return nil }
+            return scale
+        }
+        #expect(scales == [1, 1, 1, 1, 0.5, 2])
+    }
+
     @Test func aPinKeptBeforeItsPinnedTimeWasHandsOverItsOwnPicture() throws {
         let archive = archive()
         defer { try? FileManager.default.removeItem(at: archive.folder) }
@@ -143,16 +209,51 @@ struct PinArchiveTests {
         #expect(Set(pictures.keys) == [shown.id])
         let files = try FileManager.default.contentsOfDirectory(atPath: archive.folder.path(percentEncoded: false))
         #expect(Set(files) == ["Pins.json", "\(shown.id.uuidString).png"])
+        archive.save(loaded, waits: true)
+        #expect(try #require(archive.loadNow()).0 == loaded)
+    }
+
+    @Test func anUnreadablePinAndItsBackgroundSurviveSavingTheOtherWindows() throws {
+        let archive = archive()
+        defer { try? FileManager.default.removeItem(at: archive.folder) }
+        let image = try picture()
+        let background = try ImageExporter.encoded(picture(width: 9), as: .png)
+        let first = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .capture(UUID()), onBackground: background)
+        let second = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .clipboard)
+        let manifest = PinArchive.Manifest(hidden: false, pins: [try record(first), try record(second)])
+        archive.save(manifest, pictures: [first.id: image, second.id: image], onBackground: [first.id: background], waits: true)
+        let file = archive.folder.appending(path: "\(first.id.uuidString).png")
+        let bytes = try Data(contentsOf: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let (available, pictures, _) = try #require(archive.loadNow())
+        #expect(available.pins.map(\.id) == [second.id] && Set(pictures.keys) == [second.id])
+        archive.save(.init(hidden: true, pins: available.pins), pictures: pictures, waits: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try Data(contentsOf: file) == bytes)
+        let (recovered, all, kept) = try #require(PinArchive(folder: archive.folder).loadNow())
+        #expect(recovered.hidden && recovered.pins == manifest.pins)
+        #expect(all.count == 2 && kept[first.id] == background)
+
+        // A decode failure has the same protection, even after closing the only visible pin.
+        let unreadable = Data("incomplete".utf8)
+        try unreadable.write(to: file, options: .atomic)
+        #expect(try #require(archive.loadNow()).0.pins.map(\.id) == [second.id])
+        archive.save(.init(hidden: false, pins: []), waits: true)
+        #expect(try Data(contentsOf: file) == unreadable)
+        try bytes.write(to: file, options: .atomic)
+        let (last, _, backgrounds) = try #require(PinArchive(folder: archive.folder).loadNow())
+        #expect(last.pins.map(\.id) == [first.id] && backgrounds[first.id] == background)
     }
 
     @Test func closingThePinsRemovesWhatWasKept() throws {
         let archive = archive()
         defer { try? FileManager.default.removeItem(at: archive.folder) }
         let image = try picture()
-        let first = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .clipboard)
+        let first = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .clipboard, onBackground: Data("kept".utf8))
         let second = PinController.Pin(id: UUID(), content: .text("kept"), origin: .clipboard)
-        archive.keepPicture(image, onBackground: Data("kept".utf8), id: first.id)
+        archive.keepPicture(image, onBackground: first.onBackground, id: first.id)
         archive.save(PinArchive.Manifest(hidden: false, pins: [try record(first), try record(second)]))
+        #expect(try #require(archive.loadNow()).2[first.id] == first.onBackground)
         // Closing one forgets its picture, and its capture on its background, and the list follows.
         archive.forget(first.id)
         archive.save(PinArchive.Manifest(hidden: false, pins: [try record(second)]), waits: true)
@@ -170,6 +271,31 @@ struct PinArchiveTests {
         #expect(!FileManager.default.fileExists(atPath: archive.folder.path(percentEncoded: false)))
     }
 
+    @Test func savesBeforeTheRestoreCallbackKeepOldPinsOnlyUntilTheMergeCompletes() async throws {
+        let archive = archive()
+        defer { try? FileManager.default.removeItem(at: archive.folder) }
+        let (events, sink) = AsyncStream<PinArchive.Manifest>.makeStream()
+        defer { sink.finish() }
+        let reader = AsyncEventReader(events)
+        let image = try picture()
+        let pin = PinController.Pin(id: UUID(), content: .image(image, scale: 1), origin: .clipboard)
+        let original = PinArchive.Manifest(hidden: true, pins: [try record(pin)])
+        let new = try record(PinController.Pin(id: UUID(), content: .text("New"), origin: .clipboard))
+        let current = PinArchive.Manifest(hidden: false, pins: [new])
+        archive.save(original, pictures: [pin.id: image], waits: true)
+        archive.load { manifest, _, _ in sink.yield(manifest) }
+        archive.save(current, waits: true)
+        let (merged, pictures, _) = try #require(PinArchive(folder: archive.folder).loadNow())
+        #expect(!merged.hidden && merged.pins == original.pins + [new] && pictures[pin.id] != nil)
+        #expect(await waitForEvent(from: reader) == original)
+        archive.save(current, waits: true)
+        #expect(try #require(archive.loadNow()).0 == current)
+
+        archive.removeAll()
+        archive.load { manifest, _, _ in sink.yield(manifest) }
+        #expect(await waitForEvent(from: reader)?.pins.isEmpty == true)
+    }
+
     @Test func aListThatCantBeReadIsRemoved() throws {
         let archive = archive()
         defer { try? FileManager.default.removeItem(at: archive.folder) }
@@ -183,8 +309,8 @@ struct PinArchiveTests {
         let archive = archive()
         defer { try? FileManager.default.removeItem(at: archive.folder) }
         let image = try picture()
-        let pin = PinController.Pin(id: UUID(), content: .image(image, scale: 2), origin: .clipboard)
         let onBackground = Data("its capture on its background".utf8)
+        let pin = PinController.Pin(id: UUID(), content: .image(image, scale: 2), origin: .clipboard, onBackground: onBackground)
         // No keepPicture: as if its write had failed when the pin opened.
         archive.save(
             PinArchive.Manifest(hidden: false, pins: [try record(pin)]), pictures: [pin.id: image], onBackground: [pin.id: onBackground], waits: true
@@ -276,6 +402,7 @@ struct PinArchiveTests {
         let list = archive.folder.appending(path: "Pins.json").path(percentEncoded: false)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: list)
         #expect(archive.loadNow() == nil)
+        archive.save(.init(hidden: false, pins: []), waits: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: list)
         let (manifest, pictures, _) = try #require(archive.loadNow())
         #expect(manifest.pins.map(\.id) == [pin.id] && pictures[pin.id] != nil)

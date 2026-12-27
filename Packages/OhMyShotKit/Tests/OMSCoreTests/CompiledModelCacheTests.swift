@@ -34,16 +34,16 @@ struct CompiledModelCacheTests {
         return folder
     }
 
-    @Test func theModelFileADescriptionNamesIsRead() {
+    @Test func theModelFileADescriptionNamesIsRead() throws {
         let path = "/Users/me/Library/Application Support/OhMyShot/Model Packs/pp-formulanet-plus-l/1/Compiled/encoder.mlmodelc/model.mil"
-        #expect(CompiledModelCache.sources(in: Self.description(naming: [path])) == [path])
+        var description = Self.description(naming: [path])
+        #expect(CompiledModelCache.sources(in: description) == [path])
         // Only paths to a model: the keys, versions, and other files are not.
         #expect(CompiledModelCache.sources(in: Self.description(naming: ["/tmp/weights.bin"])).isEmpty)
         // A string without its NUL is no string.
-        var cut = Data([UInt8(20), 0, 0, 0])
-        cut.append(Data("/a/b/c/model.mil.xyz".utf8))
-        cut.append(1)
-        #expect(CompiledModelCache.sources(in: cut).isEmpty)
+        let terminator = try #require(description.range(of: Data(path.utf8))).upperBound
+        description[terminator] = 1
+        #expect(CompiledModelCache.sources(in: description).isEmpty)
     }
 
     @Test func entriesOfModelsThatAreGoneAreRemovedAndTheRestStay() throws {

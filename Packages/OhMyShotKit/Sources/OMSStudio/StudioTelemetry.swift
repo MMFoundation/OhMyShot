@@ -135,14 +135,16 @@ nonisolated public struct StudioTelemetry: Codable, Equatable, Sendable {
         /// No key has this code: the code of a press kept only as a press.
         public static let unrecordedKeyCode: UInt16 = 0xFFFF
 
-        /// A press that types, rather than a shortcut: held with none of Command, Control, and Option, and not
-        /// a function key. Presses kept only as presses were typing.
-        public var isTyping: Bool {
-            !KeystrokeCaption.isShortcut(Keystroke(
+        var keystroke: Keystroke {
+            Keystroke(
                 keyCode: keyCode, modifiers: NSEvent.ModifierFlags(rawValue: modifiers), characters: characters,
                 keyCharacters: keyCharacters, isRepeat: isRepeat
-            ))
+            )
         }
+
+        /// A press that types, rather than a shortcut: held with none of Command, Control, and Option, and not
+        /// a function key. Presses kept only as presses were typing.
+        public var isTyping: Bool { !KeystrokeCaption.isShortcut(keystroke) }
     }
 
     /// The camera, recorded beside the recording in a movie of its own (`StudioFiles.camera`): where that
@@ -221,17 +223,7 @@ nonisolated public struct StudioTelemetry: Codable, Equatable, Sendable {
         init(start: Double, pauses: [ClosedRange<Double>], movieDuration: Double?) {
             self.start = start
             limit = movieDuration.map { $0.isFinite ? max(0, $0) : 0 } ?? .infinity
-            var merged: [ClosedRange<Double>] = []
-            for pause in pauses.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                let lower = max(start, pause.lowerBound)
-                guard lower < pause.upperBound else { continue }
-                if let last = merged.last, lower <= last.upperBound {
-                    merged[merged.count - 1] = last.lowerBound...max(last.upperBound, pause.upperBound)
-                } else {
-                    merged.append(lower...pause.upperBound)
-                }
-            }
-            self.merged = merged
+            merged = StudioProject.mergedRanges(pauses, from: start, to: .infinity)
         }
 
         private func movieTime(_ time: Double) -> Double? {

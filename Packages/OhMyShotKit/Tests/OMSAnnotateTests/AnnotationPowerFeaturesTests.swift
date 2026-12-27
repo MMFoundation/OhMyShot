@@ -5,14 +5,6 @@ import OMSCore
 import Testing
 @testable import OMSAnnotate
 
-/// Covers ported Domain B power features and polish on v0.4.0+:
-/// - `M-06`: cross-window annotation Cut/Copy/Paste (including v4 Magnifier & Erase redactions)
-/// - `M-16`: rectangle corner radius, 3-level Redact strength, 3-level Spotlight dimming,
-///   Revert to Original, single-step layer ordering (`bringForward`/`sendBackward`), live pixel dimensions
-/// - `U-14` + `F-09`: inline text Undo sync & auto-width reset, counter next-number stepper,
-///   multi-select StyleCapsule union, standard zoom steps, `isSpaceHeld` focus-loss reset,
-///   continuous color panel live coalescing, `BackdropAdjustments.hasBackdrop` & watermark focus,
-///   window cascading & thumbnail sync, distinct `SelectionLayer` handles & rotation knob.
 @MainActor
 @Suite(.serialized)
 struct AnnotationPowerFeaturesTests {
@@ -24,12 +16,6 @@ struct AnnotationPowerFeaturesTests {
         return session
     }
 
-    private func step(_ session: AnnotationSession, _ change: () -> Void) {
-        session.undoManager.beginUndoGrouping()
-        change()
-        session.undoManager.endUndoGrouping()
-    }
-
     private func makeCanvasWindow(
         base: CGImage = makeBase(),
         scale: CGFloat = 1,
@@ -37,18 +23,7 @@ struct AnnotationPowerFeaturesTests {
         viewSize: CGSize = CGSize(width: 400, height: 200)
     ) -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
         let session = makeSession(base: base, scale: scale, tool: tool)
-        let window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: viewSize),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: true
-        )
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = CGRect(origin: .zero, size: viewSize)
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
+        let (canvas, window) = mountCanvas(session, size: viewSize)
         return (canvas, session, window)
     }
 
@@ -140,18 +115,21 @@ struct AnnotationPowerFeaturesTests {
         #expect(targetSession.document.canvas.contains(pasted.bounds(scale: 1)))
 
         // Cut from source removes marks in one Undo step and puts them on the pasteboard.
+        pasteboard.clearContents()
+        try #require(!AnnotationPasteboard.hasAnnotations(on: pasteboard))
         step(sourceSession) {
             #expect(sourceCanvas.cutSelectedAnnotations(to: pasteboard))
         }
         #expect(sourceSession.document.items.isEmpty)
         #expect(sourceSession.selection.isEmpty)
+        try #require(AnnotationPasteboard.read(from: pasteboard) == [mark])
         sourceSession.undo()
         #expect(sourceSession.document.items == [mark])
 
         // Pasting twice into source offsets each paste progressively.
         step(sourceSession) { #expect(sourceCanvas.pasteAnnotations(from: pasteboard)) }
         step(sourceSession) { #expect(sourceCanvas.pasteAnnotations(from: pasteboard)) }
-        #expect(sourceSession.document.items.count == 3)
+        try #require(sourceSession.document.items.count == 3)
         let firstPasted = sourceSession.document.items[1].bounds(scale: 1)
         let secondPasted = sourceSession.document.items[2].bounds(scale: 1)
         #expect(secondPasted.minX > firstPasted.minX && secondPasted.minY > firstPasted.minY)
@@ -432,11 +410,7 @@ struct AnnotationPowerFeaturesTests {
         defer { window.close() }
 
         func holdSpace() throws {
-            let down = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil,
-                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
-            ))
+            let down = try key(" ", keyCode: 49, windowNumber: window.windowNumber)
             canvas.keyDown(with: down)
             #expect(canvas.isSpaceHeld)
         }
@@ -478,23 +452,17 @@ struct AnnotationPowerFeaturesTests {
 
         // Double-clicking the right width handle resets `block.width` to nil (auto-fit) undoably.
         let rightHandle = try #require(mark.handles(scale: 1).first { $0.handle == .right }).point
-        let clickPoint = canvas.windowPoint(forDocument: rightHandle)
-        let doubleClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: clickPoint, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1
-        ))
+        let clickPoint = canvas.testWindowPoint(forDocument: rightHandle)
+        let doubleClick = try mouseEvent(.leftMouseDown, at: clickPoint, in: window, clickCount: 2)
         step(session) { canvas.mouseDown(with: doubleClick) }
-        if case .text(let resetBlock) = session.document.items[0].shape {
-            #expect(resetBlock.width == nil)
-        } else {
-            Issue.record("Expected text mark")
+        func currentText() throws -> TextBlock {
+            let item = try #require(session.document.item(mark.id))
+            let block: TextBlock? = if case .text(let text) = item.shape { text } else { nil }
+            return try #require(block, "Expected the original mark to remain text")
         }
+        #expect(try currentText().width == nil)
         session.undo()
-        if case .text(let restoredBlock) = session.document.items[0].shape {
-            #expect(restoredBlock.width == 140)
-        } else {
-            Issue.record("Expected text mark after undo")
-        }
+        #expect(try currentText().width == 140)
 
         // Inline text editing Undo keeps document text synced without resurrecting stale text.
         canvas.beginEditing(mark.id, isNew: false)
@@ -506,17 +474,11 @@ struct AnnotationPowerFeaturesTests {
         textView.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
         textView.breakUndoCoalescing()
         textUndo.endUndoGrouping()
-        if case .text(let editedBlock) = session.document.items[0].shape {
-            #expect(editedBlock.string == "Hello world!")
-        }
+        #expect(try currentText().string == "Hello world!")
         canvas.undo(nil)
-        if case .text(let undoneBlock) = session.document.items[0].shape {
-            #expect(undoneBlock.string == "Hello world")
-        }
+        #expect(try currentText().string == "Hello world")
         canvas.endEditing()
-        if case .text(let finalBlock) = session.document.items[0].shape {
-            #expect(finalBlock.string == "Hello world")
-        }
+        #expect(try currentText().string == "Hello world")
     }
 
     @Test func backdropAdjustmentsTracksNoBackgroundStateAndWatermarkFocus() {
@@ -574,9 +536,8 @@ struct AnnotationPowerFeaturesTests {
         doc.items = [cover]
         first.session.commit(doc, actionName: "Cover")
 
-        for _ in 0..<50 where first.currentThumbnail === initialThumb {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        let thumbnail = try #require(first.thumbnailTask)
+        await thumbnail.value
         let updatedThumb = try #require(first.currentThumbnail)
         #expect(updatedThumb !== initialThumb)
         let center = Pixels(updatedThumb)[updatedThumb.width / 2, updatedThumb.height / 2]
@@ -596,20 +557,29 @@ struct AnnotationPowerFeaturesTests {
 
         let capsule = StyleCapsule()
         capsule.bind(to: session, canvas: canvas, refresh: {})
+        var histories = 0
+        session.observe { event in if event == .history { histories += 1 } }
         step(session) {
             capsule.onBeginLiveChange?()
-            capsule.onChange?("Color") { $0.color = .orange }
-            capsule.onChange?("Color") { $0.color = .green }
-            capsule.onChange?("Color") { $0.color = .blue }
+            #expect(session.isInLiveChange)
+            for color in [RGBA.orange, .green, .blue] {
+                capsule.onChange?("Color") { $0.color = color }
+                #expect(session.document.item(rect.id)?.style.color == color)
+                #expect(histories == 0)
+            }
             capsule.onEndLiveChange?("Color")
         }
+        #expect(!session.isInLiveChange)
+        #expect(histories == 1)
         #expect(session.document.items[0].style.color == .blue)
         session.undo()
         #expect(session.document.items[0].style.color == .red)
     }
 
-    @Test func selectionLayerRendersDistinctHandleKindsAndRotationKnob() throws {
+    @Test(arguments: [false, true])
+    func selectionLayerRendersDistinctHandleKindsAndRotationKnob(increasedContrast: Bool) throws {
         let layer = SelectionLayer()
+        layer.increasedContrast = increasedContrast
         layer.frame = CGRect(x: 0, y: 0, width: 200, height: 120)
         layer.accent = CGColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1)
         layer.outlines = [

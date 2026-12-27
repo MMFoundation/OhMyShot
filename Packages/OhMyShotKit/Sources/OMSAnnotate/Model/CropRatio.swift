@@ -44,10 +44,7 @@ nonisolated public enum CropRatio: Hashable, Sendable {
         guard ratio > 0 else { return rect }
         switch handle {
         case .topLeft, .topRight, .bottomRight, .bottomLeft:
-            let anchor = CGPoint(
-                x: handle == .topLeft || handle == .bottomLeft ? rect.maxX : rect.minX,
-                y: handle == .topLeft || handle == .topRight ? rect.maxY : rect.minY
-            )
+            let anchor = handle.opposite.point(on: rect)
             let dx = point.x - anchor.x
             let dy = point.y - anchor.y
             var width = abs(dx)

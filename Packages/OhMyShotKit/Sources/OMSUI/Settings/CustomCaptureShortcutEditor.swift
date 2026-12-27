@@ -16,8 +16,6 @@ struct CustomCaptureShortcutEditor: View {
     let close: () -> Void
 
     @State private var recordedShortcut: AssignedShortcut?
-    @State private var backgroundPresets: [SettingsDependencies.Backgrounds.Choice] = []
-    @State private var automaticBackgroundID: UUID?
 
     init(
         initial: CustomCaptureShortcut,
@@ -44,6 +42,7 @@ struct CustomCaptureShortcutEditor: View {
     }
 
     var body: some View {
+        let options = draft.resolved(with: settings, hasUploadDestination: hasDestination)
         VStack(spacing: 0) {
             Text(isNew ? String(localized: "New Capture Shortcut", bundle: .module) : String(localized: "Edit Capture Shortcut", bundle: .module))
                 .font(.headline)
@@ -59,16 +58,16 @@ struct CustomCaptureShortcutEditor: View {
                 CustomShortcutAfterCaptureSection(
                     draft: $draft,
                     settings: settings,
-                    hasDestination: hasDestination
+                    hasDestination: hasDestination,
+                    options: options
                 )
                 SettingsDivider()
-                CustomShortcutCaptureSection(draft: $draft, settings: settings)
+                CustomShortcutCaptureSection(draft: $draft, settings: settings, allowsTextSnap: options.allowsShortcutTextSnap)
                 SettingsDivider()
                 CustomShortcutOutputSection(
                     draft: $draft,
                     settings: settings,
-                    backgroundPresets: backgroundPresets,
-                    automaticBackgroundID: automaticBackgroundID
+                    backgrounds: backgrounds
                 )
             }
 
@@ -77,10 +76,6 @@ struct CustomCaptureShortcutEditor: View {
         }
         .frame(width: max(paneWidth, 540))
         .frame(minHeight: 460, idealHeight: 590, maxHeight: 720)
-        .onAppear {
-            backgroundPresets = backgrounds.presets()
-            automaticBackgroundID = backgrounds.automatic()
-        }
         .onChange(of: draft.mode) { _, _ in
             draft.pruneInapplicableOverrides()
         }
@@ -158,15 +153,15 @@ struct CustomCaptureShortcutEditor: View {
     private func save() {
         var finalized = draft
         finalized.name = finalized.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        finalized.pruneInapplicableOverrides()
+        finalized.output.background = backgrounds.snapshot.resolved(finalized.output.background)
+        guard let saved = store.save(finalized) else { return }
         let cleared = HotkeyCenter.clearOtherAssignments(
             of: recordedShortcut,
-            keeping: finalized.keyboardShortcutName,
+            keeping: saved.keyboardShortcutName,
             among: HotkeyCenter.allShortcutNames(customShortcuts: store.shortcuts)
         )
-        HotkeyCenter.setAssignedShortcut(recordedShortcut, for: finalized.keyboardShortcutName)
-        store.save(finalized)
-        onSaved(finalized, cleared)
+        HotkeyCenter.setAssignedShortcut(recordedShortcut, for: saved.keyboardShortcutName)
+        onSaved(saved, cleared)
         close()
     }
 }
@@ -177,6 +172,7 @@ private struct CustomShortcutAfterCaptureSection: View {
     @Binding var draft: CustomCaptureShortcut
     let settings: SettingsStore
     let hasDestination: Bool
+    let options: ResolvedCaptureOptions
 
     private var annotateChoices: [CustomCaptureShortcut.AnnotateMode] {
         draft.mode.supportsInPlaceAnnotation
@@ -189,7 +185,6 @@ private struct CustomShortcutAfterCaptureSection: View {
     }
 
     var body: some View {
-        let options = draft.resolved(with: settings, hasUploadDestination: hasDestination)
         EditorRow(
             Text("Annotate", bundle: .module),
             info: draft.mode.supportsInPlaceAnnotation
@@ -214,37 +209,29 @@ private struct CustomShortcutAfterCaptureSection: View {
                     Text("Pin to screen", bundle: .module)
                 }
             }
-            EditorRow(Text("Copy", bundle: .module), fills: false) {
-                OptionalBoolPicker(
-                    selection: $draft.afterCapture.copy,
-                    label: Text("Copy", bundle: .module),
-                    defaultIsOn: !suppressesDefaults && settings.copyAfterCapture && !(options.uploads && settings.copyLinkAfterUpload)
-                )
-            }
-            EditorRow(Text("Save", bundle: .module), fills: false) {
-                OptionalBoolPicker(
-                    selection: $draft.afterCapture.save,
-                    label: Text("Save", bundle: .module),
-                    defaultIsOn: suppressesDefaults ? false : settings.saveAfterCapture
-                )
-            }
-            EditorRow(Text("Quick Access", bundle: .module), fills: false) {
-                OptionalBoolPicker(
-                    selection: $draft.afterCapture.showQuickAccess,
-                    label: Text("Quick Access", bundle: .module),
-                    defaultIsOn: suppressesDefaults ? false : settings.showQuickAccess
-                )
-            }
+            OptionalBoolPicker(
+                selection: $draft.afterCapture.copy,
+                label: Text("Copy", bundle: .module),
+                defaultIsOn: !suppressesDefaults && settings.copyAfterCapture && !(options.uploads && settings.copyLinkAfterUpload)
+            )
+            OptionalBoolPicker(
+                selection: $draft.afterCapture.save,
+                label: Text("Save", bundle: .module),
+                defaultIsOn: suppressesDefaults ? false : settings.saveAfterCapture
+            )
+            OptionalBoolPicker(
+                selection: $draft.afterCapture.showQuickAccess,
+                label: Text("Quick Access", bundle: .module),
+                defaultIsOn: suppressesDefaults ? false : settings.showQuickAccess
+            )
             if hasDestination || draft.afterCapture.upload != nil {
-                EditorRow(Text("Upload", bundle: .module), fills: false) {
-                    OptionalBoolPicker(
-                        selection: $draft.afterCapture.upload,
-                        label: Text("Upload", bundle: .module),
-                        defaultIsOn: !suppressesDefaults && hasDestination && settings.uploadAfterCapture
-                    )
-                }
+                OptionalBoolPicker(
+                    selection: $draft.afterCapture.upload,
+                    label: Text("Upload", bundle: .module),
+                    defaultIsOn: !suppressesDefaults && hasDestination && settings.uploadAfterCapture
+                )
             }
-            if let warning = outputWarning(options) {
+            if let warning = options.shortcutOutputWarning(hasDestination: hasDestination, keepsHistory: settings.historyRetention != .never) {
                 Label {
                     Text(verbatim: warning)
                         .fixedSize(horizontal: false, vertical: true)
@@ -256,12 +243,18 @@ private struct CustomShortcutAfterCaptureSection: View {
             }
         }
     }
+}
 
-    private func outputWarning(_ options: ResolvedCaptureOptions) -> String? {
-        if options.explicitlyUploads, !hasDestination {
+extension ResolvedCaptureOptions {
+    /// In-place annotation always uses a frozen frame, even when ordinary captures use the live screen.
+    var allowsShortcutTextSnap: Bool { freezesScreen || annotate == .inPlace }
+
+    func shortcutOutputWarning(hasDestination: Bool, keepsHistory: Bool) -> String? {
+        if explicitlyUploads, !hasDestination {
             return String(localized: "This shortcut requires an upload destination. Add one in Settings › Sharing or turn off Upload.", bundle: .module)
         }
-        if !options.copies, !options.saves, !options.uploads, !options.pins, !options.showsQuickAccess, options.annotate == .none {
+        if !copies, !saves, !uploads, !pins, !showsQuickAccess, annotate == .none {
+            if keepsHistory { return String(localized: "Captures go only to History.", bundle: .module) }
             return String(localized: "This shortcut has no output. Turn on an action such as Copy or Save to keep the capture.", bundle: .module)
         }
         return nil
@@ -273,6 +266,7 @@ private struct CustomShortcutAfterCaptureSection: View {
 private struct CustomShortcutCaptureSection: View {
     @Binding var draft: CustomCaptureShortcut
     let settings: SettingsStore
+    let allowsTextSnap: Bool
     @State private var showsMoreCapture = false
 
     private var hasMoreCaptureOverrides: Bool {
@@ -286,26 +280,22 @@ private struct CustomShortcutCaptureSection: View {
 
     var body: some View {
         if draft.mode.supportsPointer {
-            EditorRow(Text("Show pointer", bundle: .module), fills: false) {
-                OptionalBoolPicker(
-                    selection: $draft.capture.showsPointer,
-                    label: Text("Show pointer", bundle: .module),
-                    defaultIsOn: settings.screenshotShowsCursor,
-                    onTitle: String(localized: "Show", bundle: .module),
-                    offTitle: String(localized: "Hide", bundle: .module)
-                )
-            }
+            OptionalBoolPicker(
+                selection: $draft.capture.showsPointer,
+                label: Text("Show pointer", bundle: .module),
+                defaultIsOn: settings.screenshotShowsCursor,
+                onTitle: String(localized: "Show", bundle: .module),
+                offTitle: String(localized: "Hide", bundle: .module)
+            )
         }
         if draft.mode.supportsFreeze && draft.afterCapture.annotate != .inPlace {
-            EditorRow(Text("Freeze the screen", bundle: .module), fills: false) {
-                OptionalBoolPicker(
-                    selection: $draft.capture.freezeScreen,
-                    label: Text("Freeze the screen", bundle: .module),
-                    defaultIsOn: settings.freezeScreen,
-                    onTitle: String(localized: "Freeze", bundle: .module),
-                    offTitle: String(localized: "Live", bundle: .module)
-                )
-            }
+            OptionalBoolPicker(
+                selection: $draft.capture.freezeScreen,
+                label: Text("Freeze the screen", bundle: .module),
+                defaultIsOn: settings.freezeScreen,
+                onTitle: String(localized: "Freeze", bundle: .module),
+                offTitle: String(localized: "Live", bundle: .module)
+            )
         }
         if draft.mode.supportsSelection {
             CustomShortcutSelectionRow(selection: $draft.capture.selection)
@@ -324,24 +314,21 @@ private struct CustomShortcutCaptureSection: View {
                 DisclosureGroup(isExpanded: $showsMoreCapture) {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
                         if draft.mode.supportsTextSnap {
-                            EditorRow(Text("Snap to text", bundle: .module), fills: false) {
-                                OptionalBoolPicker(
-                                    selection: $draft.capture.snapSelectionToText,
-                                    label: Text("Snap to text", bundle: .module),
-                                    defaultIsOn: settings.snapSelectionToText
-                                )
-                            }
+                            OptionalBoolPicker(
+                                selection: $draft.capture.snapSelectionToText,
+                                label: Text("Snap to text", bundle: .module),
+                                defaultIsOn: settings.snapSelectionToText,
+                                disabledReason: allowsTextSnap ? nil : Text("Requires Freeze the screen.", bundle: .module)
+                            )
                         }
                         if draft.mode.supportsDesktopIconHide {
-                            EditorRow(Text("Desktop icons", bundle: .module), fills: false) {
-                                OptionalBoolPicker(
-                                    selection: $draft.capture.hidesDesktopIcons,
-                                    label: Text("Desktop icons", bundle: .module),
-                                    defaultIsOn: settings.hidesDesktopIconsWhileCapturing,
-                                    onTitle: String(localized: "Hide", bundle: .module),
-                                    offTitle: String(localized: "Show", bundle: .module)
-                                )
-                            }
+                            OptionalBoolPicker(
+                                selection: $draft.capture.hidesDesktopIcons,
+                                label: Text("Desktop icons", bundle: .module),
+                                defaultIsOn: settings.hidesDesktopIconsWhileCapturing,
+                                onTitle: String(localized: "Hide", bundle: .module),
+                                offTitle: String(localized: "Show", bundle: .module)
+                            )
                         }
                         if draft.mode.supportsWindowOptions && draft.mode != .window {
                             windowRows
@@ -364,30 +351,17 @@ private struct CustomShortcutCaptureSection: View {
     private var loupeRow: some View {
         EditorRow(Text("Magnifier", bundle: .module), fills: false) {
             HStack(spacing: 6) {
-                Picker(selection: $draft.capture.loupeStyle) {
-                    Text("Default (\(settings.captureLoupeStyle.title))", bundle: .module).tag(CaptureLoupeStyle?.none)
-                    Divider()
-                    ForEach(CaptureLoupeStyle.allCases, id: \.self) { style in
-                        Text(verbatim: style.title).tag(CaptureLoupeStyle?.some(style))
-                    }
-                } label: {
-                    Text("Magnifier", bundle: .module)
-                }
-                .labelsHidden()
-                .fixedSize()
-
+                OverridePicker(
+                    selection: $draft.capture.loupeStyle, label: Text("Magnifier", bundle: .module),
+                    inherited: Text("Default (\(settings.captureLoupeStyle.title))", bundle: .module),
+                    choices: CaptureLoupeStyle.allCases
+                ) { Text(verbatim: $0.title) }
                 if (draft.capture.loupeStyle ?? settings.captureLoupeStyle) == .actualSize {
-                    Picker(selection: $draft.capture.loupeSize) {
-                        Text("Default (\(settings.captureLoupeSize.title))", bundle: .module).tag(CaptureLoupeSize?.none)
-                        Divider()
-                        ForEach(CaptureLoupeSize.allCases, id: \.self) { size in
-                            Text(verbatim: size.title).tag(CaptureLoupeSize?.some(size))
-                        }
-                    } label: {
-                        Text("Size", bundle: .module)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+                    OverridePicker(
+                        selection: $draft.capture.loupeSize, label: Text("Size", bundle: .module),
+                        inherited: Text("Default (\(settings.captureLoupeSize.title))", bundle: .module),
+                        choices: CaptureLoupeSize.allCases
+                    ) { Text(verbatim: $0.title) }
                 }
             }
         }
@@ -395,42 +369,27 @@ private struct CustomShortcutCaptureSection: View {
 
     private var selfTimerRow: some View {
         EditorRow(Text("Delay", bundle: .module), fills: false) {
-            Picker(selection: $draft.capture.selfTimerDelay) {
-                Text("Default (\(settings.selfTimerDelay) seconds)", bundle: .module).tag(Int?.none)
-                Divider()
-                ForEach(SettingsStore.selfTimerDelays, id: \.self) { seconds in
-                    Text("\(seconds) seconds", bundle: .module).tag(Int?.some(seconds))
-                }
-            } label: {
-                Text("Delay", bundle: .module)
-            }
-            .labelsHidden()
-            .fixedSize()
+            OverridePicker(
+                selection: $draft.capture.selfTimerDelay, label: Text("Delay", bundle: .module),
+                inherited: Text("Default (\(settings.selfTimerDelay) seconds)", bundle: .module),
+                choices: SettingsStore.selfTimerDelays
+            ) { Text("\($0) seconds", bundle: .module) }
         }
     }
 
     @ViewBuilder
     private var windowRows: some View {
-        EditorRow(Text("Window shadow", bundle: .module), fills: false) {
-            OptionalBoolPicker(
-                selection: $draft.capture.windowShadow,
-                label: Text("Window shadow", bundle: .module),
-                defaultIsOn: settings.windowShadow
-            )
-        }
+        OptionalBoolPicker(
+            selection: $draft.capture.windowShadow,
+            label: Text("Window shadow", bundle: .module),
+            defaultIsOn: settings.windowShadow
+        )
         EditorRow(Text("Window background", bundle: .module), fills: false) {
-            Picker(selection: $draft.capture.windowBackground) {
-                Text("Default (\(Self.windowBackgroundTitle(settings.windowBackground)))", bundle: .module)
-                    .tag(WindowBackground?.none)
-                Divider()
-                ForEach(WindowBackground.allCases, id: \.self) { choice in
-                    Text(verbatim: Self.windowBackgroundTitle(choice)).tag(WindowBackground?.some(choice))
-                }
-            } label: {
-                Text("Window background", bundle: .module)
-            }
-            .labelsHidden()
-            .fixedSize()
+            OverridePicker(
+                selection: $draft.capture.windowBackground, label: Text("Window background", bundle: .module),
+                inherited: Text("Default (\(Self.windowBackgroundTitle(settings.windowBackground)))", bundle: .module),
+                choices: WindowBackground.allCases
+            ) { Text(verbatim: Self.windowBackgroundTitle($0)) }
         }
     }
 
@@ -445,8 +404,9 @@ private struct CustomShortcutCaptureSection: View {
 
 // MARK: - Selection Style Row (Free / Aspect Ratio / Fixed Size)
 
-private struct CustomShortcutSelectionRow: View {
+struct CustomShortcutSelectionRow: View {
     @Binding var selection: CustomCaptureShortcut.SelectionStyle
+    @State private var usesCustomRatio = false
 
     private enum Kind: Hashable {
         case free
@@ -514,29 +474,32 @@ private struct CustomShortcutSelectionRow: View {
                 }
             }
         }
+        .onChange(of: Self.kind(of: selection)) { usesCustomRatio = false }
     }
 
-    @ViewBuilder
+    /// Custom is a picker choice, independent of the actual dimensions and their rounded label.
+    static func ratioPreset(
+        selection: Binding<CustomCaptureShortcut.SelectionStyle>, custom: Binding<Bool>
+    ) -> Binding<Int?> {
+        Binding {
+            guard !custom.wrappedValue, let ratio = selection.wrappedValue.aspectRatio else { return nil }
+            return AspectRatio.presets.firstIndex(of: ratio)
+        } set: { index in
+            custom.wrappedValue = index == nil
+            guard let index else { return }
+            let ratio = AspectRatio.presets[index]
+            selection.wrappedValue = .aspectRatio(width: ratio.width, height: ratio.height)
+        }
+    }
+
     private func aspectRatioControls(width: Double, height: Double) -> some View {
-        let currentLabel = AspectRatio(width: width, height: height).label
-        let presetLabels = AspectRatio.presets.map(\.label)
-        let isPreset = presetLabels.contains(currentLabel)
         HStack(spacing: 6) {
-            Picker(selection: Binding<String>(
-                get: { isPreset ? currentLabel : "custom" },
-                set: { picked in
-                    if let ratio = AspectRatio(label: picked) {
-                        selection = .aspectRatio(width: Double(ratio.width), height: Double(ratio.height))
-                    } else if isPreset {
-                        selection = .aspectRatio(width: width + 0.0001, height: height)
-                    }
-                }
-            )) {
-                ForEach(AspectRatio.presets, id: \.label) { ratio in
-                    Text(ratio.label).tag(ratio.label)
+            Picker(selection: Self.ratioPreset(selection: $selection, custom: $usesCustomRatio)) {
+                ForEach(AspectRatio.presets.indices, id: \.self) { index in
+                    Text(verbatim: AspectRatio.presets[index].label).tag(Int?.some(index))
                 }
                 Divider()
-                Text("Custom", bundle: .module).tag("custom")
+                Text("Custom", bundle: .module).tag(Int?.none)
             } label: {
                 Text("Aspect Ratio", bundle: .module)
             }
@@ -546,7 +509,7 @@ private struct CustomShortcutSelectionRow: View {
             TextField(
                 value: Binding(
                     get: { width },
-                    set: { selection = .aspectRatio(width: Self.clampedRatio($0), height: height) }
+                    set: { selection = .aspectRatio(width: Self.clampedRatio($0, previous: width), height: height) }
                 ),
                 format: .number.precision(.fractionLength(0...2))
             ) {
@@ -563,7 +526,7 @@ private struct CustomShortcutSelectionRow: View {
             TextField(
                 value: Binding(
                     get: { height },
-                    set: { selection = .aspectRatio(width: width, height: Self.clampedRatio($0)) }
+                    set: { selection = .aspectRatio(width: width, height: Self.clampedRatio($0, previous: height)) }
                 ),
                 format: .number.precision(.fractionLength(0...2))
             ) {
@@ -627,7 +590,8 @@ private struct CustomShortcutSelectionRow: View {
         }
     }
 
-    private static func clampedRatio(_ value: Double) -> Double {
+    static func clampedRatio(_ value: Double, previous: Double) -> Double {
+        guard value.isFinite else { return previous }
         let range = CustomCaptureShortcut.SelectionStyle.aspectRatioRange
         return min(max(value, range.lowerBound), range.upperBound)
     }
@@ -643,8 +607,7 @@ private struct CustomShortcutSelectionRow: View {
 private struct CustomShortcutOutputSection: View {
     @Binding var draft: CustomCaptureShortcut
     let settings: SettingsStore
-    let backgroundPresets: [SettingsDependencies.Backgrounds.Choice]
-    let automaticBackgroundID: UUID?
+    let backgrounds: SettingsDependencies.Backgrounds
     @State private var showsMoreOutput = false
 
     private var hasMoreOutputOverrides: Bool {
@@ -661,17 +624,11 @@ private struct CustomShortcutOutputSection: View {
         EditorRow(Text("Format", bundle: .module), fills: false) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Picker(selection: $draft.output.format) {
-                        Text("Default (\(settings.screenshotFormat.title))", bundle: .module).tag(ImageExporter.Format?.none)
-                        Divider()
-                        ForEach(ImageExporter.Format.allCases, id: \.self) { format in
-                            Text(verbatim: format.title).tag(ImageExporter.Format?.some(format))
-                        }
-                    } label: {
-                        Text("Format", bundle: .module)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+                    OverridePicker(
+                        selection: $draft.output.format, label: Text("Format", bundle: .module),
+                        inherited: Text("Default (\(settings.screenshotFormat.title))", bundle: .module),
+                        choices: ImageExporter.Format.allCases
+                    ) { Text(verbatim: $0.title) }
 
                     if draft.output.format == .png {
                         Text("Lossless", bundle: .module)
@@ -688,34 +645,26 @@ private struct CustomShortcutOutputSection: View {
         GridRow {
             DisclosureGroup(isExpanded: $showsMoreOutput) {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
-                    EditorRow(Text("Retina at 1×", bundle: .module), fills: false) {
-                        OptionalBoolPicker(
-                            selection: $draft.output.retinaAtOneX,
-                            label: Text("Retina at 1×", bundle: .module),
-                            defaultIsOn: settings.savesRetinaAtOneX
-                        )
-                    }
-                    EditorRow(Text("Convert to sRGB", bundle: .module), fills: false) {
-                        OptionalBoolPicker(
-                            selection: $draft.output.convertsToSRGB,
-                            label: Text("Convert to sRGB", bundle: .module),
-                            defaultIsOn: settings.convertsToSRGB
-                        )
-                    }
-                    EditorRow(Text("1 px border", bundle: .module), fills: false) {
-                        OptionalBoolPicker(
-                            selection: $draft.output.addsBorder,
-                            label: Text("1 px border", bundle: .module),
-                            defaultIsOn: settings.addsBorder
-                        )
-                    }
-                    EditorRow(Text("Watermark", bundle: .module), fills: false) {
-                        OptionalBoolPicker(
-                            selection: $draft.output.addsWatermark,
-                            label: Text("Watermark", bundle: .module),
-                            defaultIsOn: settings.addsWatermark
-                        )
-                    }
+                    OptionalBoolPicker(
+                        selection: $draft.output.retinaAtOneX,
+                        label: Text("Retina at 1×", bundle: .module),
+                        defaultIsOn: settings.savesRetinaAtOneX
+                    )
+                    OptionalBoolPicker(
+                        selection: $draft.output.convertsToSRGB,
+                        label: Text("Convert to sRGB", bundle: .module),
+                        defaultIsOn: settings.convertsToSRGB
+                    )
+                    OptionalBoolPicker(
+                        selection: $draft.output.addsBorder,
+                        label: Text("1 px border", bundle: .module),
+                        defaultIsOn: settings.addsBorder
+                    )
+                    OptionalBoolPicker(
+                        selection: $draft.output.addsWatermark,
+                        label: Text("Watermark", bundle: .module),
+                        defaultIsOn: settings.addsWatermark
+                    )
                     if draft.mode.supportsBackground {
                         backgroundRow
                     }
@@ -735,42 +684,30 @@ private struct CustomShortcutOutputSection: View {
     }
 
     private var qualityControls: some View {
-        let quality = draft.output.quality ?? settings.screenshotQuality
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Text("Quality", bundle: .module)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Slider(
-                value: Binding(
-                    get: { quality },
-                    set: { draft.output.quality = ($0 * 20).rounded() / 20 }
-                ),
-                in: ScreenshotOutput.qualities
-            ) {
-                Text("Quality", bundle: .module)
-            }
-            .labelsHidden()
-            .frame(width: 110)
-            .accessibilityValue(Text(quality, format: .percent.precision(.fractionLength(0))))
-            Text(quality, format: .percent.precision(.fractionLength(0)))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .trailing)
-                .accessibilityHidden(true)
+            ScreenshotQualitySlider(quality: Binding(
+                get: { draft.output.quality ?? settings.screenshotQuality },
+                set: { draft.output.quality = $0 }
+            ))
         }
     }
 
     private var backgroundRow: some View {
-        let defaultName = automaticBackgroundID
-            .flatMap { id in backgroundPresets.first(where: { $0.id == id })?.name }
-            ?? String(localized: "None", bundle: .module)
+        let presets = backgrounds.snapshot
+        let defaultName = presets.automatic.flatMap { presets.names[$0] } ?? String(localized: "None", bundle: .module)
         return EditorRow(Text("Background", bundle: .module), fills: false) {
-            Picker(selection: $draft.output.background) {
+            Picker(selection: Binding(
+                get: { presets.resolved(draft.output.background) },
+                set: { draft.output.background = backgrounds.snapshot.resolved($0) }
+            )) {
                 Text("Default (\(defaultName))", bundle: .module).tag(CustomCaptureShortcut.BackgroundOverride?.none)
                 Divider()
                 Text("None", bundle: .module).tag(CustomCaptureShortcut.BackgroundOverride?.some(.none))
-                if !backgroundPresets.isEmpty { Divider() }
-                ForEach(backgroundPresets) { preset in
+                if !presets.choices.isEmpty { Divider() }
+                ForEach(presets.choices) { preset in
                     Text(preset.name).tag(CustomCaptureShortcut.BackgroundOverride?.some(.preset(preset.id)))
                 }
             } label: {
@@ -784,16 +721,11 @@ private struct CustomShortcutOutputSection: View {
     private var clipboardRow: some View {
         let defaultLabel = Self.clipboardTitle(settings.clipboardFormat)
         return EditorRow(Text("Clipboard", bundle: .module), fills: false) {
-            Picker(selection: $draft.output.clipboardFormat) {
-                Text("Default (\(defaultLabel))", bundle: .module).tag(ClipboardFormat?.none)
-                Divider()
-                Text("Picture only", bundle: .module).tag(ClipboardFormat?.some(.pictureOnly))
-                Text("File and picture", bundle: .module).tag(ClipboardFormat?.some(.fileAndPicture))
-            } label: {
-                Text("Clipboard", bundle: .module)
-            }
-            .labelsHidden()
-            .fixedSize()
+            OverridePicker(
+                selection: $draft.output.clipboardFormat, label: Text("Clipboard", bundle: .module),
+                inherited: Text("Default (\(defaultLabel))", bundle: .module),
+                choices: [.pictureOnly, .fileAndPicture]
+            ) { Text(verbatim: Self.clipboardTitle($0)) }
         }
     }
 
@@ -809,7 +741,27 @@ private extension ImageExporter.Format {
     var isLossy: Bool { self != .png }
 }
 
-// MARK: - Reusable Tri-State Picker
+// MARK: - Optional overrides
+
+private struct OverridePicker<Value: Hashable>: View {
+    @Binding var selection: Value?
+    let label: Text
+    let inherited: Text
+    let choices: [Value]
+    let title: (Value) -> Text
+
+    var body: some View {
+        Picker(selection: $selection) {
+            inherited.tag(Value?.none)
+            Divider()
+            ForEach(choices, id: \.self) { choice in
+                title(choice).tag(Value?.some(choice))
+            }
+        } label: { label }
+        .labelsHidden()
+        .fixedSize()
+    }
+}
 
 private struct OptionalBoolPicker: View {
     @Binding var selection: Bool?
@@ -817,18 +769,22 @@ private struct OptionalBoolPicker: View {
     let defaultIsOn: Bool
     var onTitle: String = String(localized: "On", bundle: .module)
     var offTitle: String = String(localized: "Off", bundle: .module)
+    var disabledReason: Text?
 
     var body: some View {
         let defaultLabel = defaultIsOn ? onTitle : offTitle
-        Picker(selection: $selection) {
-            Text("Default (\(defaultLabel))", bundle: .module).tag(Bool?.none)
-            Divider()
-            Text(verbatim: onTitle).tag(Bool?.some(true))
-            Text(verbatim: offTitle).tag(Bool?.some(false))
-        } label: {
-            label
+        EditorRow(label, fills: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                OverridePicker(
+                    selection: $selection, label: label,
+                    inherited: Text("Default (\(defaultLabel))", bundle: .module),
+                    choices: [true, false]
+                ) { Text(verbatim: $0 ? onTitle : offTitle) }
+                .disabled(disabledReason != nil)
+                if let disabledReason {
+                    disabledReason.font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
-        .labelsHidden()
-        .fixedSize()
     }
 }

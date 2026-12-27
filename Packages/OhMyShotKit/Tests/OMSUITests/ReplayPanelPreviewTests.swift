@@ -62,11 +62,7 @@ struct ReplayPanelPreviewTests {
             window.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(250))
             if name == "editing-shortcut" {
-                func field(in view: NSView) -> ShortcutRecorderField? {
-                    if let field = view as? ShortcutRecorderField { return field }
-                    return view.subviews.lazy.compactMap { field(in: $0) }.first
-                }
-                let recorder = try #require(field(in: host))
+                let recorder = try #require(replayShortcutField(in: host))
                 #expect(window.makeFirstResponder(recorder))
                 try await Task.sleep(for: .milliseconds(100))
             }

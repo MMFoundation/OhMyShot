@@ -73,18 +73,16 @@ public enum AutomationURLParser {
         }
         let name = (url.host(percentEncoded: false) ?? "").lowercased()
         let runsPreset = name == "run-preset" || name == "custom-shortcut"
-        do {
+        do throws(AutomationURLError) {
             let parameters = try Parameters(url: url, command: name, runsPreset: runsPreset)
             if runsPreset { return .success(.runPreset(try parameters.preset())) }
             return .success(.command(try command(named: name, parameters: parameters)))
-        } catch let error as AutomationURLError {
-            return .failure(error)
         } catch {
-            return .failure(.unknownCommand(name))
+            return .failure(error)
         }
     }
 
-    private static func command(named name: String, parameters p: Parameters) throws -> AutomationCommand {
+    private static func command(named name: String, parameters p: Parameters) throws(AutomationURLError) -> AutomationCommand {
         switch name {
         case "all-in-one":
             return .allInOne(try p.region())
@@ -94,7 +92,7 @@ public enum AutomationURLParser {
             return .capturePreviousArea(action: try p.action())
         case "capture-fullscreen":
             let region = try p.region()
-            guard region.rect == nil else { throw AutomationURLError.invalidParameter(name: "x", value: p.values["x"] ?? "") }
+            guard region.rect == nil else { throw .invalidParameter(name: "x", value: p.values["x"] ?? "") }
             return .captureFullscreen(action: try p.action(), display: region.display, cursor: try p.bool("cursor"))
         case "capture-window":
             return .captureWindow(action: try p.action())
@@ -147,7 +145,7 @@ public enum AutomationURLParser {
         case "show-desktop-icons":
             return .showDesktopIcons
         case "add-quick-access-overlay":
-            guard let file = try p.file() else { throw AutomationURLError.missingParameter("filepath") }
+            guard let file = try p.file() else { throw .missingParameter("filepath") }
             return .addQuickAccessOverlay(file: file)
         case "open-history":
             return .openHistory
@@ -156,7 +154,7 @@ public enum AutomationURLParser {
         case "open-settings":
             return .openSettings(tab: SettingsTab(urlTab: p.values["tab"]))
         default:
-            throw AutomationURLError.unknownCommand(name)
+            throw .unknownCommand(name)
         }
     }
 }
@@ -193,12 +191,12 @@ private struct Parameters {
     }
 
     /// `x`, `y`, `width`, and `height` come as a set or not at all; `display` may come alone.
-    func region() throws -> AutomationRegion {
+    func region() throws(AutomationURLError) -> AutomationRegion {
         let rect = try rectangle()
         var display: Int?
         if let raw = values["display"] {
             guard let number = Int(raw), number >= 1 else {
-                throw AutomationURLError.invalidParameter(name: "display", value: raw)
+                throw .invalidParameter(name: "display", value: raw)
             }
             display = number
         }
@@ -213,52 +211,52 @@ private struct Parameters {
         return seconds
     }
 
-    private func rectangle() throws -> CGRect? {
+    private func rectangle() throws(AutomationURLError) -> CGRect? {
         let names = ["x", "y", "width", "height"]
         let given = names.filter { values[$0] != nil }
         guard !given.isEmpty else { return nil }
         guard given.count == names.count else {
             let missing = names.first { values[$0] == nil } ?? "x"
-            throw AutomationURLError.missingParameter(missing)
+            throw .missingParameter(missing)
         }
         let x = try number("x"), y = try number("y")
         let width = try number("width"), height = try number("height")
-        guard width > 0 else { throw AutomationURLError.invalidParameter(name: "width", value: values["width"] ?? "") }
-        guard height > 0 else { throw AutomationURLError.invalidParameter(name: "height", value: values["height"] ?? "") }
+        guard width > 0 else { throw .invalidParameter(name: "width", value: values["width"] ?? "") }
+        guard height > 0 else { throw .invalidParameter(name: "height", value: values["height"] ?? "") }
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    func action() throws -> CaptureAction? {
+    func action() throws(AutomationURLError) -> CaptureAction? {
         guard let raw = values["action"] else { return nil }
         guard let action = CaptureAction(rawValue: raw.lowercased()) else {
-            throw AutomationURLError.invalidParameter(name: "action", value: raw)
+            throw .invalidParameter(name: "action", value: raw)
         }
         return action
     }
 
     /// An absolute path, optionally starting with `~`. Existence is checked by whoever opens it.
-    func file() throws -> URL? {
+    func file() throws(AutomationURLError) -> URL? {
         guard let raw = values["filepath"] else { return nil }
         let path = (raw as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else {
-            throw AutomationURLError.invalidParameter(name: "filepath", value: raw)
+            throw .invalidParameter(name: "filepath", value: raw)
         }
         return URL(filePath: path).standardizedFileURL
     }
 
-    func bool(_ name: String) throws -> Bool? {
+    func bool(_ name: String) throws(AutomationURLError) -> Bool? {
         guard let raw = values[name] else { return nil }
         switch raw.lowercased() {
         case "true", "1", "yes": return true
         case "false", "0", "no": return false
-        default: throw AutomationURLError.invalidParameter(name: name, value: raw)
+        default: throw .invalidParameter(name: name, value: raw)
         }
     }
 
-    private func number(_ name: String) throws -> CGFloat {
+    private func number(_ name: String) throws(AutomationURLError) -> CGFloat {
         let raw = values[name] ?? ""
         guard let value = Double(raw), value.isFinite else {
-            throw AutomationURLError.invalidParameter(name: name, value: raw)
+            throw .invalidParameter(name: name, value: raw)
         }
         return CGFloat(value)
     }

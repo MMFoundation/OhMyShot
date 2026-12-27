@@ -7,6 +7,39 @@ import OMSOCR
 import OMSUI
 import OSLog
 
+nonisolated enum FormulaPackIssue: Sendable {
+    case missing, disabled, repair
+
+    static func unavailable(enabled: Bool, needsRepair: Bool) -> Self {
+        if !enabled { return .disabled }
+        return needsRepair ? .repair : .missing
+    }
+
+    var message: LocalizedStringResource {
+        switch self {
+        case .missing: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs."
+        case .disabled: "Enable the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs."
+        case .repair: "Repair the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs."
+        }
+    }
+}
+
+private enum TextSelection {
+    case region(CGRect, NSEvent.ModifierFlags, CapturedFrame?)
+    case windows([WindowTarget], NSEvent.ModifierFlags)
+    case cancelled
+
+    init(_ outcome: OverlayController.Outcome) {
+        switch outcome {
+        case .region(let area, _, let modifiers, let frozen): self = .region(area, modifiers, frozen)
+        case .window(let target, let modifiers): self = .windows([target], modifiers)
+        case .windows(let targets, let modifiers): self = .windows(targets, modifiers)
+        case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
+            self = .cancelled
+        }
+    }
+}
+
 /// Capture Text: drag over text, or pick a window, and the text goes to the clipboard, any formula in it as LaTeX while
 /// the formula pack is installed. The selection stays highlighted while the text is read and fades once it is copied, or
 /// goes at once while Settings keep it still; a card with the text is optional. Unlike a screenshot there is no shutter
@@ -39,6 +72,8 @@ final class TextCaptureCoordinator {
     /// What a shortcut that can't run says by the pointer.
     private lazy var notice = CopiedHUD()
     private let selection = TextSelectionSession()
+    enum Purpose { case capture, translateText, translateArea }
+    private var purpose: Purpose = .capture
     private var activeRequest: UUID?
     private var selectingRequest: UUID?
     var hud: TextResultHUD { selection.resultCard }
@@ -52,8 +87,7 @@ final class TextCaptureCoordinator {
     var panel: TextRecognitionWindowController?
     /// Additional OCR panel windows opened for multi-image Share hand-overs so images never clobber one another.
     var extraPanels: [TextRecognitionWindowController] = []
-    /// The last recognition, so the card can switch between kept and joined line breaks.
-    var last: Recognition?
+    var readingState = ReadingState()
     /// The text reader and the model packs installed for it, asked as each reading starts (as each panel opens): the
     /// pack the OCR panel reads with beside Vision (L2 beside L1, Docs/ocr.md › L2 beside L1), the formula pack (Capture
     /// Formula, and the formulas among text; Docs/ocr.md › The formula pack), and the VLM pack (the tables and charts
@@ -78,8 +112,6 @@ final class TextCaptureCoordinator {
     nonisolated static let cloudWait: Duration = .seconds(60)
     /// The cloud model's reading Capture Text waits for, cancelled when another Capture Text starts.
     var waitingForCloud: Task<CloudReading, any Error>?
-    /// Text read but left off the clipboard, which changed while the cloud model read it; the card's Copy puts it there.
-    var uncopied: (text: String, note: String?, selection: CGRect)?
     private let resultSetting: Task<Void, Never>
     /// Cached translation target languages for `TranslationLens`'s quick language switcher.
     private var cachedTranslationTargets: [Locale.Language] = []
@@ -108,6 +140,7 @@ final class TextCaptureCoordinator {
         var cachedLines: [OCRLine]?
         var cachedAnalysis: TextAnalysis?
         var cachedCloud: CloudReading?
+        var cachedCloudModel: CloudModel?
         var recognizedElements: TextRecognitionWindowController.RecognizedElements?
         var secondReadingDone: Bool = false
     }
@@ -117,8 +150,11 @@ final class TextCaptureCoordinator {
         let selection: CGRect
         var joined: Bool
         let copiesToClipboard: Bool
-        /// The card's line under the text: why this Mac's reading was copied instead of the cloud model's.
-        var note: String?
+        let note: String?
+
+        var text: String {
+            TextAssembler.assemble(lines, options: .init(joinsWrappedLines: joined))
+        }
     }
 
     init(settings: SettingsStore, displays: DisplayTopology, capturer: ScreenCapturer, overlay: OverlayController) {
@@ -138,9 +174,7 @@ final class TextCaptureCoordinator {
         lens.onClose = { [weak self] in
             guard let self else { return }
             self.lensOpen = false
-            self.lensRetranslation?.cancel()
-            self.lensRetranslation = nil
-            self.lensGeneration &+= 1
+            self.invalidateLensTranslation()
             self.scheduleTranslatorRelease()
         }
         card.onClose = { [weak self] in self?.scheduleTranslatorRelease() }
@@ -169,13 +203,12 @@ final class TextCaptureCoordinator {
     }
 
     private var usesTranslator: Bool {
-        lensOpen || card.isOpen || panel != nil || !extraPanels.isEmpty || liveTranslationIsActive?() == true
+        purpose != .capture || lensOpen || card.isOpen || panel != nil || !extraPanels.isEmpty || liveTranslationIsActive?() == true
     }
 
     /// Releases idle on-device Translation sessions immediately (e.g. on system sleep, memory pressure, or quit).
     func releaseIdleModels(force: Bool = false) {
-        translatorRelease?.cancel()
-        translatorRelease = nil
+        cancelTranslatorRelease()
         guard force || !usesTranslator else { return }
         Task { [translator] in
             await translator.releaseSessions()
@@ -190,8 +223,7 @@ final class TextCaptureCoordinator {
 
     func cancelInteractiveCapture() {
         let cancelOverlay = selectingRequest != nil && selectingRequest == activeRequest && overlay.isActive
-        activeRequest = nil
-        selectingRequest = nil
+        finishRequest()
         selection.cancel()
         waitingForCloud?.cancel()
         waitingForCloud = nil
@@ -203,14 +235,26 @@ final class TextCaptureCoordinator {
         if cancelOverlay { overlay.cancel() }
     }
 
-    private func beginRequest(_ id: UUID, selecting: Bool) {
+    private func beginRequest(_ id: UUID, selecting: Bool, purpose: Purpose = .capture) {
         cancelInteractiveCapture()
         activeRequest = id
         selectingRequest = selecting ? id : nil
+        self.purpose = purpose
+        if purpose != .capture { cancelTranslatorRelease() }
+        // Retire even a pinned lens before a direct URL or All-In-One capture can suspend.
+        if purpose == .translateArea { closeLens() }
+    }
+
+    private func finishRequest() {
+        activeRequest = nil
+        selectingRequest = nil
+        guard purpose != .capture else { return }
+        purpose = .capture
+        scheduleTranslatorRelease()
     }
 
     func runReading(
-        continuing requestID: UUID? = nil, done: ((String?) -> Void)? = nil,
+        continuing requestID: UUID? = nil, purpose: Purpose = .capture, done: ((String?) -> Void)? = nil,
         _ operation: @escaping @MainActor () async -> Void
     ) async {
         let id = requestID ?? UUID()
@@ -220,7 +264,7 @@ final class TextCaptureCoordinator {
             return
         }
         guard requestID == nil || activeRequest == id else { done?(nil); return }
-        if requestID == nil { beginRequest(id, selecting: false) }
+        if requestID == nil { beginRequest(id, selecting: false, purpose: purpose) }
         await withTaskCancellationHandler {
             guard !Task.isCancelled, activeRequest == id else { done?(nil); return }
             await selection.run { [self] in
@@ -231,32 +275,34 @@ final class TextCaptureCoordinator {
             Task { @MainActor [weak self] in self?.cancelInteractiveCapture(requestID: id) }
         }
         guard activeRequest == id else { return }
-        if Task.isCancelled { cancelInteractiveCapture(requestID: id) } else { activeRequest = nil }
+        if Task.isCancelled { cancelInteractiveCapture(requestID: id) } else { finishRequest() }
     }
 
     var onTextRecognized: (() -> Void)?
 
-    /// Where Quick Access's cards stand, for the result card to keep clear of in the bottom-left corner.
-    var cardsInTheWay: () -> CGRect? {
-        get { hud.cardsInTheWay }
-        set { hud.cardsInTheWay = newValue }
+    private func captureFailed() {
+        clearResultCard()
+        highlight.finish(copied: nil, announces: true, announcement: String(localized: "The capture failed."))
+    }
+
+    func clearResultCard() {
+        readingState = ReadingState()
+        hud.dismiss()
     }
 
     /// Shows a result card by `selection`. The Close text card choice applies to a card the user asked for (Show the
     /// copied text); one shown only to say something (a note, or text left off the clipboard) keeps its own time.
     func presentCard(_ state: TextResultHUD.State, near selection: CGRect, note: String? = nil, openInPanel: (() -> Void)? = nil) {
+        if state == .empty || state == .noFormula { readingState = ReadingState() }
         hud.setPanelAction(openInPanel, showsResult: settings.showTextResult)
         hud.show(state, near: selection, position: settings.textResultPosition,
                  closeAfter: settings.showTextResult ? settings.textResultCloseAfter : nil, note: note,
                  canOpenInPanel: openInPanel != nil)
     }
 
-    private func panelAction(for snapshot: CapturedSnapshot) -> () -> Void {
-        { [weak self] in self?.openPanel(snapshot) }
-    }
-
     func openInPanel(for snapshot: CapturedSnapshot) -> (() -> Void)? {
-        settings.showTextResult ? panelAction(for: snapshot) : nil
+        guard settings.showTextResult else { return nil }
+        return { [weak self] in self?.openPanel(snapshot) }
     }
 
     /// Shows the overlay for text. `joinLines` joins the lines of each paragraph. `opensInWindow` overrides
@@ -272,10 +318,9 @@ final class TextCaptureCoordinator {
         let defaultOpensInWindow = opensInWindow ?? settings.captureTextOpensInWindow
         // The model loads while the person selects, which hides its first-use cost.
         let pipeline = pipeline
-        warmup?.cancel()
         warmup = Task {
             let probe = LatencyProbe("ocr.prewarm")
-            await pipeline.prewarm()
+            guard await pipeline.prewarm(), !Task.isCancelled else { probe.discard(); return }
             probe.end()
         }
         overlay.freezesScreen = settings.freezeScreen
@@ -286,39 +331,30 @@ final class TextCaptureCoordinator {
             selectingRequest = nil
             warmup?.cancel()
             warmup = nil
-            switch outcome {
-            case .region(let rect, _, let modifiers, let frozen):
+            switch TextSelection(outcome) {
+            case .region(let rect, let modifiers, let frozen):
                 if defaultOpensInWindow != modifiers.contains(.option) {
-                    activeRequest = nil
+                    finishRequest()
                     done?(nil)
                     Task { await self.openPanel(region: rect, frozen: frozen, allowsCloud: allowsCloud) }
                 } else {
                     highlight.show(rect)
                     Task { await self.recognize(region: rect, frozen: frozen, joinLines: joinLines, allowsCloud: allowsCloud, requestID: requestID, done: done) }
                 }
-            case .window(let target, let modifiers):
-                if defaultOpensInWindow != modifiers.contains(.option) {
-                    activeRequest = nil
-                    done?(nil)
-                    Task { await self.openPanel(windows: [target], allowsCloud: allowsCloud) }
-                } else {
-                    highlight.show(target.frame)
-                    Task { await self.recognize(windows: [target], joinLines: joinLines, allowsCloud: allowsCloud, requestID: requestID, done: done) }
-                }
             case .windows(let targets, let modifiers):
                 if defaultOpensInWindow != modifiers.contains(.option) {
-                    activeRequest = nil
+                    finishRequest()
                     done?(nil)
                     Task { await self.openPanel(windows: targets, allowsCloud: allowsCloud) }
                 } else if let union = targets.combinedFrame {
                     highlight.show(union)
                     Task { await self.recognize(windows: targets, joinLines: joinLines, allowsCloud: allowsCloud, requestID: requestID, done: done) }
                 } else {
-                    activeRequest = nil
+                    finishRequest()
                     done?(nil)
                 }
-            case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
-                activeRequest = nil
+            case .cancelled:
+                finishRequest()
                 done?(nil)
             }
         }
@@ -339,7 +375,7 @@ final class TextCaptureCoordinator {
         requestID: UUID? = nil, done: ((String?) -> Void)? = nil
     ) async {
         await runReading(continuing: requestID, done: done) { [self] in
-            highlight.show(rect)
+            if requestID == nil { highlight.show(rect) }
             do {
                 let frame = try await capture(rect, frozen: frozen)
                 try Task.checkCancellation()
@@ -351,7 +387,7 @@ final class TextCaptureCoordinator {
             } catch {
                 guard !Task.isCancelled else { done?(nil); return }
                 Log.capture.error("Capture Text failed to capture: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: !settings.showTextResult)
+                captureFailed()
                 done?(nil)
             }
         }
@@ -366,7 +402,7 @@ final class TextCaptureCoordinator {
         guard let area = targets.combinedFrame else { done?(nil); return }
         let joinLines = joinLines ?? !settings.textRecognitionKeepsLineBreaks
         await runReading(continuing: requestID, done: done) { [self] in
-            highlight.show(area)
+            if requestID == nil { highlight.show(area) }
             do {
                 let frame = try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
                 try Task.checkCancellation()
@@ -377,7 +413,7 @@ final class TextCaptureCoordinator {
             } catch {
                 guard !Task.isCancelled else { done?(nil); return }
                 Log.capture.error("Capture Text failed to capture the windows: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: !settings.showTextResult)
+                captureFailed()
                 done?(nil)
             }
         }
@@ -437,28 +473,32 @@ final class TextCaptureCoordinator {
 
     // MARK: Capture Formula
 
-    /// Capture Formula: drag over a formula, or pick a window, and its LaTeX goes to the clipboard, as it is (no `$`
-    /// around it). The selection stays highlighted while the formula pack reads it in the text reader, on the CPU, and
-    /// fades once the LaTeX is copied; the card, when it is on, shows it. Option held as the drag ends opens the area
-    /// in the OCR panel instead, its text with each formula in it as LaTeX. Without the pack there is nothing to read
-    /// with: a notice by the pointer says which pack. `done` is told the raw LaTeX, or nil. Scripted checks leave the clipboard alone
-    /// (`copiesToClipboard`) and choose whether the screen freezes (`freezes`, else Settings').
+    private func formulaReader() -> (TextReaderPacks.Installed, URL)? {
+        let enabled = settings.isModelPackEnabled(ModelPackCatalog.ppFormulaNetPlusL.id)
+        let reader = enabled ? readers?() : nil
+        guard let reader, let pack = reader.formula else {
+            let issue = FormulaPackIssue.unavailable(enabled: enabled, needsRepair: reader?.formulaNeedsRepair == true)
+            Log.capture.error("Capture Formula unavailable: \(String(describing: issue), privacy: .public)")
+            clearResultCard()
+            notice.show(String(localized: issue.message), near: NSEvent.mouseLocation)
+            return nil
+        }
+        return (reader, pack)
+    }
+
+    /// Capture Formula uses the chosen delimiters for the clipboard and card. `done` gets raw LaTeX or nil.
+    /// Hold Option when finishing the selection to open it in the OCR panel. A notice explains how to get
+    /// an unavailable pack ready. Scripted checks can skip copying and override whether the screen freezes.
     func captureFormula(
         copiesToClipboard: Bool = true, freezes: Bool? = nil, allowsCloud: Bool = true, requestID: UUID = UUID(),
         done: ((String?) -> Void)? = nil
     ) {
         guard !overlay.isActive else { done?(nil); return }
-        guard let reader = readers?(), let formulaPack = reader.formula else {
-            Log.capture.error("Capture Formula needs the formula pack, which isn't installed")
-            notice.show(String(localized: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs."), near: NSEvent.mouseLocation)
-            done?(nil)
-            return
-        }
+        guard let (reader, formulaPack) = formulaReader() else { done?(nil); return }
         beginRequest(requestID, selecting: true)
         // Load the formula pack into the warm helper while the person drags, hiding model-load latency on the first
         // capture or after idle eviction.
         if !TextReaderTool.hasWarmWorker(forFormula: formulaPack, helper: reader.helper) {
-            formulaWarmup?.cancel()
             formulaWarmup = Task {
                 try? await TextReaderTool.prewarm(formula: formulaPack, helper: reader.helper)
             }
@@ -467,31 +507,21 @@ final class TextCaptureCoordinator {
         overlay.begin(mode: .area, purpose: .text) { [weak self] outcome in
             guard let self, activeRequest == requestID else { done?(nil); return }
             selectingRequest = nil
-            switch outcome {
-            case .region(let rect, _, let modifiers, let frozen) where modifiers.contains(.option):
-                activeRequest = nil
+            switch TextSelection(outcome) {
+            case .region(let rect, let modifiers, let frozen) where modifiers.contains(.option):
+                finishRequest()
                 done?(nil)
                 Task { await self.openPanel(region: rect, frozen: frozen, allowsCloud: allowsCloud) }
-            case .window(let target, let modifiers) where modifiers.contains(.option):
-                activeRequest = nil
-                done?(nil)
-                Task { await self.openPanel(windows: [target], allowsCloud: allowsCloud) }
-            case .region(let rect, _, _, let frozen):
+            case .region(let rect, _, let frozen):
                 highlight.show(rect)
                 Task {
                     await self.readFormula(region: rect, frozen: frozen, copiesToClipboard: copiesToClipboard,
                                            allowsCloud: allowsCloud, requestID: requestID, done: done)
                 }
-            case .window(let target, _):
-                highlight.show(target.frame)
-                Task {
-                    await self.readFormula(windows: [target], copiesToClipboard: copiesToClipboard,
-                                           allowsCloud: allowsCloud, requestID: requestID, done: done)
-                }
             case .windows(let targets, let modifiers):
                 if let union = targets.combinedFrame {
                     if modifiers.contains(.option) {
-                        activeRequest = nil
+                        finishRequest()
                         done?(nil)
                         Task { await self.openPanel(windows: targets, allowsCloud: allowsCloud) }
                     } else {
@@ -504,13 +534,13 @@ final class TextCaptureCoordinator {
                 } else {
                     formulaWarmup?.cancel()
                     formulaWarmup = nil
-                    activeRequest = nil
+                    finishRequest()
                     done?(nil)
                 }
-            case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
+            case .cancelled:
                 formulaWarmup?.cancel()
                 formulaWarmup = nil
-                activeRequest = nil
+                finishRequest()
                 done?(nil)
             }
         }
@@ -524,7 +554,10 @@ final class TextCaptureCoordinator {
         requestID: UUID? = nil, done: ((String?) -> Void)? = nil
     ) async {
         await runReading(continuing: requestID, done: done) { [self] in
-            highlight.show(rect)
+            if requestID == nil {
+                guard formulaReader() != nil else { done?(nil); return }
+                highlight.show(rect)
+            }
             do {
                 let frame = try await capture(rect, frozen: frozen)
                 try Task.checkCancellation()
@@ -532,7 +565,7 @@ final class TextCaptureCoordinator {
             } catch {
                 guard !Task.isCancelled else { done?(nil); return }
                 Log.capture.error("Capture Formula failed to capture: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: !settings.showTextResult, formula: true)
+                captureFailed()
                 done?(nil)
             }
         }
@@ -544,7 +577,6 @@ final class TextCaptureCoordinator {
     ) async {
         guard let area = targets.combinedFrame else { done?(nil); return }
         await runReading(continuing: requestID, done: done) { [self] in
-            highlight.show(area)
             do {
                 let frame = try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
                 try Task.checkCancellation()
@@ -552,7 +584,7 @@ final class TextCaptureCoordinator {
             } catch {
                 guard !Task.isCancelled else { done?(nil); return }
                 Log.capture.error("Capture Formula failed to capture the windows: \(error.localizedDescription, privacy: .public)")
-                highlight.finish(copied: nil, announces: !settings.showTextResult, formula: true)
+                captureFailed()
                 done?(nil)
             }
         }
@@ -562,11 +594,13 @@ final class TextCaptureCoordinator {
     /// pointer.
     func readFormula(fileAt url: URL, copiesToClipboard: Bool = true, done: ((String?) -> Void)? = nil) async {
         await runReading(done: done) { [self] in
+            guard formulaReader() != nil else { done?(nil); return }
             let loaded = await Self.load(.file(url), fallbackScale: 1)
             guard !Task.isCancelled else { done?(nil); return }
             guard let loaded else {
                 Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to read its formula")
-                highlight.finish(copied: nil, announces: true, formula: true)
+                clearResultCard()
+                highlight.finish(copied: nil, announces: true, announcement: String(localized: "The image couldn’t be read."))
                 done?(nil)
                 return
             }
@@ -584,13 +618,8 @@ final class TextCaptureCoordinator {
             image: image, scale: capturedScale, source: String(localized: "Screen Area"), place: nil, allowsCloud: allowsCloud
         )
         var showsCard: Bool { settings.showTextResult }
-        guard let reader = readers?(), let pack = reader.formula else {
-            highlight.finish(copied: nil, announces: !showsCard, formula: true)
-            if showsCard { presentCard(.noFormula, near: selection, openInPanel: openInPanel(for: snapshot)) }
-            done?(nil)
-            return
-        }
         let probe = LatencyProbe("ocr.formula")
+        defer { probe.discard() }
         let started = ContinuousClock.now
         // If selection prewarming is almost finished, let it park its warm worker so this reading reuses it instead of
         // spawning a competing cold helper.
@@ -603,23 +632,29 @@ final class TextCaptureCoordinator {
             }
             guard !Task.isCancelled else { done?(nil); return }
         }
+        // The user can disable or remove a pack between picking the area and the end of prewarming.
+        guard let (reader, pack) = formulaReader() else {
+            highlight.hide()
+            done?(nil)
+            return
+        }
         let formula = await Self.formula(in: image, pack: pack, helper: reader.helper, onInvalidPack: reader.onInvalidPack)
-        probe.end()
         // Escape stopped it: the highlight has gone, and nothing is said.
         guard !Task.isCancelled else { done?(nil); return }
+        if formula != nil { probe.end() }
         guard let formula, formula.isFormula else {
             Log.capture.notice("Capture Formula found no formula (\(formula?.ended.rawValue ?? "failed", privacy: .public)) in \(String(describing: ContinuousClock.now - started), privacy: .public)")
             highlight.finish(copied: nil, announces: !showsCard, formula: true)
             if showsCard { presentCard(.noFormula, near: selection, openInPanel: openInPanel(for: snapshot)) }
+            else { clearResultCard() }
             done?(nil)
             return
         }
         onTextRecognized?()
         let formatted = settings.formulaDelimiter.wrap(formula.latex)
-        if copiesToClipboard { copy(formatted) }
-        highlight.finish(copied: formatted, announces: !showsCard, formula: true)
-        Log.capture.notice("Capture Formula \(copiesToClipboard ? "copied" : "read", privacy: .public) \(formatted.count, privacy: .public) characters of LaTeX in \(String(describing: ContinuousClock.now - started), privacy: .public)")
-        if showsCard { presentCard(.copiedFormula(latex: formatted), near: selection, openInPanel: openInPanel(for: snapshot)) }
+        let result = ReadingResult(text: formatted, selection: selection, note: nil, formula: true)
+        finishReading(result, snapshot: snapshot, copiesToClipboard: copiesToClipboard, showsCard: showsCard)
+        Log.capture.notice("Capture Formula read \(formatted.count, privacy: .public) characters of LaTeX in \(String(describing: ContinuousClock.now - started), privacy: .public)")
         done?(formula.latex)
     }
 
@@ -635,16 +670,9 @@ final class TextCaptureCoordinator {
     /// Option held when the drag ends opens the OCR panel, translated, instead.
     func translateArea(allowsCloud: Bool = true) {
         guard !overlay.isActive else { return }
-        cancelTranslatorRelease()
         let requestID = UUID()
-        beginRequest(requestID, selecting: true)
-        lensRetranslation?.cancel()
-        lensRetranslation = nil
-        lensGeneration &+= 1
-        lensOpen = false
-        lens.close(animated: false)
+        beginRequest(requestID, selecting: true, purpose: .translateArea)
         let pipeline = pipeline
-        warmup?.cancel()
         warmup = Task { await pipeline.prewarm() }
         overlay.freezesScreen = settings.freezeScreen
         overlay.begin(mode: .area, purpose: .text) { [weak self] outcome in
@@ -652,17 +680,12 @@ final class TextCaptureCoordinator {
             selectingRequest = nil
             warmup?.cancel()
             warmup = nil
-            switch outcome {
-            case .region(let rect, _, let modifiers, let frozen):
+            switch TextSelection(outcome) {
+            case .region(let rect, let modifiers, let frozen):
                 highlight.show(rect)
                 Task {
                     await self.translate(region: rect, frozen: frozen, inPanel: modifiers.contains(.option),
                                          allowsCloud: allowsCloud, requestID: requestID)
-                }
-            case .window(let target, let modifiers):
-                highlight.show(target.frame)
-                Task {
-                    await self.translate(windows: [target], inPanel: modifiers.contains(.option), allowsCloud: allowsCloud, requestID: requestID)
                 }
             case .windows(let targets, let modifiers):
                 if let union = targets.combinedFrame {
@@ -671,11 +694,10 @@ final class TextCaptureCoordinator {
                         await self.translate(windows: targets, inPanel: modifiers.contains(.option), allowsCloud: allowsCloud, requestID: requestID)
                     }
                 } else {
-                    activeRequest = nil
+                    finishRequest()
                 }
-            case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
-                activeRequest = nil
-                break
+            case .cancelled:
+                finishRequest()
             }
         }
     }
@@ -683,13 +705,13 @@ final class TextCaptureCoordinator {
     func translate(
         region rect: CGRect, frozen: CapturedFrame? = nil, inPanel: Bool = false, allowsCloud: Bool = false, requestID: UUID? = nil
     ) async {
-        await runReading(continuing: requestID) { [self] in
-            highlight.show(rect)
+        await runReading(continuing: requestID, purpose: .translateArea) { [self] in
+            if requestID == nil { highlight.show(rect) }
             do {
                 let frame = try await capture(rect, frozen: frozen)
                 try Task.checkCancellation()
-                await translate(frame.image, scale: Self.scale(of: frame), over: rect, source: String(localized: "Screen Area"),
-                                inPanel: inPanel, allowsCloud: allowsCloud)
+                await translateImage(frame.image, scale: Self.scale(of: frame), over: rect, source: String(localized: "Screen Area"),
+                                     inPanel: inPanel, allowsCloud: allowsCloud)
             } catch {
                 guard !Task.isCancelled else { return }
                 Log.capture.error("Translate Area failed to capture: \(error.localizedDescription, privacy: .public)")
@@ -700,12 +722,13 @@ final class TextCaptureCoordinator {
 
     func translate(windows targets: [WindowTarget], inPanel: Bool = false, allowsCloud: Bool = false, requestID: UUID? = nil) async {
         guard let area = targets.combinedFrame else { return }
-        await runReading(continuing: requestID) { [self] in
+        await runReading(continuing: requestID, purpose: .translateArea) { [self] in
+            if requestID == nil { highlight.show(area) }
             do {
                 let frame = try await capturer.captureWindows(targets, shadow: false, layout: displays.layout)
                 try Task.checkCancellation()
-                await translate(frame.image, scale: Self.scale(of: frame), over: area, source: targets.ownerNames,
-                                inPanel: inPanel, allowsCloud: allowsCloud)
+                await translateImage(frame.image, scale: Self.scale(of: frame), over: area, source: targets.ownerNames,
+                                     inPanel: inPanel, allowsCloud: allowsCloud)
             } catch {
                 guard !Task.isCancelled else { return }
                 Log.capture.error("Translate Area failed to capture the windows: \(error.localizedDescription, privacy: .public)")
@@ -718,11 +741,7 @@ final class TextCaptureCoordinator {
     /// translated (a language still to download, text already in the target, code), the area opens in
     /// the OCR panel, translated, which says why and offers a download or another language: a beep alone
     /// said nothing anyone could act on.
-    func translate(_ image: CGImage, scale: CGFloat, over frame: CGRect, source: String, inPanel: Bool, allowsCloud: Bool = false) async {
-        cancelTranslatorRelease()
-        lensRetranslation?.cancel()
-        lensRetranslation = nil
-        lensGeneration &+= 1
+    private func translateImage(_ image: CGImage, scale: CGFloat, over frame: CGRect, source: String, inPanel: Bool, allowsCloud: Bool) async {
         let place = AppTextPlace(frame: frame, scale: scale)
         if inPanel {
             highlight.hide()
@@ -730,6 +749,7 @@ final class TextCaptureCoordinator {
             return
         }
         let probe = LatencyProbe("ocr.translate-area")
+        defer { probe.discard() }
         do {
             async let targetOptionsTask = availableTranslationTargets()
             let lines = try await pipeline.recognize(image).lines
@@ -754,14 +774,15 @@ final class TextCaptureCoordinator {
         probe: LatencyProbe?, isInitial: Bool, overrideTargetIdentifier: String? = nil
     ) async {
         let generation = lensGeneration
+        // Initial reads are owned and cancelled by runReading. Only a language switch belongs to an existing lens.
+        var canPresent: Bool { isInitial || (lensGeneration == generation && lens.onOpenInPanel != nil) }
         let targetIdentifier = overrideTargetIdentifier ?? settings.translationTarget
         let target: Locale.Language? = targetIdentifier.isEmpty ? nil : Locale.Language(identifier: targetIdentifier)
         // A change of language that fails opens the area in the panel, in that language, which says why and offers
         // Try Again or the download: a beep under a lens still in the old language said nothing.
         func openPanelInstead() {
             if let overrideTargetIdentifier { settings.translationTarget = overrideTargetIdentifier }
-            lensOpen = false
-            lens.close(animated: false)
+            if isInitial { highlight.hide() } else { closeLens() }
             openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
         }
         do {
@@ -769,27 +790,18 @@ final class TextCaptureCoordinator {
             let (outcome, translatedBy, failedWith) = try await translation(of: units, to: target, allowsCloud: allowsCloud)
             // Escape stopped it (the highlight has gone): nothing is laid over the area, nor the panel opened.
             try Task.checkCancellation()
-            guard lensGeneration == generation else { return }
-            if !isInitial, lens.onOpenInPanel == nil { return }
+            guard canPresent else { return }
             guard !outcome.translations.isEmpty else {
-                if let overrideTargetIdentifier {
-                    settings.translationTarget = overrideTargetIdentifier
-                }
                 let skipped = Dictionary(grouping: units.compactMap(\.skip), by: { "\($0)" }).map { "\($1.count) \($0)" }.sorted().joined(separator: ", ")
                 Log.capture.notice("Translate Area translated nothing into \(outcome.target.minimalIdentifier, privacy: .public): \(units.count, privacy: .public) units, skipped \(skipped, privacy: .public), \(outcome.inTarget.count, privacy: .public) already in it, to download \(outcome.needsDownload.map(\.minimalIdentifier), privacy: .public); opening the panel")
-                if isInitial { highlight.hide() } else {
-                    lensOpen = false
-                    lens.close(animated: false)
-                }
-                openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
+                openPanelInstead()
                 return
             }
             let rendering = await TranslationOverlay.render(
                 image, lines: lines, units: units, translations: outcome.translations, language: outcome.target, scale: scale
             )
             try Task.checkCancellation()
-            guard lensGeneration == generation else { return }
-            if !isInitial, lens.onOpenInPanel == nil { return }
+            guard canPresent else { return }
             guard let rendering else {
                 if isInitial {
                     highlight.finish(copied: nil, announces: true)
@@ -804,32 +816,32 @@ final class TextCaptureCoordinator {
             probe?.end()
             if isInitial { onTextRecognized?() }
             let (text, translated) = Translator.text(of: units, outcome)
-            let options = resolvedTargetOptions(base: targetOptions)
+            // The choice on this image (including Automatic) may differ from Settings by now.
+            let displayedTarget = target.map(Translator.identifier(of:)) ?? ""
+            let options = resolvedTargetOptions(base: targetOptions, current: displayedTarget)
             lens.saveDirectory = settings.exportDirectory
             lensOpen = true
             lens.show(
                 rendering.image, original: image, scale: scale, over: frame, text: text, translated: translated,
                 language: Translator.identifier(of: outcome.target), summary: Self.lensSummary(of: outcome, translatedBy: translatedBy),
                 shortened: !rendering.truncated.isEmpty, needsDownload: !outcome.needsDownload.isEmpty, cloudFailure: failedWith,
-                targetLanguage: settings.translationLanguage,
+                targetLanguage: target,
                 availableTargetLanguages: options,
                 preservePinned: !isInitial,
                 onChangeTargetLanguage: { [weak self] identifier in
                     self?.changeLensTargetLanguage(
-                        to: identifier, image: image, lines: lines, units: units,
+                        to: identifier, from: displayedTarget, image: image, lines: lines, units: units,
                         scale: scale, over: frame, source: source, place: place, targetOptions: targetOptions, allowsCloud: allowsCloud
                     )
                 }
             )
             lens.onOpenInPanel = { [weak self] in
-                self?.lensRetranslation?.cancel()
-                self?.lensRetranslation = nil
                 self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines, allowsCloud: allowsCloud)
             }
             if isInitial { highlight.hide() }
             Log.capture.notice("Translate Area translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(translatedBy != nil ? "translated" : failedWith != nil ? "failed" : "none", privacy: .public)), \(rendering.truncated.count, privacy: .public) shortened")
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, canPresent else { return }
             Log.capture.error("Translate Area failed: \(String(describing: error), privacy: .public)")
             if isInitial {
                 highlight.finish(copied: nil, announces: true)
@@ -860,20 +872,26 @@ final class TextCaptureCoordinator {
     /// The lens's summary: "English → Chinese, Simplified", and "· Claude" after it when the cloud model translated it.
     private static func lensSummary(of outcome: Translator.Outcome, translatedBy model: String?) -> String {
         let sources = ListFormatter.localizedString(byJoining: outcome.sources.map { Translator.name(of: $0) })
-        let summary = "\(sources) → \(Translator.name(of: outcome.target))"
+        let target = Translator.name(of: outcome.target)
+        let summary = sources.isEmpty ? target : "\(sources) → \(target)"
         return model.map { "\(summary) · \($0)" } ?? summary
     }
 
     private func changeLensTargetLanguage(
-        to identifier: String, image: CGImage, lines: [OCRLine], units: [TranslationUnit],
+        to identifier: String, from displayed: String, image: CGImage, lines: [OCRLine], units: [TranslationUnit],
         scale: CGFloat, over frame: CGRect, source: String, place: AppTextPlace,
         targetOptions: [(id: String, name: String)], allowsCloud: Bool
     ) {
-        guard identifier != settings.translationTarget else { return }
-        lensRetranslation?.cancel()
-        lensGeneration &+= 1
+        guard lensOpen else { return }
+        invalidateLensTranslation()
+        // Choosing the displayed language while a different one is pending just cancels the switch.
+        guard identifier != displayed else {
+            lens.setTranslating(false)
+            return
+        }
         lens.setTranslating(true)
         lensRetranslation = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             await self?.presentTranslation(
                 image: image, lines: lines, units: units, scale: scale, over: frame,
                 source: source, place: place, targetOptions: targetOptions, allowsCloud: allowsCloud, probe: nil, isInitial: false,
@@ -896,9 +914,8 @@ final class TextCaptureCoordinator {
         return cachedTranslationTargets
     }
 
-    private func resolvedTargetOptions(base: [(id: String, name: String)]) -> [(id: String, name: String)] {
+    private func resolvedTargetOptions(base: [(id: String, name: String)], current: String) -> [(id: String, name: String)] {
         var options = base
-        let current = settings.translationTarget
         if !current.isEmpty, !options.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
             let language = Locale.Language(identifier: current)
             options.insert((id: Translator.identifier(of: language), name: Translator.name(of: language)), at: 0)
@@ -921,11 +938,9 @@ final class TextCaptureCoordinator {
     /// holds the card, the text goes into it where it is.
     func translateText() {
         guard !overlay.isActive else { return }
-        cancelTranslatorRelease()
         let requestID = UUID()
-        beginRequest(requestID, selecting: true)
+        beginRequest(requestID, selecting: true, purpose: .translateText)
         let pipeline = pipeline
-        warmup?.cancel()
         warmup = Task { await pipeline.prewarm() }
         overlay.freezesScreen = settings.freezeScreen
         overlay.begin(mode: .area, purpose: .text) { [weak self] outcome in
@@ -935,18 +950,16 @@ final class TextCaptureCoordinator {
             warmup = nil
             let pointer = NSEvent.mouseLocation
             let picked: TextToTranslate?
-            switch outcome {
-            case .region(let rect, _, _, let frozen):
+            switch TextSelection(outcome) {
+            case .region(let rect, _, let frozen):
                 picked = TextToTranslate(area: rect, source: String(localized: "Screen Area")) { try await self.capture(rect, frozen: frozen) }
-            case .window(let target, _):
-                picked = textToTranslate(in: [target])
             case .windows(let targets, _):
                 picked = textToTranslate(in: targets)
-            case .annotated, .color, .record, .scroll, .allInOne, .allInOneWindows, .allInOneWindowSnapshots, .cancelled:
+            case .cancelled:
                 picked = nil
             }
             guard let picked else {
-                activeRequest = nil
+                finishRequest()
                 return
             }
             highlight.show(picked.area)
@@ -970,8 +983,8 @@ final class TextCaptureCoordinator {
             do {
                 let frame = try await picked.capture()
                 try Task.checkCancellation()
-                cancelTranslatorRelease()
                 let probe = LatencyProbe("ocr.translate-text")
+                defer { probe.discard() }
                 async let targets = translationTargets()
                 let lines = try await pipeline.recognize(frame.image).lines
                 try Task.checkCancellation()
@@ -1009,7 +1022,7 @@ final class TextCaptureCoordinator {
         let scale = Self.scale(of: frame)
         let source = picked.source
         let place = AppTextPlace(frame: picked.area, scale: scale)
-        let openInWindow: () -> Void = { [weak self] in
+        let openInWindow: () -> TextRecognitionWindowController? = { [weak self] in
             self?.openPanel(image: image, scale: scale, source: source, translating: true, place: place, cachedLines: lines)
         }
         card.show(
@@ -1019,10 +1032,9 @@ final class TextCaptureCoordinator {
                 return try await cardTranslation(of: text, readAs: read, from: from, to: into)
             },
             onChangeTarget: { [weak self] identifier in self?.settings.translationTarget = identifier },
-            openInWindow: openInWindow,
-            download: { [weak self] language, target, finished in
-                openInWindow()
-                guard let panel = self?.panel else { return finished(false) }
+            openInWindow: { _ = openInWindow() },
+            download: { language, target, finished in
+                guard let panel = openInWindow() else { return finished(false) }
                 panel.downloadLanguages(from: language, to: target, then: finished)
             }
         )
@@ -1034,7 +1046,9 @@ final class TextCaptureCoordinator {
     private func cardTranslation(
         of text: String, readAs read: [TranslationUnit], from source: Locale.Language?, to target: Locale.Language?
     ) async throws -> TranslationCard.Result {
+        try Task.checkCancellation()
         cancelTranslatorRelease()
+        defer { scheduleTranslatorRelease() }
         let units = TranslationUnits.lines(of: text, read: read)
         let (outcome, translatedBy, failedWith) = try await translation(of: units, to: target, from: source, allowsCloud: true)
         Log.capture.notice("Translate Text translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) lines into \(outcome.target.minimalIdentifier, privacy: .public) (cloud: \(translatedBy != nil ? "translated" : failedWith != nil ? "failed" : "none", privacy: .public))")
@@ -1046,14 +1060,24 @@ final class TextCaptureCoordinator {
     #if DEBUG
     func revealLensControls() { lens.revealControls() }
 
-    func closeLens() {
-        lensOpen = false
+    func translate(_ image: CGImage, scale: CGFloat, over frame: CGRect, source: String, inPanel: Bool, allowsCloud: Bool = false) async {
+        await runReading(purpose: .translateArea) { [self] in
+            await translateImage(image, scale: scale, over: frame, source: source, inPanel: inPanel, allowsCloud: allowsCloud)
+        }
+    }
+    #endif
+
+    private func invalidateLensTranslation() {
         lensRetranslation?.cancel()
         lensRetranslation = nil
         lensGeneration &+= 1
+    }
+
+    func closeLens() {
+        lensOpen = false
+        invalidateLensTranslation()
         lens.close(animated: false)
     }
-    #endif
 
     /// The terminals whose windows keep their text as the program printed it: a listing in columns there (`ls -l`) isn't
     /// read as a table, which the layout model takes it for (Docs/ocr.md › The VLM pack).
@@ -1131,6 +1155,7 @@ final class TextCaptureCoordinator {
     #if DEBUG
     /// Shows the card in a given state with sample text, for screenshots of the card itself.
     func previewCard(_ state: String, near selection: CGRect) {
+        readingState = ReadingState()
         switch state {
         case "highlight":
             highlight.show(selection)

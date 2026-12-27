@@ -19,9 +19,14 @@ struct CalendarEventTests {
         #expect(CalendarEvent.hasTime("March 14, 3:30 PM"))
         #expect(CalendarEvent.hasTime("15：30"))
         #expect(CalendarEvent.hasTime("10 a.m. tomorrow"))
+        #expect(CalendarEvent.hasTime("March 14 at 7pm"))
+        #expect(CalendarEvent.hasTime("10a.m. tomorrow"))
+        #expect(CalendarEvent.hasTime("March 14 at 8P.M."))
+        #expect(CalendarEvent.hasTime("March 14 at 11 AM"))
         #expect(CalendarEvent.hasTime("3月14日下午3点"))
         #expect(!CalendarEvent.hasTime("March 14"))
         #expect(!CalendarEvent.hasTime("Amsterdam, 14 March"))
+        #expect(!CalendarEvent.hasTime("14Amsterdam"))
     }
 
     /// Named after the line the date is on, trimmed; timed when the date's text has a time.
@@ -66,6 +71,29 @@ struct CalendarEventTests {
         #expect(losAngeles.contains("\r\nDTSTART;VALUE=DATE:20260314\r\nDTEND;VALUE=DATE:20260315\r\n"))
         // The stamp is UTC wherever the Mac is.
         #expect(losAngeles.contains("\r\nDTSTAMP:20260102T030405Z\r\n"))
+    }
+
+    @Test func anAllDayEventEndsOnTheNextLocalDateAcrossClockChanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, day, hour, minute, start, end) in [
+            (3, 7, 23, 30, "20260307", "20260308"),
+            (3, 8, 0, 0, "20260308", "20260309"),
+            (11, 1, 0, 0, "20261101", "20261102"),
+            (11, 2, 0, 0, "20261102", "20261103"),
+        ] {
+            let date = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute)))
+            let file = CalendarEvent(title: "Visit", date: date, hasTime: false).iCalendar(timeZone: calendar.timeZone)
+            #expect(file.contains("\r\nDTSTART;VALUE=DATE:\(start)\r\nDTEND;VALUE=DATE:\(end)\r\n"))
+        }
+        let beforeJump = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 1, minute: 30)))
+        let timed = CalendarEvent(title: "Call", date: beforeJump, hasTime: true).iCalendar(timeZone: calendar.timeZone)
+        #expect(timed.contains("\r\nDTSTART:20260308T093000Z\r\nDTEND:20260308T103000Z\r\n"))
+    }
+
+    @Test func allTitleLineBreaksAreEscapedOnce() {
+        let file = CalendarEvent(title: "A\rB\r\nC\nD\\n,E;F", date: afternoon, hasTime: false).iCalendar()
+        #expect(file.contains("\r\nSUMMARY:A\\nB\\nC\\nD\\\\n\\,E\\;F\r\n"))
     }
 
     @Test func onlyWebLinksOpenFromACode() {

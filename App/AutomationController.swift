@@ -7,37 +7,6 @@ import OSLog
 
 /// Receives URL-scheme commands, checks who sent them, and hands approved ones to the app.
 final class AutomationController {
-    /// Optional dedicated handlers for OhMyShot's extended commands (`annotate-area`, `translate-area`,
-    /// `pick-color`, `measure`, `draw-on-screen`, `screen-guides`, `save-replay`). Any nil handler falls back to `perform`.
-    struct ExtendedActions {
-        var annotateArea: ((AutomationRegion) -> Void)?
-        var translateArea: ((AutomationRegion) -> Void)?
-        var pickColor: (() -> Void)?
-        var measure: (() -> Void)?
-        var drawOnScreen: (() -> Void)?
-        var screenGuides: (() -> Void)?
-        var saveReplay: (() -> Void)?
-
-        init(
-            annotateArea: ((AutomationRegion) -> Void)? = nil,
-            translateArea: ((AutomationRegion) -> Void)? = nil,
-            pickColor: (() -> Void)? = nil,
-            measure: (() -> Void)? = nil,
-            drawOnScreen: (() -> Void)? = nil,
-            screenGuides: (() -> Void)? = nil,
-            saveReplay: (() -> Void)? = nil
-        ) {
-            self.annotateArea = annotateArea
-            self.translateArea = translateArea
-            self.pickColor = pickColor
-            self.measure = measure
-            self.drawOnScreen = drawOnScreen
-            self.screenGuides = screenGuides
-            self.saveReplay = saveReplay
-        }
-    }
-
-    var extendedActions: ExtendedActions
     var runPreset: ((AutomationURLParser.Preset) -> Void)?
 
     private let scheme: String
@@ -54,14 +23,12 @@ final class AutomationController {
     init(
         scheme: String,
         settings: SettingsStore,
-        extendedActions: ExtendedActions = .init(),
         perform: @escaping (AutomationCommand, AutomationRegion.Target?) -> Void,
         receiveShared: @escaping (ShareHandoff) -> Void,
         debugHandler: @escaping (URL) -> Bool
     ) {
         self.scheme = scheme
         self.settings = settings
-        self.extendedActions = extendedActions
         self.perform = perform
         self.receiveShared = receiveShared
         self.debugHandler = debugHandler
@@ -162,30 +129,10 @@ final class AutomationController {
 
     private func dispatch(_ action: AutomationURLParser.Action, target: AutomationRegion.Target?) {
         switch action {
-        case .command(let command): dispatch(command, target: target)
+        case .command(let command): perform(command, target)
         case .runPreset(let preset):
             guard let runPreset else { return NSSound.beep() }
             runPreset(preset)
-        }
-    }
-
-    private func dispatch(_ command: AutomationCommand, target: AutomationRegion.Target?) {
-        switch command {
-        case .annotateArea(let region): if let handler = extendedActions.annotateArea { return handler(region) }
-        case .translateArea(let region): if let handler = extendedActions.translateArea { return handler(region) }
-        default: if let handler = toolAction(for: command) { return handler() }
-        }
-        perform(command, target)
-    }
-
-    private func toolAction(for command: AutomationCommand) -> (() -> Void)? {
-        switch command {
-        case .pickColor: extendedActions.pickColor
-        case .measure: extendedActions.measure
-        case .drawOnScreen: extendedActions.drawOnScreen
-        case .screenGuides: extendedActions.screenGuides
-        case .saveReplay: extendedActions.saveReplay
-        default: nil
         }
     }
 

@@ -40,8 +40,9 @@ final class PinView: NSView, NSDraggingSource {
     private var textReading: Task<Void, Never>?
     /// Live Text over the picture, once VisionKit has found text or a code in it.
     private var liveText: ImageAnalysisOverlayView?
+    private var copyTextAction: NSAccessibilityCustomAction?
     private var readingFade: Task<Void, Never>?
-    private var displayOptions: NSObjectProtocol?
+    private let displayOptions = DisplayOptionsObserver()
 
     var isFocused = false {
         didSet { if isFocused != oldValue { updateRing() } }
@@ -174,7 +175,6 @@ final class PinView: NSView, NSDraggingSource {
     }
 
     isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
         textReading?.cancel()
     }
 
@@ -184,16 +184,9 @@ final class PinView: NSView, NSDraggingSource {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.apply(self.look)
-            }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            guard let self else { return }
+            self.apply(self.look)
         }
     }
 
@@ -342,6 +335,10 @@ final class PinView: NSView, NSDraggingSource {
         textReading = nil
         liveText?.removeFromSuperview()
         liveText = nil
+        if let copyTextAction {
+            setAccessibilityCustomActions(accessibilityCustomActions()?.filter { $0 !== copyTextAction })
+            self.copyTextAction = nil
+        }
         setAccessibilityLabel(String(localized: "Pin, \(Int(CGFloat(image.width) / scale)) by \(Int(CGFloat(image.height) / scale)) points", bundle: .module))
         needsLayout = true
         if hadTextReading {
@@ -515,12 +512,14 @@ final class PinView: NSView, NSDraggingSource {
         addSubview(overlay, positioned: .below, relativeTo: lockMark)
         liveText = overlay
         // VoiceOver can take the text the screen shows.
+        guard analysis.hasResults(for: .text), !overlay.text.isEmpty else { return }
         let copyText = NSAccessibilityCustomAction(name: String(localized: "Copy Text", bundle: .module)) { [weak self] in
             guard let self, let text = self.liveText?.text, !text.isEmpty else { return false }
             self.pinWindow?.copySelectedText(text)
             return true
         }
         var actions = accessibilityCustomActions() ?? []
+        copyTextAction = copyText
         actions.insert(copyText, at: min(1, actions.count))
         setAccessibilityCustomActions(actions)
         if case .image(let image, let pictureScale) = content {
@@ -790,7 +789,7 @@ final class PinView: NSView, NSDraggingSource {
             } else {
                 menu.addItem(item(String(localized: "Copy", bundle: .module), "doc.on.doc", key: "c") { pin.copyPin() })
             }
-            if !afterLiveText, liveText != nil {
+            if !afterLiveText, copyTextAction != nil {
                 menu.addItem(item(String(localized: "Select All Text", bundle: .module), "character.cursor.ibeam", key: "a") { [weak self] in self?.selectAllText() })
             }
             menu.addItem(item(String(localized: "Save", bundle: .module), "square.and.arrow.down", key: "s") { pin.savePin() })

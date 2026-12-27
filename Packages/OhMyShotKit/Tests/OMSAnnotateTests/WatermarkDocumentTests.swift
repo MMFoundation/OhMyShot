@@ -9,18 +9,8 @@ import Testing
 struct WatermarkDocumentTests {
     private let scratch = ScratchDefaults()
 
-    private func white(_ width: Int, _ height: Int) throws -> CGImage {
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return try #require(context.makeImage())
-    }
-
     @Test func aWatermarkIsDrawnKeptAndTakenBackAsOneStep() throws {
-        let base = try white(400, 300)
+        let base = try whiteCapture(width: 400, height: 300)
         let session = AnnotationSession(image: base, scale: 1, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
         #expect(session.document.isEmpty)

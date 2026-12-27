@@ -33,12 +33,8 @@ struct StudioRedactionTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let document = document(StudioProject(), folder: folder)
         defer { document.releasePreview(); try? FileManager.default.removeItem(at: folder) }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
-        undo.beginUndoGrouping()
-        let id = try #require(document.addRedaction(at: 1))
-        undo.endUndoGrouping()
+        let undo = document.installUndoManager()
+        let id = try #require(undo.step { document.addRedaction(at: 1) })
         let original = try #require(document.project.redactions.first)
         #expect(document.selection == .redaction(id) && original.start == 1)
         undo.undo()
@@ -51,9 +47,7 @@ struct StudioRedactionTests {
         changed.rect = CGRect(x: 0.5, y: -0.5, width: 1, height: 1)
         changed.strength = 2
         changed.style = .pixelate
-        undo.beginUndoGrouping()
-        document.updateRedaction(changed)
-        undo.endUndoGrouping()
+        undo.step { document.updateRedaction(changed) }
         let normalized = try #require(document.project.redactions.first)
         #expect(normalized.start == 0 && normalized.end == 4 && normalized.strength == 1 && normalized.style == .pixelate)
         #expect(normalized.rect == CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5))
@@ -61,9 +55,7 @@ struct StudioRedactionTests {
         #expect(document.project.redactions == [original])
         undo.redo()
         document.selection = .redaction(id)
-        undo.beginUndoGrouping()
-        document.deleteSelection()
-        undo.endUndoGrouping()
+        undo.step { document.deleteSelection() }
         #expect(document.project.redactions.isEmpty && document.selection == .none)
         undo.undo()
         #expect(document.project.redactions == [normalized])
@@ -110,7 +102,7 @@ struct StudioRedactionTests {
         doc.reviewRedaction(suggested.id, keep: false)
         try await doc.flushSave()
         let reopened = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: settings)).opened(for: telemetry, duration: 4)
-        #expect(!reopened.requiresRedactionReview && reopened.redactions.map(\.id) == [mask.id])
+        try #require(!reopened.requiresRedactionReview && reopened.redactions.map(\.id) == [mask.id])
         #expect(!StudioProject.canDeliverMovie(in: folder))
         try Data().write(to: marker)
         #expect(!StudioProject.canDeliverMovie(in: folder))

@@ -51,13 +51,10 @@ public final class DesktopCover {
     private var persistentShown = false
     /// Reference count for ephemeral captures/recordings ("Hide desktop icons while capturing").
     private var temporaryHideCount = 0
-    /// Counts the refreshes, so a slow capture never replaces a later one's picture.
-    private var generation = 0
     private var lease: ActiveResources.Lease?
     /// A refresh asked for by a Space switch, a wake, or Dark Mode: one for a burst of them, once the switch is over.
     private var pendingRefresh: Task<Void, Never>?
-    /// The in-flight refresh capturing/drawing wallpaper panels.
-    private var refreshTask: Task<Void, Never>?
+    private let wallpaper = WallpaperRefresh()
 
     public init(topology: DisplayTopology, capturer: ScreenCapturer) {
         self.topology = topology
@@ -87,9 +84,9 @@ public final class DesktopCover {
         updateVisibility()
     }
 
-    /// Awaits any wallpaper refresh currently in flight (for example, after `beginTemporaryHide()` before capturing).
+    /// A replacement refresh must also finish before a capture can read the cover window IDs.
     public func waitForRefresh() async {
-        await refreshTask?.value
+        await wallpaper.wait()
     }
 
     private func updateVisibility() {
@@ -102,11 +99,9 @@ public final class DesktopCover {
             lease = ActiveResources.shared.acquire(.window)
             refresh()
         } else {
-            generation += 1
             pendingRefresh?.cancel()
             pendingRefresh = nil
-            refreshTask?.cancel()
-            refreshTask = nil
+            wallpaper.cancel()
             for (center, observer) in observers { center.removeObserver(observer) }
             observers = []
             for panel in panels.values { panel.orderOut(nil) }
@@ -123,16 +118,13 @@ public final class DesktopCover {
         guard isShown else { return }
         pendingRefresh?.cancel()
         pendingRefresh = nil
-        refreshTask?.cancel()
-        generation += 1
-        let generation = generation
         let layout = topology.layout
         let gone = panels.keys.filter { layout.display(id: $0) == nil }
         for id in gone {
             panels[id]?.orderOut(nil)
             panels[id] = nil
         }
-        refreshTask = Task { [weak self] in
+        wallpaper.start { [weak self] in
             guard let self else { return }
             var captured: [CGDirectDisplayID: CGImage] = [:]
             if canReadScreen() {
@@ -142,7 +134,7 @@ public final class DesktopCover {
                     Log.capture.notice("Wallpaper not captured (\(String(describing: error), privacy: .public)): drawn from its file")
                 }
             }
-            guard isShown, generation == self.generation, !Task.isCancelled else { return }
+            guard isShown, !Task.isCancelled else { return }
             let new = layout.displays.filter { panels[$0.id] == nil }
             for display in layout.displays {
                 show(captured[display.id].map(Picture.captured) ?? Self.drawnPicture(of: display), on: display)
@@ -253,8 +245,40 @@ private final class CoverPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private extension NSScreen {
-    var displayID: CGDirectDisplayID? {
-        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) }
+/// Captures wait for the latest wallpaper. Replacing a slow read keeps its waiters, hiding releases them,
+/// and cancelling one capture leaves the refresh running for the others.
+final class WallpaperRefresh {
+    private var task: Task<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    func start(_ update: @escaping @MainActor () async -> Void) {
+        task?.cancel()
+        task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await update()
+            if !Task.isCancelled { self?.finish() }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        finish()
+    }
+
+    private func finish() {
+        task = nil
+        for waiter in waiters.values { waiter.resume() }
+        waiters.removeAll()
+    }
+
+    func wait() async {
+        while task != nil, !Task.isCancelled {
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiters[id] = $0 }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.waiters.removeValue(forKey: id)?.resume() }
+            }
+        }
     }
 }

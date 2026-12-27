@@ -14,15 +14,12 @@ struct ShortcutsSettingsView: View {
     let hasFormulaPack: () -> Bool
     private let resetShortcuts: () -> Void
 
-    @Environment(SettingsSearchTarget.self) private var searchTarget: SettingsSearchTarget?
     @State private var clashesByShortcut: [CaptureShortcut: SystemScreenshotKeys.Clash] = [:]
     @State private var customClashesByID: [UUID: String] = [:]
-    @State private var clearedNotice: (target: KeyboardShortcuts.Name, message: String)?
-    @State private var noticeTask: Task<Void, Never>?
+    @State private var clearedNotice: ShortcutNotice<KeyboardShortcuts.Name>?
     @State private var confirmsReset = false
     @State private var editing: EditorSession?
     @State private var removing: CustomCaptureShortcut?
-    @State private var backgroundNames: [UUID: String] = [:]
 
     private struct EditorSession: Identifiable {
         let id = UUID()
@@ -68,13 +65,17 @@ struct ShortcutsSettingsView: View {
     /// Formula until the formula pack is installed, unless a key was chosen for one: it stays listed to be changed or
     /// cleared.
     static func groups(hasDestination: Bool, hasFormulaPack: Bool = false, hasKey: (CaptureShortcut) -> Bool) -> [[CaptureShortcut]] {
-        let listed = CaptureShortcut.allCases.filter { shortcut in
-            shortcut.isAvailable && (hasDestination || !shortcut.needsUploadDestination || hasKey(shortcut))
-                && (hasFormulaPack || !shortcut.needsFormulaPack || hasKey(shortcut))
-        }
+        let listed = Self.listed(hasDestination: hasDestination, hasFormulaPack: hasFormulaPack, hasKey: hasKey)
         return Dictionary(grouping: listed, by: \.group)
             .sorted { $0.key < $1.key }
             .map(\.value)
+    }
+
+    static func listed(hasDestination: Bool, hasFormulaPack: Bool, hasKey: (CaptureShortcut) -> Bool) -> [CaptureShortcut] {
+        CaptureShortcut.allCases.filter { shortcut in
+            shortcut.isAvailable && (hasDestination || !shortcut.needsUploadDestination || hasKey(shortcut))
+                && (hasFormulaPack || !shortcut.needsFormulaPack || hasKey(shortcut))
+        }
     }
 
     /// Resolves human-readable titles for both built-in and custom shortcut names.
@@ -119,13 +120,9 @@ struct ShortcutsSettingsView: View {
             footerSection
         }
         .onAppear {
-            refreshBackgroundNames()
             refreshClashes()
         }
-        .onDisappear {
-            noticeTask?.cancel()
-            noticeTask = nil
-        }
+        .shortcutNotice($clearedNotice)
         .task {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 refreshClashes()
@@ -140,7 +137,6 @@ struct ShortcutsSettingsView: View {
                 hasDestination: destinations.defaultDestination != nil,
                 backgrounds: backgrounds,
                 onSaved: { saved, cleared in
-                    refreshBackgroundNames()
                     showClearedNotice(for: cleared, assignedTo: saved.keyboardShortcutName)
                     refreshClashes()
                 },
@@ -186,25 +182,12 @@ struct ShortcutsSettingsView: View {
     @ViewBuilder
     private var customShortcutsSection: some View {
         let title = Self.customShortcutsTitle
-        GridRow {
-            HStack(spacing: 6) {
-                Text(verbatim: title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(searchTarget?.lit == title ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .accessibilityAddTraits(.isHeader)
-                    .id(title)
-                Spacer()
-                GroupHelp([
-                    HelpTopic(
-                        title,
-                        Text("Create as many capture shortcuts as you want with their own capture mode, pointer visibility, freeze, selection shape or fixed size, magnifier, format, and after-capture actions. Anything left on Default inherits your global settings.", bundle: .module)
-                    ),
-                ])
-            }
-            .gridCellColumns(2)
-            .gridColumnAlignment(.leading)
-            .padding(.bottom, 2)
-        }
+        ShortcutGroupHeading(title: title, topics: [
+            HelpTopic(
+                title,
+                Text("Create as many capture shortcuts as you want with their own capture mode, pointer visibility, freeze, selection shape or fixed size, magnifier, format, and after-capture actions. Anything left on Default inherits your global settings.", bundle: .module)
+            ),
+        ])
 
         GridRow {
             VStack(alignment: .leading, spacing: 10) {
@@ -233,12 +216,13 @@ struct ShortcutsSettingsView: View {
 
     private var customShortcutList: some View {
         let items = customShortcuts.shortcuts
+        let presets = backgrounds.snapshot
         return VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, shortcut in
                 if index > 0 { Divider() }
                 CustomShortcutRow(
                     shortcut: shortcut,
-                    summary: shortcut.summaryItems(backgroundName: { backgroundNames[$0] }).joined(separator: " · "),
+                    summary: presets.summary(for: shortcut),
                     clashKeys: customClashesByID[shortcut.id],
                     clearedNotice: clearedNotice?.target == shortcut.keyboardShortcutName ? clearedNotice?.message : nil,
                     canMoveUp: index > 0,
@@ -369,14 +353,8 @@ struct ShortcutsSettingsView: View {
     private func performReset() {
         resetShortcuts()
         editorShortcuts.restoreDefaults()
-        noticeTask?.cancel()
-        noticeTask = nil
         clearedNotice = nil
         refreshClashes()
-    }
-
-    private func refreshBackgroundNames() {
-        backgroundNames = Dictionary(uniqueKeysWithValues: backgrounds.presets().map { ($0.id, $0.name) })
     }
 
     private func refreshClashes() {
@@ -405,20 +383,58 @@ struct ShortcutsSettingsView: View {
     }
 
     private func showClearedNotice(for cleared: [KeyboardShortcuts.Name], assignedTo target: KeyboardShortcuts.Name) {
-        noticeTask?.cancel()
-        noticeTask = nil
-        guard let message = Self.clearedNoticeText(for: cleared, customShortcuts: customShortcuts.shortcuts) else {
-            if clearedNotice?.target == target { clearedNotice = nil }
-            return
+        let message = Self.clearedNoticeText(for: cleared, customShortcuts: customShortcuts.shortcuts)
+        clearedNotice = ShortcutNotice(target: target, message: message)
+    }
+}
+
+/// Each edit replaces the old notice, including an edit that has nothing to report.
+struct ShortcutNotice<Target>: Identifiable {
+    let id = UUID()
+    let target: Target
+    let message: String
+
+    init?(target: Target, message: String?) {
+        guard let message else { return nil }
+        self.target = target
+        self.message = message
+    }
+}
+
+extension View {
+    func shortcutNotice<Target>(_ notice: Binding<ShortcutNotice<Target>?>) -> some View {
+        let current = notice.wrappedValue
+        return task(id: current?.id) {
+            guard let current, notice.wrappedValue?.id == current.id, !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(current.message).post()
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if notice.wrappedValue?.id == current.id { notice.wrappedValue = nil }
         }
-        clearedNotice = (target, message)
-        AccessibilityNotification.Announcement(message).post()
-        noticeTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            if clearedNotice?.target == target {
-                clearedNotice = nil
+        .onDisappear { notice.wrappedValue = nil }
+    }
+}
+
+struct ShortcutGroupHeading: View {
+    let title: String
+    let topics: [HelpTopic]
+    var topPadding: CGFloat = 0
+    @Environment(SettingsSearchTarget.self) private var searchTarget: SettingsSearchTarget?
+
+    var body: some View {
+        GridRow {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(searchTarget?.request(for: .shortcuts)?.row == title ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .accessibilityAddTraits(.isHeader)
+                    .id(title)
+                Spacer()
+                GroupHelp(topics)
             }
+            .gridCellColumns(2)
+            .gridColumnAlignment(.leading)
+            .padding(.top, topPadding)
+            .padding(.bottom, 2)
         }
     }
 }
@@ -488,15 +504,7 @@ private struct CustomShortcutRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: edit)
-        .contextMenu {
-            Button(action: edit) { Text("Edit…", bundle: .module) }
-            Divider()
-            menuItems
-        }
+        .editableSettingsRow(edit: edit) { menuItems }
     }
 
     @ViewBuilder

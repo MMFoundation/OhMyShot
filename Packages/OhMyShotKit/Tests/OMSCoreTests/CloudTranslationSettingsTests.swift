@@ -7,11 +7,8 @@ import Testing
 @MainActor
 struct CloudTranslationSettingsTests {
     @Test func deepLIsSetUpApartFromCloudReadingAtItsKeysAddress() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let secrets = InMemorySecretStore()
-        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        let (store, defaults, secrets, cleanup) = try makeCloudStore()
+        defer { cleanup() }
         store.choose(.anthropic)
         let reading = try #require(store.model)
 
@@ -40,8 +37,7 @@ struct CloudTranslationSettingsTests {
     }
 
     @Test func theChoiceIsOffByDefaultKeptAndPutBackByAReset() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.translationModel == nil)
@@ -83,11 +79,8 @@ struct CloudTranslationSettingsTests {
     }
 
     @Test func modelsSavedWithTheirKeysBeforeKeysWereKeptAreOffered() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let secrets = InMemorySecretStore()
-        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        let (store, defaults, secrets, cleanup) = try makeCloudStore()
+        defer { cleanup() }
         store.choose(.anthropic)
         try store.setKey("sk-ant")
         let claude = try #require(store.model)
@@ -102,10 +95,8 @@ struct CloudTranslationSettingsTests {
     }
 
     @Test func aChoiceFindsItsModelOnlyWhereItWasChosen() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = CloudModelStore(defaults: defaults, secrets: InMemorySecretStore())
+        let (store, _, _, cleanup) = try makeCloudStore()
+        defer { cleanup() }
         store.choose(.anthropic)
         try store.setKey("sk-ant")
         let claude = try #require(store.model)
@@ -131,11 +122,8 @@ struct CloudTranslationSettingsTests {
     }
 
     @Test func laraIsSetUpApartFromCloudReadingWithItsAccessKey() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let secrets = InMemorySecretStore()
-        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        let (store, defaults, secrets, cleanup) = try makeCloudStore()
+        defer { cleanup() }
         store.choose(.anthropic)
         let reading = try #require(store.model)
 
@@ -167,10 +155,8 @@ struct CloudTranslationSettingsTests {
     }
 
     @Test func aModelChosenBeforeItIsSetUpIsFoundOnceItIs() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = CloudModelStore(defaults: defaults, secrets: InMemorySecretStore())
+        let (store, _, _, cleanup) = try makeCloudStore()
+        defer { cleanup() }
 
         // LM Studio, chosen for translating before Cloud reading set it up: kept, but not found yet.
         let choice = try #require(CloudModel.Choice(store.prepare(.lmStudio)))

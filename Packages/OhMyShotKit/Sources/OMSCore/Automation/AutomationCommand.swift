@@ -75,12 +75,19 @@ public enum AutomationCommand: Equatable, Sendable {
         }
     }
 
-    /// Whether the command captures the screen, which needs Screen Recording.
+    /// Whether the command can read the screen, independent of the current replay state.
     public var readsScreen: Bool {
+        requiresScreenRecording(replayArmed: false)
+    }
+
+    /// An armed replay can always be turned off, even if Screen Recording permission was revoked.
+    public func requiresScreenRecording(replayArmed: Bool) -> Bool {
         switch self {
         case .allInOne, .captureArea, .capturePreviousArea, .captureFullscreen, .captureWindow, .selfTimer,
-             .scrollingCapture, .recordScreen, .annotateArea, .translateArea, .pickColor, .measure, .saveReplay, .toggleReplay:
+             .scrollingCapture, .recordScreen, .annotateArea, .translateArea, .pickColor, .measure, .saveReplay:
             true
+        case .toggleReplay:
+            !replayArmed
         case .captureText(let file, _, _), .captureFormula(let file, _):
             file == nil
         case .pin, .drawOnScreen, .screenGuides, .toggleReplayOverlay, .openAnnotate, .openFromClipboard, .pinFromClipboard, .togglePins, .toggleDesktopIcons,

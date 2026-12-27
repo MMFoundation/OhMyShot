@@ -7,8 +7,7 @@ import Testing
 struct ShortcutHintsSettingTests {
     /// The overlay lists its keys from the moment it opens until Settings say otherwise, and what is chosen is kept.
     @Test func theKeysShowUntilSettingsSayOtherwise() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.shortcutHints == .always)
@@ -19,8 +18,7 @@ struct ShortcutHintsSettingTests {
     }
 
     @Test func resetShowsThemAgain() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.shortcutHints = .off
@@ -31,8 +29,7 @@ struct ShortcutHintsSettingTests {
 
     /// A value this version doesn't know, written by a later one, is the default.
     @Test func anUnknownValueIsTheDefault() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("sometimes", forKey: "shortcutHints")
         #expect(SettingsStore(defaults: defaults).shortcutHints == .always)

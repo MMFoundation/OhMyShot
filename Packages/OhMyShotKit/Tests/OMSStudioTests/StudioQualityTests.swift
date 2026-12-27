@@ -114,14 +114,10 @@ struct StudioQualityTests {
     @Test func changingTheQualityIsOneStepThatUndoNamesAndASettingToExport() throws {
         let document = try document(recordingBytes: 1_000_000)
         defer { try? FileManager.default.removeItem(at: document.folder) }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
         #expect(!document.hasUnexportedChanges)
 
-        undo.beginUndoGrouping()
-        document.setQuality(.smaller)
-        undo.endUndoGrouping()
+        undo.step { document.setQuality(.smaller) }
         #expect(document.project.quality == .smaller)
         #expect(document.hasUnexportedChanges)
         #expect(undo.undoActionName == "Change Quality")
@@ -174,19 +170,13 @@ struct StudioQualityTests {
     @Test func resolutionAndFrameRateChangesRegisterNamedUndoSteps() throws {
         let document = try document(recordingBytes: 4_000_000)
         defer { try? FileManager.default.removeItem(at: document.folder) }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
 
-        undo.beginUndoGrouping()
-        document.setOutputMaxSide(1280)
-        undo.endUndoGrouping()
+        undo.step { document.setOutputMaxSide(1280) }
         #expect(document.project.outputMaxSide == 1280)
         #expect(undo.undoActionName == "Change Resolution")
 
-        undo.beginUndoGrouping()
-        document.setFramesPerSecond(30)
-        undo.endUndoGrouping()
+        undo.step { document.setFramesPerSecond(30) }
         #expect(document.project.framesPerSecond == 30)
         #expect(undo.undoActionName == "Change Frame Rate")
 

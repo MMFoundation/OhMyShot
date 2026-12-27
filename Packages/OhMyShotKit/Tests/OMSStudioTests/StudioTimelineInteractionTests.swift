@@ -17,7 +17,7 @@ struct StudioTimelineInteractionTests {
         #expect(viewport.position(of: 1_202, width: 800) - viewport.position(of: 1_200, width: 800) > 500)
         #expect(viewport.contains(1_200, 1_202))
         viewport.fit()
-        #expect(viewport.range == 0...3_600 && viewport.isFit)
+        #expect(viewport.start == 0 && viewport.end == 3_600 && viewport.isFit)
     }
 
     @Test func scrollingAndZoomingStayInsideTheRecording() {
@@ -41,7 +41,7 @@ struct StudioTimelineInteractionTests {
         var empty = StudioTimelineViewport(duration: .nan)
         empty.zoom(by: 2, around: 5)
         empty.fit(0...1)
-        #expect(empty.range == 0...0 && empty.time(at: 200, width: 0) == 0)
+        #expect(empty.start == 0 && empty.end == 0 && empty.time(at: 200, width: 0) == 0)
         var short = StudioTimelineViewport(duration: 0.2)
         short.zoom(by: 2, around: 0.1)
         #expect(short.span == 0.2 && short.isFit && !short.canZoomIn)
@@ -53,11 +53,11 @@ struct StudioTimelineInteractionTests {
         let first = StudioFilmstripRequest(viewport: viewport, width: 900, aspect: 1.6)
         viewport.scroll(to: viewport.start + 1)
         let next = StudioFilmstripRequest(viewport: viewport, width: 900, aspect: 1.6)
-        let firstKeys = Set(first.samples.map(\.id)), nextKeys = Set(next.samples.map(\.id))
+        let firstKeys = Set(first.samples.map(\.tick)), nextKeys = Set(next.samples.map(\.tick))
         #expect(first.samples.count <= 65 && next.samples.count <= 65)
         #expect(!firstKeys.intersection(nextKeys).isEmpty)
         #expect(next.samples.allSatisfy { viewport.contains($0.start, $0.end) })
-        #expect(next.samples.allSatisfy { $0.time >= $0.start && $0.time <= $0.end })
+        #expect(next.samples.allSatisfy { ($0.start...$0.end).contains(Double($0.tick) / 600) })
         #expect(nextKeys.count == next.samples.count)
         let large = StudioFilmstripRequest(viewport: StudioTimelineViewport(duration: 3_600), width: 40_000, aspect: 0.25)
         #expect(large.samples.count <= 65)
@@ -121,7 +121,7 @@ struct StudioTimelineInteractionTests {
         let streams = Mutex<[Int64: Continuation]>([:])
         let loader = StudioTimelineFilmstrip { _, samples, _ in
             AsyncStream { continuation in
-                if let key = samples.first?.id { streams.withLock { $0[key] = continuation } }
+                if let key = samples.first?.tick { streams.withLock { $0[key] = continuation } }
             }
         }
         let source = URL(filePath: "/unused.mp4")
@@ -130,7 +130,8 @@ struct StudioTimelineInteractionTests {
         let first = StudioFilmstripRequest(viewport: viewport, width: 500, aspect: 1.6)
         viewport.fit(70...72)
         let second = StudioFilmstripRequest(viewport: viewport, width: 500, aspect: 1.6)
-        let firstKey = try #require(first.samples.first?.id), secondKey = try #require(second.samples.first?.id)
+        let firstSample = try #require(first.samples.first), secondSample = try #require(second.samples.first)
+        let firstKey = firstSample.tick, secondKey = secondSample.tick
         let firstTask = Task { await loader.load(source: source, request: first) }
         defer { firstTask.cancel() }
         for _ in 0..<100 where streams.withLock({ $0[firstKey] == nil }) { try await Task.sleep(for: .milliseconds(10)) }
@@ -142,36 +143,110 @@ struct StudioTimelineInteractionTests {
         let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let picture = try #require(context.makeImage())
-        firstStream.yield(.init(key: firstKey, image: picture))
+        firstStream.yield(.init(key: firstKey, image: picture, actualTime: Double(firstKey) / 600, tolerance: first.tolerance))
         firstStream.finish()
-        secondStream.yield(.init(key: secondKey, image: picture))
+        secondStream.yield(.init(key: secondKey, image: picture, actualTime: Double(secondKey) / 600, tolerance: second.tolerance))
         secondStream.finish()
         await firstTask.value
         await secondTask.value
-        #expect(loader.images[firstKey] == nil)
-        #expect(loader.images[secondKey] != nil)
+        #expect(loader.frame(for: firstSample, in: .init(source: source, request: first)) == nil)
+        #expect(loader.frame(for: secondSample, in: .init(source: source, request: second)) != nil)
     }
 
-    @Test func timelineLaneHitDistinguishesRulerZoomHandlesClipRangeAndCuts() {
+    @Test func aCroppedEndTileRechecksItsDecodedTimeBeforeShowingTheNextZoomOrSource() async throws {
+        let source = URL(filePath: "/first.mp4"), other = URL(filePath: "/second.mp4")
+        var viewport = StudioTimelineViewport(duration: 65)
+        let fit = StudioFilmstripRequest(viewport: viewport, width: 640, aspect: 2)
+        viewport.zoom(by: 8, around: 65)
+        let zoom = StudioFilmstripRequest(viewport: viewport, width: 640, aspect: 2)
+        let sample = try #require(zoom.samples.last)
+        try #require(fit.samples.last == sample && sample.tick == 38_700)
+        try #require(fit.tolerance == 2 && zoom.tolerance == 0.25)
+        let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let picture = try #require(context.makeImage())
+        let reads = Mutex<[Double]>([])
+        let strip = StudioTimelineFilmstrip { url, samples, tolerance in
+            AsyncStream { stream in
+                if samples.contains(sample) {
+                    let actual = url == other ? 64.6 : tolerance == 2 ? 63.0 : 64.5
+                    reads.withLock { $0.append(actual) }
+                    stream.yield(.init(key: sample.tick, image: picture, actualTime: actual, tolerance: tolerance))
+                }
+                stream.finish()
+            }
+        }
+        let wide = StudioTimelineFilmstrip.Input(source: source, request: fit)
+        let tight = StudioTimelineFilmstrip.Input(source: source, request: zoom)
+        let next = StudioTimelineFilmstrip.Input(source: other, request: zoom)
+        await strip.load(source: source, request: fit)
+        #expect(strip.frame(for: sample, in: wide)?.actualTime == 63)
+        // The new body runs before its new load task. Never flash the old pixels in the meantime.
+        #expect(strip.frame(for: sample, in: tight) == nil)
+        await strip.load(source: source, request: zoom)
+        #expect(strip.frame(for: sample, in: tight)?.actualTime == 64.5)
+        await strip.load(source: source, request: fit)
+        #expect(strip.frame(for: sample, in: wide)?.actualTime == 64.5)
+        #expect(strip.frame(for: sample, in: next) == nil)
+        await strip.load(source: other, request: zoom)
+        #expect(strip.frame(for: sample, in: next)?.actualTime == 64.6)
+        #expect(reads.withLock { $0 } == [63, 64.5, 64.6])
+    }
+
+    @Test func filmstripCoversFollowOrientedPixelsAndEarlierHeldFrames() throws {
+        let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let picture = try #require(context.makeImage())
+        let sample = StudioFilmstripRequest.Sample(tick: 38_700, start: 64, end: 65)
+        let held = StudioTimelineFilmstrip.Frame(key: sample.tick, image: picture, actualTime: 63, tolerance: 0.25)
+        let unknown = StudioTimelineFilmstrip.Frame(key: sample.tick, image: picture, actualTime: .nan, tolerance: 0.25)
+        #expect(held.matches(tolerance: 0.25))
+        #expect(!unknown.matches(tolerance: 0.25))
+        let mask = StudioProject.RedactionMask(start: 63, end: 63.6, rect: CGRect(x: 0.125, y: 0.25, width: 0.25, height: 0.5))
+        var external = mask
+        external.mediaAsset = "other.mov"
+        #expect(held.covers(for: sample, tolerance: 0.25, masks: [mask], composition: nil) == nil)
+        #expect(held.covers(for: sample, tolerance: 0.25, masks: [external], composition: nil)?.isEmpty == true)
+        let size = CGSize(width: 160, height: 80)
+        let renderer = StudioRenderer(telemetry: .init(width: 160, height: 80, pixelsPerPoint: 1),
+                                      project: StudioProject(), duration: 65, recordingSize: size, background: nil)
+        var preview = studioPreview(renderer: renderer, duration: 65)
+        let cases: [(CGAffineTransform, CGRect)] = [
+            (.identity, mask.rect),
+            (.init(scaleX: -1, y: 1), .init(x: 0.625, y: 0.25, width: 0.25, height: 0.5)),
+            (.init(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 160), .init(x: 0.25, y: 0.625, width: 0.5, height: 0.25)),
+        ]
+        for (transform, expected) in cases {
+            let geometry = try StudioVideoGeometry(naturalSize: size, preferredTransform: transform)
+            preview.redactionTransforms[nil] = geometry.normalizedTransform
+            let covers = try #require(held.covers(for: sample, tolerance: 0.25, masks: [mask, external], composition: preview))
+            #expect(covers.map(\.rect) == [expected])
+            #expect(covers.first?.color == .black)
+        }
+    }
+
+    @Test func timelineLaneHitDistinguishesRulerZoomHandlesClipRangeAndCuts() throws {
         let viewport = StudioTimelineViewport(duration: 10)
         let zoom = StudioProject.Zoom(start: 2, end: 4, scale: 2, isAutomatic: false)
         let layout = StudioProject.CameraSegment(start: 6, end: 8, layout: .cameraOnly)
+        let zoomSpan = try #require(StudioTimelineSpan(zoom, segment: nil))
+        let layoutSpan = try #require(StudioTimelineSpan(layout, segment: nil))
         let cuts: [ClosedRange<Double>] = [4.5...5.5]
         let width: CGFloat = 1032 // span = 1000 -> 100 pt per second, inset = 16
 
         #expect(StudioTimeline.laneHit(at: CGPoint(x: 200, y: 10), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .ruler)
-        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 200, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomResize(zoom.id, start: true))
-        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 300, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomMove(zoom.id))
+        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 200, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomResize(zoomSpan, start: true))
+        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 300, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomMove(zoomSpan))
         #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 500, y: 80), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .cut(4.5))
         #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 100, y: 80), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .clipRange)
         #expect(StudioTimeline.laneHit(
             at: CGPoint(x: 16 + 700, y: 120), width: width, viewport: viewport, zooms: [zoom], cuts: cuts, cameraSegments: [layout]
-        ) == .layoutMove(layout.id))
+        ) == .layoutMove(layoutSpan))
         // The other ends; between the lanes, the ruler's scrub.
-        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 403, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomResize(zoom.id, start: false))
+        #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 403, y: 40), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .zoomResize(zoomSpan, start: false))
         #expect(StudioTimeline.laneHit(
             at: CGPoint(x: 16 + 598, y: 120), width: width, viewport: viewport, zooms: [zoom], cuts: cuts, cameraSegments: [layout]
-        ) == .layoutResize(layout.id, start: true))
+        ) == .layoutResize(layoutSpan, start: true))
         #expect(StudioTimeline.laneHit(at: CGPoint(x: 16 + 300, y: 60), width: width, viewport: viewport, zooms: [zoom], cuts: cuts) == .ruler)
         // The zooms' lane off every zoom, where a double click adds one, and the layouts' lane where the layout can't
         // change along the timeline (the timeline gives it no layouts then): nothing there.
@@ -267,5 +342,111 @@ struct StudioTimelineInteractionTests {
         // Forced snap seeks once to the snapped boundary and suppresses duplicate identical seeks.
         #expect(StudioTimeline.shouldSeekPreview(to: 2.005, lastSeeked: 2.0, force: true))
         #expect(!StudioTimeline.shouldSeekPreview(to: 2.0, lastSeeked: 2.0, force: true))
+    }
+}
+
+extension StudioTimelineInteractionTests {
+    @Test func aPannedViewportDoesNotHitInvisibleHandlesOnEitherSide() {
+        var viewport = StudioTimelineViewport(duration: 30)
+        viewport.setSpan(10, around: 15)
+        #expect(viewport.start == 10 && viewport.end == 20)
+        for (x, range) in [(17.0, 9.0...9.98), (1_015.0, 20.02...21.0)] {
+            let zoom = StudioProject.Zoom(start: range.lowerBound, end: range.upperBound, scale: 2, isAutomatic: false)
+            let layout = StudioProject.CameraSegment(start: range.lowerBound, end: range.upperBound, layout: .cameraOnly)
+            let speed = StudioProject.Speed(start: range.lowerBound, end: range.upperBound, rate: 2)
+            @MainActor func hit(_ y: Double, cuts: [ClosedRange<Double>] = []) -> StudioTimeline.LaneHit {
+                StudioTimeline.laneHit(
+                    at: CGPoint(x: x, y: y), width: 1_032, viewport: viewport,
+                    zooms: [zoom], cuts: cuts, cameraSegments: [layout], speeds: [speed]
+                )
+            }
+            #expect(hit(40) == .ruler && hit(120) == .ruler)
+            #expect(hit(80, cuts: [range]) == .clipRange && hit(96) == .clipRange)
+        }
+        let visible = StudioTimeline.laneHit(
+            at: CGPoint(x: 17, y: 80), width: 1_032, viewport: viewport, zooms: [], cuts: [10.05...11]
+        )
+        #expect(visible == .cutResize(10.05, start: true))
+    }
+
+    @Test func zoomedScrubSeeksTheReleaseOnceWithAndWithoutSnapping() {
+        let viewport = StudioTimelineViewport(duration: 1)
+        let press = viewport.time(at: 492, width: 1_000)
+        let release = viewport.time(at: 502, width: 1_000)
+        #expect(!StudioTimeline.shouldSeekPreview(to: release, lastSeeked: press))
+        for enabled in [false, true] {
+            var seeks: [Double] = []
+            let target = StudioTimeline.finishScrub(
+                at: release, candidates: [0.5], duration: 1, width: 1_032, viewport: viewport, enabled: enabled, lastSeeked: press
+            ) { seeks.append($0) }
+            #expect(target == (enabled ? 0.5 : 0.502))
+            #expect(seeks == [target])
+            StudioTimeline.finishScrub(
+                at: release, candidates: [0.5], duration: 1, width: 1_032, viewport: viewport, enabled: enabled, lastSeeked: target
+            ) { seeks.append($0) }
+            #expect(seeks == [target])
+        }
+    }
+
+    @Test func leavingAnUnchangedTimeFieldKeepsTheOtherFieldsError() {
+        let start = 1.004, end = 3.006
+        let displayed = StudioTimeRangeDraft(startText: StudioTimeInput.format(start), endText: StudioTimeInput.format(end))
+        let unexpected: (Double, Bool) -> ClosedRange<Double> = { _, _ in
+            Issue.record("An unchanged rounded value must keep its exact time")
+            return start...end
+        }
+        for field in [StudioTimeRangeDraft.Field.start, .end] {
+            var draft = displayed
+            if field == .start { draft.startText = "oops" } else { draft.endText = "oops" }
+            draft.commit(field, start: start, end: end, change: unexpected)
+            draft.commit(field == .start ? .end : .start, start: start, end: end, change: unexpected)
+            #expect(draft.invalid == [field])
+            if field == .start { draft.startText = displayed.startText } else { draft.endText = displayed.endText }
+            draft.commit(field, start: start, end: end, change: unexpected)
+            #expect(draft.invalid.isEmpty)
+        }
+    }
+
+    @Test func titleLanePacksRowsBeforeClippingAndRestoresMoveAndResizeDrags() throws {
+        let titles = (0..<5).map { _ in StudioProject.TextOverlay(start: 1, end: 3, text: "Title") }
+        let next = StudioProject.TextOverlay(start: 3, end: 4, text: "Next")
+        let layout = StudioLaneLayout(titles + [next])
+        #expect(layout.count == 5 && layout.height == 78 && layout.rows[next.id] == 0)
+        let title = try #require(titles.first)
+        for x in [0.0, 50, 100] {
+            var drag = StudioLaneDrag(title, from: x, left: 0, right: 100, secondsPerPoint: 0.01)
+            #expect(drag.shift(for: 2) == nil)
+            let motion = drag.shift(for: 15)
+            let shift = try #require(motion)
+            let changed = StudioTextOverlayLane.edited(title, edge: drag.edit, shift: shift, duration: 10)
+            #expect(changed != title)
+            #expect(drag.shift(for: 1) == 0.01)
+            let release = drag.shift(for: 0)
+            let restored = StudioTextOverlayLane.edited(title, edge: drag.edit, shift: try #require(release), duration: 10)
+            #expect(restored == title)
+        }
+    }
+
+    @Test func distinctShortMovieTilesShareDecoderTicksAndCancelledLoadsReadNothing() async {
+        let short = StudioFilmstripRequest(viewport: .init(duration: 0.05005), width: 1_664, aspect: 1.6)
+        let normal = StudioFilmstripRequest(viewport: .init(duration: 1), width: 1_664, aspect: 1.6)
+        #expect(short.samples.count == 31 && Set(short.samples.map(\.id)).count == 31)
+        let ticks = Set(short.samples.map(\.tick))
+        #expect(ticks.count < short.samples.count)
+        #expect(Set(normal.samples.map(\.id)).count == normal.samples.count)
+        #expect(Set(normal.samples.map(\.tick)).count == normal.samples.count)
+        let reads = Mutex<[Int64]>([])
+        let loader = StudioTimelineFilmstrip { _, samples, _ in
+            reads.withLock { $0.append(contentsOf: samples.map(\.tick)) }
+            return AsyncStream { $0.finish() }
+        }
+        let source = URL(filePath: "/unused.mp4")
+        let cancelled = Task { await loader.load(source: source, request: normal) }
+        cancelled.cancel()
+        await cancelled.value
+        #expect(reads.withLock { $0.isEmpty })
+        await loader.load(source: source, request: short)
+        let decoded = reads.withLock { $0 }
+        #expect(decoded.count == ticks.count && Set(decoded) == ticks)
     }
 }

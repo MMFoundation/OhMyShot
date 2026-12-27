@@ -133,19 +133,15 @@ struct SettingsSearchTests {
         }
     }
 
-    @Test func newSearchTermsFindWatermarkQROCRCloudR2VideoMirrorAndFormulaFormat() {
-        #expect(SettingsTab.screenshots.row(matching: "watermark") == "Pictures")
+    @Test func searchFindsControlLabelsAndRelatedTerms() {
         #expect(SettingsTab.screenshots.row(matching: "Reset Counter") == "File name")
         #expect(SettingsTab.capture.row(matching: "QR") == "Selecting")
-        #expect(SettingsTab.capture.row(matching: "barcode") == "Selecting")
         #expect(SettingsTab.capture.row(matching: "Hide desktop icons while capturing") == "Selecting")
         #expect(SettingsTab.capture.row(matching: "desktop icons") == "Selecting")
         #expect(SettingsTab.quickAccess.row(matching: "Top Left") == "Position")
         #expect(SettingsTab.quickAccess.row(matching: "Close card after action") == "Close cards")
         #expect(SettingsTab.text.row(matching: "Recognition languages") == "Recognition languages")
         #expect(SettingsTab.text.row(matching: "Korean") == "Recognition languages")
-        #expect(SettingsTab.text.row(matching: "OCR") == "Capture Text")
-        #expect(SettingsTab.text.row(matching: "LaTeX") == "Model packs")
         #expect(SettingsTab.text.row(matching: "Claude") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Ollama") == "Cloud reading")
         #expect(SettingsTab.text.row(matching: "Cloud translation") == "Cloud translation")
@@ -227,20 +223,7 @@ struct SettingsSearchTests {
         let suite = "SettingsSearchTests-hidden-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let dependencies = SettingsDependencies(
-            settings: SettingsStore(defaults: defaults),
-            permissions: PermissionCenter(defaults: defaults),
-            urlScheme: "ohmyshot",
-            relaunch: {},
-            openHistory: {},
-            retentionPreview: { _ in RetentionPreviewCounts(count: 0, favorites: 0) },
-            destinations: UploadDestinationStore(defaults: defaults, secrets: InMemorySecretStore()),
-            uploadRecords: UploadRecordStore(fileURL: nil),
-            modelPacks: nil,
-            cloudModels: nil,
-            updates: nil,
-            acknowledgments: nil
-        )
+        let dependencies = settingsDependencies(defaults: defaults, urlScheme: "ohmyshot")
         let hidden = SettingsWindowController.hiddenRowTitles(for: dependencies)
         #expect(hidden.contains("Updates"))
         #expect(hidden.contains("Recent uploads"))

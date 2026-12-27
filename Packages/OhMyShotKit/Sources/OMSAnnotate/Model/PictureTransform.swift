@@ -112,6 +112,11 @@ nonisolated extension AnnotationDocument {
     public static let maxPictureSide = 16384
     public static let maxPictureArea = 100_000_000
 
+    static func fitsPixelBudget(_ size: CGSize) -> Bool {
+        (1...CGFloat(maxPictureSide)).contains(size.width) && (1...CGFloat(maxPictureSide)).contains(size.height)
+            && size.width * size.height <= CGFloat(maxPictureArea)
+    }
+
     /// The orientation of the capture.
     public var orientation: Orientation { transform?.orientation ?? .identity }
 
@@ -155,7 +160,7 @@ nonisolated extension AnnotationDocument {
             result.canvasBeforeGrowing = nil
             transform.size = picture
         }
-        result.items = items.map { $0.mapped(by: mapping, scale: scale) }
+        result.items = items.map { $0.mapped(by: mapping, scale: scale, lensScale: result.scale) }
         result.transform = transform.normalized(for: pixelSize)
         return result == self ? nil : result
     }
@@ -168,9 +173,12 @@ nonisolated extension AnnotationDocument {
         guard canvas.width >= 1, canvas.height >= 1, target.width >= 1, target.height >= 1 else { return nil }
         let size = pictureSize
         let picture = CGSize(width: (size.width * target.width / canvas.width).rounded(), height: (size.height * target.height / canvas.height).rounded())
-        guard picture.width >= 1, picture.height >= 1,
-              picture.width <= CGFloat(Self.maxPictureSide), picture.height <= CGFloat(Self.maxPictureSide),
-              picture.width * picture.height <= CGFloat(Self.maxPictureArea) else { return nil }
+        guard Self.fitsPixelBudget(picture) else { return nil }
+        // Padding and aspect ratio are known before drawing. A bare capture gives the smallest
+        // possible output. The session checks the actual edge, inset, balance and shadow at commit.
+        var resized = self
+        resized.canvas = CGRect(origin: .zero, size: target)
+        guard resized.allowsOutput(edges: EdgeAnalysis(opaque: false, edgeColor: nil, content: nil)) else { return nil }
         return picture
     }
 

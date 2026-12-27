@@ -52,6 +52,8 @@ final class TextRecognitionModel {
     }
 
     struct CloudResult: Equatable {
+        /// The service asked, independent of the model name returned in the answer.
+        let provider: CloudModel
         let reading: CloudReading
         /// The Markdown tables in its text.
         var tables: [OCRTable]
@@ -76,28 +78,6 @@ final class TextRecognitionModel {
         /// The cloud model asked to translate it (Settings › Text › Cloud translation), whether it could or this Mac
         /// translated in its place (`cloudTranslation`); nil when this Mac alone was.
         let cloudModel: CloudModel?
-
-        init(
-            choice: String,
-            outcome: Translator.Outcome,
-            units: [TranslationUnit],
-            text: String,
-            translated: [NSRange],
-            image: CGImage?,
-            isTextOnly: Bool = false,
-            sourceText: String? = nil,
-            cloudModel: CloudModel? = nil
-        ) {
-            self.choice = choice
-            self.outcome = outcome
-            self.units = units
-            self.text = text
-            self.translated = translated
-            self.image = image
-            self.isTextOnly = isTextOnly
-            self.sourceText = sourceText
-            self.cloudModel = cloudModel
-        }
     }
 
     /// What the cloud model made of the last translation it was asked for.
@@ -137,9 +117,8 @@ final class TextRecognitionModel {
     /// Vision's lines (with formulas merged, before VLM `TableMerge` collapses table cells into wide rows) so
     /// in-place translation can still translate table cells individually.
     @ObservationIgnored private(set) var translationLines: [OCRLine] = []
-    /// Local Vision failure deferred while a Cloud reading is active or shown, so cancelling/switching back to
-    /// this Mac or a subsequent Cloud failure surfaces the real error instead of sticking on `.loading`.
-    @ObservationIgnored private var deviceFailure: Phase?
+    /// Vision can still be loading, empty or failed while a different reading is ready.
+    @ObservationIgnored private var devicePhase: Phase = .loading
     /// The tables Vision read.
     private(set) var visionTables: [OCRTable] = []
     private(set) var codes: [OCRCode] = []
@@ -154,14 +133,17 @@ final class TextRecognitionModel {
     private(set) var preserveViewStateRevision = 0
     /// Where each line is in `text`, until the person edits it.
     private(set) var lineRanges: [NSRange] = []
-    private(set) var edited = false
-    /// Whether any table cell has been edited by the user since loading or reverting.
-    private(set) var tableEdited = false
+    /// The editor may be unmounted when a different reading arrives. Keep drafts with their reading.
+    private var drafts: [TextSource: String] = [:]
+    var edited: Bool { drafts[source] != nil }
+    private(set) var editorSession = UUID() {
+        didSet { editorIsActive = false }
+    }
     /// A reading's tables as they were read, kept from its first cell edit so Revert can bring them back.
     private var deviceTablesAsRead: [OCRTable]?
     private var cloudTablesAsRead: [OCRTable]?
-    /// Which reading source's text is currently placed in `text` (prevents stale cloud text on retry/cancel/failure).
-    @ObservationIgnored private var displayedSource: TextSource = .device
+    private let deviceTableHistory = TableHistory()
+    private let cloudTableHistory = TableHistory()
     /// Flushes any active inline cell edit in `TablePreview` before copying, exporting, or switching context.
     @ObservationIgnored var commitPendingTableEdit: (() -> Void)?
     private(set) var items: [DetectedItem] = []
@@ -179,7 +161,7 @@ final class TextRecognitionModel {
     var copied = false
     /// A window's actual line-break choice, independent of display wrapping and the saved default.
     var joinLines: Bool {
-        didSet { if joinLines != oldValue { regenerate() } }
+        didSet { if joinLines != oldValue, source == .device, !edited { regenerate() } }
     }
     /// A window's display choice; changing it never rewrites the text or the saved default.
     var wrapsText: Bool
@@ -188,7 +170,13 @@ final class TextRecognitionModel {
     var translates = false {
         didSet { if translates != oldValue { translatesChanged() } }
     }
-    private(set) var translation: Translation?
+    private var targetChoice: String
+    private var cachedTranslation: Translation?
+    var translation: Translation? {
+        guard let cachedTranslation, cachedTranslation.cloudModel == translationCloudModel else { return nil }
+        return cachedTranslation
+    }
+    @ObservationIgnored private var translationProvider: CloudModel?
     private(set) var isTranslating = false
     private(set) var translationFailed = false
     /// What the cloud model made of the last translation, when one was asked; nil when this Mac alone translated.
@@ -209,16 +197,21 @@ final class TextRecognitionModel {
     var cloudModel: CloudModel? {
         cloudSetup?.store.usableModel
     }
-    /// Whether Read with is on: the text side shows the cloud model's reading once it has come.
-    private(set) var cloudOn = false
-    /// Where reading with the cloud model stands for this picture.
-    private(set) var cloud: CloudState = .idle
+    /// The toolbar and status always describe the request or reading on screen.
+    private var activeCloudModel: CloudModel?
+    var panelCloudModel: CloudModel? { activeCloudModel ?? cloudModel }
+    private var cloudResult: CloudResult?
+    /// Progress, failure, or an empty answer from a retry never replaces a usable reading.
+    private var cloudAttempt: CloudState?
+    var cloud: CloudState {
+        if let cloudAttempt { return cloudAttempt }
+        if let cloudResult, cloudResult.provider == panelCloudModel { return .read(cloudResult) }
+        return .idle
+    }
     @ObservationIgnored let cloudSetup: TextRecognitionWindowController.Cloud?
-    @ObservationIgnored var cloudTask: Task<Void, Never>?
-    /// Optional async L2 refiner (for tests; runtime uses `TextRecognitionWindowController.secondReadingRefiner`).
-    @ObservationIgnored var secondReadingRefiner: (@Sendable (CGImage, [OCRLine]) async -> [OCRLine])?
-    /// Optional pin callback for rendered translated images (for tests; runtime uses `TextRecognitionWindowController.onPinImage`).
-    @ObservationIgnored var onPinImage: ((CGImage, CGFloat) -> Void)?
+    @ObservationIgnored private var cloudTask: Task<Void, Never>?
+    @ObservationIgnored private var cloudRequest: UUID?
+    @ObservationIgnored private var providerObservation: Task<Void, Never>?
     /// Returns the delimiter used to format recognized LaTeX formulas when copied.
     @ObservationIgnored var formulaDelimiter: () -> FormulaDelimiter
     /// Optional hook wired by the app to open a newly pasted or dropped image with full coordinator setup.
@@ -233,13 +226,14 @@ final class TextRecognitionModel {
     private var handwritingText: String?
     @ObservationIgnored private var handwritingTask: Task<Void, Never>?
     /// Prompts before replacing edited text when a new image is loaded into this singleton window.
-    @ObservationIgnored var confirmDiscardEdits: @MainActor () -> Bool = { TextRecognitionModel.defaultConfirmDiscardEdits() }
+    @ObservationIgnored var confirmDiscardEdits: (@MainActor () -> Bool)?
 
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored private let translator: Translator
-    @ObservationIgnored let pasteboard: NSPasteboard
+    @ObservationIgnored let pasteboard: any OCRPasteboard
     @ObservationIgnored private var translationTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
+    @ObservationIgnored private var importRevision = 0
     @ObservationIgnored private var analysis: Task<Void, Never>?
     @ObservationIgnored private var secondReadingTask: Task<Void, Never>?
     @ObservationIgnored var copiedReset: Task<Void, Never>?
@@ -248,18 +242,35 @@ final class TextRecognitionModel {
     @ObservationIgnored private var elementReading: Task<TextRecognitionWindowController.Elements.Found, Never>?
     /// Puts them into the text once both are done.
     @ObservationIgnored private var elementMerge: Task<Void, Never>?
-    @ObservationIgnored private var elementsMerged = false
     /// Counts the images loaded, so word from a reading of an earlier one is let go.
     @ObservationIgnored private var generation = 0
 
-    init(settings: SettingsStore, translator: Translator, cloud: TextRecognitionWindowController.Cloud? = nil, pasteboard: NSPasteboard = .general) {
+    init(
+        settings: SettingsStore, translator: Translator, cloud: TextRecognitionWindowController.Cloud? = nil,
+        pasteboard: any OCRPasteboard = NSPasteboard.general
+    ) {
         self.settings = settings
+        targetChoice = settings.translationTarget
         self.translator = translator
         self.pasteboard = pasteboard
         joinLines = !settings.textRecognitionKeepsLineBreaks
         wrapsText = settings.textRecognitionWrapsText
         cloudSetup = cloud
         formulaDelimiter = { settings.formulaDelimiter }
+        if cloud != nil {
+            providerObservation = Task { [weak self] in
+                for await _ in observeValuesUntilNil({ [weak self] in
+                    self.map { ($0.cloudModel, $0.translationCloudModel) }
+                }) {
+                    self?.reconcileProviders()
+                }
+            }
+        }
+    }
+
+    isolated deinit {
+        providerObservation?.cancel()
+        importTask?.cancel()
     }
 
     @discardableResult
@@ -267,13 +278,14 @@ final class TextRecognitionModel {
         image: CGImage, scale: CGFloat, analyze: @escaping @Sendable (CGImage) async throws -> TextAnalysis,
         elements: TextRecognitionWindowController.Elements? = nil,
         secondReadingRefiner: (@Sendable (CGImage, [OCRLine]) async -> [OCRLine])? = nil,
-        seededCloudReading: CloudReading? = nil, allowsCloud: Bool = true,
+        seededCloudReading: CloudReading? = nil, seededCloudModel: CloudModel? = nil, allowsCloud: Bool = true,
         recognizedElements: TextRecognitionWindowController.RecognizedElements? = nil
     ) -> Bool {
         loadInternal(
             image: image, scale: scale, analyze: analyze, elements: elements,
-            secondReadingRefiner: secondReadingRefiner ?? self.secondReadingRefiner ?? TextRecognitionWindowController.secondReadingRefiner,
-            options: .init(allowsCloud: allowsCloud, seededCloudReading: seededCloudReading, recognizedElements: recognizedElements)
+            secondReadingRefiner: secondReadingRefiner ?? TextRecognitionWindowController.secondReadingRefiner,
+            options: .init(allowsCloud: allowsCloud, seededCloudReading: seededCloudReading,
+                           seededCloudModel: seededCloudModel, recognizedElements: recognizedElements)
         )
     }
 
@@ -282,6 +294,7 @@ final class TextRecognitionModel {
         var allowsCloud: Bool
         var automaticallyReadsCloud = true
         var seededCloudReading: CloudReading?
+        var seededCloudModel: CloudModel?
         var recognizedElements: TextRecognitionWindowController.RecognizedElements?
     }
 
@@ -292,9 +305,12 @@ final class TextRecognitionModel {
         secondReadingRefiner loadRefiner: (@Sendable (CGImage, [OCRLine]) async -> [OCRLine])?,
         options: LoadOptions
     ) -> Bool {
+        cancelImport()
         commitPendingTableEdit?()
-        if self.image != nil, edited || tablesAreEdited, !confirmDiscardEdits() {
-            return false
+        if self.image != nil, !drafts.isEmpty || tableEdited {
+            let replacing = generation
+            let request = importRevision
+            guard mayDiscardEdits(openingImage: true), generation == replacing, importRevision == request else { return false }
         }
         analysis?.cancel()
         self.elements = elements
@@ -310,6 +326,8 @@ final class TextRecognitionModel {
         self.scale = max(scale, 1)
         phase = .loading
         clearResults()
+        targetChoice = settings.translationTarget
+        if translates { translationProvider = translationCloudModel }
         generation += 1
         let generation = generation
         readCloudIfNeeded(options)
@@ -356,23 +374,18 @@ final class TextRecognitionModel {
     }
 
     private func readCloudIfNeeded(_ options: LoadOptions) {
-        if options.allowsCloud, let seededCloud = options.seededCloudReading, cloudModel != nil {
-            cloudOn = true
-            cloud = .read(CloudResult(reading: seededCloud, tables: MarkdownTables.tables(in: seededCloud.text)))
-            if !seededCloud.text.isEmpty {
-                phase = .ready
-                regenerate()
-                reportReading()
-                if translates { translate() }
-            }
-        } else if options.allowsCloud, options.automaticallyReadsCloud, cloudModel != nil, cloudSetup?.store.readsInPanel == true {
-            // Read with the cloud model from the start, beside Vision, when Settings says every picture is.
+        guard options.allowsCloud, let model = cloudModel else { return }
+        if let reading = options.seededCloudReading {
+            // A captured picture may have waited on its card while the service changed.
+            guard options.seededCloudModel == nil || options.seededCloudModel == model else { return }
+            activeCloudModel = model
+            acceptCloudReading(reading, with: model)
+        } else if options.automaticallyReadsCloud, cloudSetup?.store.readsInPanel == true {
             readsInCloud = true
         }
     }
 
     private func applyDeviceReading(_ result: TextAnalysis, recognizedElements: TextRecognitionWindowController.RecognizedElements?) {
-        deviceFailure = nil
         let merge = recognizedElements?.tableMerge
         lines = merge?.lines ?? result.result.lines
         translationLines = recognizedElements?.translationLines ?? result.result.lines
@@ -380,20 +393,15 @@ final class TextRecognitionModel {
         let tables = recognizedElements?.visionTables ?? result.tables
         visionTables = merge.map { TableMerge.tables(tables, after: $0) } ?? tables
         codes = result.codes
+        let hasText = lines.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || !formulas.isEmpty
+        if hasText || !visionTables.isEmpty { reportReading() }
+        devicePhase = hasText || !codes.isEmpty || !visionTables.isEmpty ? .ready : .empty
         if source == .device {
             regenerate()
+            phase = devicePhase
+            refreshTranslation()
         }
-        updatePhaseAfterDeviceReading()
-        if translates, phase == .ready, source == .device { translate() }
         Log.capture.notice("OCR panel read \(self.lines.count, privacy: .public) lines, \(self.visionTables.count, privacy: .public) tables, \(self.codes.count, privacy: .public) codes, \(self.items.count, privacy: .public) links and contacts")
-    }
-
-    private func updatePhaseAfterDeviceReading() {
-        let hasDeviceText = !lines.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !formulas.isEmpty
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasAnyText = hasText || hasDeviceText
-        if hasAnyText || !visionTables.isEmpty { reportReading() }
-        phase = hasAnyText || !codes.isEmpty || !visionTables.isEmpty || source == .cloud ? .ready : .empty
     }
 
     private func applyDeviceFailure(_ error: any Error) {
@@ -407,7 +415,7 @@ final class TextRecognitionModel {
                 : String(localized: "The text in it couldn’t be recognized.", bundle: .module),
             canRetry: true
         )
-        deviceFailure = failure
+        devicePhase = failure
         if source == .device, !isReadingInCloud {
             phase = failure
         }
@@ -422,32 +430,31 @@ final class TextRecognitionModel {
         secondReadingTask?.cancel()
         secondReadingTask = Task { [weak self] in
             let refined = await refiner(image, initialLines)
-            guard !Task.isCancelled, let self, self.generation == generation, !self.elementsMerged else { return }
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
             guard refined != initialLines else { return }
             self.lines = refined
             self.translationLines = refined
-            if !self.tableEdited, !self.visionTables.isEmpty {
-                self.visionTables = self.visionTables.map { $0.filled(from: refined) }
+            refineDeviceTables { visionTables.map { $0.filled(from: refined) } }
+            if devicePhase == .empty, !refined.isEmpty {
+                devicePhase = .ready
+                reportReading()
             }
-            if !self.edited, self.source == .device {
-                self.regenerate(preservingViewState: true)
-                if self.translates, self.phase == .ready { self.translate() }
-            }
-            if self.phase == .empty, !refined.isEmpty {
-                self.phase = .ready
-                self.reportReading()
+            if !edited, source == .device {
+                phase = devicePhase
+                regenerate(preservingViewState: true)
+                refreshTranslation()
             }
         }
     }
 
-    private static func defaultConfirmDiscardEdits() -> Bool {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil {
-            return true
-        }
+    private func mayDiscardEdits(openingImage: Bool = false) -> Bool {
+        if let confirmDiscardEdits { return confirmDiscardEdits() }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Replace edited text?", bundle: .module)
-        alert.informativeText = String(localized: "Opening a new image will replace your edits in Recognized Text.", bundle: .module)
+        if openingImage {
+            alert.informativeText = String(localized: "Opening a new image will replace your edits in Recognized Text.", bundle: .module)
+        }
         alert.addButton(withTitle: String(localized: "Replace", bundle: .module))
         alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
         // Neither is the default, so Return discards nothing; Escape cancels.
@@ -459,9 +466,10 @@ final class TextRecognitionModel {
     func rereadOnThisMac() {
         guard let image else { return }
         // The cloud model's reading is of this picture, which stays: Read with shows it again and sends nothing.
-        let kept = cloud
+        var kept = cloudResult
+        if let cloudTablesAsRead { kept?.tables = cloudTablesAsRead }
         guard readFresh(image, preservesFullImage: isCropped, automaticallyReadsCloud: false) else { return }
-        if case .read = kept { cloud = kept }
+        cloudResult = kept
     }
 
     /// Stops a handwriting reading still running. The text shown stays.
@@ -473,11 +481,10 @@ final class TextRecognitionModel {
 
     /// Back from the handwriting reading to the text this Mac read first, without reading the picture again.
     func showStandardReading() {
-        guard handwritingText != nil, !edited else { return }
+        guard source == .handwriting, !edited else { return }
+        commitPendingTableEdit?()
         handwritingText = nil
         sourceChanged()
-        if lines.isEmpty, codes.isEmpty, visionTables.isEmpty, phase == .ready { phase = .empty }
-        if translates, phase == .ready { translate() }
     }
 
     func readHandwritingOnThisMac() {
@@ -496,18 +503,15 @@ final class TextRecognitionModel {
                     return
                 }
                 commitPendingTableEdit?()
-                guard !edited || confirmDiscardEdits() else { return }
-                if isReadingInCloud {
-                    cloudTask?.cancel()
-                    cloudTask = nil
-                    cloud = .idle
-                }
-                cloudOn = false
+                guard !edited && drafts[.handwriting] == nil || mayDiscardEdits(),
+                      !Task.isCancelled, generation == self.generation else { return }
+                drafts[source] = nil
+                drafts[.handwriting] = nil
+                stopCloudReading()
+                activeCloudModel = nil
                 handwritingText = reading
-                phase = .ready
                 sourceChanged()
                 reportReading()
-                if translates { translate() }
                 announce(String(localized: "Handwriting read on this Mac.", bundle: .module))
             } catch {
                 guard !Task.isCancelled, let self, generation == self.generation else { return }
@@ -519,6 +523,7 @@ final class TextRecognitionModel {
     }
 
     func fail(_ failure: TextRecognitionWindowController.OpenFailure) {
+        cancelImport()
         let title: String
         let message: String
         switch failure {
@@ -586,7 +591,12 @@ final class TextRecognitionModel {
     /// Recognizes an image from `pasteboard` directly in this window. Returns whether the pasteboard held an image.
     @discardableResult
     func pasteImage(from pasteboard: NSPasteboard = .general) -> Bool {
-        guard let content = PasteboardImage.read(pasteboard) else {
+        pasteImage(PasteboardImage.read(pasteboard))
+    }
+
+    @discardableResult
+    func pasteImage(_ content: PasteboardImage.Content?) -> Bool {
+        guard let content else {
             fail(.noImageOnClipboard)
             return false
         }
@@ -618,29 +628,51 @@ final class TextRecognitionModel {
     /// Recognizes what was dropped: the file, or else the picture dropped as data. The data wins over a picture file
     /// that can't be read without asking, such as one in another app's container, unless it is the file's icon, as on
     /// the clipboard (`PasteboardImage.readAll`); the file is read all the same when the data doesn't come.
-    func openDropped(file: NSItemProvider?, picture: NSItemProvider?) async {
+    @discardableResult
+    func openDropped(file: NSItemProvider?, picture: NSItemProvider?) -> Task<Void, Never> {
+        // Claim the drop synchronously. Providers can still call back after cancellation or window close.
+        cancelImport()
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let content = await Self.droppedContent(file: file, picture: picture)
+            guard !Task.isCancelled, let self else { return }
+            importTask = nil
+            switch content {
+            case .file(let url): openDroppedFile(at: url)
+            case .data(let data): openDroppedImageData(data, source: String(localized: "Dropped Image", bundle: .module))
+            case nil: fail(.unreadableFile)
+            }
+            await importTask?.value
+        }
+        importTask = task
+        return task
+    }
+
+    private static func droppedContent(file: NSItemProvider?, picture: NSItemProvider?) async -> PasteboardImage.Content? {
         var url: URL?
         if let file {
-            guard let dropped = try? await file.fileURL() else { return fail(.unreadableFile) }
+            guard let dropped = try? await file.fileURL(), !Task.isCancelled else { return nil }
             let dataBeside = picture.map { !$0.hasItemConformingToTypeIdentifier(UTType.icns.identifier) } ?? false
             guard dataBeside, ImageLoader.canLoad(dropped), !PasteboardImage.canReadWithoutAsking(dropped) else {
-                openDroppedFile(at: dropped)
-                return
+                return .file(dropped)
             }
             url = dropped
         }
-        if let data = await picture?.pictureData() {
-            openDroppedImageData(data, source: String(localized: "Dropped Image", bundle: .module))
-        } else if let url {
-            openDroppedFile(at: url)
-        } else {
-            fail(.unreadableFile)
-        }
+        if let data = await picture?.pictureData() { return .data(data) }
+        return url.map(PasteboardImage.Content.file)
+    }
+
+    private func cancelImport() {
+        // A modal replacement prompt may run a newer import to completion before it returns.
+        importRevision += 1
+        importTask?.cancel()
+        importTask = nil
     }
 
     private func importImage(_ content: PasteboardImage.Content, fallbackScale: CGFloat, source: String) {
-        importTask?.cancel()
+        cancelImport()
         importTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let loaded = await Self.decodeImage(content, fallbackScale: fallbackScale)
             guard !Task.isCancelled, let self else { return }
             importTask = nil
@@ -656,7 +688,7 @@ final class TextRecognitionModel {
     private func readFresh(_ image: CGImage, preservesFullImage: Bool, automaticallyReadsCloud: Bool = true) -> Bool {
         let nextElements = if let freshElements { freshElements() } else { elements }
         let refiner = if let freshSecondReadingRefiner { freshSecondReadingRefiner() } else {
-            secondReadingRefiner ?? TextRecognitionWindowController.secondReadingRefiner
+            TextRecognitionWindowController.secondReadingRefiner
         }
         return loadInternal(
             image: image, scale: scale, analyze: freshAnalyzer?() ?? makeFreshAnalyzer(), elements: nextElements,
@@ -689,27 +721,22 @@ final class TextRecognitionModel {
     }
 
     private func clearResults() {
-        importTask?.cancel()
-        importTask = nil
-        handwritingTask?.cancel()
-        handwritingTask = nil
-        isReadingHandwriting = false
+        cancelImport()
+        cancelHandwritingReading()
         handwritingText = nil
         notice = nil
+        copiedReset?.cancel()
+        copiedReset = nil
+        copied = false
         reportedReading = false
         secondReadingTask?.cancel()
         secondReadingTask = nil
-        elementsMerged = false
-        translationTask?.cancel()
-        translation = nil
-        isTranslating = false
-        translationFailed = false
-        cloudTranslation = nil
+        clearTranslation()
         download = nil
         finishDownload(false)
         lines = []
         translationLines = []
-        deviceFailure = nil
+        devicePhase = .loading
         visionTables = []
         codes = []
         formulas = []
@@ -723,15 +750,15 @@ final class TextRecognitionModel {
         elementMerge?.cancel()
         elementMerge = nil
         beingRead = nil
-        // Cancelled, the request stops: nothing more of the picture is sent.
-        cloudTask?.cancel()
-        cloudTask = nil
-        cloud = .idle
-        cloudOn = false
-        tableEdited = false
+        stopCloudReading()
+        cloudResult = nil
+        activeCloudModel = nil
+        deviceTableHistory.invalidate()
+        cloudTableHistory.invalidate()
         deviceTablesAsRead = nil
         cloudTablesAsRead = nil
-        displayedSource = .device
+        drafts.removeAll()
+        editorSession = UUID()
         replaceText(with: TextAssembler.Assembly())
     }
 
@@ -746,8 +773,9 @@ final class TextRecognitionModel {
     /// The text again from what was read, in the current line-break style; the cloud model's text as it gave it while
     /// that is shown. Undoable in the editor.
     func regenerate(preservingViewState: Bool = false) {
-        displayedSource = source
-        if source == .cloud, case .read(let result) = cloud {
+        if let draft = drafts[source] {
+            replaceText(with: TextAssembler.Assembly(text: draft), preservingViewState: preservingViewState)
+        } else if source == .cloud, let result = cloudResult {
             replaceText(with: TextAssembler.Assembly(text: result.reading.text), preservingViewState: preservingViewState)
         } else if source == .handwriting, let handwritingText {
             replaceText(with: TextAssembler.Assembly(text: handwritingText), preservingViewState: preservingViewState)
@@ -758,14 +786,15 @@ final class TextRecognitionModel {
 
     /// Drops the person's edits: the text as read, linked to the image again. Undoable in the editor.
     func revert() {
+        drafts[source] = nil
         regenerate()
+        refreshTranslation()
     }
 
     private func replaceText(with assembly: TextAssembler.Assembly, preservingViewState: Bool = false) {
         text = assembly.text
         lineRanges = assembly.lineRanges
         isCode = assembly.isCode
-        edited = false
         if preservingViewState {
             let length = (assembly.text as NSString).length
             let location = min(selection.location, length)
@@ -783,8 +812,10 @@ final class TextRecognitionModel {
     /// The person typed: the text no longer lines up with the image, so lines stop selecting text.
     func textEdited(_ newText: String) {
         text = newText
-        edited = true
+        drafts[source] = newText
         items = TextDetector.items(in: newText)
+        if translates { translates = false }
+        clearTranslation()
     }
 
     /// Lines the text selection touches; none once the text was edited.
@@ -799,19 +830,47 @@ final class TextRecognitionModel {
         focusRequest += 1
     }
 
-    /// The tables of the reading shown.
-    var tables: [OCRTable] {
-        if source == .cloud, case .read(let result) = cloud { return result.tables }
-        return visionTables
+    /// A late chart can reorder tables. Flush the visible cell while its original index is valid,
+    /// then keep a local edit and its undo history intact. Cloud edits are independent.
+    private func refineDeviceTables(_ update: () -> [OCRTable]) {
+        guard deviceTablesAsRead == nil else { return }
+        let refined = update()
+        guard refined != visionTables else { return }
+        if source != .cloud { commitPendingTableEdit?() }
+        guard deviceTablesAsRead == nil else { return }
+        deviceTableHistory.invalidate()
+        visionTables = refined
+        if source != .cloud, !refined.indices.contains(tableIndex) { tableIndex = 0 }
     }
+
+    /// A separate target for each reading lets a cloud retry retire just its own Undo and Redo.
+    private final class TableHistory {
+        var id = UUID()
+        let managers = NSHashTable<UndoManager>.weakObjects()
+
+        func invalidate() {
+            id = UUID()
+            for manager in managers.allObjects { manager.removeAllActions(withTarget: self) }
+            managers.removeAllObjects()
+        }
+    }
+
+    private func history(for source: TextSource) -> TableHistory {
+        source == .cloud ? cloudTableHistory : deviceTableHistory
+    }
+
+    func tableRevision(for source: TextSource) -> UUID { history(for: source).id }
+
+    private func tables(for source: TextSource) -> [OCRTable] {
+        source == .cloud ? cloudResult?.tables ?? [] : visionTables
+    }
+
+    var tables: [OCRTable] { tables(for: source) }
+
+    var selectedTableIndex: Int { tables.indices.contains(tableIndex) ? tableIndex : 0 }
 
     var currentTable: OCRTable? {
-        tables.indices.contains(tableIndex) ? tables[tableIndex] : tables.first
-    }
-
-    /// Updates a single cell in the currently displayed table (device or cloud reading).
-    func updateTableCell(row: Int, column: Int, value: String) {
-        updateTableCell(source: source, tableIndex: nil, row: row, column: column, value: value, undoManager: nil)
+        tables.isEmpty ? nil : tables[selectedTableIndex]
     }
 
     /// Updates a single cell in a specific reading source and table index, optionally registering Undo.
@@ -823,77 +882,67 @@ final class TextRecognitionModel {
         value: String,
         undoManager: UndoManager? = nil
     ) {
-        guard row >= 0, column >= 0 else { return }
-        if targetSource == .cloud {
-            guard case .read(var result) = cloud else { return }
-            let activeIndex = targetIndex ?? (result.tables.indices.contains(tableIndex) ? tableIndex : 0)
-            guard result.tables.indices.contains(activeIndex),
-                  result.tables[activeIndex].rows.indices.contains(row) else { return }
-            let oldValue = column < result.tables[activeIndex].rows[row].count ? result.tables[activeIndex].rows[row][column] : ""
-            guard oldValue != value else { return }
-            if cloudTablesAsRead == nil { cloudTablesAsRead = result.tables }
-            if result.tables[activeIndex].rows[row].count <= column {
-                result.tables[activeIndex].rows[row].append(contentsOf: Array(repeating: "", count: column - result.tables[activeIndex].rows[row].count + 1))
-            }
-            result.tables[activeIndex].rows[row][column] = value
-            cloud = .read(result)
-            tableEdited = true
-            undoManager?.registerUndo(withTarget: self) { target in
-                target.updateTableCell(source: targetSource, tableIndex: activeIndex, row: row, column: column, value: oldValue, undoManager: undoManager)
-            }
-            return
+        let tables = tables(for: targetSource)
+        let index = targetIndex ?? (tables.indices.contains(tableIndex) ? tableIndex : 0)
+        guard tables.indices.contains(index), tables[index].rows.indices.contains(row), column >= 0 else { return }
+        var table = tables[index]
+        let count = table.rows[row].count
+        guard value != (column < count ? table.rows[row][column] : "") else { return }
+        if column >= count {
+            guard table.rows.contains(where: { $0.indices.contains(column) }) else { return }
+            table.rows[row].append(contentsOf: repeatElement("", count: column - count + 1))
         }
-        let activeIndex = targetIndex ?? (visionTables.indices.contains(tableIndex) ? tableIndex : 0)
-        guard visionTables.indices.contains(activeIndex),
-              visionTables[activeIndex].rows.indices.contains(row) else { return }
-        let oldValue = column < visionTables[activeIndex].rows[row].count ? visionTables[activeIndex].rows[row][column] : ""
-        guard oldValue != value else { return }
-        if deviceTablesAsRead == nil { deviceTablesAsRead = visionTables }
-        if visionTables[activeIndex].rows[row].count <= column {
-            visionTables[activeIndex].rows[row].append(contentsOf: Array(repeating: "", count: column - visionTables[activeIndex].rows[row].count + 1))
-        }
-        visionTables[activeIndex].rows[row][column] = value
-        tableEdited = true
-        undoManager?.registerUndo(withTarget: self) { target in
-            target.updateTableCell(source: targetSource, tableIndex: activeIndex, row: row, column: column, value: oldValue, undoManager: undoManager)
-        }
+        table.rows[row][column] = value
+        setTable(table, at: index, source: targetSource, undoManager: undoManager)
     }
 
-    /// Whether the table shown differs from what was read: a cell edited and not put back.
+    private var originalTable: OCRTable? {
+        let original = source == .cloud ? cloudTablesAsRead : deviceTablesAsRead
+        guard let original, original.indices.contains(selectedTableIndex) else { return nil }
+        return original[selectedTableIndex]
+    }
+
     var shownTableIsEdited: Bool {
-        if source == .cloud, case .read(let result) = cloud { return cloudTablesAsRead.map { $0 != result.tables } ?? false }
-        return deviceTablesAsRead.map { $0 != visionTables } ?? false
+        guard let originalTable else { return false }
+        return originalTable != currentTable
     }
 
-    /// Whether either reading's tables differ from what was read.
-    private var tablesAreEdited: Bool {
-        if let asRead = deviceTablesAsRead, asRead != visionTables { return true }
-        if let asRead = cloudTablesAsRead, case .read(let result) = cloud, asRead != result.tables { return true }
+    private var cloudTablesEdited: Bool {
+        if let cloudTablesAsRead { return cloudTablesAsRead != cloudResult?.tables }
         return false
     }
 
-    /// Puts the tables of the reading shown back as they were read. Undoable.
-    func revertTables(undoManager: UndoManager? = nil) {
-        commitPendingTableEdit?()
-        if source == .cloud, case .read = cloud {
-            if let asRead = cloudTablesAsRead { setTables(asRead, cloud: true, undoManager: undoManager) }
-        } else if let asRead = deviceTablesAsRead {
-            setTables(asRead, cloud: false, undoManager: undoManager)
-        }
+    /// Replacing a picture also replaces edits to tables that aren't selected.
+    var tableEdited: Bool {
+        if let deviceTablesAsRead, deviceTablesAsRead != visionTables { return true }
+        return cloudTablesEdited
     }
 
-    private func setTables(_ tables: [OCRTable], cloud isCloud: Bool, undoManager: UndoManager?) {
-        let previous: [OCRTable]
-        if isCloud {
-            guard case .read(var result) = cloud else { return }
-            previous = result.tables
-            result.tables = tables
-            cloud = .read(result)
+    func revertTables(undoManager: UndoManager? = nil) {
+        commitPendingTableEdit?()
+        guard let originalTable else { return }
+        setTable(originalTable, at: selectedTableIndex, source: source, undoManager: undoManager)
+    }
+
+    private func setTable(_ table: OCRTable, at index: Int, source: TextSource, undoManager: UndoManager?) {
+        let tables = tables(for: source)
+        guard tables.indices.contains(index), tables[index] != table else { return }
+        let previous = tables[index]
+        if source == .cloud {
+            if cloudTablesAsRead == nil { cloudTablesAsRead = tables }
+            cloudResult?.tables[index] = table
         } else {
-            previous = visionTables
-            visionTables = tables
+            if deviceTablesAsRead == nil { deviceTablesAsRead = tables }
+            visionTables[index] = table
         }
-        undoManager?.registerUndo(withTarget: self) { $0.setTables(previous, cloud: isCloud, undoManager: undoManager) }
+        guard let undoManager else { return }
+        let history = history(for: source)
+        let revision = history.id
+        history.managers.add(undoManager)
+        undoManager.registerUndo(withTarget: history) { [weak self, weak undoManager] target in
+            guard revision == target.id else { return }
+            self?.setTable(previous, at: index, source: source, undoManager: undoManager)
+        }
     }
 
     /// The panes the toolbar offers; none when there is only one.
@@ -931,20 +980,18 @@ final class TextRecognitionModel {
             // Stop any still-running L2 refinement before merging elements so it cannot race with `elements.merge`.
             secondReadingTask?.cancel()
             secondReadingTask = nil
-            elementsMerged = true
             let baseLines = lines
             let withFormulas = found.formulas.isEmpty ? baseLines : await elements.merge(baseLines, found.formulas, image)
             probe.end()
             guard !Task.isCancelled, self.generation == generation else { return }
+            let previousInput = deviceTranslationLines
             translationLines = withFormulas
             var merged = withFormulas
             var taken = 0
             if !found.tables.isEmpty {
                 let tables = TableMerge.merged(merged, with: found.tables, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
                 merged = tables.lines
-                if !tableEdited {
-                    visionTables = TableMerge.tables(visionTables, after: tables)
-                }
+                refineDeviceTables { TableMerge.tables(visionTables, after: tables) }
                 taken = tables.taken.count
                 if tables.cutRows > 0 {
                     Log.capture.notice("OCR panel left \(tables.cutRows, privacy: .public) table rows the picture's edge cut as Vision read them")
@@ -958,12 +1005,14 @@ final class TextRecognitionModel {
             formulas = found.formulas
             Log.capture.notice("OCR panel put \(found.formulas.count, privacy: .public) formulas and \(taken, privacy: .public) of \(found.tables.count, privacy: .public) tables into its text, \(String(describing: ContinuousClock.now - started), privacy: .public) after Vision's reading")
             lines = merged
-            if !edited, source == .device { regenerate(preservingViewState: true) }
-            if !lines.isEmpty || !visionTables.isEmpty { reportReading() }
-            let wasEmpty = phase == .empty
-            if wasEmpty, !lines.isEmpty { phase = .ready }
-            if translates, source == .device, !edited, phase == .ready, !found.formulas.isEmpty || wasEmpty || (translation == nil && !isTranslating) {
-                translate()
+            if !lines.isEmpty || !visionTables.isEmpty {
+                reportReading()
+                if devicePhase == .empty { devicePhase = .ready }
+            }
+            if !edited, source == .device {
+                phase = devicePhase
+                regenerate(preservingViewState: true)
+                if previousInput != deviceTranslationLines { refreshTranslation() }
             }
             switch (found.formulas.isEmpty, taken == 0) {
             case (false, true): announce(String(localized: "Formulas read", bundle: .module))
@@ -976,140 +1025,159 @@ final class TextRecognitionModel {
 
     // MARK: Cloud model
 
-    /// Whose reading the text side shows: the cloud model's while Read with is on and it found text.
     var source: TextSource {
-        if cloudOn, cloudModel != nil, case .read(let result) = cloud, !result.reading.text.isEmpty { return .cloud }
+        if let cloudResult, cloudResult.provider == activeCloudModel, !cloudResult.reading.text.isEmpty { return .cloud }
         return handwritingText == nil ? .device : .handwriting
     }
 
-    /// The toolbar's Read with. On, the picture is sent the first time (its reading is kept for the picture); off, this
-    /// Mac's reading shows again, and a reading still running stops.
     var readsInCloud: Bool {
-        get { cloudOn }
+        get { activeCloudModel != nil }
         set { setReadsInCloud(newValue) }
     }
 
-    var isReadingInCloud: Bool {
-        if case .reading = cloud { return true }
-        return false
+    var isReadingInCloud: Bool { cloudRequest != nil }
+
+    private var cloudHasEdits: Bool { drafts[.cloud] != nil || cloudTablesEdited }
+
+    /// Changing services never sends this picture or text to the replacement. A visible edited
+    /// answer stays under its original service's name until the person switches away.
+    private func reconcileProviders() {
+        if (translates || cachedTranslation != nil || translationFailed), translationProvider != translationCloudModel {
+            translates = false
+            clearTranslation()
+        }
+        guard let activeCloudModel, activeCloudModel != cloudModel else { return }
+        commitPendingTableEdit?()
+        if source == .cloud, cloudHasEdits {
+            stopCloudReading()
+            return
+        }
+        if source == .cloud { translates = false }
+        setReadsInCloud(false)
     }
 
     private func setReadsInCloud(_ on: Bool) {
-        guard on != cloudOn else { return }
+        guard on != readsInCloud else { return }
         guard !on || cloudModel != nil else { return }
         commitPendingTableEdit?()
-        let beforeDisplayed = displayedSource
-        cloudOn = on
+        let before = source
+        activeCloudModel = on ? cloudModel : nil
         if on {
-            handwritingTask?.cancel()
-            handwritingTask = nil
-            isReadingHandwriting = false
-            switch cloud {
-            case .idle, .failed: startCloudReading()
-            case .reading: break
-            case .read:
-                if source == .cloud {
-                    switch phase {
-                    case .empty, .failed, .loading: phase = .ready
-                    case .ready: break
-                    }
-                }
-            }
-        } else if isReadingInCloud {
-            cloudTask?.cancel()
-            cloudTask = nil
-            cloud = .idle
-            if let failure = deviceFailure, phase == .loading {
-                phase = failure
-            }
+            cancelHandwritingReading()
+            if cloudResult?.provider != activeCloudModel { startCloudReading() }
+        } else {
+            stopCloudReading()
         }
-        if source != beforeDisplayed {
+        if source != before {
             sourceChanged()
-            if source == .device {
-                if let failure = deviceFailure {
-                    phase = failure
-                } else if lines.isEmpty, codes.isEmpty, visionTables.isEmpty, phase == .ready {
-                    phase = .empty
-                }
-            }
-            if translates, phase == .ready { translate() }
+        } else {
+            restoreDevicePhaseIfNeeded()
         }
     }
 
-    /// Reads the picture again with the cloud model (after a failure, truncation, empty answer, or completion).
+    /// Re-reading keeps the last good text, tables, drafts and translation available until accepted.
     func retryCloudReading() {
-        guard cloudOn, cloudModel != nil else { return }
+        guard readsInCloud, activeCloudModel == cloudModel else { return }
+        commitPendingTableEdit?()
         startCloudReading()
     }
 
-    private func startCloudReading() {
-        guard let setup = cloudSetup, let model = cloudModel, let image else { return }
+    private func stopCloudReading() {
         cloudTask?.cancel()
-        cloud = .reading(characters: 0)
-        let generation = generation
+        cloudTask = nil
+        cloudRequest = nil
+        cloudAttempt = nil
+    }
+
+    func cancelCloudReading() {
+        if source == .cloud {
+            stopCloudReading()
+        } else {
+            readsInCloud = false
+        }
+    }
+
+    private func startCloudReading() {
+        guard let setup = cloudSetup, let model = activeCloudModel, model == cloudModel, let image else { return }
+        stopCloudReading()
+        let request = UUID()
+        cloudRequest = request
+        cloudAttempt = .reading(characters: 0)
         cloudTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.cloudModel == model else { return }
             let probe = LatencyProbe("ocr.cloud")
             do {
                 let reading = try await setup.read(image, model) { characters in
-                    Task { @MainActor in self?.cloudProgress(characters, generation: generation) }
+                    Task { @MainActor in
+                        guard let self, self.cloudRequest == request, self.cloudModel == model else { return }
+                        self.cloudAttempt = .reading(characters: characters)
+                    }
                 }
                 probe.end()
-                guard !Task.isCancelled, let self, generation == self.generation else { return }
-                cloudDone(reading, with: model)
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled, let self, generation == self.generation else { return }
-                cloudTask = nil
-                cloud = .failed(message: error.localizedDescription, canRetry: (error as? CloudReadingError)?.isWorthRetrying ?? true)
-                if displayedSource != source {
-                    sourceChanged()
-                    if source == .device, let failure = deviceFailure {
-                        phase = failure
-                    } else if source == .device, lines.isEmpty, codes.isEmpty, visionTables.isEmpty, phase == .ready {
-                        phase = .empty
-                    }
-                } else if let failure = deviceFailure, phase == .loading {
-                    phase = failure
+                guard !Task.isCancelled, let self, cloudRequest == request, cloudModel == model else { return }
+                commitPendingTableEdit?()
+                if !reading.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cloudHasEdits, !mayDiscardEdits() {
+                    guard cloudRequest == request else { return }
+                    cancelCloudReading()
+                    return
                 }
+                // A modal confirmation can run the event loop, including replacement and cancellation.
+                guard !Task.isCancelled, cloudRequest == request, cloudModel == model else { return }
+                cloudTask = nil
+                cloudRequest = nil
+                acceptCloudReading(reading, with: model)
+            } catch {
+                guard !Task.isCancelled, let self, cloudRequest == request, cloudModel == model else { return }
+                if error is CancellationError {
+                    cancelCloudReading()
+                    return
+                }
+                cloudTask = nil
+                cloudRequest = nil
+                cloudAttempt = .failed(message: error.localizedDescription, canRetry: (error as? CloudReadingError)?.isWorthRetrying ?? true)
+                restoreDevicePhaseIfNeeded()
                 announce(String(localized: "Couldn’t read with \(model.displayName)", bundle: .module))
             }
         }
     }
 
-    private func cloudProgress(_ characters: Int, generation: Int) {
-        guard generation == self.generation, isReadingInCloud else { return }
-        cloud = .reading(characters: characters)
+    private func restoreDevicePhaseIfNeeded() {
+        if source == .device, !isReadingInCloud, phase == .loading { phase = devicePhase }
     }
 
-    private func cloudDone(_ reading: CloudReading, with model: CloudModel) {
-        cloudTask = nil
-        cloud = .read(CloudResult(reading: reading, tables: MarkdownTables.tables(in: reading.text)))
-        cloudTablesAsRead = nil
-        Log.capture.notice("OCR panel read with a cloud model: \(reading.text.count, privacy: .public) characters, \(self.tables.count, privacy: .public) tables, complete \(reading.isComplete, privacy: .public)")
-        guard source == .cloud else {
-            if displayedSource != source {
-                sourceChanged()
-                if source == .device, let failure = deviceFailure {
-                    phase = failure
-                } else if source == .device, lines.isEmpty, codes.isEmpty, visionTables.isEmpty, phase == .ready {
-                    phase = .empty
-                }
-            } else if let failure = deviceFailure, phase == .loading {
-                phase = failure
+    private func acceptCloudReading(_ reading: CloudReading, with model: CloudModel) {
+        guard !reading.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            var empty = reading
+            empty.text = ""
+            let result = CloudResult(provider: model, reading: empty, tables: [])
+            if cloudResult == nil || cloudResult?.reading.text.isEmpty == true {
+                cloudResult = result
+                cloudAttempt = nil
+            } else {
+                cloudAttempt = .read(result)
             }
-            announce(String(localized: "\(model.displayName) found no text", bundle: .module))
+            restoreDevicePhaseIfNeeded()
+            announce(Self.cloudAnnouncement(for: empty, with: model))
             return
         }
-        reportReading()
-        // Vision found nothing, failed, or is still running, and the cloud model succeeded.
-        switch phase {
-        case .empty, .failed, .loading: phase = .ready
-        case .ready: break
-        }
-        // Always refresh the displayed text/tables on a completed cloud reading (including Re-read retries).
+        cloudAttempt = nil
+        cloudTableHistory.invalidate()
+        cloudTablesAsRead = nil
+        drafts[.cloud] = nil
+        cloudResult = CloudResult(provider: model, reading: reading, tables: MarkdownTables.tables(in: reading.text))
+        Log.capture.notice("OCR panel read with a cloud model: \(reading.text.count, privacy: .public) characters, \(self.tables.count, privacy: .public) tables, complete \(reading.isComplete, privacy: .public)")
         sourceChanged()
-        if translates, phase == .ready { translate() }
-        announce(String(localized: "Read by \(model.displayName)", bundle: .module))
+        reportReading()
+        announce(Self.cloudAnnouncement(for: reading, with: model))
+    }
+
+    static func cloudAnnouncement(for reading: CloudReading, with model: CloudModel) -> String {
+        if !reading.isComplete {
+            return String(localized: "\(model.displayName) stopped before the end of the text", bundle: .module)
+        }
+        return reading.text.isEmpty
+            ? String(localized: "\(model.displayName) found no text", bundle: .module)
+            : String(localized: "Read by \(model.displayName)", bundle: .module)
     }
 
     /// Device, cloud, and model-pack results for one image are one recognition.
@@ -1119,29 +1187,36 @@ final class TextRecognitionModel {
         onTextRecognized?()
     }
 
-    /// The text side changed hands: the other reading's text, undoably; edits to the one shown give way.
+    /// Start a separate editor session and recover any draft belonging to this reading.
     private func sourceChanged() {
         Log.capture.notice("OCR panel shows the text read \(self.source == .cloud ? "by the cloud model" : "on this Mac", privacy: .public)")
         tableIndex = 0
         if tables.isEmpty { pane = .text }
         hoveredLine = nil
+        editorSession = UUID()
         regenerate()
+        let nextPhase: Phase = source == .device && !edited ? devicePhase : .ready
+        if phase != nextPhase { phase = nextPhase }
+        refreshTranslation()
     }
 
     // MARK: Translation
 
-    /// The target setting: a language as "zh-Hans", or empty for automatic. Changing it translates again.
+    /// Each image starts with the saved target. Another panel changing the default never relabels
+    /// this panel's translation or starts a paid translation here.
     var translationChoice: String {
-        get { settings.translationTarget }
+        get { targetChoice }
         set {
-            guard newValue != settings.translationTarget else { return }
+            guard newValue != targetChoice else { return }
+            targetChoice = newValue
             settings.translationTarget = newValue
-            if translates { translate() }
+            refreshTranslation()
         }
     }
 
-    /// The same as a language, nil for automatic.
-    var translationLanguage: Locale.Language? { settings.translationLanguage }
+    var translationLanguage: Locale.Language? {
+        targetChoice.isEmpty ? nil : Locale.Language(identifier: targetChoice)
+    }
 
     /// The cloud model what was read is translated with: the one Settings › Text › Cloud translation chose, while it is
     /// set up as it was chosen and the window may send to the cloud (not opened by automation); nil for this Mac.
@@ -1163,21 +1238,20 @@ final class TextRecognitionModel {
         guard let translation, !translationFailed else { return true }
         if case .failed = cloudTranslation { return true }
         let wantsTextOnly = source != .device || edited
-        return translation.choice != settings.translationTarget
+        return translation.choice != targetChoice
             || translation.isTextOnly != wantsTextOnly
             || (wantsTextOnly && translation.sourceText != text)
-            || translation.cloudModel != translationCloudModel
+    }
+
+    func loadTranslationTargets() async {
+        guard targets.isEmpty else { return }
+        let available = await Translator.targets()
+        if !Task.isCancelled { targets = available }
     }
 
     private func translatesChanged() {
         commitPendingTableEdit?()
         if translates {
-            if targets.isEmpty {
-                Task { [weak self] in
-                    let targets = await Translator.targets()
-                    self?.targets = targets
-                }
-            }
             // Turned off and on again, the same translation is shown again when source and target are unchanged.
             if translationIsOutdated { translate() }
         } else {
@@ -1215,38 +1289,60 @@ final class TextRecognitionModel {
         }
     }
 
+    private var deviceTranslationLines: [OCRLine] { translationLines.isEmpty ? lines : translationLines }
+
+    private func clearTranslation() {
+        translationTask?.cancel()
+        translationTask = nil
+        cachedTranslation = nil
+        translationProvider = nil
+        isTranslating = false
+        translationFailed = false
+        cloudTranslation = nil
+    }
+
+    private func refreshTranslation() {
+        // The reading may finish before the Settings observer has run.
+        if translates, translationProvider != translationCloudModel { translates = false }
+        clearTranslation()
+        if translates { translate() }
+    }
+
     /// Translates what was read, unit by unit. For unedited on-device readings, also draws the translation
     /// over the image; for Cloud OCR or manually edited text, runs text-only paragraph translation.
     func translate() {
+        translationProvider = translationCloudModel
         guard let image, phase == .ready else { return }
         translationTask?.cancel()
         let textOnly = source != .device || edited
         let snapshotText = text
-        let lines = translationLines.isEmpty ? self.lines : translationLines
+        let lines = deviceTranslationLines
         let scale = scale
         // The choice as kept, so turning translation off and on again finds the same one; and as a language.
-        let choice = settings.translationTarget
-        let target = settings.translationLanguage
+        let choice = targetChoice
+        let target = translationLanguage
         let translator = translator
         // Asked of the cloud model Settings chose, if any; when it can't, this Mac translates and the window says why.
         let cloud = translationCloud
-        translation = nil
+        cachedTranslation = nil
         isTranslating = true
         translationFailed = false
         cloudTranslation = nil
         translationTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.translationCloudModel == cloud?.model else { return }
             let probe = LatencyProbe("ocr.translate")
             var cloudState: CloudTranslationState?
             do {
                 let units = textOnly ? Self.textOnlyUnits(from: snapshotText) : TranslationUnits.group(lines, image: image)
                 let outcome = try await Self.outcome(of: units, to: target, with: translator, cloud: cloud, state: &cloudState)
+                guard !Task.isCancelled, self?.translationCloudModel == cloud?.model else { return }
                 let rendering: TranslationOverlay.Rendering? = (textOnly || outcome.translations.isEmpty) ? nil : await TranslationOverlay.render(
                     image, lines: lines, units: units, translations: outcome.translations, language: outcome.target, scale: scale
                 )
                 probe.end()
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, translationCloudModel == cloud?.model else { return }
                 let (text, translated) = Translator.text(of: units, outcome)
-                translation = Translation(
+                cachedTranslation = Translation(
                     choice: choice, outcome: outcome, units: units, text: text, translated: translated,
                     image: rendering?.image, isTextOnly: textOnly, sourceText: textOnly ? snapshotText : nil, cloudModel: cloud?.model
                 )
@@ -1255,7 +1351,7 @@ final class TextRecognitionModel {
                 Log.capture.notice("OCR panel translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (textOnly: \(textOnly, privacy: .public), cloud: \(cloudState?.logName ?? "none", privacy: .public)); \(outcome.inTarget.count, privacy: .public) already in it, \(outcome.needsDownload.count, privacy: .public) languages to download, \(rendering?.truncated.count ?? 0, privacy: .public) shortened")
                 announceTranslation(outcome, cloud: cloudState)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.translationCloudModel == cloud?.model else { return }
                 Log.capture.error("OCR panel translation failed: \(String(describing: error), privacy: .public)")
                 self?.cloudTranslation = cloudState
                 self?.isTranslating = false
@@ -1332,10 +1428,10 @@ final class TextRecognitionModel {
     /// and, once in, the text translated again: one asked for over `request` while the system prepared it is left to its
     /// own session.
     func prepared(_ request: UUID?, succeeded: Bool) {
-        guard request == downloadRequestID else { return }
+        guard let request, request == downloadRequestID else { return }
         download = nil
         finishDownload(succeeded)
-        if succeeded { translate() }
+        if succeeded, translates { refreshTranslation() }
     }
 
     /// Tells whoever asked for the download asked for last whether its languages came in, once, and lets it go.

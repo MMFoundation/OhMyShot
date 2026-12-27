@@ -11,7 +11,6 @@ import OMSUI
 import OSLog
 import UniformTypeIdentifiers
 
-/// The menu bar icon and its menu.
 extension CompositionRoot {
     /// The menu bar icon and its menu: the captures, the tools, the pictures to open or pin, the history, and the app.
     func makeStatusItem() -> StatusItemController {
@@ -190,7 +189,6 @@ extension CompositionRoot {
         ]
         let statusItem = StatusItemController(
             captureEntries: captureEntries + replayEntries() + textCaptureEntries(),
-            // The status menu holds these in Tools; the launcher lists them.
             toolEntries: toolEntries,
             imageEntries: imageEntries,
             pinEntries: pinEntries,
@@ -269,7 +267,7 @@ extension CompositionRoot {
                 .init(
                     title: String(localized: "Capture Previous Area"),
                     shortcut: .capturePreviousArea,
-                    isEnabled: { [weak self] in self?.captures.lastRecalledArea != nil }
+                    isEnabled: { [weak self] in self?.captures.previousAreaTarget != nil }
                 ) { [weak self] in
                     self?.handle(.capturePreviousArea, from: .menu)
                 },
@@ -279,7 +277,7 @@ extension CompositionRoot {
                 .init(
                     title: String(localized: "Capture Area and Upload"),
                     shortcut: .captureAreaAndUpload,
-                    isHidden: { [weak self] in self?.uploads.destinations.menu.isHidden != false }
+                    isHidden: { [weak self] in self?.uploads.canUpload != true }
                 ) { [weak self] in self?.handle(.captureAreaAndUpload, from: .menu) },
             ]
         }

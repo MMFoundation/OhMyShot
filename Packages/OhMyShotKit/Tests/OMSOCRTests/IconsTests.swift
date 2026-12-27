@@ -119,26 +119,16 @@ struct LineNumbersTests {
 
     private let code = ["func thumbnail(for url: URL) -> CGImage? {", "    guard let source = make(url) else {", "        return nil", "    }", "}"]
 
-    @Test func aGutterBesideCodeGoes() {
-        let numbers = (0..<5).map { line("\(32 + $0)", x: 20, y: $0, width: 30) }
+    @Test(arguments: [
+        ("consecutive", ["32", "33", "34", "35", "36"]),
+        ("one misread digit", ["39", "48", "41", "42", "43"]),
+        ("misread and merged numbers", ["32", "33", "S5", "35", "LL9", "373839"]),
+    ])
+    func aGutterBesideCodeGoes(scenario: String, values: [String]) {
+        let numbers = values.enumerated().map { line($1, x: 20, y: $0, width: 30) }
         let lines = code.enumerated().map { line($1, x: 100, y: $0, width: 500) }
         let kept = LineNumbers.removed(from: numbers + lines).lines
-        #expect(kept.map(\.text) == code)
-    }
-
-    @Test func aMisreadNumberIsTolerated() {
-        let values = ["39", "48", "41", "42", "43"]
-        let numbers = values.enumerated().map { line($1, x: 20, y: $0, width: 30) }
-        let lines = code.enumerated().map { line($1, x: 100, y: $0, width: 500) }
-        #expect(LineNumbers.removed(from: numbers + lines).lines.count == 5)
-    }
-
-    @Test func misreadNumbersInTheColumnGoWithIt() {
-        let values = ["32", "33", "S5", "35", "LL9", "373839"]
-        let numbers = values.enumerated().map { line($1, x: 20, y: $0, width: 30) }
-        let lines = code.enumerated().map { line($1, x: 100, y: $0, width: 500) }
-        #expect(LineNumbers.removed(from: numbers + lines).lines.map(\.text) == code)
-        #expect(LineNumbers.removed(from: numbers + lines).lines.count == code.count)
+        #expect(kept.map(\.text) == code, "\(scenario)")
     }
 
     @Test func aNumberedListKeepsItsNumbers() {

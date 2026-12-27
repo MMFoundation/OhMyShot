@@ -218,9 +218,7 @@ struct RedactionRenderingTests {
         #expect(replacement.compositingFilter == nil && !replacement.masksToBounds)
     }
 
-    @Test func carendererRendersSolidControlsIntoTwoXTexture() throws {
-        let width = 36, height = 20, scale: CGFloat = 2
-        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+    private func scaledLayers(canvas: CGRect, strip: CGRect, scale: CGFloat, middle: CALayer? = nil) -> CALayer {
         let root = CALayer()
         root.bounds = canvas
         root.anchorPoint = .zero
@@ -232,16 +230,21 @@ struct RedactionRenderingTests {
         red.contentsScale = scale
         red.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
         let green = CALayer()
-        green.frame = CGRect(x: 10, y: 0, width: 3, height: height)
+        green.frame = strip
         green.contentsScale = scale
         green.backgroundColor = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
         root.addSublayer(red)
+        if let middle { root.addSublayer(middle) }
         root.addSublayer(green)
+        return root
+    }
 
-        let bytes = try renderedBytes(
-            root, width: width * 2, height: height * 2,
-            rendererBounds: CGRect(x: 0, y: 0, width: width * 2, height: height * 2)
-        )
+    @Test func carendererRendersSolidControlsIntoTwoXTexture() throws {
+        let width = 36, height = 20, scale: CGFloat = 2
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        let strip = CGRect(x: 10, y: 0, width: 3, height: height)
+        let root = scaledLayers(canvas: canvas, strip: strip, scale: scale)
+        let bytes = try renderedBytes(root, width: width * 2, height: height * 2)
         func bgra(_ x: Int, _ y: Int) -> [UInt8] {
             let offset = (y * width * 2 + x) * 4
             return Array(bytes[offset..<offset + 4])
@@ -295,28 +298,10 @@ struct RedactionRenderingTests {
         replacement.mapping = LayerMapping(origin: initialRect.origin, zoom: 1)
         replacement.contentsScale = scale
 
-        let root = CALayer()
-        root.bounds = canvas
-        root.anchorPoint = .zero
-        root.position = .zero
-        root.transform = CATransform3DMakeScale(scale, scale, 1)
-        root.contentsScale = scale
-        let lower = CALayer()
-        lower.frame = canvas
-        lower.contentsScale = scale
-        lower.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
-        let upper = CALayer()
-        upper.frame = upperRect
-        upper.contentsScale = scale
-        upper.backgroundColor = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
-        root.addSublayer(lower)
-        root.addSublayer(replacement)
-        root.addSublayer(upper)
-
+        let root = scaledLayers(canvas: canvas, strip: upperRect, scale: scale, middle: replacement)
         replacement.setNeedsDisplay()
         replacement.displayIfNeeded()
-        let rendererBounds = CGRect(x: 0, y: 0, width: width * 2, height: height * 2)
-        let initial = try renderedBytes(root, width: width * 2, height: height * 2, rendererBounds: rendererBounds)
+        let initial = try renderedBytes(root, width: width * 2, height: height * 2)
         expectPixels(initial, match: try exportPixels(for: initialRect), at: [
             CGPoint(x: 4, y: 10), CGPoint(x: 6, y: 10), CGPoint(x: 11, y: 10),
             CGPoint(x: 24, y: 10), CGPoint(x: 29, y: 10),
@@ -328,7 +313,7 @@ struct RedactionRenderingTests {
         replacement.mapping = LayerMapping(origin: movedResizedRect.origin, zoom: 1)
         replacement.setNeedsDisplay()
         replacement.displayIfNeeded()
-        let movedResized = try renderedBytes(root, width: width * 2, height: height * 2, rendererBounds: rendererBounds)
+        let movedResized = try renderedBytes(root, width: width * 2, height: height * 2)
         expectPixels(movedResized, match: try exportPixels(for: movedResizedRect), at: [
             CGPoint(x: 7, y: 9), CGPoint(x: 14, y: 9), CGPoint(x: 11, y: 9),
             CGPoint(x: 27, y: 9), CGPoint(x: 34, y: 9),
@@ -371,10 +356,18 @@ struct RedactionRenderingTests {
         let (restored, restoredMask) = try filterAndMask()
         #expect(restoredMask.extent == CGRect(x: layer.frame.minX, y: layer.frame.minY, width: 48, height: 16))
         #expect(try NSKeyedArchiver.archivedData(withRootObject: restored, requiringSecureCoding: false).isEmpty == false)
+
+        // Dropping the filter clears the cached mask even if coverage later returns at the same extent.
+        let savedCoverage = layer.coverage
+        layer.coverage = nil
+        #expect(layer.compositingFilter == nil && !layer.masksToBounds)
+        layer.coverage = savedCoverage
+        let (reapplied, reappliedMask) = try filterAndMask()
+        #expect(reapplied !== restored && reappliedMask.extent == restoredMask.extent)
     }
 
-    private func renderedBytes(_ root: CALayer, width: Int, height: Int, rendererBounds: CGRect? = nil) throws -> [UInt8] {
-        let canvas = rendererBounds ?? CGRect(x: 0, y: 0, width: width, height: height)
+    private func renderedBytes(_ root: CALayer, width: Int, height: Int) throws -> [UInt8] {
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         let device = try #require(MTLCreateSystemDefaultDevice())
         let queue = try #require(device.makeCommandQueue())
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)

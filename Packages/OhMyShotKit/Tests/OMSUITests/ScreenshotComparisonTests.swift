@@ -1,7 +1,9 @@
 import AppKit
 import Foundation
+import ImageIO
 import OMSCore
 import Testing
+import UniformTypeIdentifiers
 @testable import OMSUI
 
 @MainActor
@@ -120,6 +122,57 @@ struct ScreenshotComparisonTests {
         #expect(image.width == 32 && image.height == Int(crop.rect.height))
         let color = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 1, y: image.height - 1)?.usingColorSpace(.sRGB))
         #expect(color.blueComponent > 0.9)
+    }
+
+    @Test func zoomKeepsALargeJPEGOverviewAndStillLoadsTheOtherCrop() async throws {
+        let source = URL.temporaryDirectory.appending(path: "Comparison-\(UUID()).jpg")
+        defer {
+            try? FileManager.default.removeItem(at: store.directory)
+            try? FileManager.default.removeItem(at: source)
+        }
+        try autoreleasepool {
+            let context = try #require(CGContext(
+                data: nil, width: 9_000, height: 8_000, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            let destination = try #require(CGImageDestinationCreateWithURL(source as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+            try #require(CGImageDestinationFinalize(destination))
+        }
+        let first = try await store.add(copyOf: source)
+        let batch = try HistoryImageBatch([first, add("scroll", width: 32, height: 12_000)], store: store)
+        var released = 0
+        var failures = [String]()
+        let controller = ScreenshotComparisonWindowController(batch: batch, release: { released += 1 }, onFailure: { failures.append($0) })
+        defer { controller.close() }
+        controller.startLoading()
+        await controller.loading?.value
+        let canvas = controller.canvas
+        let picture = try #require(canvas.pictures.first)
+        #expect(picture.size == CGSize(width: 9_000, height: 8_000) && picture.previewScale < 1)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let fittedLabel = try #require(canvas.accessibilityLabel())
+        canvas.zoom(to: 1, at: .zero)
+        try #require(canvas.pictures.allSatisfy { canvas.viewport.detail(for: $0) != nil })
+        // AppKit may complete layout while the detail read is pending, replacing that request.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while let read = controller.readingDetails {
+            try #require(ContinuousClock.now < deadline)
+            await read.value
+        }
+        #expect(failures.isEmpty && released == 0 && canvas.pictures.count == 2)
+        #expect(canvas.details[0] == nil && canvas.details[1] != nil)
+        #expect(canvas.accessibilityLabel() != fittedLabel)
+        controller.select(1)
+        #expect(canvas.displayedIndex == 1)
+        controller.select(0)
+        canvas.fit()
+        #expect(canvas.accessibilityLabel() == fittedLabel)
+
+        _ = try store.replacePicture(of: first, with: png(), pixelWidth: 40, pixelHeight: 32)
+        controller.select(1)
+        #expect(failures == [HistoryImageBatch.Failure.changed.localizedDescription])
+        #expect(released == 1 && canvas.pictures.isEmpty)
     }
 
     @Test func aZoomedImageNeverPaintsOverTheComparisonControls() async throws {

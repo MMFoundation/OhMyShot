@@ -34,6 +34,8 @@ public final class HistoryTextReader {
     @ObservationIgnored private var run: Run?
     /// While the screenshots waiting are being found, before a run starts.
     @ObservationIgnored private(set) var starting = false
+    /// Includes the initial scan and final cleanup after the last answer.
+    var isReading: Bool { starting || run != nil }
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var runsAgain: QualityOfService?
@@ -163,7 +165,7 @@ public final class HistoryTextReader {
             run.stopped = true
             run.watchdog?.cancel()
             run.watchdog = nil
-            Self.terminate(run.process)
+            run.process.stopTextReader()
         }
         return generation
     }
@@ -178,7 +180,7 @@ public final class HistoryTextReader {
                 run.stopped = true
                 run.watchdog?.cancel()
                 run.watchdog = nil
-                Self.terminate(run.process)
+                run.process.stopTextReader()
             }
             return
         }
@@ -313,17 +315,7 @@ public final class HistoryTextReader {
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, let self, let run, self.run === run, !run.stopped else { return }
             Log.history.error("The text reader made no progress for \(String(describing: timeout), privacy: .public); terminating hung helper")
-            Self.terminate(run.process)
-        }
-    }
-
-    private static func terminate(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        let pid = process.processIdentifier
-        Task.detached {
-            try? await Task.sleep(for: .milliseconds(250))
-            if process.isRunning { _ = kill(pid, SIGKILL) }
+            run.process.stopTextReader()
         }
     }
 

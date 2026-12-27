@@ -109,8 +109,7 @@ struct PictureTransformTests {
         #expect(apply([.flipVertically, .flipVertically])?.items == document.items)
         // A vertical flip is a horizontal flip and a half turn.
         #expect(apply([.flipVertically])?.orientation == apply([.flipHorizontally, .rotateRight, .rotateRight])?.orientation)
-        // Back where it started: the same document, not merely a look-alike. (Four turns change nothing, so
-        // `applying` has nothing to return; a turn and its undo come back whole.)
+        // Composing the operations restores the original document, with its transform normalized to nil.
         #expect(apply([.rotateRight, .rotateLeft, .flipHorizontally, .flipHorizontally]) == document)
     }
 
@@ -210,7 +209,7 @@ struct PictureTransformTests {
     }
 
     @Test func aTurnedImageIsDrawnTurnedInItsBox() throws {
-        // Two pixels, red left of blue; turned right, red is above blue in a box one wide and two high.
+        // A right turn puts the left pixel (red 10) above the right pixel (red 50).
         let source = makeGrid(width: 2, height: 1)
         let context = CGContext(
             data: nil, width: 1, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
@@ -223,7 +222,7 @@ struct PictureTransformTests {
         let pixels = Pixels(try #require(context.makeImage()))
         #expect(pixels[0, 0].r == 10 && pixels[0, 1].r == 50)
 
-        // Flipped left to right, into a box two wide: blue is on the left.
+        // A horizontal flip puts red 50 on the left and red 10 on the right.
         let flat = CGContext(
             data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
@@ -248,34 +247,28 @@ struct PictureTransformTests {
         let document = AnnotationDocument(pixelSize: CGSize(width: 3, height: 2), scale: 1)
         #expect(document.picture(from: grid) === grid)
 
-        // (x, y) of the capture is at (height - 1 - y, x) once turned right.
+        let source = Pixels(grid)
         let rightDocument = try #require(document.applying(.rotateRight))
         let right = Pixels(try #require(rightDocument.picture(from: grid)))
-        #expect(right.width == 2 && right.height == 3)
-        for y in 0..<2 {
-            for x in 0..<3 {
-                let source = Pixels(grid)[x, y]
-                #expect(right[1 - y, x].r == source.r && right[1 - y, x].g == source.g)
-            }
-        }
         let leftDocument = try #require(document.applying(.rotateLeft))
         let left = Pixels(try #require(leftDocument.picture(from: grid)))
-        // (x, y) goes to (y, width - 1 - x).
-        for y in 0..<2 {
-            for x in 0..<3 {
-                let source = Pixels(grid)[x, y]
-                #expect(left[y, 2 - x].r == source.r && left[y, 2 - x].g == source.g)
-            }
-        }
         let mirroredDocument = try #require(document.applying(.flipHorizontally))
         let mirrored = Pixels(try #require(mirroredDocument.picture(from: grid)))
         let lowerDocument = try #require(document.applying(.flipVertically))
         let lower = Pixels(try #require(lowerDocument.picture(from: grid)))
+        try #require(right.width == 2 && right.height == 3)
+        try #require(left.width == 2 && left.height == 3)
+        try #require(mirrored.width == 3 && mirrored.height == 2)
+        try #require(lower.width == 3 && lower.height == 2)
         for y in 0..<2 {
             for x in 0..<3 {
-                let source = Pixels(grid)[x, y]
-                #expect(mirrored[2 - x, y].r == source.r && mirrored[2 - x, y].g == source.g)
-                #expect(lower[x, 1 - y].r == source.r && lower[x, 1 - y].g == source.g)
+                let pixel = source[x, y]
+                // A right turn maps (x, y) to (height - 1 - y, x), a left turn to (y, width - 1 - x).
+                #expect(right[1 - y, x] == pixel)
+                #expect(left[y, 2 - x] == pixel)
+                // Each flip reverses only its own axis.
+                #expect(mirrored[2 - x, y] == pixel)
+                #expect(lower[x, 1 - y] == pixel)
             }
         }
     }

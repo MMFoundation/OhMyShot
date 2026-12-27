@@ -10,9 +10,6 @@ final class OutsideClickWatch {
     private let watch: Watch
     private var stopWatching: (() -> Void)?
 
-    /// Whether clicks are being watched.
-    var isWatching: Bool { stopWatching != nil }
-
     init(watch: @escaping Watch = OutsideClickWatch.watchOtherApps) {
         self.watch = watch
     }

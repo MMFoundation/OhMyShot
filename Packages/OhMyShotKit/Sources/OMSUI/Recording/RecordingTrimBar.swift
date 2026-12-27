@@ -95,10 +95,42 @@ struct RecordingTrimBar: View {
     private static let handleWidth: CGFloat = 12
     private static let horizontalInset: CGFloat = 14
 
-    private enum DragKind {
-        case start
-        case end
+    enum DragKind {
+        case start(Double)
+        case end(Double)
         case scrub
+
+        init(at x: CGFloat, startX: CGFloat, endX: CGFloat, range: RecordingTrimRange) {
+            let distStart = abs(x - (startX - handleWidth / 2))
+            let distEnd = abs(x - (endX + handleWidth / 2))
+            let reach: CGFloat = 18
+            if distStart <= reach && distStart <= distEnd {
+                self = .start(range.start)
+            } else if distEnd <= reach {
+                self = .end(range.end)
+            } else {
+                self = .scrub
+            }
+        }
+
+        /// Keep the grabbed point under the pointer. Only a scrub uses the pointer's absolute position.
+        func moved(
+            _ range: RecordingTrimRange, translation: CGFloat, location: CGFloat, trackWidth: CGFloat
+        ) -> (range: RecordingTrimRange?, time: Double) {
+            let delta = Double(translation / trackWidth) * range.duration
+            var updated = range
+            switch self {
+            case .start(let initial):
+                updated.setStart(initial + delta)
+                return (updated, updated.start)
+            case .end(let initial):
+                updated.setEnd(initial + delta)
+                return (updated, updated.end)
+            case .scrub:
+                let fraction = Double(min(max((location - handleWidth) / trackWidth, 0), 1))
+                return (nil, fraction * range.duration)
+            }
+        }
     }
 
     var body: some View {
@@ -122,6 +154,7 @@ struct RecordingTrimBar: View {
 
                 if range.isTrimmed {
                     Button {
+                        guard model.isTrimming, model.busy == nil else { return }
                         var reset = range
                         reset.reset()
                         onRangeChanged(reset)
@@ -143,6 +176,7 @@ struct RecordingTrimBar: View {
                 }
 
                 Button {
+                    guard model.isTrimming, model.busy == nil else { return }
                     onDone()
                 } label: {
                     Text("Done", bundle: .module)
@@ -211,6 +245,7 @@ struct RecordingTrimBar: View {
                         .accessibilityLabel(Text("Trim start", bundle: .module))
                         .accessibilityValue(Text(verbatim: RecordingTrimRange.formatClock(range.start)))
                         .accessibilityAdjustableAction { direction in
+                            guard model.isTrimming, model.busy == nil else { return }
                             var updated = range
                             updated.setStart(range.start + (direction == .increment ? 0.25 : -0.25))
                             onRangeChanged(updated)
@@ -223,6 +258,7 @@ struct RecordingTrimBar: View {
                         .accessibilityLabel(Text("Trim end", bundle: .module))
                         .accessibilityValue(Text(verbatim: RecordingTrimRange.formatClock(range.end)))
                         .accessibilityAdjustableAction { direction in
+                            guard model.isTrimming, model.busy == nil else { return }
                             var updated = range
                             updated.setEnd(range.end + (direction == .increment ? 0.25 : -0.25))
                             onRangeChanged(updated)
@@ -237,39 +273,20 @@ struct RecordingTrimBar: View {
                         .offset(x: playheadX - 1.25)
                         .allowsHitTesting(false)
                 }
+                .frame(width: width, height: Self.barHeight, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            if activeDrag == nil {
-                                let x0 = value.startLocation.x
-                                let distStart = abs(x0 - (startX - Self.handleWidth / 2))
-                                let distEnd = abs(x0 - (endX + Self.handleWidth / 2))
-                                let reach: CGFloat = 18
-                                if distStart <= reach && distStart <= distEnd {
-                                    activeDrag = .start
-                                } else if distEnd <= reach {
-                                    activeDrag = .end
-                                } else {
-                                    activeDrag = .scrub
-                                }
-                            }
-                            let fraction = Double(min(max((value.location.x - trackLeft) / trackWidth, 0), 1))
-                            let t = fraction * duration
-                            switch activeDrag {
-                            case .start:
-                                var updated = model.trimRangeModel
-                                updated.setStart(t)
-                                onRangeChanged(updated)
-                                onSeek(updated.start)
-                            case .end:
-                                var updated = model.trimRangeModel
-                                updated.setEnd(t)
-                                onRangeChanged(updated)
-                                onSeek(updated.end)
-                            case .scrub, nil:
-                                onSeek(t)
-                            }
+                            guard model.busy == nil, model.isTrimming, range.duration > 0 else { return }
+                            let drag = activeDrag ?? DragKind(at: value.startLocation.x, startX: startX, endX: endX, range: range)
+                            activeDrag = drag
+                            let result = drag.moved(
+                                model.trimRangeModel, translation: value.translation.width,
+                                location: value.location.x, trackWidth: trackWidth
+                            )
+                            if let updated = result.range { onRangeChanged(updated) }
+                            onSeek(result.time)
                         }
                         .onEnded { _ in
                             activeDrag = nil
@@ -281,6 +298,8 @@ struct RecordingTrimBar: View {
         .padding(.horizontal, Self.horizontalInset)
         .padding(.vertical, 10)
         .background(Color(nsColor: .controlBackgroundColor))
+        .disabled(model.busy != nil)
+        .onChange(of: model.busy) { activeDrag = nil }
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color(nsColor: .separatorColor).opacity(contrast == .increased ? 1 : 0.6))

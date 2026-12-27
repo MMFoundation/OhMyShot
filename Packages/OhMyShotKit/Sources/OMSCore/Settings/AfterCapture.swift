@@ -1,5 +1,3 @@
-import Foundation
-
 /// What happens to a kept capture beyond Capture History: the four choices Settings has for screenshots and, apart
 /// from them, for recordings.
 public struct AfterCapture: Equatable, Sendable {

@@ -322,22 +322,12 @@ public struct VisionPipeline: OCREngine {
         }
         lap("first pass")
 
-        var readByLatinModel = false
-        if primaryIsCJK {
-            // Text that is all but free of CJK (a stray misread glyph aside) reads better with the Latin
-            // model: English UI, code. It cannot be the first pass: next to CJK its text detection misses
-            // whole lines.
-            let all = lines.flatMap(\.text).filter { !$0.isWhitespace }
-            let cjk = Self.cjkCount(all)
-            options.trace?("  decision: \(cjk) CJK of \(all.count) characters; Latin page read \(characterCount(latin)) against \(characterCount(lines))")
-            if !all.isEmpty, cjk <= 2, Double(cjk) < Double(all.count) * 0.05,
-               characterCount(latin) >= characterCount(lines) * 4 / 5 {
-                lines = latin
-                readByLatinModel = true
-                // The Latin model drops the odd Chinese word (a name, a file name); let the primary model have
-                // the regions it leaves empty first.
-                fallbacks.insert(options.primaryLanguages, at: 0)
-            }
+        let readByLatinModel = primaryIsCJK && prefersLatinPage(latin, over: lines)
+        if readByLatinModel {
+            lines = latin
+            // The Latin model drops the odd Chinese word (a name, a file name); let the primary model have
+            // the regions it leaves empty first.
+            fallbacks.insert(options.primaryLanguages, at: 0)
         }
 
         lines = try await fillGaps(
@@ -358,6 +348,16 @@ public struct VisionPipeline: OCREngine {
         lines = inferLoneBrackets(in: lines, image: image)
         lap("lone brackets")
         return lines
+    }
+
+    /// English UI and code read better with the Latin model, but it can miss whole lines next to CJK.
+    /// Allow a stray misread glyph and require at least four fifths of the primary reading's characters.
+    func prefersLatinPage(_ latin: [OCRLine], over primary: [OCRLine]) -> Bool {
+        let all = primary.flatMap(\.text).filter { !$0.isWhitespace }
+        let cjk = Self.cjkCount(all)
+        let latinCount = characterCount(latin)
+        options.trace?("  decision: \(cjk) CJK of \(all.count) characters; Latin page read \(latinCount) against \(all.count)")
+        return !all.isEmpty && cjk <= 2 && Double(cjk) < Double(all.count) * 0.05 && latinCount * 5 >= all.count * 4
     }
 
     // MARK: Reading
@@ -430,15 +430,7 @@ public struct VisionPipeline: OCREngine {
                     text = Spacing.restored(kept, ink: ink, em: em) { glyphs($0)?.maxX }
                 }
             }
-            let direction: OCRLine.Direction?
-            let wrapsToNextLine: Bool?
-            if #available(macOS 26, *) {
-                direction = OCRLine.Direction(observation.textDirection)
-                wrapsToNextLine = observation.shouldWrapToNextLine
-            } else {
-                direction = nil
-                wrapsToNextLine = nil
-            }
+            let (direction, wrapsToNextLine) = observation.lineLayout
             return OCRLine(
                 text: text,
                 box: box,
@@ -558,10 +550,7 @@ public struct VisionPipeline: OCREngine {
     /// them (`LoneGlyphs`), and the listing's own brackets say what each is (`withBrackets`).
     private func inferLoneBrackets(in lines: [OCRLine], image: CGImage) -> [OCRLine] {
         let ordered = ReadingOrder.sorted(lines)
-        guard TextAssembler.isCodeListing(ordered) else { return lines }
-        let widths = ordered.filter { !Script.containsCJK($0.text) && $0.text.count >= 4 }.map { $0.box.width / CGFloat($0.text.count) }.sorted()
-        guard !widths.isEmpty else { return lines }
-        let characterWidth = widths[widths.count / 2]
+        guard TextAssembler.isCodeListing(ordered), let characterWidth = TextAssembler.medianCharacterWidth(ordered) else { return lines }
         let glyphs = LoneGlyphs.find(in: image, around: ordered, characterWidth: characterWidth)
         return Self.withBrackets(lines, glyphs: glyphs, characterWidth: characterWidth)
     }
@@ -1085,22 +1074,12 @@ extension VisionPipeline.Options {
     /// or `["ru-RU", "en-US"]`). When `identifiers` is empty, falls back to automatic `.preferred(preferred)`.
     public static func configured(_ identifiers: [String], fallback preferred: [String] = Locale.preferredLanguages) -> Self {
         let english = Locale.Language(identifier: "en-US")
-        var seen = Set<String>()
-        var explicit: [Locale.Language] = []
-        for raw in identifiers {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let language = Locale.Language(identifier: trimmed)
-            let key = language.minimalIdentifier.lowercased()
-            if seen.insert(key).inserted {
-                explicit.append(language)
-            }
-        }
+        let explicit = TextRecognition.parsedLanguages(identifiers)
         guard let first = explicit.first else {
             return .preferred(preferred)
         }
         var fallbacks: [[Locale.Language]] = []
-        for secondary in explicit.dropFirst() where secondary.languageCode != .english && secondary.minimalIdentifier != first.minimalIdentifier {
+        for secondary in explicit.dropFirst() where secondary.languageCode != .english {
             fallbacks.append([secondary, english])
         }
         if first.languageCode != .english {
@@ -1218,14 +1197,8 @@ extension VisionPipeline {
     /// (`LineStrip`), a request a strip, with the Latin model when `latin`. Within a crop, what Vision reads as two lines
     /// is joined left to right.
     private func read(crops: [CGRect], in image: CGImage, latin: Bool) async throws -> [(text: String, confidence: Float)] {
-        guard !crops.isEmpty else { return [] }
-        var found = [Int: [OCRLine]]()
-        for batch in LineStrip.batches(of: crops) {
-            guard let strip = LineStrip(source: image, crops: Array(crops[batch])) else { continue }
-            for read in try await readLines(in: strip.image, languages: (primaryIsCJK && latin) ? Self.english : options.primaryLanguages) {
-                if let row = strip.row(of: read.box) { found[batch.lowerBound + row, default: []].append(read) }
-            }
-        }
+        let languages = primaryIsCJK && latin ? Self.english : options.primaryLanguages
+        let found = try await readStrips(of: crops, in: image, languages: languages)
         return crops.indices.map { index in
             let read = (found[index] ?? []).sorted { $0.box.minX < $1.box.minX }
             return (FormulaMerge.joined(read.map { ($0.text, false) }), read.map(\.confidence).min() ?? 0)

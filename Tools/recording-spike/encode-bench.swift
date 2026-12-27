@@ -8,8 +8,11 @@
 //   swiftc -O -parse-as-library -o /tmp/encode-bench Tools/recording-spike/encode-bench.swift
 //   /tmp/encode-bench probe                  # which encoder each codec and size gets
 //   /tmp/encode-bench keys                   # which compression properties AVAssetWriter takes
+//   /tmp/encode-bench limits                 # H.264 hardware encoding limits
 //   /tmp/encode-bench matrix [frames]        # throughput, CPU, and bitrate across sizes and codecs
-//   /tmp/encode-bench realtime [seconds]     # paced at 60 fps: CPU per second of recording
+//   /tmp/encode-bench realtime [seconds]     # paced at the frame rate, CPU per second of recording
+//   /tmp/encode-bench textrealtime [seconds] # paced on scrolling text
+//   /tmp/encode-bench quality                # compare bitrate and stills on scrolling text
 
 import AVFoundation
 import CoreMedia
@@ -140,7 +143,7 @@ func makeTextFrames(width: Int, height: Int, count: Int) -> [CVPixelBuffer] {
     while y > 16 {
         let isCode = (line / 6) % 2 == 1
         let text = NSMutableAttributedString()
-        var x = isCode ? 48 + CGFloat(random.int(0...3) * 4) * 14 : 48
+        let x = isCode ? 48 + CGFloat(random.int(0...3) * 4) * 14 : 48
         let limit = CGFloat(width) - 48 - x
         var lineWidth: CGFloat = 0
         while lineWidth < limit * CGFloat(random.int(55...95)) / 100 {
@@ -154,7 +157,6 @@ func makeTextFrames(width: Int, height: Int, count: Int) -> [CVPixelBuffer] {
         }
         context.textPosition = CGPoint(x: x, y: y)
         CTLineDraw(CTLineCreateWithAttributedString(text), context)
-        x = 0
         y -= isCode ? 34 : 38
         line += 1
     }
@@ -257,6 +259,12 @@ func cpu(ofProcessesNamed name: String) -> Double {
 
 // MARK: - Probe
 
+private func encoderProperty(_ key: CFString, from session: VTCompressionSession) -> CFTypeRef? {
+    var value: Unmanaged<CFTypeRef>?
+    guard VTSessionCopyProperty(session, key: key, allocator: nil, valueOut: &value) == noErr else { return nil }
+    return value?.takeRetainedValue()
+}
+
 func probe() {
     let sizes = [(1920, 1080), (1001, 701), (3840, 2160), (4096, 2304), (4098, 2000), (4112, 2658), (6880, 2880), (8192, 4320)]
     for (name, codec) in [("H.264", kCMVideoCodecType_H264), ("HEVC", kCMVideoCodecType_HEVC)] {
@@ -275,11 +283,9 @@ func probe() {
                 if required {
                     hardware = status == noErr ? "hardware" : "no hardware (\(status))"
                 } else if let session {
-                    var usingHardware: CFTypeRef?
-                    VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &usingHardware)
-                    var encoder: CFTypeRef?
-                    VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_EncoderID, allocator: nil, valueOut: &encoder)
-                    print("\(name) \(width)x\(height): \(hardware); default session: hardware=\((usingHardware as? Bool).map(String.init) ?? "?") encoder=\(encoder as? String ?? "?")")
+                    let usingHardware = encoderProperty(kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, from: session) as? Bool
+                    let encoder = encoderProperty(kVTCompressionPropertyKey_EncoderID, from: session) as? String
+                    print("\(name) \(width)x\(height): \(hardware); default session: hardware=\(usingHardware.map(String.init) ?? "?") encoder=\(encoder ?? "?")")
                     VTCompressionSessionInvalidate(session)
                 } else {
                     print("\(name) \(width)x\(height): \(hardware); default session failed (\(status))")
@@ -297,16 +303,13 @@ struct Setup: CustomStringConvertible {
     var width: Int
     var height: Int
     var fps: Int = 60
-    var quality: Float? = 0.6
-    var bitrate: Int?
-    var realTime = true
+    var quality: Float = 0.6
     var powerEfficient = false
     var requireHardware = true
 
     var description: String {
         let codecName = codec == .hevc ? "HEVC" : "H.264"
-        let rate = quality.map { "q\($0)" } ?? bitrate.map { "\($0 / 1_000_000) Mb/s" } ?? "default"
-        return "\(codecName) \(width)x\(height) \(rate)\(realTime ? " rt" : "")\(powerEfficient ? " eff" : "")\(requireHardware ? "" : " any-encoder")"
+        return "\(codecName) \(width)x\(height) q\(quality) rt\(powerEfficient ? " eff" : "")\(requireHardware ? "" : " any-encoder")"
     }
 
     var outputSettings: [String: Any] {
@@ -314,10 +317,9 @@ struct Setup: CustomStringConvertible {
             AVVideoExpectedSourceFrameRateKey: fps,
             AVVideoMaxKeyFrameIntervalDurationKey: 2,
             AVVideoAllowFrameReorderingKey: false,
+            AVVideoQualityKey: quality,
+            kVTCompressionPropertyKey_RealTime as String: true,
         ]
-        if let quality { properties[AVVideoQualityKey] = quality }
-        if let bitrate { properties[AVVideoAverageBitRateKey] = bitrate }
-        if realTime { properties[kVTCompressionPropertyKey_RealTime as String] = true }
         if powerEfficient { properties[kVTCompressionPropertyKey_MaximizePowerEfficiency as String] = true }
         if codec == .h264 {
             properties[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
@@ -391,6 +393,17 @@ struct Result {
     }
 }
 
+/// Finish the small PNG in memory before atomically replacing any previous still.
+func writeStill(_ image: CGImage, to url: URL) throws {
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    try (data as Data).write(to: url, options: .atomic)
+}
+
 /// Appends `count` frames, as fast as the input takes them or paced at the frame rate, and finishes the file.
 /// With `still`, the frame at one second is decoded and written there as a PNG.
 func run(_ setup: Setup, scene: Scene, count: Int, paced: Bool, directory: URL, still: URL? = nil) async -> Result {
@@ -450,9 +463,10 @@ func run(_ setup: Setup, scene: Scene, count: Int, paced: Bool, directory: URL, 
             let frame = try await generator.image(at: CMTime(value: 1, timescale: 1)).image
             // A 1:1 corner holding both prose and code, small enough to look at closely.
             let image = frame.cropping(to: CGRect(x: 0, y: 0, width: 720, height: 420)) ?? frame
-            if let destination = CGImageDestinationCreateWithURL(still as CFURL, "public.png" as CFString, 1, nil) {
-                CGImageDestinationAddImage(destination, image, nil)
-                CGImageDestinationFinalize(destination)
+            do {
+                try writeStill(image, to: still)
+            } catch {
+                result.error = "Cannot write \(still.path): \(error.localizedDescription)"
             }
         }
     } catch {
@@ -464,16 +478,39 @@ func run(_ setup: Setup, scene: Scene, count: Int, paced: Bool, directory: URL, 
 
 @main
 struct EncodeBench {
+    static let usage = "usage: encode-bench probe | keys | limits | matrix [frames] | realtime [seconds] | textrealtime [seconds] | quality"
+
+    static func invalidArguments(_ reason: String) -> Never {
+        FileHandle.standardError.write(Data("\(reason)\n\(usage)\n".utf8))
+        exit(EX_USAGE)
+    }
+
+    static func frameCount(_ operand: String?, default value: Int, fps: Int = 1) -> Int {
+        guard let amount = Int(operand ?? String(value)), amount > 0 else {
+            invalidArguments("Expected a positive integer.")
+        }
+        let (count, overflow) = amount.multipliedReportingOverflow(by: fps)
+        // A single movie's sample table has a 32-bit count.
+        guard !overflow, UInt32(exactly: count) != nil else {
+            invalidArguments("Too many frames for one movie.")
+        }
+        return count
+    }
+
     static func main() async {
         let arguments = CommandLine.arguments.dropFirst()
+        guard let command = arguments.first else { print(usage); return }
+        let takesCount = ["matrix", "realtime", "textrealtime"].contains(command)
+        guard arguments.count <= (takesCount ? 2 : 1) else { invalidArguments("Unexpected argument.") }
+        let operand = arguments.dropFirst().first
         let directory = URL(filePath: ProcessInfo.processInfo.environment["BENCH_DIR"] ?? NSTemporaryDirectory(), directoryHint: .isDirectory)
-        switch arguments.first {
+        switch command {
         case "probe":
             probe()
         case "keys":
             keys()
         case "matrix":
-            let frames = arguments.dropFirst().first.flatMap(Int.init) ?? 240
+            let frames = frameCount(operand, default: 240)
             var setups: [Setup] = []
             for (width, height) in [(1920, 1080), (3456, 2234), (4096, 2304), (4112, 2658), (6880, 2880)] {
                 setups.append(Setup(codec: .h264, width: width, height: height))
@@ -489,7 +526,6 @@ struct EncodeBench {
                 }
             }
         case "realtime":
-            let seconds = arguments.dropFirst().first.flatMap(Int.init) ?? 5
             let setups = [
                 Setup(codec: .h264, width: 1920, height: 1080),
                 Setup(codec: .h264, width: 3456, height: 2234),
@@ -499,35 +535,38 @@ struct EncodeBench {
                 Setup(codec: .hevc, width: 6880, height: 2880, fps: 30),
             ]
             for setup in setups {
+                let frames = frameCount(operand, default: 5, fps: setup.fps)
                 for scene in [Scene.scroll, .typing] {
-                    let result = await run(setup, scene: scene, count: seconds * setup.fps, paced: true, directory: directory)
+                    let result = await run(setup, scene: scene, count: frames, paced: true, directory: directory)
                     let busy = (result.ownCPU + result.serviceCPU) / max(result.wall, 0.001) * 100
                     print(result.line + String(format: " — %.1f%% of a core while recording", busy))
                 }
             }
         case "quality":
-            // Bitrate by quality setting on real text, at 1920x1080 H.264 and 6880x2880 HEVC; keeps a still of
-            // each at one second (quality-<codec>-<q>.png) to judge the text by eye.
+            var failed = false
             for (codec, width, height) in [(AVVideoCodecType.h264, 1920, 1080), (.hevc, 3456, 2234), (.hevc, 6880, 2880)] {
                 for quality: Float in [0.4, 0.5, 0.6, 0.7, 0.8, 0.9] {
                     let still = directory.appending(path: "quality-\(codec == .hevc ? "hevc" : "h264")-\(width)-\(quality).png")
-                    print(await run(Setup(codec: codec, width: width, height: height, quality: quality), scene: .text, count: 120, paced: false, directory: directory, still: still).line)
+                    let result = await run(Setup(codec: codec, width: width, height: height, quality: quality), scene: .text, count: 120, paced: false, directory: directory, still: still)
+                    print(result.line)
+                    if result.error != nil { failed = true }
                 }
             }
+            if failed { exit(EXIT_FAILURE) }
         case "limits":
             // Which shapes H.264 still encodes in hardware: width, height, and area.
             for (width, height) in [(4096, 2304), (4096, 2560), (4096, 4096), (2304, 4096), (2234, 3456), (2160, 3840), (3840, 2400), (4000, 3000), (4096, 2160)] {
                 print(await run(Setup(codec: .h264, width: width, height: height), scene: .typing, count: 10, paced: false, directory: directory).line)
             }
         case "textrealtime":
-            let seconds = arguments.dropFirst().first.flatMap(Int.init) ?? 5
             for setup in [Setup(codec: .h264, width: 1920, height: 1080), Setup(codec: .h264, width: 3456, height: 2234), Setup(codec: .hevc, width: 6880, height: 2880)] {
-                let result = await run(setup, scene: .text, count: seconds * setup.fps, paced: true, directory: directory)
+                let frames = frameCount(operand, default: 5, fps: setup.fps)
+                let result = await run(setup, scene: .text, count: frames, paced: true, directory: directory)
                 let busy = (result.ownCPU + result.serviceCPU) / max(result.wall, 0.001) * 100
                 print(result.line + String(format: " — %.1f%% of a core while recording", busy))
             }
         default:
-            print("usage: encode-bench probe | keys | matrix [frames] | realtime [seconds] | quality")
+            invalidArguments("Unknown command \(command).")
         }
     }
 }

@@ -262,13 +262,19 @@ final class AnnotationCoordinator {
     }
 
     /// Whether an editor is open or on its way, a project's too.
-    var isEditing: Bool { !editors.isEmpty || !opening.isEmpty || !projectEditors.isEmpty }
+    var isEditing: Bool { !opening.isEmpty || openEditors.contains { !$0.didClose } }
 
     func closeBeforeQuitting() async -> Bool {
-        while let editor = editors.values.first(where: { !$0.didClose }) ?? projectEditors.values.first(where: { !$0.didClose }) {
+        while true {
+            if let pending = opening.values.first {
+                guard await pending.value else { return false }
+                continue
+            }
+            guard let editor = editors.values.first(where: { !$0.didClose }) ?? projectEditors.values.first(where: { !$0.didClose }) else {
+                return true
+            }
             guard await editor.closeBeforeQuitting() else { return false }
         }
-        return true
     }
 
     /// Opens a project file in the editor, or brings its editor forward. Edits are kept in the project
@@ -334,8 +340,8 @@ final class AnnotationCoordinator {
                 )
             )
             editor.confirmsSaveOnClose = true
-            editor.onClose = MemoryRelief.releasingOnNextTurn { [weak self] in
-                self?.projectEditors[file] = nil
+            editor.onClose = MemoryRelief.unlinkOnClose(editor) { [weak self] closing in
+                if self?.projectEditors[file] === closing { self?.projectEditors[file] = nil }
                 ProjectPicture.remove(picture)
                 MemoryRelief.endEventWait()
             }
@@ -353,13 +359,6 @@ final class AnnotationCoordinator {
         let project = try AnnotationProject.read(from: file)
         return (project, try await ProjectPicture.make(for: project, from: file))
     }
-
-    #if DEBUG
-    /// The editor showing `id`, for scripted checks.
-    func editor(for id: UUID) -> AnnotationEditorWindowController? {
-        editors[id]
-    }
-    #endif
 
     private func keep(_ id: UUID, document: AnnotationDocument, png: Data, image: CGImage) -> URL? {
         guard let entry = history.item(id: id) else { return nil }

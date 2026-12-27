@@ -1,6 +1,9 @@
 import AppKit
 import OMSCapture
 import OMSCore
+#if DEBUG
+import OSLog
+#endif
 
 extension CaptureCoordinator {
     func rememberedAllInOneArea(for captureOptions: ResolvedCaptureOptions?) -> CGRect? {
@@ -8,18 +11,26 @@ extension CaptureCoordinator {
               settings.allInOneRemembersArea,
               let saved = settings.allInOneArea,
               let pointerDisplay = displays.layout.pointerDisplay,
-              saved.displayID == pointerDisplay.id,
-              let rect = saved.area(in: displays.layout),
-              !rect.intersection(pointerDisplay.frame).isEmpty else {
+              saved.displayID == pointerDisplay.id else {
             return nil
         }
-        return rect
+        return saved.area(in: displays.layout)
     }
 
     func handleAllInOneOverlayOutcome(
         _ outcome: OverlayController.Outcome, scrollingWindowID: CGWindowID?, context: OverlayCaptureContext,
         desktopHide: TemporaryDesktopHide?
     ) {
+        #if DEBUG
+        if Self.handleAllInOneDemo(outcome, context: context, remember: { area, display in
+            noteLastArea(area)
+            remember(area, on: display)
+        }, deliver: deliverDemoFrame) {
+            desktopHide?.release()
+            return
+        }
+        #endif
+        noteTakenArea(outcome)
         switch outcome {
         case .allInOne(let choice, let rect, let display, let frozen):
             handleAllInOne(
@@ -37,6 +48,44 @@ extension CaptureCoordinator {
         }
     }
 
+    #if DEBUG
+    /// The overlay retains this request through hold, cancellation and manual input. No production
+    /// handler is replaced, and even an unexpected outcome cannot fall through to a live capture.
+    static func handleAllInOneDemo(
+        _ outcome: OverlayController.Outcome, context: OverlayCaptureContext,
+        remember: (CGRect, DisplayInfo) -> Void, deliver: (CapturedFrame, CGRect, CaptureFollowUp) -> Void
+    ) -> Bool {
+        let request = context.followUp
+        guard request.demo != nil else { return false }
+        guard case .allInOne(let keepsArea) = request.demo,
+              case .allInOne(let choice, let area, let display, let frozen) = outcome else {
+            request.finish(nil)
+            return true
+        }
+        if keepsArea, choice != .copyWithoutHistory { remember(area, display) }
+        switch choice {
+        case .screenshot, .copyAndClose, .copyWithoutHistory:
+            guard let frozen else {
+                Log.app.error("debug.allinone-demo: no frozen frame")
+                request.finish(nil)
+                return true
+            }
+            // Explicit save, editor, pin and upload shortcuts exercise selection only.
+            let capture: AllInOneChoice = if case .screenshot = choice { .screenshot(nil) } else { choice }
+            deliver(frozen, area, request.doing(capture))
+            return true
+        case .text, .translate, .scroll:
+            Log.app.notice("debug.allinone-demo handed on \(String(describing: choice), privacy: .public) of \(NSStringFromRect(area), privacy: .public) (simulated)")
+        case .selfTimer:
+            Log.app.notice("debug.allinone-demo: delayed capture disabled, use selftimer-demo")
+        case .record, .markUp, .color:
+            break
+        }
+        request.finish(nil)
+        return true
+    }
+    #endif
+
     private func handleAllInOneDirectOutcome(_ outcome: OverlayController.Outcome, context: OverlayCaptureContext) {
         if captureWindowOutcome(outcome, context: context, desktopHide: nil) { return }
         switch outcome {
@@ -44,8 +93,8 @@ extension CaptureCoordinator {
             handleAllInOneWindowSnapshots(outcome, context: context)
         case .record(let target, let display, let choices):
             finishAllInOneRecord(target, on: display, choices: choices, app: context.app)
-        case .color(let color, let point, _, let modifiers, let keyboard):
-            onColor?(color, point, modifiers, keyboard)
+        case .color:
+            handleColor(outcome, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp)
         case .cancelled:
             if overlay.didSetUpRecording { recordingSetupCancelled?() }
         case .region, .annotated, .scroll, .allInOne, .allInOneWindows, .window, .windows:
@@ -101,23 +150,11 @@ extension CaptureCoordinator {
             captureAllInOneWindows(windows, display: display, copiesToClipboard: context.copiesToClipboard, followUp: followUp)
             return
         }
-        if let frozen {
-            desktopHide?.release()
-            runCaptureTask(for: followUp) { [self, followUp] in
-                await deliver(
-                    frozen, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard, area: area,
-                    followUp: followUp
-                )
-            }
-        } else {
-            let transientSnapshots = overlay.transientCaptureSnapshots
-            runCaptureTask(for: followUp, desktopHide: desktopHide) { [self, followUp] in
-                await captureArea(
-                    area, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard,
-                    followUp: followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
-                )
-            }
-        }
+        let region = OverlayCaptureContext(
+            app: context.app, title: context.title, copiesToClipboard: context.copiesToClipboard,
+            allowsCloud: context.allowsCloud, followUp: followUp
+        )
+        handleRegionOutcome(area, frozen: frozen, context: region, transientSnapshots: overlay.transientCaptureSnapshots, desktopHide: desktopHide)
     }
 
     private func captureAllInOneWindows(_ windows: [WindowTarget], display: DisplayInfo, copiesToClipboard: Bool, followUp: CaptureFollowUp) {
@@ -157,19 +194,9 @@ extension CaptureCoordinator {
     }
 
     private func translateAllInOne(windows: [WindowTarget], area: CGRect, frozen: CapturedFrame?, context: OverlayCaptureContext) {
-        if windows.isEmpty {
-            if let allInOneTranslateWithPolicy {
-                allInOneTranslateWithPolicy(area, frozen, [], context.allowsCloud)
-            } else {
-                reportCaptureFailure()
-            }
-            return
-        }
-        if let frozen, let allInOneTranslateWithPolicy {
-            allInOneTranslateWithPolicy(area, frozen, windows, context.allowsCloud)
-            return
-        }
-        if let onTranslateWindowsWithPolicy {
+        if windows.isEmpty || frozen != nil, let allInOneTranslateWithPolicy {
+            allInOneTranslateWithPolicy(area, frozen, context.allowsCloud)
+        } else if !windows.isEmpty, let onTranslateWindowsWithPolicy {
             onTranslateWindowsWithPolicy(windows, context.allowsCloud)
         } else {
             reportCaptureFailure()
@@ -192,11 +219,10 @@ extension CaptureCoordinator {
     }
 
     private func startAllInOneScroll(_ area: CGRect, windowID: CGWindowID?, context: OverlayCaptureContext) {
-        let options = context.followUp.options
-        let needsOptions = context.copiesToClipboard || options != nil || allInOneScroll == nil
-        if let allInOneScrollWithOptions, needsOptions {
-            allInOneScrollWithOptions(area, windowID, options, context.copiesToClipboard)
-        } else if let allInOneScroll, options == nil { allInOneScroll(area) }
+        let hasOverrides = context.followUp.options != nil || !context.followUp.asksForName
+        if let allInOneScrollWithOptions, context.copiesToClipboard || hasOverrides || allInOneScroll == nil {
+            allInOneScrollWithOptions(area, windowID, context.followUp, context.copiesToClipboard)
+        } else if let allInOneScroll, !hasOverrides { allInOneScroll(area) }
         else { reportCaptureFailure() }
     }
 

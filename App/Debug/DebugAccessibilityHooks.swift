@@ -52,10 +52,11 @@ extension DebugHooks {
 
     private static func write(_ report: AccessibilityAudit.Report) {
         for window in report.windows {
+            let limits = window.truncatedBy.map(\.rawValue).joined(separator: ",")
             Log.app.notice("""
             debug.ax window=\(window.name, privacy: .public) elements=\(window.elements, privacy: .public) \
             controls=\(window.controls, privacy: .public) unnamed=\(window.unnamed.count, privacy: .public) \
-            images=\(window.unnamedImages, privacy: .public)
+            images=\(window.unnamedImages, privacy: .public) truncatedBy=\(limits, privacy: .public)
             """)
         }
         if let error = report.error { Log.app.error("debug.ax error=\(error, privacy: .public)") }
@@ -63,7 +64,7 @@ extension DebugHooks {
             try FileManager.default.createDirectory(at: snapshotDirectory, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(report).write(to: snapshotDirectory.appending(path: "ax-audit.json"))
+            try encoder.encode(report).write(to: snapshotDirectory.appending(path: "ax-audit.json"), options: .atomic)
         } catch {
             Log.app.error("debug.ax write failed")
         }
@@ -71,7 +72,7 @@ extension DebugHooks {
 }
 
 /// What VoiceOver can reach in the app's own windows, read through the accessibility API.
-nonisolated private enum AccessibilityAudit {
+nonisolated enum AccessibilityAudit {
     struct Window: Sendable {
         let name: String
         /// In the accessibility API's coordinates: points from the primary display's top-left corner.
@@ -93,6 +94,11 @@ nonisolated private enum AccessibilityAudit {
     }
 
     struct WindowReport: Encodable {
+        enum Limit: String, Encodable {
+            case depth = "depth 60"
+            case elements = "elements 20000"
+        }
+
         let name: String
         var elements = 0
         var controls = 0
@@ -102,11 +108,31 @@ nonisolated private enum AccessibilityAudit {
         var named: [Control] = []
         /// Every element, only for the windows `tree` named.
         var tree: [Control] = []
+        private(set) var truncatedBy: [Limit] = []
+
+        /// Report the first skipped child, so exactly 20,000 reachable elements still count as complete.
+        mutating func visit(depth: Int) -> Bool {
+            if depth >= 60 {
+                if !truncatedBy.contains(.depth) { truncatedBy.append(.depth) }
+                return false
+            }
+            guard elements < 20_000 else {
+                if !truncatedBy.contains(.elements) { truncatedBy.append(.elements) }
+                return false
+            }
+            elements += 1
+            return true
+        }
     }
 
     struct Report: Encodable {
         var windows: [WindowReport] = []
         var error: String?
+
+        mutating func append(_ window: WindowReport) {
+            windows.append(window)
+            if !window.truncatedBy.isEmpty { error = "incomplete accessibility tree" }
+        }
     }
 
     /// Roles a person acts on: a control of one of these without a name is read as its role alone.
@@ -120,6 +146,16 @@ nonisolated private enum AccessibilityAudit {
         "AXIncrementArrow", "AXDecrementArrow", "AXIncrementPage", "AXDecrementPage",
     ]
 
+    static func matchingWindow(_ frame: CGRect, in windows: [Window]) -> Window? {
+        let candidates = windows.filter {
+            abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.minY - frame.minY) < 2
+                && abs($0.frame.width - frame.width) < 2 && abs($0.frame.height - frame.height) < 2
+        }
+        if candidates.count == 1 { return candidates.first }
+        let exact = candidates.filter { $0.frame == frame }
+        return exact.count == 1 ? exact.first : nil
+    }
+
     static func run(pid: pid_t, windows: [Window], labelsFor: String?, treeFor: String?) -> Report {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 3)
@@ -129,13 +165,17 @@ nonisolated private enum AccessibilityAudit {
             return report
         }
         for axWindow in axWindows {
-            let origin = point(axWindow) ?? .zero
-            let size = self.size(axWindow) ?? .zero
-            let frame = CGRect(origin: origin, size: size)
-            let name = windows.first { abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.minY - frame.minY) < 2 && abs($0.frame.width - frame.width) < 2 }?.name ?? "?"
-            var windowReport = WindowReport(name: name)
-            walk(axWindow, path: "", origin: origin, depth: 0, into: &windowReport, keepNames: name == labelsFor, keepTree: name == treeFor)
-            report.windows.append(windowReport)
+            let origin = point(axWindow)
+            let name: String?
+            if let origin, let size = size(axWindow) {
+                name = matchingWindow(CGRect(origin: origin, size: size), in: windows)?.name
+            } else {
+                name = nil
+            }
+            var windowReport = WindowReport(name: name ?? "?")
+            walk(axWindow, path: "", origin: origin ?? .zero, depth: 0, into: &windowReport,
+                 keepNames: name != nil && name == labelsFor, keepTree: name != nil && name == treeFor)
+            report.append(windowReport)
         }
         return report
     }
@@ -143,8 +183,7 @@ nonisolated private enum AccessibilityAudit {
     private static func walk(
         _ element: AXUIElement, path: String, origin: CGPoint, depth: Int, into report: inout WindowReport, keepNames: Bool, keepTree: Bool
     ) {
-        guard depth < 60, report.elements < 20000 else { return }
-        report.elements += 1
+        guard report.visit(depth: depth) else { return }
         let role = value(element, kAXRoleAttribute) as? String ?? "?"
         let here = path.isEmpty ? role : path + "/" + role
         let actions = actionNames(element)
@@ -191,6 +230,7 @@ nonisolated private enum AccessibilityAudit {
         }
         for child in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
             walk(child, path: here, origin: origin, depth: depth + 1, into: &report, keepNames: keepNames, keepTree: keepTree)
+            if report.truncatedBy.contains(.elements) { break }
         }
     }
 

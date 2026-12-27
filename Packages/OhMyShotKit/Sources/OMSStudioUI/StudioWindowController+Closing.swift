@@ -3,18 +3,19 @@ import AppKit
 
 extension StudioWindowController {
     func confirmExternalCopy(for sender: NSWindow) {
+        let project = studio.project
         let alert = Self.externalCopyAlert()
         alert.beginSheetModal(for: sender) { [weak self] response in
             guard let self else { return }
             askingToClose = false
             switch response {
             case .alertFirstButtonReturn:
+                askingToClose = true
                 exportProjectPackage(closeAfterSaving: true)
             case .alertSecondButtonReturn:
                 prepareClose(.exportAndSave)
             case .alertThirdButtonReturn:
-                skipExportOnClose = true
-                prepareClose(.discard)
+                prepareClose(.discard(project))
             default:
                 completeClose(saved: false)
             }
@@ -35,6 +36,7 @@ extension StudioWindowController {
     }
 
     func confirmCancelledExport(for sender: NSWindow) {
+        let project = studio.project
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = String(localized: "Close without exporting?", bundle: .module)
@@ -45,16 +47,15 @@ extension StudioWindowController {
         alert.beginSheetModal(for: sender) { [weak self] response in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.askingToClose = false
                 switch response {
                 case .alertFirstButtonReturn:
-                    self.skipExportOnClose = true
-                    self.prepareClose()
+                    self.prepareClose(.skipExport(project))
                 case .alertSecondButtonReturn:
-                    self.cancelledExportProject = nil
-                    self.skipExportOnClose = false
+                    if self.cancelledExportProject == project { self.cancelledExportProject = nil }
                     self.prepareClose()
                 default:
-                    break
+                    self.completeClose(saved: false)
                 }
             }
         }

@@ -50,16 +50,6 @@ nonisolated struct PixelGrid: Sendable {
         pixels[y * width + x]
     }
 
-    static func matches(_ a: UInt32, _ b: UInt32, tolerance: MeasureTolerance = .medium) -> Bool {
-        guard a != b else { return true }
-        // These words are AARRGGBB. Measure compares color, with alpha irrelevant on a frozen screen.
-        for shift in stride(from: 0, to: 24, by: 8) {
-            let difference = abs(Int((a >> UInt32(shift)) & 0xFF) - Int((b >> UInt32(shift)) & 0xFF))
-            if difference > tolerance.threshold { return false }
-        }
-        return true
-    }
-
     /// Strong neighboring edges retain exact coordinates; faint/soft transitions also need support
     /// from nearby scanlines. Gradients remain one surface. Both endpoints belong to the measured span.
     func span(throughX x: Int, y: Int, horizontal: Bool, tolerance: MeasureTolerance = .medium) -> ClosedRange<Int> {

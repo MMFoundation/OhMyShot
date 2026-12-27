@@ -31,7 +31,6 @@ struct HoverTagTests {
         #expect(left.maxX == atEdge.minX - 12)
     }
 
-    /// A chip at the screen's side keeps its tag on screen.
     @Test func staysOnScreen() {
         let chip = CGRect(x: 0, y: 500, width: 30, height: 30)
         let frame = HoverTag.frame(of: size, beside: chip, edge: .minY, gap: 12, within: screen)

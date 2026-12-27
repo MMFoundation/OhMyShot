@@ -1,13 +1,33 @@
+import Observation
 import OMSCore
 import OMSDesign
 import OMSOCR
 import SwiftUI
+
+/// Each copy owns its full confirmation interval, even when the same action is repeated.
+@Observable
+final class OCRCopyFeedback<Format> {
+    private(set) var format: Format?
+    @ObservationIgnored private(set) var reset: Task<Void, Never>?
+
+    func show(_ format: Format?) {
+        reset?.cancel()
+        self.format = format
+        guard format != nil else { reset = nil; return }
+        reset = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self?.format = nil
+        }
+    }
+}
 
 /// A recognized table as a grid, the first row as its header, figures right-aligned.
 /// Double-clicking any cell edits its text inline.
 struct TablePreview: View {
     private struct CellID: Hashable {
         let source: TextRecognitionModel.TextSource
+        let revision: UUID
         let tableIndex: Int
         let row: Int
         let column: Int
@@ -18,7 +38,7 @@ struct TablePreview: View {
     @State private var editingCell: CellID?
     @State private var returningToCell: CellID?
     @State private var draftText = ""
-    @State private var copiedFormat: TextRecognitionModel.TableFormat?
+    @State private var copied = OCRCopyFeedback<TextRecognitionModel.TableFormat>()
     @FocusState private var editingFocus: CellID?
     @FocusState private var focusedCell: CellID?
     @Environment(\.displayScale) private var displayScale
@@ -26,8 +46,9 @@ struct TablePreview: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        let activeTableIndex = model.tables.indices.contains(model.tableIndex) ? model.tableIndex : 0
+        let activeTableIndex = model.selectedTableIndex
         let activeSource = model.source
+        let revision = model.tableRevision(for: activeSource)
         VStack(alignment: .leading, spacing: 10) {
             if model.tables.count > 1 {
                 Picker(selection: $model.tableIndex) {
@@ -43,7 +64,7 @@ struct TablePreview: View {
             }
             ScrollView([.horizontal, .vertical]) {
                 let width = table.rows.map(\.count).max() ?? 0
-                let figures = (0..<width).map { Self.holdsFigures(table, column: $0) }
+                let figures = (0..<width).map { TableTabStops.holdsFigures(table.rows, column: $0) }
                 let hairline = 1 / max(displayScale, 1)
                 let separator = Color(nsColor: .separatorColor)
                 let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
@@ -51,7 +72,7 @@ struct TablePreview: View {
                     ForEach(Array(table.rows.enumerated()), id: \.offset) { row, cells in
                         GridRow {
                             ForEach(0..<width, id: \.self) { column in
-                                let cellID = CellID(source: activeSource, tableIndex: activeTableIndex, row: row, column: column)
+                                let cellID = CellID(source: activeSource, revision: revision, tableIndex: activeTableIndex, row: row, column: column)
                                 let value = column < cells.count ? cells[column] : ""
                                 cellView(
                                     cellID: cellID,
@@ -75,7 +96,7 @@ struct TablePreview: View {
                 copyButton(.markdown, Text("Copy as Markdown", bundle: .module))
                 copyButton(.tsv, Text("Copy as TSV", bundle: .module))
                 copyButton(.csv, Text("Copy as CSV", bundle: .module))
-                Button { commitEdit(); model.exportTableCSV() } label: { Text("Export CSV…", bundle: .module) }
+                Button { model.exportTableCSV() } label: { Text("Export CSV…", bundle: .module) }
             }
             .controlSize(.small)
             .layoutPriority(1)
@@ -86,13 +107,16 @@ struct TablePreview: View {
             model.commitPendingTableEdit = { commitEdit() }
         }
         .onDisappear {
+            copied.show(nil)
             commitEdit()
             model.commitPendingTableEdit = nil
         }
         .onChange(of: model.tableIndex) { _, _ in
+            copied.show(nil)
             commitEdit()
         }
-        .onChange(of: model.source) { _, _ in
+        .onChange(of: model.editorSession) { _, _ in
+            copied.show(nil)
             commitEdit()
         }
         .onChange(of: editingFocus) { previous, current in
@@ -110,18 +134,12 @@ struct TablePreview: View {
     /// A format's Copy, which says "Copied" itself for a moment; its title keeps its room, so the row holds still.
     private func copyButton(_ format: TextRecognitionModel.TableFormat, _ title: Text) -> some View {
         Button {
-            commitEdit()
-            guard model.copyTable(as: format) else { return }
-            copiedFormat = format
-            Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                if copiedFormat == format { copiedFormat = nil }
-            }
+            copied.show(model.copyTable(as: format) ? format : nil)
         } label: {
             title
-                .opacity(copiedFormat == format ? 0 : 1)
+                .opacity(copied.format == format ? 0 : 1)
                 .overlay {
-                    if copiedFormat == format { Text("Copied", bundle: .module) }
+                    if copied.format == format { Text("Copied", bundle: .module) }
                 }
         }
     }
@@ -142,9 +160,6 @@ struct TablePreview: View {
             if isEditing {
                 TextField(text: $draftText) { EmptyView() }
                     .textFieldStyle(.plain)
-                    .font(isHeader ? .body.weight(.semibold) : .body)
-                    .monospacedDigit()
-                    .multilineTextAlignment(isFigures ? .trailing : .leading)
                     .focused($editingFocus, equals: cellID)
                     .task {
                         await Task.yield()
@@ -156,10 +171,7 @@ struct TablePreview: View {
                     .accessibilityLabel(Text("Edit cell", bundle: .module))
             } else {
                 Text(verbatim: value)
-                    .font(isHeader ? .body.weight(.semibold) : .body)
-                    .monospacedDigit()
                     // Not selectable: a selectable text keeps the double-click that starts the edit.
-                    .multilineTextAlignment(isFigures ? .trailing : .leading)
                     .frame(maxWidth: 260, alignment: isFigures ? .trailing : .leading)
                     .focusable(interactions: .edit)
                     .focused($focusedCell, equals: cellID)
@@ -173,6 +185,9 @@ struct TablePreview: View {
                     .accessibilityAction(named: Text("Edit cell", bundle: .module)) { beginEdit(cellID, currentValue: value) }
             }
         }
+        .font(isHeader ? .body.weight(.semibold) : .body)
+        .monospacedDigit()
+        .multilineTextAlignment(isFigures ? .trailing : .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         // Every cell fills its column, so the rules line up from row to row.
@@ -209,6 +224,7 @@ struct TablePreview: View {
         guard let editingCell else { return }
         let updated = draftText
         self.editingCell = nil
+        guard model.tableRevision(for: editingCell.source) == editingCell.revision else { return }
         model.updateTableCell(
             source: editingCell.source,
             tableIndex: editingCell.tableIndex,
@@ -222,11 +238,6 @@ struct TablePreview: View {
     private func cancelEdit() {
         editingCell = nil
         draftText = ""
-    }
-
-    /// A column of figures (`TableTabStops.holdsFigures`).
-    static func holdsFigures(_ table: OCRTable, column: Int) -> Bool {
-        TableTabStops.holdsFigures(table.rows, column: column)
     }
 }
 
@@ -337,12 +348,11 @@ struct FoundRow: View {
     var formula: String?
     var onHover: (Bool) -> Void = { _ in }
     @State private var hovering = false
-    @State private var copied = false
-    @State private var copiedFormula: FormulaCopy?
+    @State private var copied = OCRCopyFeedback<CopyKind>()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum FormulaCopy { case latex, mathML }
+    private enum CopyKind { case item, latex, mathML }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -365,7 +375,7 @@ struct FoundRow: View {
                     .help(action.title)
                 }
                 Button(action: copy) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    Image(systemName: copied.format == .item ? "checkmark" : "doc.on.doc")
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 .help(Text("Copy", bundle: .module))
@@ -379,6 +389,8 @@ struct FoundRow: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(hovering ? (colorScheme == .dark ? Color.white : Color.black).opacity(Theme.ChipFill.hover(dark: colorScheme == .dark)) : Color.clear)
         }
+        .onChange(of: model.editorSession) { copied.show(nil) }
+        .onChange(of: value) { copied.show(nil) }
         .onHover { inside in
             hovering = inside
             onHover(inside)
@@ -403,29 +415,19 @@ struct FoundRow: View {
     }
 
     /// A formula's Copy, which shows the checkmark itself as the row's other Copy does.
-    private func formulaButton(_ kind: FormulaCopy, _ title: Text, copy: @escaping () -> Bool) -> some View {
+    private func formulaButton(_ kind: CopyKind, _ title: Text, copy: @escaping () -> Bool) -> some View {
         Button {
-            guard copy() else { return }
-            copiedFormula = kind
-            Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                if copiedFormula == kind { copiedFormula = nil }
-            }
+            copied.show(copy() ? kind : nil)
         } label: {
             title
-                .opacity(copiedFormula == kind ? 0 : 1)
+                .opacity(copied.format == kind ? 0 : 1)
                 .overlay {
-                    if copiedFormula == kind { Image(systemName: "checkmark") }
+                    if copied.format == kind { Image(systemName: "checkmark") }
                 }
         }
     }
 
     private func copy() {
-        model.copy(copyValue ?? value)
-        copied = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            copied = false
-        }
+        copied.show(model.copy(copyValue ?? value) ? .item : nil)
     }
 }

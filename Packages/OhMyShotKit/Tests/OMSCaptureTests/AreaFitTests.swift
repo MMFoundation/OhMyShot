@@ -6,11 +6,10 @@ import Testing
 /// B on a framed area: fitted to the edges of what it holds on a frozen screen, and put back by B again or ⌘Z.
 @MainActor
 struct AreaFitTests {
+    private typealias Fixtures = OverlayPanelTestFixtures
+
     /// A 2× display 800 × 600 points with its bottom-left corner at the origin.
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = Fixtures.retinaDisplay
     /// A dark card 100 × 60 points on the white screen, in global points.
     private static let card = CGRect(x: 150, y: 260, width: 100, height: 60)
     /// An area around the card: 600 × 300 pixels, small enough to be looked at at once.
@@ -18,12 +17,7 @@ struct AreaFitTests {
 
     /// The frozen screen: white, with `card` (global points) in near black.
     private static func frame(card: CGRect = card) throws -> CapturedFrame {
-        let context = try #require(CGContext(
-            data: nil, width: 1600, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
+        let context = try Fixtures.filledContext(width: 1600, height: 1200)
         // The context is y up from the display's bottom-left corner, as global space is here, at 2 pixels a point.
         context.setFillColor(CGColor(gray: 0.15, alpha: 1))
         context.fill(CGRect(x: card.minX * 2, y: card.minY * 2, width: card.width * 2, height: card.height * 2))
@@ -51,24 +45,49 @@ struct AreaFitTests {
     @Test func bFitsAFrozenAreaToWhatItHoldsAndBAgainPutsItBack() throws {
         let (overlay, view) = setup(frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == Self.card)
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == Self.area)
         // And again: a fit put back can be made once more.
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == Self.card)
     }
 
     @Test func commandZPutsBackTheAreaAsDrawnOnce() throws {
         let (overlay, view) = setup(frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
-        _ = view.debugAct("cmd-z")
+        view.keyDown(with: try Fixtures.key(11, "b"))
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == Self.area)
         // Nothing is left to put back: the area stays.
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == Self.area)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellingAMoveKeepsFitUndo(commandZ: Bool) throws {
+        let (overlay, view) = setup(frame: try Self.frame())
+        defer { overlay.clear() }
+        view.fitToContent()
+        try #require(view.isFitted)
+        let start = CGPoint(x: view.frameRect.midX, y: view.frameRect.midY)
+        let end = CGPoint(x: start.x + 50, y: start.y + 60)
+        view.mouseDown(with: try overlayMouseEvent(.leftMouseDown, at: view.convert(start, to: nil)))
+        view.mouseDragged(with: try overlayMouseEvent(.leftMouseDragged, at: view.convert(end, to: nil)))
+        #expect(view.area != Self.card && !view.isFitted)
+        if commandZ {
+            view.rightMouseDown(with: try overlayMouseEvent(.rightMouseDown, at: view.convert(end, to: nil)))
+        } else {
+            view.keyDown(with: try Fixtures.key(53))
+        }
+        #expect(view.area == Self.card && view.isFitted)
+        if commandZ {
+            #expect(view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command)))
+        } else {
+            view.keyDown(with: try Fixtures.key(11, "b"))
+        }
+        #expect(view.area == Self.area && !view.isFitted)
     }
 
     /// Moved or resized after the fit, the area is the person's own again: ⌘Z leaves it, and B looks at it anew rather
@@ -76,13 +95,13 @@ struct AreaFitTests {
     @Test func anAreaChangedAfterTheFitIsNotPutBack() throws {
         let (overlay, view) = setup(frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
-        _ = view.debugAct("opt-right")
+        view.keyDown(with: try Fixtures.key(11, "b"))
+        view.keyDown(with: try Fixtures.key(124, modifiers: .option))
         let resized = CGRect(x: Self.card.minX, y: Self.card.minY, width: Self.card.width + 1, height: Self.card.height)
         #expect(view.area == resized)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == resized)
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area != Self.area)
     }
 
@@ -97,7 +116,7 @@ struct AreaFitTests {
         defer { live.overlay.clear() }
         live.view.begin()
         #expect(live.view.accessibilityHelp()?.contains(AllInOneSetupView.fitHelp) == false)
-        _ = live.view.debugAct("b")
+        live.view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(live.view.area == Self.area)
     }
 
@@ -105,11 +124,11 @@ struct AreaFitTests {
     @Test func anAreaMovedAwayAndBackIsNotPutBack() throws {
         let (overlay, view) = setup(frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
-        _ = view.debugAct("left")
-        _ = view.debugAct("right")
+        view.keyDown(with: try Fixtures.key(11, "b"))
+        view.keyDown(with: try Fixtures.key(123))
+        view.keyDown(with: try Fixtures.key(124))
         #expect(view.area == Self.card)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == Self.card)
     }
 
@@ -132,7 +151,7 @@ struct AreaFitTests {
         let square = CGRect(x: 100, y: 200, width: 100, height: 100)
         let (overlay, view) = setup(area: square, frame: try Self.frame(card: post), kind: .sizing, ratio: AspectRatio(width: 1, height: 1))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == CGRect(x: 100, y: 210, width: 80, height: 80))
     }
 
@@ -142,7 +161,7 @@ struct AreaFitTests {
         let tight = CGRect(x: 195, y: 275, width: 14, height: 14)
         let (overlay, view) = setup(area: tight, frame: try Self.frame(card: dot))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == tight)
     }
 
@@ -150,13 +169,10 @@ struct AreaFitTests {
     @Test func commandZPutsTheKeysAwayAsItPutsTheAreaBack() throws {
         let (overlay, view) = setup(frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         overlay.toggleKeys(view.accessibilityHelp() ?? "")
         #expect(overlay.showsKeys)
-        let undo = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "z",
-            charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
-        ))
+        let undo = try Fixtures.key(6, "z", modifiers: .command)
         #expect(overlay.performKeyEquivalent(with: undo))
         #expect(!overlay.showsKeys && view.area == Self.area)
     }
@@ -165,10 +181,10 @@ struct AreaFitTests {
         let blank = CGRect(x: 450, y: 100, width: 200, height: 100)
         let (overlay, view) = setup(area: blank, frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == blank)
         // No fit stands, so ⌘Z has nothing to put back either.
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == blank)
     }
 
@@ -178,9 +194,9 @@ struct AreaFitTests {
         let square = CGRect(x: 130, y: 210, width: 160, height: 160)
         let (overlay, view) = setup(area: square, frame: try Self.frame(), kind: .sizing, ratio: AspectRatio(width: 1, height: 1))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == CGRect(x: Self.card.minX, y: Self.card.midY - 50, width: 100, height: 100))
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == square)
     }
 
@@ -189,7 +205,7 @@ struct AreaFitTests {
         let dot = CGRect(x: 200, y: 280, width: 6, height: 6)
         let (overlay, view) = setup(frame: try Self.frame(card: dot))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == CGRect(x: dot.midX - 8, y: dot.midY - 8, width: 16, height: 16))
     }
 
@@ -198,12 +214,12 @@ struct AreaFitTests {
         let large = CGRect(x: 50, y: 50, width: 700, height: 500)
         let (overlay, view) = setup(area: large, frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.isFittingToContent)
         #expect(view.area == large)
         try await waitForFit(view)
         #expect(view.area == Self.card)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == large)
     }
 
@@ -212,13 +228,13 @@ struct AreaFitTests {
         let large = CGRect(x: 50, y: 50, width: 700, height: 500)
         let (overlay, view) = setup(area: large, frame: try Self.frame())
         defer { overlay.clear() }
-        _ = view.debugAct("b")
-        _ = view.debugAct("left")
+        view.keyDown(with: try Fixtures.key(11, "b"))
+        view.keyDown(with: try Fixtures.key(123))
         #expect(!view.isFittingToContent)
         let moved = large.offsetBy(dx: -1, dy: 0)
         try await Task.sleep(for: .milliseconds(400))
         #expect(view.area == moved)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == moved)
     }
 
@@ -228,13 +244,14 @@ struct AreaFitTests {
         let fittedCard = CGRect(x: 150, y: 230, width: 150, height: 100) // 3:2 inside 300 × 150 (2:1)
         let (overlay, view) = setup(frame: try Self.frame(card: fittedCard))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == fittedCard)
-        _ = view.debugAct("ratio=3:2")
+        view.bar.onRatio?(AspectRatio(width: 3, height: 2))
+        #expect(view.ratio == AspectRatio(width: 3, height: 2))
         #expect(view.area == fittedCard)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == fittedCard)
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         #expect(view.area == fittedCard)
     }
 
@@ -244,13 +261,14 @@ struct AreaFitTests {
         let dot = CGRect(x: 200, y: 280, width: 6, height: 6)
         let (overlay, view) = setup(frame: try Self.frame(card: dot))
         defer { overlay.clear() }
-        _ = view.debugAct("b")
+        view.keyDown(with: try Fixtures.key(11, "b"))
         let smallest = CGRect(x: dot.midX - 8, y: dot.midY - 8, width: 16, height: 16)
         #expect(view.area == smallest)
         // On a 2× display, 16 pt is 32 px; typing 30 px clamps back to 32 px without changing the area.
-        _ = view.debugAct("width=30")
+        let setSize = try #require(view.bar.onSize)
+        setSize(30, nil)
         #expect(view.area == smallest)
-        _ = view.debugAct("cmd-z")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(6, "z", modifiers: .command))
         #expect(view.area == Self.area)
     }
 }

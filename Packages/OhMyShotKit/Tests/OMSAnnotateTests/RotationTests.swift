@@ -161,40 +161,8 @@ struct RotationTests {
         }
     }
 
-    private func makeCanvas() throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, session, window)
-    }
-
-    private func drag(_ canvas: AnnotationCanvasView, in window: NSWindow, session: AnnotationSession, from start: CGPoint, to end: CGPoint, shift: Bool = false) throws {
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: shift ? .shift : [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        session.undoManager.beginUndoGrouping()
-        defer { session.undoManager.endUndoGrouping() }
-        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
-        canvas.mouseDragged(with: try event(.leftMouseDragged, at: end))
-        canvas.mouseUp(with: try event(.leftMouseUp, at: end))
-    }
-
     @Test func theKnobTurnsTheSelectedMarkInStepsWithShiftAsOneUndoStep() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         session.undoManager.groupsByEvent = false
         #expect(canvas.zoom == 1)
@@ -228,7 +196,7 @@ struct RotationTests {
     }
 
     @Test func aTurnedTextGrowsFromItsFirstCornerAsItIsTyped() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let block = TextBlock(origin: CGPoint(x: 120, y: 80), string: "Hi", fontSize: 20, look: .label)
         let mark = Annotation(shape: .text(block), style: Style(), rotation: .pi / 4)
@@ -249,7 +217,7 @@ struct RotationTests {
     }
 
     @Test func onlyMarksThatTurnHaveAKnob() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let arrow = Annotation(shape: .arrow(Arrow(start: CGPoint(x: 100, y: 120), end: CGPoint(x: 300, y: 120))), style: Style(lineWidth: 4, shadow: false))
         var document = session.document

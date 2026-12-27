@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 import OMSCore
 import OMSDesign
 import OMSOCR
@@ -21,6 +20,7 @@ final class TextReaderPacks {
         let formula: URL?
         /// The VLM pack's folder, nil while it isn't installed or disabled.
         let vlm: URL?
+        var formulaNeedsRepair: Bool = false
         var onInvalidPack: (@Sendable (URL) -> Void)? = nil
     }
 
@@ -46,8 +46,8 @@ final class TextReaderPacks {
                 self?.secondReadingWarmed?()
             }
         }
-        center.onFailed = { pack, _ in
-            VoiceOver.announce(String(localized: "“\(pack.name)” couldn’t download"))
+        center.onFailed = { pack, reason in
+            VoiceOver.announce("\(pack.name)\n\(reason)")
         }
         center.onRemoved = { [weak self] in self?.tidyReaderCache() }
         return center
@@ -63,9 +63,13 @@ final class TextReaderPacks {
     /// The text reader and the packs installed and enabled now; nil while the reader isn't in the app.
     var installed: Installed? {
         guard let helper else { return nil }
-        return Installed(helper: helper, second: secondReading, formula: formula, vlm: vlm, onInvalidPack: { [weak self] folder in
-            Task { @MainActor in self?.invalidateInstalledPack(at: folder) }
-        })
+        return Installed(
+            helper: helper, second: secondReading, formula: formula, vlm: vlm,
+            formulaNeedsRepair: center.needsRepair(ModelPackCatalog.ppFormulaNetPlusL),
+            onInvalidPack: { [weak self] folder in
+                Task { @MainActor in self?.invalidateInstalledPack(at: folder) }
+            }
+        )
     }
 
     func invalidateInstalledPack(at folder: URL) {
@@ -73,7 +77,7 @@ final class TextReaderPacks {
         guard let pack = center.packs.first(where: {
             center.installedFolder(of: $0)?.standardizedFileURL == folder.standardizedFileURL
         }) else { return }
-        center.invalidateInstalledPack(pack)
+        center.invalidateInstalledPack(pack, at: folder)
     }
 
     /// The model pack L2 reads with beside L1 (Docs/ocr.md › L2 beside L1), when installed and enabled:
@@ -121,9 +125,9 @@ final class TextReaderPacks {
     /// Compiles a newly downloaded pack's Core ML models while `ModelPackCenter` shows `.preparing`:
     /// L2 for the Neural Engine, Formula for CPU, and VLM's `layout.mlpackage` without loading the full MLX weights.
     private func preparePack(_ pack: ModelPack, in folder: URL) async {
-        guard let helper else { return }
         let started = ContinuousClock.now
         do {
+            guard let helper else { throw CocoaError(.fileNoSuchFile) }
             switch pack.id {
             case ModelPackCatalog.ppFormulaNetPlusL.id:
                 try await TextReaderTool.warm(formula: folder, helper: helper)
@@ -136,9 +140,12 @@ final class TextReaderPacks {
             }
             Log.modelPacks.notice("Warmed \(pack.id, privacy: .public) in \(String(describing: ContinuousClock.now - started), privacy: .public)")
         } catch TextReaderTool.Failure.invalidPack(let invalid) where invalid.standardizedFileURL == folder.standardizedFileURL {
-            if !Task.isCancelled { center.invalidateInstalledPack(pack) }
+            if !Task.isCancelled { center.invalidateInstalledPack(pack, at: invalid) }
         } catch {
+            guard !Task.isCancelled else { return }
             Log.modelPacks.error("Warming \(pack.id, privacy: .public) failed: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
+            // A first read can retry a transient warmup failure. Don't retire a working version on that assumption.
+            if center.installedFolder(of: pack) != nil { center.invalidateInstalledPack(pack, at: folder) }
         }
     }
 
@@ -149,19 +156,13 @@ final class TextReaderPacks {
         guard let context = CGContext(
             data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else { return }
+        ) else { throw CocoaError(.fileWriteUnknown) }
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
-        guard let image = context.makeImage() else { return }
+        guard let image = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
         let file = FileManager.default.temporaryDirectory.appending(path: "OhMyShot-warm-layout-\(UUID().uuidString).png")
-        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            try? FileManager.default.removeItem(at: file)
-            return
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            try? FileManager.default.removeItem(at: file)
-            return
+        guard TextCaptureCoordinator.writeReaderPicture(image, to: file, as: .png) != nil else {
+            throw CocoaError(.fileWriteUnknown)
         }
         _ = try await TextReaderTool.elements(
             ofPictureAt: file, vlm: folder, pressure: .critical, helper: helper, timeout: .seconds(120), ownsTemporaryInput: true, keepAlive: false

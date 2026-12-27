@@ -7,6 +7,9 @@ struct AboutSettingsView: View {
     /// The notices file in the app's Resources (App/Acknowledgments.md), or nil in a build without one.
     let acknowledgments: URL?
     @State private var readingAcknowledgments = false
+    #if DEBUG
+    @Environment(SettingsSearchTarget.self) private var debugTarget: SettingsSearchTarget?
+    #endif
 
     var body: some View {
         // In a scroll view like the other panes, so the toolbar above stays clear rather than drawing its own
@@ -23,7 +26,8 @@ struct AboutSettingsView: View {
             }
         }
         #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: .debugOpenAcknowledgments)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .debugOpenAcknowledgments)) { note in
+            guard let debugTarget, note.object as? SettingsSearchTarget === debugTarget else { return }
             readingAcknowledgments = acknowledgments != nil
         }
         #endif

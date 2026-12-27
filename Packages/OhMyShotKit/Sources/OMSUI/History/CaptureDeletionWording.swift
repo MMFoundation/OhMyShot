@@ -6,10 +6,6 @@ import Foundation
 struct CaptureDeletionWording {
     let immediately: Bool
 
-    init(immediately: Bool) {
-        self.immediately = immediately
-    }
-
     /// The command: a button's name, a menu item, a VoiceOver action.
     var action: String {
         immediately ? String(localized: "Delete", bundle: .module) : String(localized: "Move to Trash", bundle: .module)

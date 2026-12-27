@@ -60,7 +60,6 @@ struct StudioProductivityTests {
         #expect(clamped.fadeOut == StudioProject.Audio.maxFade)
         #expect(abs(clamped.effectiveGain(for: .system) - 0.4) < 1e-9)
 
-        // Round-trip preserves all fields cleanly.
         var project = decodedLegacy
         project.audio = StudioProject.Audio(
             system: .init(isMuted: false, volume: 0.6),
@@ -84,14 +83,10 @@ struct StudioProductivityTests {
             folder: folder, hasBeenExported: false, background: { _, _ in nil }
         )
         defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
 
         let initialPreviewState = document.previewState
-        undo.beginUndoGrouping()
-        document.setMasterMuted(true)
-        undo.endUndoGrouping()
+        undo.step { document.setMasterMuted(true) }
         #expect(document.project.audio.master.isMuted)
         #expect(document.previewState == initialPreviewState)
         #expect(undo.undoActionName == "Mute Audio")
@@ -120,7 +115,7 @@ struct StudioProductivityTests {
 
     // MARK: M-02 — Audio Mix, Fades, Cut Micro-Fades & Export
 
-    private static func volumeAt(_ seconds: Double, in parameters: AVAudioMixInputParameters) -> Float? {
+    static func volumeAt(_ seconds: Double, in parameters: AVAudioMixInputParameters) -> Float? {
         var start: Float = 0, end: Float = 0
         var range = CMTimeRange()
         let t = StudioComposition.time(seconds)
@@ -204,12 +199,15 @@ struct StudioProductivityTests {
     }
 
     @Test func masterMuteExportsNoAudioTracksAndMasterVolumeAttenuatesExport() async throws {
-        let videoURL = try await Self.makeTestMovie(seconds: 2, withAudio: true, toneAmplitude: 0.4)
-        let systemURL = try await Self.makeAudioFile(seconds: 2, channels: 2, amplitude: 0.5)
-        let micURL = try await Self.makeAudioFile(seconds: 2, channels: 1, amplitude: 0.25)
-        let mutedOut = FileManager.default.temporaryDirectory.appending(path: "OMSStudioMasterMuted-\(UUID()).mp4")
-        let attenuatedOut = FileManager.default.temporaryDirectory.appending(path: "OMSStudioMasterAtten-\(UUID()).mp4")
-        defer { [videoURL, systemURL, micURL, mutedOut, attenuatedOut].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let folder = try StudioSoundTests.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let videoURL = try await StudioSoundTests.movie(seconds: 2, sounds: [(2, 0.4)])
+        defer { try? FileManager.default.removeItem(at: videoURL) }
+        try #require(try await StudioSoundTests.audio(of: videoURL).map(\.channels) == [2])
+        let systemURL = try await Self.makeAudioFile(in: folder, seconds: 2, channels: 2, amplitude: 0.5)
+        let micURL = try await Self.makeAudioFile(in: folder, seconds: 2, channels: 1, amplitude: 0.25)
+        let mutedOut = folder.appending(path: "muted.mp4")
+        let attenuatedOut = folder.appending(path: "attenuated.mp4")
 
         let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2)
         let sounds: [StudioComposition.SoundSource] = [
@@ -256,16 +254,20 @@ struct StudioProductivityTests {
         #expect(StudioWaveform.normalize(peaks: [.nan, -0.5, 0.25, .infinity, 0.5]) == [0, 0, 0.5, 0, 1.0])
 
         let binned = StudioWaveform.binPeaks(samples: [0.1, -0.2, 0.0, 0.4, -0.8, 0.2], binCount: 3)
-        #expect(binned.count == 3)
+        try #require(binned.count == 3)
         #expect(abs(binned[0] - 0.25) < 0.001)
         #expect(abs(binned[1] - 0.5) < 0.001)
         #expect(abs(binned[2] - 1.0) < 0.001)
 
         // End-to-end extraction from a real audio file, multiple sidecar files, and a silent video-only file.
-        let audioFile = try await Self.makeAudioFile(seconds: 1, channels: 2, amplitude: 0.5)
-        let quietFile = try await Self.makeAudioFile(seconds: 1, channels: 1, amplitude: 0.2)
-        let videoOnlyFile = try await Self.makeTestMovie(seconds: 1, withAudio: false, toneAmplitude: 0)
-        defer { [audioFile, quietFile, videoOnlyFile].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let folder = try StudioSoundTests.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audioFile = try await Self.makeAudioFile(in: folder, seconds: 1, channels: 2, amplitude: 0.5)
+        let quietFile = try await Self.makeAudioFile(in: folder, seconds: 1, channels: 1, amplitude: 0.2)
+        let videoOnlyFile = try await StudioSoundTests.movie(seconds: 1, sounds: [])
+        defer { try? FileManager.default.removeItem(at: videoOnlyFile) }
+        try #require(try await StudioSoundTests.audio(of: videoOnlyFile).isEmpty)
+        try #require(try await AVURLAsset(url: videoOnlyFile).loadTracks(withMediaType: .video).count == 1)
 
         let extracted = await StudioWaveform.extract(from: audioFile, binCount: 64)
         #expect(extracted.count == 64)
@@ -279,9 +281,22 @@ struct StudioProductivityTests {
         #expect(await StudioWaveform.extract(from: videoOnlyFile, binCount: 64).isEmpty)
     }
 
+    @Test func cancellingASecondSidecarLeavesOnlyTheCompletedFile() async throws {
+        let folder = try StudioSoundTests.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try await Self.makeAudioFile(in: folder, seconds: 1, channels: 2, amplitude: 0.5)
+        let second = Task { @MainActor in
+            try await Self.makeAudioFile(in: folder, seconds: 1, channels: 1, amplitude: 0.2)
+        }
+        second.cancel()
+        await #expect(throws: CancellationError.self) { try await second.value }
+        let remaining = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(remaining.map(\.lastPathComponent) == [first.lastPathComponent])
+    }
+
     // MARK: M-17 — Shuttle, Pinch Viewport & Telemetry Ticks
 
-    @Test func shuttleRatesPinchViewportAndTelemetryTickCoalescing() {
+    @Test func shuttleRatesPinchViewportAndTelemetryTickCoalescing() throws {
         // J / K / L shuttle progression and transport pill labels.
         #expect(StudioShuttle.nextForwardRate(from: 0) == 1)
         #expect(StudioShuttle.nextForwardRate(from: 1) == 2)
@@ -314,179 +329,37 @@ struct StudioProductivityTests {
         zoomed.fit(2.0...4.0)
         let events = [0.5, 2.5, 2.501, 2.502, 3.5, 9.0]
         let positions = StudioTimeline.visibleEventPositions(times: events, viewport: zoomed, width: 400, minimumSpacing: 3.5)
-        #expect(positions.count == 2)
+        try #require(positions.count == 2)
         #expect(positions[1] - positions[0] > 100)
     }
 
     // MARK: Synthetic Media Helpers
 
-    private static func makeAudioFile(seconds: Int, channels: Int, amplitude: Float) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioAudio-\(UUID()).m4a")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
-        var layout = AudioChannelLayout()
-        layout.mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
-        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 48_000,
-            AVNumberOfChannelsKey: channels,
-            AVEncoderBitRateKey: channels == 1 ? 96_000 : 160_000,
-            AVChannelLayoutKey: Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size),
-        ])
-        writer.add(input)
-        guard writer.startWriting() else {
-            throw StudioError.writingFailed("makeAudioFile startWriting failed: \(String(describing: writer.error))")
-        }
-        writer.startSession(atSourceTime: .zero)
-        let sampleRate = 48_000
-        let framesPerBuffer = 960
-        var offset = 0
-        while offset < seconds * sampleRate {
-            while !input.isReadyForMoreMediaData {
-                guard writer.status == .writing else {
-                    throw StudioError.writingFailed("makeAudioFile writer status \(writer.status.rawValue): \(String(describing: writer.error))")
-                }
-                try await Task.sleep(for: .milliseconds(1))
-            }
-            let sample = try Self.sineAudioSample(at: offset, frames: framesPerBuffer, channels: channels, sampleRate: sampleRate, amplitude: amplitude)
-            guard input.append(sample) else {
-                throw StudioError.writingFailed("makeAudioFile append failed: \(String(describing: writer.error))")
-            }
-            offset += framesPerBuffer
-        }
-        input.markAsFinished()
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            throw StudioError.writingFailed("makeAudioFile finish failed: \(String(describing: writer.error))")
-        }
-        return url
-    }
-
-    private static func makeTestMovie(seconds: Int, withAudio: Bool, toneAmplitude: Float) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioMovie-\(UUID()).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 200,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 200,
-        ])
-        writer.add(videoInput)
-        var audioInput: AVAssetWriterInput?
-        if withAudio {
+    private static func makeAudioFile(in folder: URL, seconds: Int, channels: Int, amplitude: Float) async throws -> URL {
+        let url = folder.appending(path: "\(UUID()).m4a")
+        return try await StudioTestMedia.write(to: url, as: .m4a) { writer in
             var layout = AudioChannelLayout()
-            layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
+            layout.mChannelLayoutTag = channels == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 160_000,
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: channels,
+                AVEncoderBitRateKey: channels == 1 ? 96_000 : 160_000,
                 AVChannelLayoutKey: Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size),
             ])
+            try #require(writer.canAdd(input))
             writer.add(input)
-            audioInput = input
-        }
-        guard writer.startWriting() else {
-            throw StudioError.writingFailed("makeTestMovie startWriting failed: \(String(describing: writer.error))")
-        }
-        writer.startSession(atSourceTime: .zero)
-        // Feed whichever track AVAssetWriter is ready to accept and mark each finished immediately at EOF.
-        let totalVideoFrames = seconds * 30
-        let totalAudioSamples = seconds * 48_000
-        var videoFrame = 0
-        var audioOffset = 0
-        var videoMarkedFinished = false
-        var audioMarkedFinished = audioInput == nil
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !videoMarkedFinished || !audioMarkedFinished {
-            guard writer.status == .writing else {
-                throw StudioError.writingFailed("makeTestMovie writer status \(writer.status.rawValue): \(String(describing: writer.error))")
+            try StudioTestMedia.start(writer)
+            let sampleRate = 48_000
+            let framesPerBuffer = 960
+            let deadline = ContinuousClock.now + .seconds(30)
+            for offset in stride(from: 0, to: seconds * sampleRate, by: framesPerBuffer) {
+                try await StudioTestMedia.waitUntilReady(input, writer: writer, deadline: deadline)
+                let sample = try studioSineAudioSample(at: offset, frames: framesPerBuffer, channels: channels, sampleRate: sampleRate, amplitude: amplitude)
+                try StudioTestMedia.checkAppend(input.append(sample), writer: writer)
             }
-            if !videoMarkedFinished, videoFrame >= totalVideoFrames {
-                videoInput.markAsFinished()
-                videoMarkedFinished = true
-                continue
-            }
-            if !audioMarkedFinished, audioOffset >= totalAudioSamples {
-                audioInput?.markAsFinished()
-                audioMarkedFinished = true
-                continue
-            }
-            let videoReady = !videoMarkedFinished && videoInput.isReadyForMoreMediaData
-            let audioReady = !audioMarkedFinished && (audioInput?.isReadyForMoreMediaData == true)
-            let videoTime = Double(videoFrame) / 30.0
-            let audioTime = Double(audioOffset) / 48_000.0
-            if videoReady && (!audioReady || videoTime <= audioTime) {
-                var buffer: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &buffer)
-                let pixels = try #require(buffer)
-                CVPixelBufferLockBaseAddress(pixels, [])
-                memset(CVPixelBufferGetBaseAddress(pixels), 90, CVPixelBufferGetBytesPerRow(pixels) * 200)
-                CVPixelBufferUnlockBaseAddress(pixels, [])
-                guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(videoFrame), timescale: 30)) else {
-                    throw StudioError.writingFailed("makeTestMovie video append failed: \(String(describing: writer.error))")
-                }
-                videoFrame += 1
-            } else if audioReady, let audioInput {
-                let count = min(960, totalAudioSamples - audioOffset)
-                let sample = try Self.sineAudioSample(at: audioOffset, frames: count, channels: 2, sampleRate: 48_000, amplitude: toneAmplitude)
-                guard audioInput.append(sample) else {
-                    throw StudioError.writingFailed("makeTestMovie audio append failed: \(String(describing: writer.error))")
-                }
-                audioOffset += count
-            } else {
-                guard ContinuousClock.now < deadline else {
-                    throw StudioError.writingFailed("makeTestMovie timed out")
-                }
-                try await Task.sleep(for: .milliseconds(1))
-            }
+            input.markAsFinished()
         }
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            throw StudioError.writingFailed("makeTestMovie finish failed: \(String(describing: writer.error))")
-        }
-        return url
-    }
-
-    private static func sineAudioSample(at sampleOffset: Int, frames: Int, channels: Int, sampleRate: Int, amplitude: Float) throws -> CMSampleBuffer {
-        var asbd = AudioStreamBasicDescription(
-            mSampleRate: Double(sampleRate),
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: UInt32(4 * channels),
-            mFramesPerPacket: 1,
-            mBytesPerFrame: UInt32(4 * channels),
-            mChannelsPerFrame: UInt32(channels),
-            mBitsPerChannel: 32,
-            mReserved: 0
-        )
-        var format: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
-        let description = try #require(format)
-
-        let totalFloats = frames * channels
-        var samples = [Float](repeating: 0, count: totalFloats)
-        for frame in 0..<frames {
-            let value = sin(Float(sampleOffset + frame) * 2 * .pi * 440 / Float(sampleRate)) * amplitude
-            for channel in 0..<channels {
-                samples[frame * channels + channel] = value
-            }
-        }
-        let byteCount = totalFloats * MemoryLayout<Float>.stride
-        var block: CMBlockBuffer?
-        CMBlockBufferCreateWithMemoryBlock(
-            allocator: nil, memoryBlock: nil, blockLength: byteCount, blockAllocator: nil, customBlockSource: nil,
-            offsetToData: 0, dataLength: byteCount, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
-        )
-        let blockBuffer = try #require(block)
-        _ = samples.withUnsafeBytes { bytes in
-            CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
-        }
-        var sampleBuffer: CMSampleBuffer?
-        let pts = CMTime(value: CMTimeValue(sampleOffset), timescale: CMTimeScale(sampleRate))
-        CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-            allocator: nil, dataBuffer: blockBuffer, formatDescription: description, sampleCount: frames,
-            presentationTimeStamp: pts, packetDescriptions: nil, sampleBufferOut: &sampleBuffer
-        )
-        return try #require(sampleBuffer)
     }
 
     private static func rmsLoudness(of url: URL) async throws -> Double {

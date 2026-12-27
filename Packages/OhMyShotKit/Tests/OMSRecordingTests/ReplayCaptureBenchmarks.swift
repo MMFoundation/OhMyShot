@@ -132,47 +132,80 @@ struct ReplayCaptureBenchmarks {
         let sampleBaseline = moving && fps == 60 && ProcessInfo.processInfo.environment["OMS_RECORDING_SERVICE_BASELINE"] == "1"
         if sampleBaseline { try await Self.measureServicesWhileIdle("before", tracked: tracked) }
         try await recorder.start()
-        let before = try Self.daemonSeconds()
-        let initialFrames = await recorder.currentStatistics().framesWritten
-        let counters = Self.usage()
-        let started = ContinuousClock.now
-        let cpu = Self.cpuSeconds()
-        do { try await Task.sleep(for: .seconds(60)) }
-        catch { _ = try? await recorder.stop(); throw error }
-        let seconds = (ContinuousClock.now - started) / .seconds(1)
-        let application = (Self.cpuSeconds() - cpu) / seconds * 100
-        let endCounters = Self.usage()
-        let measuredFrames = await recorder.currentStatistics().framesWritten - initialFrames
-        let after = try Self.daemonSeconds()
-        let stopping = ContinuousClock.now
-        let stats = try await recorder.stop()
-        let stopMS = (ContinuousClock.now - stopping) / .milliseconds(1)
-        let asset = AVURLAsset(url: movie)
-        let tracks = try await asset.loadTracks(withMediaType: .video)
-        let track = try #require(tracks.first)
-        let size = try await track.load(.naturalSize)
-        let length = try await asset.load(.duration).seconds
-        #expect(size == CGSize(width: 1920, height: 1080))
-        #expect(abs(length - seconds) < 1.5)
-        #expect(stats.framesWritten > 0)
-        #expect(stats.framesDropped == 0)
-        if moving { #expect(stats.framesWritten > fps * 30) }
-        let services = Self.serviceUsage(from: before, to: after, seconds: seconds)
-        print("RECORDING_CAPTURE fps=\(fps) moving=\(moving) size=\(size) duration=\(length) frames=\(stats.framesWritten) dropped=\(stats.framesDropped) stop_ms=\(stopMS) app=\(application) \(services) tracked=\(tracked)")
-        // The final repeated image is counted separately. Only divide by frames
-        // written during the sampling interval. Still windows can have none.
-        if let start = counters, let end = endCounters, measuredFrames > 0,
-           end.ri_instructions > start.ri_instructions, end.ri_cycles >= start.ri_cycles,
-           end.ri_energy_nj >= start.ri_energy_nj {
-            let frames = UInt64(measuredFrames)
-            let instructions = (end.ri_instructions - start.ri_instructions) / frames
-            let cycles = (end.ri_cycles - start.ri_cycles) / frames
-            let energy = (end.ri_energy_nj - start.ri_energy_nj) / frames
-            let total = Double(end.ri_user_time + end.ri_system_time) - Double(start.ri_user_time + start.ri_system_time)
-            let performance = Double(end.ri_user_ptime + end.ri_system_ptime) - Double(start.ri_user_ptime + start.ri_system_ptime)
-            print("RECORDING_WORK instructions_per_frame=\(instructions) cycles_per_frame=\(cycles) energy_nj_per_frame=\(energy) performance_core_pct=\(100 * performance / max(1, total)) measured_frames=\(frames) seconds=\(seconds)")
-        }
+        try await measureRecording(recorder, moving: moving, fps: fps, tracked: tracked, interval: .seconds(60), probe: Self.daemonSeconds)
         if sampleBaseline { try await Self.measureServicesWhileIdle("after", tracked: tracked) }
+    }
+
+    private func measureRecording(
+        _ recorder: ScreenRecorder, moving: Bool, fps: Int, tracked: Bool, interval: Duration, probe: () throws -> [String: Double]
+    ) async throws {
+        do {
+            let before = try probe()
+            let initialFrames = await recorder.currentStatistics().framesWritten
+            let counters = Self.usage()
+            let started = ContinuousClock.now
+            let cpu = Self.cpuSeconds()
+            try await Task.sleep(for: interval)
+            let seconds = (ContinuousClock.now - started) / .seconds(1)
+            let application = (Self.cpuSeconds() - cpu) / seconds * 100
+            let endCounters = Self.usage()
+            let measuredFrames = await recorder.currentStatistics().framesWritten - initialFrames
+            let after = try probe()
+            let stopping = ContinuousClock.now
+            let stats = try await recorder.stop()
+            let stopMS = (ContinuousClock.now - stopping) / .milliseconds(1)
+            let asset = AVURLAsset(url: recorder.writer.url)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let track = try #require(tracks.first)
+            let size = try await track.load(.naturalSize)
+            let length = try await asset.load(.duration).seconds
+            #expect(size == CGSize(width: 1920, height: 1080))
+            #expect(abs(length - seconds) < 1.5)
+            #expect(stats.framesWritten > 0)
+            #expect(stats.framesDropped == 0)
+            if moving { #expect(stats.framesWritten > fps * 30) }
+            let services = Self.serviceUsage(from: before, to: after, seconds: seconds)
+            print("RECORDING_CAPTURE fps=\(fps) moving=\(moving) size=\(size) duration=\(length) frames=\(stats.framesWritten) dropped=\(stats.framesDropped) stop_ms=\(stopMS) app=\(application) \(services) tracked=\(tracked)")
+            // The final repeated image is counted separately. Only divide by frames
+            // written during the sampling interval. Still windows can have none.
+            if let start = counters, let end = endCounters, measuredFrames > 0,
+               end.ri_instructions > start.ri_instructions, end.ri_cycles >= start.ri_cycles,
+               end.ri_energy_nj >= start.ri_energy_nj {
+                let frames = UInt64(measuredFrames)
+                let instructions = (end.ri_instructions - start.ri_instructions) / frames
+                let cycles = (end.ri_cycles - start.ri_cycles) / frames
+                let energy = (end.ri_energy_nj - start.ri_energy_nj) / frames
+                let total = Double(end.ri_user_time + end.ri_system_time) - Double(start.ri_user_time + start.ri_system_time)
+                let performance = Double(end.ri_user_ptime + end.ri_system_ptime) - Double(start.ri_user_ptime + start.ri_system_ptime)
+                print("RECORDING_WORK instructions_per_frame=\(instructions) cycles_per_frame=\(cycles) energy_nj_per_frame=\(energy) performance_core_pct=\(100 * performance / max(1, total)) measured_frames=\(frames) seconds=\(seconds)")
+            }
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    @Test(arguments: [1, 2])
+    func failedServiceProbeCancelsRecording(failedProbe: Int) async throws {
+        enum ProbeError: Error { case unavailable }
+        let movie = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let recorder = try ScreenRecorder(.init(
+            filter: SCContentFilter(), sourceRect: nil, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+            audio: .none, showsCursor: false, showsClicks: false, movieURL: movie
+        ))
+        try await recorder.start { _ in }
+        var calls = 0
+        await #expect(throws: ProbeError.unavailable) {
+            try await measureRecording(recorder, moving: false, fps: 30, tracked: false, interval: .milliseconds(1)) {
+                calls += 1
+                if calls == failedProbe { throw ProbeError.unavailable }
+                return [:]
+            }
+        }
+        #expect(calls == failedProbe)
+        #expect(recorder.state == .finished)
+        #expect(!FileManager.default.fileExists(atPath: movie.path(percentEncoded: false)))
     }
 
     // Keep the animation running without recording. These shared process costs

@@ -12,8 +12,7 @@ struct UsageTelemetryTests {
     }
 
     @Test func usageDataDefaultsToOnAndResetKeepsTheChoice() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let (defaults, name) = try makeIsolatedDefaults(prefix: "")
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = SettingsStore(defaults: defaults)
         var changes: [Bool] = []
@@ -157,6 +156,62 @@ struct UsageTelemetryTests {
         now += 86_400
         await service.uploadPending()
         #expect(reports.last?.usedDays == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func failedOptOutDeletionNeverRevivesOldCounts(relaunchAfterFailedWrite: Bool) async throws {
+        let suite = "UsageTelemetryTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let parent = folder.appending(path: "reports", directoryHint: .notDirectory)
+        let file = parent.appending(path: "usage.json")
+        var now = try Date("2026-11-10T12:00:00Z", strategy: .iso8601)
+        var sent: [UsageTelemetry.Snapshot] = []
+        func service() throws -> UsageTelemetry {
+            let store = try #require(UserDefaults(suiteName: suite))
+            return try #require(UsageTelemetry(
+                file: file, version: "1", defaults: store, removeFile: { _ in throw CocoaError(.fileWriteNoPermission) },
+                now: { now }, context: { Self.context() }
+            ) { sent.append(try JSONDecoder().decode(UsageTelemetry.Snapshot.self, from: $0)) })
+        }
+
+        var current = try service()
+        current.setEnabled(true)
+        current.recordFeature("captureArea", from: .menu)
+        now += 86_400
+        current.record(.screenshot)
+        let stale = try Data(contentsOf: file)
+        current.setEnabled(false)
+        #expect(try Data(contentsOf: file) == stale)
+        if relaunchAfterFailedWrite {
+            // Simulate a failed replacement on re-enable, then make the old file readable on relaunch.
+            let backup = folder.appending(path: "old")
+            try FileManager.default.moveItem(at: parent, to: backup)
+            try Data().write(to: parent)
+            current.setEnabled(true)
+            current.stop()
+            try FileManager.default.removeItem(at: parent)
+            try FileManager.default.moveItem(at: backup, to: parent)
+            current = try service()
+        }
+        current.setEnabled(true)
+        current.record(.upload)
+        await current.uploadPending()
+        current.stop()
+        let fresh = try #require(sent.first)
+        #expect(sent.count == 1 && fresh.usedDays == 0)
+        #expect(fresh.features.isEmpty && fresh.outcomes == ["upload": 1])
+
+        now += 15 * 60
+        let relaunched = try service()
+        relaunched.setEnabled(true)
+        relaunched.record(.recording)
+        await relaunched.uploadPending()
+        relaunched.stop()
+        #expect(sent.count == 2 && sent.last?.id == fresh.id)
+        #expect(sent.last?.outcomes == ["upload": 1, "recording": 1])
     }
 
     @Test func reportsSayOnlyWhatTheWorkerAccepts() {

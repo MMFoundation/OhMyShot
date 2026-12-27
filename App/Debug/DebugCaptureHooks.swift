@@ -21,47 +21,123 @@ import UniformTypeIdentifiers
 /// Endpoints for capturing over drawn screens, never the real one unless a hook says so: the overlay drawn and timed, areas,
 /// windows, All-In-One, Self-Timer, freezing, in-place annotation, and what captures take in of the desktop.
 extension DebugHooks {
+    /// Capture checks should exercise History and card delivery even when the person's normal
+    /// settings would also export, upload, or copy a link. The upload lab uses its own follow-ups.
+    var checkOptions: ResolvedCaptureOptions {
+        Self.checkOptions(settings: settings)
+    }
+
+    static func checkOptions(settings: SettingsStore) -> ResolvedCaptureOptions {
+        var options = ResolvedCaptureOptions(settings: settings)
+        options.copies = false
+        options.saves = false
+        options.uploads = false
+        options.hidesDesktopIcons = false
+        options.background = CustomCaptureShortcut.BackgroundOverride.none
+        return options
+    }
+
+    func checkFollowUp(_ source: DebugCaptureSource? = nil, done: ((HistoryItem?) -> Void)? = nil) -> CaptureFollowUp {
+        var request = CaptureFollowUp(kept: checkCaptures.register, done: done, options: checkOptions)
+        request.demo = source
+        return request
+    }
+
+    struct InvalidCaptureOption: Error {
+        let name: String
+    }
+
+    static func captureTargetID(_ name: String, in url: URL) throws(InvalidCaptureOption) -> UInt32? {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == name } ?? []
+        guard !items.isEmpty else { return nil }
+        guard items.count == 1, let id = items[0].value.flatMap(UInt32.init), id != 0 else {
+            throw InvalidCaptureOption(name: name)
+        }
+        return id
+    }
+
+    static func demoSeconds(in url: URL) throws(InvalidCaptureOption) -> Int {
+        guard hasParameter("seconds", in: url) else { return 3 }
+        guard let delay = intParameter("seconds", in: url), SettingsStore.selfTimerDelays.contains(delay) else {
+            throw InvalidCaptureOption(name: "seconds")
+        }
+        return delay
+    }
+
+    static func demoArea(in url: URL) throws(InvalidCaptureOption) -> CGRect? {
+        let names = ["x", "y", "w", "h"]
+        guard names.contains(where: { hasParameter($0, in: url) }) else { return nil }
+        let points = try names.map { name throws(InvalidCaptureOption) -> CGFloat in
+            guard let value = parameter(name, in: url).flatMap(Int32.init), (name != "w" && name != "h") || value > 0 else {
+                throw InvalidCaptureOption(name: name)
+            }
+            return CGFloat(value)
+        }
+        return CGRect(x: points[0], y: points[1], width: points[2], height: points[3])
+    }
+
     /// A picture's average color as hex, from a 1×1 drawing of it.
     private static func averageColor(of image: CGImage) -> String {
-        var pixel = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return "?" }
+        ), let data = context.data else { return "?" }
+        defer { withExtendedLifetime(context) {} }
+        let pixel = data.assumingMemoryBound(to: UInt8.self)
         context.interpolationQuality = .medium
+        context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return String(format: "#%02X%02X%02X alpha %d", pixel[0], pixel[1], pixel[2], pixel[3])
     }
 
     /// Returns true when `hook` was one of these.
     func handleCaptureHook(_ hook: String, _ url: URL) -> Bool {
+        do {
+            return try runCaptureHook(hook, url)
+        } catch {
+            Log.app.error("debug.\(hook, privacy: .public): invalid \(error.name, privacy: .public)")
+            return true
+        }
+    }
+
+    private func runCaptureHook(_ hook: String, _ url: URL) throws(InvalidCaptureOption) -> Bool {
+        func count(default value: Int) throws(InvalidCaptureOption) -> Int {
+            guard Self.hasParameter("n", in: url) else { return value }
+            guard let count = Self.intParameter("n", in: url), count > 0 else { throw InvalidCaptureOption(name: "n") }
+            return count
+        }
         switch hook {
         case "capture-display":
             // save=1 also writes the last capture of each display: a picture of the real screen, so off
             // unless asked for.
-            let count = Self.intParameter("n", in: url) ?? 10
+            let count = try count(default: 10)
             Task { await benchmarkDisplayCaptures(count: count, saves: Self.intParameter("save", in: url) == 1) }
         case "capture-timing":
             // Times captures of the pointer's display, each read and dropped (nothing is kept or looked
             // at), n= of them 400 ms apart; activity=1 holds a user-initiated activity meanwhile, which
             // keeps App Nap away.
             // display=<id> times that display instead of the pointer's.
-            let count = Self.intParameter("n", in: url) ?? 8
-            let displayID = Self.intParameter("display", in: url).map { CGDirectDisplayID($0) }
+            let count = try count(default: 8)
+            let displayID: CGDirectDisplayID? = try Self.captureTargetID("display", in: url)
             Task { await timeCaptures(count: count, holdsActivity: Self.intParameter("activity", in: url) == 1, displayID: displayID) }
         case "overlay-demo":
             // Optional px/py: the pointer in display points from the top-left corner.
-            let pointer = Self.intParameter("px", in: url).flatMap { x in Self.intParameter("py", in: url).map { CGPoint(x: x, y: $0) } }
+            var pointer: CGPoint?
+            if Self.hasParameter("px", in: url) || Self.hasParameter("py", in: url) {
+                guard let x = Self.parameter("px", in: url).flatMap(Int32.init),
+                      let y = Self.parameter("py", in: url).flatMap(Int32.init) else { throw InvalidCaptureOption(name: "px/py") }
+                pointer = CGPoint(x: CGFloat(x), y: CGFloat(y))
+            }
             // mode=window, purpose=text, select=0 (no selection, as when the overlay first appears).
             let windowMode = Self.parameter("mode", in: url) == "window"
             let purpose: OverlayController.Purpose = Self.parameter("purpose", in: url) == "text" ? .text : .screenshot
             let selects = Self.parameter("select", in: url) != "0"
             Task { await renderOverlayDemo(pointerFromTopLeft: pointer, mode: windowMode ? .window : .area, purpose: purpose, selects: selects) }
         case "capture-test":
-            // A 400×300 point region at the center of the primary display, delivered like any capture.
+            // A real 400×300 point region at the center of the primary display, with no automatic exports.
             if let display = displays.layout.primary {
                 let rect = CGRect(x: display.frame.midX - 200, y: display.frame.midY - 150, width: 400, height: 300)
-                Task { await captures.captureArea(rect, appName: "Test", copiesToClipboard: false) }
+                Task { await captures.captureArea(rect, appName: "Test", copiesToClipboard: false, followUp: checkFollowUp()) }
             }
         case "capture-window-test":
             // The frontmost window of the app named `owner` (default Finder), with and without shadow.
@@ -69,22 +145,23 @@ extension DebugHooks {
             Task { await testWindowCapture(owner: owner) }
         case "bench-overlay":
             // freeze=1 measures a frozen overlay, which appears once the pointer's display is captured.
-            let count = Self.intParameter("n", in: url) ?? 10
+            let count = try count(default: 10)
             Task { await benchmarkOverlay(count: count, freezes: Self.intParameter("freeze", in: url) == 1) }
         case "inplace-demo":
             // In-place annotation over a drawn screen, never the real one: x, y, w, h choose the area in
             // the display's points from its top-left corner (default: just around the drawn page).
-            let rect = ["x", "y", "w", "h"].compactMap { Self.intParameter($0, in: url) }
-            Task { await openInPlaceDemo(area: rect.count == 4 ? CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) : nil) }
+            let area = try Self.demoArea(in: url)
+            Task { await openInPlaceDemo(area: area) }
         case "freeze-demo":
             // A frozen screenshot over drawn screens, never the real one, chosen without the mouse and kept
             // off the clipboard: logs whether what was kept is the frozen selection, then removes it. x, y,
             // w, h choose the area in the display's points from its top-left corner (default: the page);
             // span=1 takes an area across the edge two displays share, span=2 the same at the lower of
             // their bottom edges, reaching where no display is.
-            let rect = ["x", "y", "w", "h"].compactMap { Self.intParameter($0, in: url) }
-            let span = Self.intParameter("span", in: url) ?? 0
-            Task { await runFreezeDemo(area: rect.count == 4 ? CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) : nil, span: span) }
+            let area = try Self.demoArea(in: url)
+            let span = Self.hasParameter("span", in: url) ? Self.intParameter("span", in: url) : 0
+            guard let span, (0...2).contains(span) else { throw InvalidCaptureOption(name: "span") }
+            Task { await runFreezeDemo(area: area, span: span) }
         case "window-wallpaper-demo":
             // The drawn page as a window centered on the pointer's display, put on the desktop picture around it as a
             // window screenshot would be; writes window-wallpaper.png to the snapshot folder (it holds a piece of the
@@ -98,9 +175,12 @@ extension DebugHooks {
                     return Log.app.notice("debug.window-wallpaper-demo: no picture")
                 }
                 let url = Self.snapshotDirectory.appending(path: "window-wallpaper.png")
-                try? FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
-                if let data = try? await ImageExporter.encode(picture, as: .png) { try? data.write(to: url) }
-                Log.app.notice("debug.window-wallpaper-demo \(url.path(percentEncoded: false), privacy: .public) \(picture.width, privacy: .public)x\(picture.height, privacy: .public)")
+                do {
+                    try await Self.writeSnapshot(picture, to: url)
+                    Log.app.notice("debug.window-wallpaper-demo \(url.path(percentEncoded: false), privacy: .public) \(picture.width, privacy: .public)x\(picture.height, privacy: .public)")
+                } catch {
+                    Log.app.error("debug.window-wallpaper-demo snapshot failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         case "allinone-render":
             // All-In-One behind the desktop picture, captured alone: part=setup (the framed area and its bar, default) or
@@ -121,7 +201,8 @@ extension DebugHooks {
             // frames, the countdown shown over an app-drawn backdrop with a picture of the display taken
             // partway (selftimer-demo-<display>-<light|dark>.png), and at zero the drawn area delivered in place of a
             // capture, clipboard untouched, checked, and removed. seconds= sets the delay (default 3).
-            Task { await runSelfTimerDemo(seconds: Self.intParameter("seconds", in: url) ?? 3) }
+            let seconds = try Self.demoSeconds(in: url)
+            Task { await runSelfTimerDemo(seconds: seconds) }
         case "inplace-act":
             // Acts on the in-place annotation: tool=<tool>, drag=x1,y1,x2,y2 (display points from the
             // top-left), shift=1, clicks=2, key=<characters>&code=<key code>[&cmd=1], type=<text>, redactall=1,
@@ -131,11 +212,11 @@ extension DebugHooks {
             // All-In-One on drawn screens (never the real one), the clipboard left alone: the area (x, y, w, h in the
             // display's points from its top-left corner) is framed, then `key` is pressed in the frame (return, cmd-c,
             // e, p, o, s, r, f, escape…; default return). A capture is compared with the frozen area and removed; text
-            // and scrolling only log what would be read or scrolled; a recording logs its bar and is cancelled.
+            // and scrolling only log what would be read or scrolled. Translation and Self-Timer never run.
             // ahead=1 hands the area to All-In-One as the URL API does instead of dragging it; drag=0 neither hands nor
             // drags one, so the area remembered from the last run comes back; keep=1 leaves the area it took
-            // remembered (else the one remembered before is put back).
-            let rect = ["x", "y", "w", "h"].compactMap { Self.intParameter($0, in: url) }
+            // remembered (else the one remembered before is left alone).
+            let area = try Self.demoArea(in: url)
             let key = Self.parameter("key", in: url) ?? "return"
             let ahead = Self.intParameter("ahead", in: url) == 1
             let drags = Self.intParameter("drag", in: url) != 0
@@ -144,14 +225,19 @@ extension DebugHooks {
             let holds = Self.intParameter("hold", in: url) == 1
             Task {
                 await runAllInOneDemo(
-                    area: rect.count == 4 ? CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) : nil, key: key, ahead: ahead,
+                    area: area, key: key, ahead: ahead,
                     drags: drags, keepsArea: keeps, holds: holds
                 )
             }
         case "allinone-act":
             // key=… presses a key in All-In-One's frame; none logs what is framed.
+            guard overlay.debugDemoIsActive else {
+                Log.app.error("debug.allinone-act: no active demo")
+                return true
+            }
             let key = Self.parameter("key", in: url)
-            Log.app.notice("debug.allinone-act \(key ?? "state", privacy: .public): \(overlay.debugAllInOneSetup(key) ?? "nothing framed", privacy: .public)")
+            let state = overlay.debugAllInOneSetup(key) ?? "nothing framed"
+            Log.app.notice("debug.allinone-act \(key ?? "state", privacy: .public): \(state, privacy: .public)")
         case "overlay-state":
             // Whether the overlay is up and has the keyboard, and who is in front: for runs started from Shortcuts.
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
@@ -159,9 +245,9 @@ extension DebugHooks {
         case "overlay-select":
             // Chooses an area in the open overlay as a drag would: x, y, w, h in the pointer's display's points from its
             // top-left corner.
-            let rect = ["x", "y", "w", "h"].compactMap { Self.intParameter($0, in: url) }
-            if rect.count == 4, let display = displays.layout.display(at: NSEvent.mouseLocation) ?? displays.layout.primary {
-                let area = CGRect(x: display.frame.minX + CGFloat(rect[0]), y: display.frame.maxY - CGFloat(rect[1] + rect[3]), width: CGFloat(rect[2]), height: CGFloat(rect[3]))
+            guard let rect = try Self.demoArea(in: url) else { throw InvalidCaptureOption(name: "x/y/w/h") }
+            if let display = displays.layout.display(at: NSEvent.mouseLocation) ?? displays.layout.primary {
+                let area = DebugToolsDemo.global(rect, on: display)
                 overlay.simulateSelection(area)
                 Log.app.notice("debug.overlay-select \(NSStringFromRect(area), privacy: .public) active=\(overlay.isActive, privacy: .public)")
             }
@@ -205,6 +291,11 @@ extension DebugHooks {
         return true
     }
 
+    /// Same nearest-rank convention as Scripts/performance.py.
+    static func displayCaptureP95(sorted: [Double]) -> Double {
+        sorted[Int(ceil(0.95 * Double(sorted.count))) - 1]
+    }
+
     /// Captures every display `count` times and logs per-display timing and the output size; the
     /// last capture of each display is saved next to the window snapshots.
     func benchmarkDisplayCaptures(count: Int, saves: Bool) async {
@@ -216,6 +307,7 @@ extension DebugHooks {
                 do {
                     last = try await capturer.captureDisplay(display)
                 } catch {
+                    probe.discard()
                     Log.app.error("debug.capture display=\(display.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                     return
                 }
@@ -224,34 +316,63 @@ extension DebugHooks {
             let sorted = durations.sorted()
             let first = durations.first ?? 0
             let p50 = sorted[(sorted.count - 1) / 2]
-            let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
+            let p95 = Self.displayCaptureP95(sorted: sorted)
             let size = last.map { "\($0.image.width)x\($0.image.height)" } ?? "?"
             Log.app.notice("debug.capture.summary display=\(display.id, privacy: .public) n=\(sorted.count, privacy: .public) first=\(first, format: .fixed(precision: 1), privacy: .public) p50=\(p50, format: .fixed(precision: 1), privacy: .public) p95=\(p95, format: .fixed(precision: 1), privacy: .public) max=\(sorted.last ?? 0, format: .fixed(precision: 1), privacy: .public) ms size=\(size, privacy: .public)")
             if saves, let image = last?.image {
-                try? FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
-                try? await ImageExporter.write(image, to: Self.snapshotDirectory.appending(path: "display-\(display.id).png"), format: .png)
+                do {
+                    try await Self.writeSnapshot(image, to: Self.snapshotDirectory.appending(path: "display-\(display.id).png"))
+                } catch {
+                    Log.app.error("debug.capture display=\(display.id, privacy: .public) snapshot failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
+    }
+
+    static func captureTimings(
+        count: Int, interval: Duration = .milliseconds(400), capture: () async throws -> Void
+    ) async -> (durations: [Double], failures: Int) {
+        var durations: [Double] = []
+        var failures = 0
+        for index in 0..<max(count, 0) {
+            if Task.isCancelled { break }
+            let probe = LatencyProbe("debug.capture-timing")
+            do {
+                try await capture()
+                durations.append(probe.end())
+            } catch {
+                probe.discard()
+                failures += 1
+            }
+            if index + 1 < count, interval > .zero {
+                do { try await Task.sleep(for: interval) } catch { break }
+            }
+        }
+        return (durations, failures)
     }
 
     /// How long captures of the pointer's display take with the app as it is between shortcuts (in the
     /// background, no window shown), or holding an activity that keeps App Nap away.
     func timeCaptures(count: Int, holdsActivity: Bool, displayID: CGDirectDisplayID?) async {
         let layout = displays.layout
-        guard let display = displayID.flatMap(layout.display(id:)) ?? layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
+        let target = if let displayID { layout.display(id: displayID) } else { layout.display(at: NSEvent.mouseLocation) ?? layout.primary }
+        guard let display = target else {
+            Log.app.error("debug.capture-timing: display unavailable")
+            return
+        }
         let activity = holdsActivity
             ? ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Timing captures")
             : nil
         defer { activity.map(ProcessInfo.processInfo.endActivity) }
-        var durations: [Double] = []
-        for _ in 0..<max(count, 1) {
-            let probe = LatencyProbe("debug.capture-timing")
-            _ = try? await capturer.captureDisplay(display)
-            durations.append(probe.end())
-            try? await Task.sleep(for: .milliseconds(400))
+        let (durations, failures) = await Self.captureTimings(count: count) {
+            _ = try await capturer.captureDisplay(display)
+        }
+        guard !durations.isEmpty else {
+            Log.app.error("debug.capture-timing: no successful samples, failures=\(failures, privacy: .public)")
+            return
         }
         let list = durations.map { String(format: "%.1f", $0) }.joined(separator: " ")
-        Log.app.notice("debug.capture-timing activity=\(holdsActivity, privacy: .public) display=\(display.id, privacy: .public) active=\(NSApp.isActive, privacy: .public) ms: \(list, privacy: .public)")
+        Log.app.notice("debug.capture-timing activity=\(holdsActivity, privacy: .public) display=\(display.id, privacy: .public) active=\(NSApp.isActive, privacy: .public) failures=\(failures, privacy: .public) ms: \(list, privacy: .public)")
     }
 
     /// Opens the overlay, draws a 600×360 selection centered on the pointer's display with the pointer
@@ -263,22 +384,23 @@ extension DebugHooks {
         selects: Bool = true
     ) async {
         let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
+        guard canBeginDemo, let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
         overlay.freezesScreen = false
         overlay.begin(mode: mode, purpose: purpose) { _ in }
-        await waitForOverlayFrames()
+        guard await waitForOverlayFrames(), let session = overlay.debugSessionID else { return }
+        defer { if overlay.debugSessionID == session { overlay.cancel() } }
         let selection = CGRect(x: display.frame.midX - 300, y: display.frame.midY - 180, width: 600, height: 360)
         let pointer = pointerFromTopLeft.map { CGPoint(x: display.frame.minX + $0.x, y: display.frame.maxY - $0.y) }
             ?? CGPoint(x: selection.maxX, y: selection.minY)
         overlay.simulate(selection: selects ? selection : CGRect(origin: pointer, size: .zero), pointer: pointer)
         try? await Task.sleep(for: .milliseconds(60))
+        guard overlay.debugSessionID == session, !Task.isCancelled else { return }
         Log.app.notice("debug.overlay-demo frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", privacy: .public) panels: \(overlay.panelStates, privacy: .public)")
-        defer { overlay.cancel() }
         do {
             let frame = try await capturer.captureDisplay(display, includingOwnWindows: true)
-            try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
+            guard overlay.debugSessionID == session else { return }
             let file = Self.snapshotDirectory.appending(path: "overlay-demo-\(display.id).png")
-            try await ImageExporter.write(frame.image, to: file, format: .png)
+            try await Self.writeSnapshot(frame.image, to: file)
             Log.app.notice("debug.overlay-demo \(file.path(percentEncoded: false), privacy: .public)")
         } catch {
             Log.app.error("debug.overlay-demo failed: \(error.localizedDescription, privacy: .public)")
@@ -288,10 +410,11 @@ extension DebugHooks {
     /// Opens and closes the overlay `count` times; read the results with Scripts/latency.sh
     /// overlay.visible and overlay.frozen.
     func benchmarkOverlay(count: Int, freezes: Bool) async {
-        overlay.freezesScreen = freezes
         for _ in 0..<max(count, 1) {
+            guard canBeginDemo, !Task.isCancelled else { return }
+            overlay.freezesScreen = freezes
             overlay.begin { _ in }
-            await waitForOverlayFrames()
+            guard await waitForOverlayFrames() else { return }
             overlay.cancel()
             try? await Task.sleep(for: .milliseconds(150))
         }
@@ -311,7 +434,7 @@ extension DebugHooks {
                 let alpha = frame.image.alphaInfo
                 let hasAlpha = alpha != .none && alpha != .noneSkipFirst && alpha != .noneSkipLast
                 let file = Self.snapshotDirectory.appending(path: "window-test-\(shadow ? "shadow" : "plain").png")
-                try await ImageExporter.write(frame.image, to: file, format: .png)
+                try await Self.writeSnapshot(frame.image, to: file)
                 Log.app.notice("debug.window-test shadow=\(shadow, privacy: .public) frame=\(Int(target.frame.width), privacy: .public)x\(Int(target.frame.height), privacy: .public)pt image=\(frame.image.width, privacy: .public)x\(frame.image.height, privacy: .public) alpha=\(hasAlpha, privacy: .public)")
             } catch {
                 Log.app.error("debug.window-test failed: \(error.localizedDescription, privacy: .public)")
@@ -319,25 +442,46 @@ extension DebugHooks {
         }
     }
 
+    private func drawnScreens() -> (layout: DisplayLayout, display: DisplayInfo, frames: [CGDirectDisplayID: CapturedFrame])? {
+        let layout = displays.layout
+        guard canBeginDemo, let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary,
+              let frames = Self.demoFrames(in: layout, draw: { DebugPanelDemo.screen(for: $0, page: $0.id == display.id) }) else {
+            Log.app.error("debug.capture-demo: overlay busy or drawn frames unavailable")
+            return nil
+        }
+        return (layout, display, frames)
+    }
+
+    /// The request's own completion runs once, including when a held session is cancelled. Other
+    /// deliveries and retention can change the History list while a selection is open.
+    private func checkDemo(_ name: String, entry: HistoryItem?, expected: CGImage, detail: String = "") {
+        guard let entry else {
+            Log.app.notice("debug.\(name, privacy: .public) kept nothing")
+            return
+        }
+        guard let current = checkCaptures.current(entry),
+              let source = CGImageSourceCreateWithURL(captures.history.fileURL(for: current) as CFURL, nil),
+              let kept = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            Log.app.error("debug.\(name, privacy: .public) capture changed, expired, or unreadable")
+            return
+        }
+        let difference = Self.pixelDifference(kept, expected)
+        Log.app.notice("debug.\(name, privacy: .public) kept \(kept.width, privacy: .public)x\(kept.height, privacy: .public), expected \(expected.width, privacy: .public)x\(expected.height, privacy: .public), largest channel difference \(difference.map(String.init) ?? "n/a (sizes differ)", privacy: .public) \(detail, privacy: .public)")
+        checkCaptures.remove(current)
+    }
+
     /// In-place annotation on a drawn screen: every display shows a plain desktop, the pointer's the demo
     /// page too, so nothing on the real screen is recorded. Its copy never reaches the clipboard.
     func openInPlaceDemo(area: CGRect?) async {
-        let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
-        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
-        for each in layout.displays {
-            if let image = DebugPanelDemo.screen(for: each, page: each.id == display.id) {
-                frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
-            }
-        }
-        overlay.injectedFrames = frames
-        captures.annotateArea(copiesToClipboard: false)
-        await waitForOverlayFrames()
+        guard let (_, display, frames) = drawnScreens(), overlay.injectDemoFrames(frames) else { return }
+        captures.annotateArea(copiesToClipboard: false, options: checkOptions)
+        guard await waitForOverlayFrames(), let session = overlay.debugSessionID else { return }
         let chosen = area ?? DebugPanelDemo.pageRect(on: display).insetBy(dx: -24, dy: -24)
         overlay.simulateAnnotation(selection: CGRect(
             x: display.frame.minX + chosen.minX, y: display.frame.maxY - chosen.maxY, width: chosen.width, height: chosen.height
         ))
         try? await Task.sleep(for: .milliseconds(100))
+        guard overlay.debugSessionID == session else { return }
         if let view = captures.inPlaceView {
             Log.app.notice("debug.inplace-demo \(view.debugSummary, privacy: .public)")
         } else {
@@ -346,14 +490,7 @@ extension DebugHooks {
     }
 
     func runFreezeDemo(area: CGRect?, span: Int) async {
-        let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
-        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
-        for each in layout.displays {
-            if let image = DebugPanelDemo.screen(for: each, page: each.id == display.id) {
-                frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
-            }
-        }
+        guard let (layout, display, frames) = drawnScreens() else { return }
         let rect: CGRect
         if span > 0 {
             guard let spanning = layout.displays.lazy.compactMap({ other in
@@ -367,96 +504,58 @@ extension DebugHooks {
             let chosen = area ?? DebugPanelDemo.pageRect(on: display)
             rect = CGRect(x: display.frame.minX + chosen.minX, y: display.frame.maxY - chosen.maxY, width: chosen.width, height: chosen.height)
         }
+        // Do not allocate a stitching canvas larger than the displays the drag could cover.
+        let bounds = layout.displays.reduce(CGRect.null) { $0.union($1.frame) }
+        guard rect.width <= bounds.width, rect.height <= bounds.height else {
+            Log.app.error("debug.freeze-demo: area exceeds the display layout")
+            return
+        }
         // What the frozen screens hold under the area: one display's crop, or each one's put together.
         let parts = layout.displays.compactMap { frames[$0.id]?.cropped(to: rect) }
         let scale = layout.displays.filter { !$0.frame.intersection(rect).isEmpty }.map(\.pixelsPerPoint).max() ?? 2
         guard let expected = parts.count == 1 ? parts.first : CapturedFrame.stitched(parts, covering: rect, pixelsPerPoint: scale) else { return }
-        let before = historyCount()
-        overlay.injectedFrames = frames
-        captures.captureArea(copiesToClipboard: false, freezes: true)
-        await waitForOverlayFrames()
+        guard overlay.injectDemoFrames(frames) else { return }
+        let count = parts.count
+        let request = checkFollowUp(.frozen) { entry in
+            checkDemo("freeze-demo", entry: entry, expected: expected.image, detail: "from \(count) display(s)")
+        }
+        captures.captureArea(followUp: request)
+        guard await waitForOverlayFrames(), let session = overlay.debugSessionID else { return }
         overlay.simulateSelection(rect)
-        for _ in 0..<80 where historyCount() == before {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        guard historyCount() == before + 1 else {
-            Log.app.error("debug.freeze-demo kept nothing: active=\(self.overlay.isActive, privacy: .public)")
-            return
-        }
-        defer { deleteLatestFromHistory() }
-        guard let file = latestCaptureFile(), let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let kept = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            Log.app.error("debug.freeze-demo could not read the capture back")
-            return
-        }
-        let difference = Self.pixelDifference(kept, expected.image)
-        Log.app.notice("debug.freeze-demo kept \(kept.width, privacy: .public)x\(kept.height, privacy: .public) from \(parts.count, privacy: .public) display(s), frozen selection \(expected.image.width, privacy: .public)x\(expected.image.height, privacy: .public), largest channel difference \(difference.map(String.init) ?? "n/a (sizes differ)", privacy: .public)")
+        if overlay.debugSessionID == session { captures.cancelRequest(request.requestID) }
     }
 
     func runAllInOneDemo(area: CGRect?, key: String, ahead: Bool, drags: Bool = true, keepsArea: Bool = false, holds: Bool = false) async {
-        let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
-        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
-        for each in layout.displays {
-            if let image = DebugPanelDemo.screen(for: each, page: each.id == display.id) {
-                frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
-            }
-        }
+        guard let (_, display, frames) = drawnScreens() else { return }
         let chosen = area ?? DebugPanelDemo.pageRect(on: display)
         let rect = CGRect(x: display.frame.minX + chosen.minX, y: display.frame.maxY - chosen.maxY, width: chosen.width, height: chosen.height)
-        guard let expected = frames[display.id]?.cropped(to: rect) else { return }
-        // What a check must not change: the area kept for next time, what text and scrolling would do.
-        let remembered = settings.allInOneArea
-        let text = captures.allInOneText, textWithPolicy = captures.allInOneTextWithPolicy, scroll = captures.allInOneScroll
-        var handed: String?
-        captures.allInOneText = { area, frozen, _ in handed = "text of \(NSStringFromRect(area)) from \(frozen.map { "the frozen \($0.image.width)x\($0.image.height)" } ?? "the live screen")" }
-        captures.allInOneTextWithPolicy = { area, frozen, _, _, _ in
-            handed = "text of \(NSStringFromRect(area)) from \(frozen.map { "the frozen \($0.image.width)x\($0.image.height)" } ?? "the live screen")"
+        guard let expected = frames[display.id]?.cropped(to: rect), overlay.injectDemoFrames(frames) else { return }
+        let request = checkFollowUp(.allInOne(keepsArea: keepsArea)) { entry in
+            let kept = settings.allInOneArea.map { NSStringFromRect($0.area) } ?? "none"
+            checkDemo("allinone-demo", entry: entry, expected: expected.image, detail: "remembered \(kept)")
         }
-        captures.allInOneScroll = { area in handed = "scrolling capture of \(NSStringFromRect(area))" }
-        defer {
-            if !keepsArea { settings.allInOneArea = remembered }
-            captures.allInOneText = text
-            captures.allInOneTextWithPolicy = textWithPolicy
-            captures.allInOneScroll = scroll
-        }
-        let before = historyCount()
-        overlay.injectedFrames = frames
-        captures.allInOne(choosing: ahead ? rect : nil, copiesToClipboard: false, freezes: true)
-        await waitForOverlayFrames()
+        let context = CaptureCoordinator.OverlayCaptureContext(
+            app: "Demo", title: nil, copiesToClipboard: false, allowsCloud: false, followUp: request
+        )
+        captures.allInOne(choosing: ahead ? rect : nil, freezes: true, context: context)
+        guard await waitForOverlayFrames(), let session = overlay.debugSessionID else { return }
         if !ahead, drags { overlay.simulateSelection(rect) }
-        for _ in 0..<20 where overlay.debugAllInOneSetup(nil) == nil {
-            try? await Task.sleep(for: .milliseconds(25))
+        for _ in 0..<20 where overlay.debugSessionID == session && overlay.debugAllInOneSetup(nil) == nil {
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { break }
         }
+        guard overlay.debugSessionID == session else { return }
+        guard !Task.isCancelled else { return captures.cancelRequest(request.requestID) }
         let framed = overlay.debugAllInOneSetup(nil) ?? "nothing framed"
         Log.app.notice("debug.allinone-demo framed: \(framed, privacy: .public), key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none", privacy: .public), first responder \(NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "none", privacy: .public)")
         if holds { return }
         _ = overlay.debugAllInOneSetup(key)
         try? await Task.sleep(for: .milliseconds(150))
-        if overlay.isActive {
+        if overlay.debugSessionID == session {
             let recording = overlay.debugRecordingSetup(nil)
             let keyWindow = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"
             Log.app.notice("debug.allinone-demo still open after \(key, privacy: .public): recording bar \(recording ?? "none", privacy: .public), app active \(NSApp.isActive, privacy: .public), key window \(keyWindow, privacy: .public), first responder \(NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "none", privacy: .public); cancelled")
             overlay.cancel()
-            return
         }
-        if let handed {
-            Log.app.notice("debug.allinone-demo \(key, privacy: .public) handed on \(handed, privacy: .public)")
-            return
-        }
-        for _ in 0..<80 where historyCount() == before {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        guard historyCount() == before + 1 else {
-            Log.app.notice("debug.allinone-demo \(key, privacy: .public) kept nothing")
-            return
-        }
-        let kept = settings.allInOneArea.map { NSStringFromRect($0.area) } ?? "none"
-        defer { deleteLatestFromHistory() }
-        guard let file = latestCaptureFile(), let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
-        let difference = Self.pixelDifference(image, expected.image)
-        Log.app.notice("debug.allinone-demo \(key, privacy: .public) kept \(image.width, privacy: .public)x\(image.height, privacy: .public), area \(expected.image.width, privacy: .public)x\(expected.image.height, privacy: .public), largest channel difference \(difference.map(String.init) ?? "n/a (sizes differ)", privacy: .public), remembered \(kept, privacy: .public)")
     }
 
     /// The display under the pointer captured with the desktop covers (as every screenshot is) and without them: how
@@ -551,8 +650,10 @@ extension DebugHooks {
                 guard a.count == 2, b.count == 2 else { return "n/a" }
                 var total = 0, samples = 0, big = 0, sum = 0
                 for (x, y) in zip(a, b) {
-                    guard let da = x.dataProvider?.data, let db = y.dataProvider?.data else { continue }
-                    let pa = CFDataGetBytePtr(da)!, pb = CFDataGetBytePtr(db)!
+                    guard x.width == y.width, x.height == y.height,
+                          let da = Self.pixels32(x), let db = Self.pixels32(y),
+                          let pa = CFDataGetBytePtr(da), let pb = CFDataGetBytePtr(db) else { return "n/a" }
+                    defer { withExtendedLifetime((da, db)) {} }
                     for row in stride(from: 0, to: x.height, by: 2) {
                         for column in stride(from: 0, to: x.width, by: 2) {
                             let i = row * x.bytesPerRow + column * 4, j = row * y.bytesPerRow + column * 4
@@ -574,13 +675,22 @@ extension DebugHooks {
         }
     }
 
+    private static func pixels32(_ image: CGImage) -> CFData? {
+        guard image.bitsPerPixel == 32, image.bitsPerComponent == 8, image.bytesPerRow > 0,
+              image.bytesPerRow / 4 >= image.width, let data = image.dataProvider?.data else { return nil }
+        // A crop can end immediately after the last visible pixel, without the rest of the stride.
+        let length = CFDataGetLength(data), visible = image.width * 4
+        guard length >= visible, (length - visible) / image.bytesPerRow >= image.height - 1 else { return nil }
+        return data
+    }
+
     /// Pixels (every fourth row and column) whose channels differ by more than 8, and the box around them in the
     /// pictures' pixels from the top left.
-    private static func differingPixels(_ first: CGImage, _ second: CGImage) -> (count: Int, box: CGRect?) {
+    static func differingPixels(_ first: CGImage, _ second: CGImage) -> (count: Int, box: CGRect?) {
         guard first.width == second.width, first.height == second.height,
-              let a = first.dataProvider?.data, let b = second.dataProvider?.data,
-              first.bitsPerPixel == 32, second.bitsPerPixel == 32 else { return (-1, nil) }
-        let pa = CFDataGetBytePtr(a)!, pb = CFDataGetBytePtr(b)!
+              let a = pixels32(first), let b = pixels32(second),
+              let pa = CFDataGetBytePtr(a), let pb = CFDataGetBytePtr(b) else { return (-1, nil) }
+        defer { withExtendedLifetime((a, b)) {} }
         var count = 0
         var box = CGRect.null
         for y in stride(from: 0, to: first.height, by: 4) {
@@ -622,54 +732,52 @@ extension DebugHooks {
     /// Self-Timer on drawn screens. The backdrop under the countdown is the drawn page too, so neither the
     /// picture taken partway nor the countdown's glass holds anything of the real screen.
     func runSelfTimerDemo(seconds: Int) async {
-        let layout = displays.layout
-        guard let display = layout.display(at: NSEvent.mouseLocation) ?? layout.primary else { return }
-        var frames: [CGDirectDisplayID: CapturedFrame] = [:]
-        for each in layout.displays {
-            if let image = DebugPanelDemo.screen(for: each, page: each.id == display.id) {
-                frames[each.id] = CapturedFrame(image: image, hdrImage: nil, displayID: each.id, frame: each.frame)
-            }
-        }
-        guard let drawn = frames[display.id] else { return }
+        guard SettingsStore.selfTimerDelays.contains(seconds), let (_, display, frames) = drawnScreens(),
+              let drawn = frames[display.id] else { return }
+        let rect = DebugToolsDemo.global(DebugPanelDemo.pageRect(on: display), on: display)
+        guard let expected = drawn.cropped(to: rect), overlay.injectDemoFrames(frames) else { return }
         let backdrop = DemoBackdropPanel(frame: display.frame, image: drawn.image)
+        let request = checkFollowUp(.timer(drawn)) { entry in
+            backdrop.orderOut(nil)
+            checkDemo("selftimer-demo", entry: entry, expected: expected.image)
+        }
         backdrop.orderFrontRegardless()
-        defer { backdrop.orderOut(nil) }
-        let before = historyCount()
-        captures.selfTimerCapture = { rect in drawn.cropped(to: rect) }
-        defer { captures.selfTimerCapture = nil }
-        overlay.injectedFrames = frames
-        captures.selfTimer(copiesToClipboard: false, freezes: true, delay: seconds)
-        await waitForOverlayFrames()
-        let page = DebugPanelDemo.pageRect(on: display)
-        let rect = CGRect(x: display.frame.minX + page.minX, y: display.frame.maxY - page.maxY, width: page.width, height: page.height)
+        captures.selfTimer(copiesToClipboard: false, freezes: true, delay: seconds, followUp: request)
+        guard await waitForOverlayFrames() else { return }
         overlay.simulateSelection(rect)
+        guard captures.debugTimerRequestID == request.requestID else {
+            captures.cancelRequest(request.requestID)
+            return
+        }
         try? await Task.sleep(for: .milliseconds(1200))
-        Log.app.notice("debug.selftimer-demo counting=\(self.captures.isSelfTimerRunning, privacy: .public)")
+        guard !Task.isCancelled, captures.debugTimerRequestID == request.requestID else { return }
+        Log.app.notice("debug.selftimer-demo counting=1")
         do {
-            let picture = try await capturer.captureDisplay(display, includingOwnWindows: true)
-            try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
+            let picture = try await timerSnapshot(on: display, backdrop: backdrop, requestID: request.requestID)
             let tone = NSApp.effectiveAppearance.isDark ? "dark" : "light"
             let file = Self.snapshotDirectory.appending(path: "selftimer-demo-\(display.id)-\(tone).png")
-            try await ImageExporter.write(picture.image, to: file, format: .png)
+            try await Self.writeSnapshot(picture, to: file)
             Log.app.notice("debug.selftimer-demo \(file.path(percentEncoded: false), privacy: .public)")
         } catch {
             Log.app.error("debug.selftimer-demo picture failed: \(error.localizedDescription, privacy: .public)")
         }
-        for _ in 0..<((seconds + 4) * 10) where historyCount() == before {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard historyCount() == before + 1 else {
-            Log.app.error("debug.selftimer-demo kept nothing")
-            return
-        }
-        defer { deleteLatestFromHistory() }
-        guard let expected = drawn.cropped(to: rect)?.image, let file = latestCaptureFile(),
-              let source = CGImageSourceCreateWithURL(file as CFURL, nil), let kept = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            Log.app.error("debug.selftimer-demo could not read the capture back")
-            return
-        }
-        let difference = Self.pixelDifference(kept, expected)
-        Log.app.notice("debug.selftimer-demo kept \(kept.width, privacy: .public)x\(kept.height, privacy: .public) at zero, largest channel difference \(difference.map(String.init) ?? "n/a (sizes differ)", privacy: .public)")
+    }
+
+    /// An unfiltered display read could include someone else's window if the countdown ends mid-shot.
+    private func timerSnapshot(on display: DisplayInfo, backdrop: NSWindow, requestID: UUID) async throws -> CGImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let timer = captures.debugTimerWindowIDs(for: requestID),
+              let background = CGWindowID(exactly: backdrop.windowNumber), backdrop.isVisible,
+              let screen = content.displays.first(where: { $0.displayID == display.id }) else { throw CaptureError.emptyResult }
+        let ids = timer.union([background])
+        let windows = content.windows.filter { $0.owningApplication?.processID == getpid() && $0.isOnScreen && ids.contains($0.windowID) }
+        guard Set(windows.map(\.windowID)) == ids else { throw CaptureError.emptyResult }
+        let filter = SCContentFilter(display: screen, including: windows)
+        filter.includeMenuBar = false
+        guard let picture = try await Self.snapshotImage(filter, pixels: display.pixelSize),
+              captures.debugTimerWindowIDs(for: requestID) == timer,
+              backdrop.isVisible, CGWindowID(exactly: backdrop.windowNumber) == background else { throw CaptureError.emptyResult }
+        return picture
     }
 
     func actInPlace(_ value: (String) -> String?) {
@@ -677,19 +785,26 @@ extension DebugHooks {
             Log.app.error("debug.inplace-act: no in-place annotation")
             return
         }
+        let drag = value("drag")?.split(separator: ",", omittingEmptySubsequences: false).map { Double($0) ?? .nan }
+        guard let clicks = Int(value("clicks") ?? "1"), clicks > 0, clicks <= Int32.max,
+              let code = UInt16(value("code") ?? "0"),
+              drag.map({ $0.count == 4 && $0.allSatisfy { abs($0) <= Double(Int32.max) } }) ?? true else {
+            Log.app.error("debug.inplace-act: invalid drag, click count or key code")
+            return
+        }
         if let tool = value("tool").flatMap(AnnotationTool.init(rawValue:)) { view.session.tool = tool }
         if value("redactall") == "1" { view.session.acceptAllRedactionSuggestions() }
-        if let drag = value("drag")?.split(separator: ",").compactMap({ Double($0) }), drag.count == 4 {
+        if let drag {
             var modifiers: NSEvent.ModifierFlags = value("shift") == "1" ? .shift : []
             // With a drag and no key, cmd=1 holds ⌘ through the drag.
             if value("cmd") == "1", value("key") == nil { modifiers.insert(.command) }
             view.simulateDrag(
                 from: CGPoint(x: drag[0], y: drag[1]), to: CGPoint(x: drag[2], y: drag[3]),
-                modifiers: modifiers, clickCount: value("clicks").flatMap(Int.init) ?? 1
+                modifiers: modifiers, clickCount: clicks
             )
         }
         if let key = value("key") {
-            view.simulateKey(key, keyCode: value("code").flatMap(UInt16.init) ?? 0, modifiers: value("cmd") == "1" ? (value("shift") == "1" ? [.command, .shift] : .command) : [])
+            view.simulateKey(key, keyCode: code, modifiers: value("cmd") == "1" ? (value("shift") == "1" ? [.command, .shift] : .command) : [])
         }
         if let text = value("type") { view.simulateTyping(text) }
         let summary = view.debugSummary

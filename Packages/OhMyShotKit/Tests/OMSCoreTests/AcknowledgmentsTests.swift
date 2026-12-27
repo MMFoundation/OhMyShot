@@ -137,7 +137,10 @@ struct AcknowledgmentsTests {
             let licenses = entry.text.components(separatedBy: "```text\n").dropFirst()
             #expect(!licenses.isEmpty, "\(entry.heading) has no license text")
             for license in licenses {
-                #expect(license.components(separatedBy: "\n```").first?.contains(where: { !$0.isWhitespace }) == true, "\(entry.heading) has an empty license")
+                let lines = license.split(separator: "\n", omittingEmptySubsequences: false)
+                let end = try #require(lines.firstIndex(of: "```"), "\(entry.heading) has an unclosed license")
+                let hasText = lines[..<end].contains { line in line.contains { !$0.isWhitespace } }
+                #expect(hasText, "\(entry.heading) has an empty license")
             }
         }
     }
@@ -148,6 +151,6 @@ struct AcknowledgmentsTests {
         while license.last?.isWhitespace == true { license.removeLast() }
         let last = try #require(try entries().last)
         #expect(last.heading == "GNU General Public License, version 3")
-        #expect(last.text.contains("```text\n\(license)\n```"), "App/Acknowledgments.md doesn't end with LICENSE as it is: run Scripts/acknowledgments.py")
+        #expect(last.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("```text\n\(license)\n```"), "App/Acknowledgments.md doesn't end with LICENSE as it is: run Scripts/acknowledgments.py")
     }
 }

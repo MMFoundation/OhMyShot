@@ -9,28 +9,10 @@ import Testing
 struct CounterWheelTests {
     private let scratch = ScratchDefaults()
 
-    private func makeCanvas() throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: .select, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, session, window)
-    }
-
     /// A mouse wheel's notch (`lines`, no phases) over `point` in the capture's pixels.
     private func notch(_ lines: Int32, at point: CGPoint, on canvas: AnnotationCanvasView, command: Bool = false) throws -> NSEvent {
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
-        let screen = try #require(canvas.window).convertPoint(toScreen: canvas.windowPoint(forDocument: point))
+        let screen = try #require(canvas.window).convertPoint(toScreen: canvas.testWindowPoint(forDocument: point))
         let height = NSScreen.screens.first?.frame.height ?? 0
         event.location = CGPoint(x: screen.x, y: height - screen.y)
         if command { event.flags = .maskCommand }
@@ -42,15 +24,8 @@ struct CounterWheelTests {
         return counter.value
     }
 
-    /// `change` as one undo group, as an event would make it.
-    private func step(_ session: AnnotationSession, _ change: () throws -> Void) rethrows {
-        session.undoManager.beginUndoGrouping()
-        defer { session.undoManager.endUndoGrouping() }
-        try change()
-    }
-
     @Test func notchesOverASelectedCounterStepItsNumberAsOneUndoStep() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         session.undoManager.groupsByEvent = false
         let center = CGPoint(x: 200, y: 100)
@@ -68,28 +43,50 @@ struct CounterWheelTests {
         session.select([mark.id])
         let first = try notch(1, at: center, on: canvas)
         let travel = first.isDirectionInvertedFromDevice ? -first.scrollingDeltaY : first.scrollingDeltaY
-        let step = travel > 0 ? 1 : -1
-        try self.step(session) {
-            canvas.scrollWheel(with: first)
-            canvas.scrollWheel(with: try notch(1, at: center, on: canvas))
-            canvas.scrollWheel(with: try notch(1, at: center, on: canvas))
-            #expect(value(of: mark.id, in: session) == 5 + 3 * step)
-            // With Command the wheel zooms instead, which also ends the gesture.
-            canvas.scrollWheel(with: try notch(1, at: center, on: canvas, command: true))
-            #expect(value(of: mark.id, in: session) == 5 + 3 * step)
+        let direction = travel > 0 ? 1 : -1
+        let stepped = 5 + 3 * direction
+
+        // Opening an empty undo group by hand would hide the previous event's action name.
+        // Let UndoManager group each event itself in a private mode with a dormant timer to keep it runnable.
+        let mode = RunLoop.Mode("CounterWheelTests")
+        let timer = Timer(fire: .distantFuture, interval: 0, repeats: false) { _ in }
+        defer { timer.invalidate() }
+        RunLoop.current.add(timer, forMode: mode)
+        session.undoManager.runLoopModes = [mode]
+        session.undoManager.groupsByEvent = true
+        func scroll(_ event: NSEvent) throws {
+            canvas.scrollWheel(with: event)
+            RunLoop.current.run(mode: mode, before: .distantPast)
+            try #require(session.undoManager.groupingLevel == 0)
         }
+
+        try scroll(first)
+        try scroll(notch(1, at: center, on: canvas))
+        try scroll(notch(1, at: center, on: canvas))
+        #expect(value(of: mark.id, in: session) == stepped)
         #expect(session.undoManager.undoActionName == "Renumber Counter")
 
-        // The three notches are one step back.
+        // Command zooms and ends the gesture. The next notch must undo separately.
+        let zoom = canvas.zoom
+        try scroll(notch(1, at: center, on: canvas, command: true))
+        #expect(canvas.zoom != zoom && value(of: mark.id, in: session) == stepped)
+        try scroll(notch(1, at: center, on: canvas))
+        #expect(value(of: mark.id, in: session) == stepped + direction)
+        canvas.undo(nil)
+        #expect(value(of: mark.id, in: session) == stepped)
         canvas.undo(nil)
         #expect(value(of: mark.id, in: session) == 5)
         #expect(session.document.items.count == 1)
+        canvas.redo(nil)
+        #expect(value(of: mark.id, in: session) == stepped)
+        canvas.redo(nil)
+        #expect(value(of: mark.id, in: session) == stepped + direction)
     }
 
     /// Another change between notches (a color chosen in the capsule) is its own undo step: the notches after it start
     /// another, so each Undo puts back exactly what it should.
     @Test func aChangeBetweenNotchesKeepsTheUndoStepsInOrder() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         session.undoManager.groupsByEvent = false
         let center = CGPoint(x: 200, y: 100)
@@ -101,30 +98,30 @@ struct CounterWheelTests {
         }
         session.select([mark.id])
         let probe = try notch(1, at: center, on: canvas)
-        let step = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
+        let direction = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
         func color() -> RGBA? { session.document.item(mark.id)?.style.color }
 
-        self.step(session) { canvas.scrollWheel(with: probe) }
-        self.step(session) {
+        step(session) { canvas.scrollWheel(with: probe) }
+        step(session) {
             var document = session.document
             document.items[0].style.color = .blue
             session.commit(document, actionName: "Color")
         }
-        try self.step(session) { canvas.scrollWheel(with: try notch(1, at: center, on: canvas)) }
-        #expect(value(of: mark.id, in: session) == 5 + 2 * step && color() == .blue)
+        try step(session) { canvas.scrollWheel(with: try notch(1, at: center, on: canvas)) }
+        #expect(value(of: mark.id, in: session) == 5 + 2 * direction && color() == .blue)
 
         canvas.undo(nil)
-        #expect(value(of: mark.id, in: session) == 5 + step && color() == .blue)
+        #expect(value(of: mark.id, in: session) == 5 + direction && color() == .blue)
         canvas.undo(nil)
-        #expect(value(of: mark.id, in: session) == 5 + step && color() == .red)
+        #expect(value(of: mark.id, in: session) == 5 + direction && color() == .red)
         canvas.undo(nil)
         #expect(value(of: mark.id, in: session) == 5 && color() == .red)
         canvas.redo(nil)
-        #expect(value(of: mark.id, in: session) == 5 + step && color() == .red)
+        #expect(value(of: mark.id, in: session) == 5 + direction && color() == .red)
     }
 
     @Test func aCounterNeverStepsBelowTheFirst() throws {
-        let (canvas, session, window) = try makeCanvas()
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
         defer { window.close() }
         let center = CGPoint(x: 200, y: 100)
         let mark = Annotation(shape: .counter(Counter(center: center, value: 2)), style: Style())
@@ -136,5 +133,42 @@ struct CounterWheelTests {
         let up: Int32 = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
         for _ in 0..<4 { canvas.scrollWheel(with: try notch(-up, at: center, on: canvas)) }
         #expect(value(of: mark.id, in: session) == 1)
+    }
+
+    @Test func liftingAfterACounterFlickConsumesOnlyThatGesturesMomentum() throws {
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make())
+        defer { window.close() }
+        let center = CGPoint(x: 200, y: 100)
+        let away = CGPoint(x: 130, y: 70)
+        let counter = Annotation(shape: .counter(Counter(center: center, value: 5)), style: Style())
+        var document = session.document
+        document.items = [counter]
+        session.commit(document, selecting: [counter.id], actionName: "Add")
+        canvas.zoomIn()
+        let start = try #require(canvas.viewportFocus)
+        func scroll(_ delta: Int32, at point: CGPoint, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase? = nil) throws {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
+            let screen = window.convertPoint(toScreen: canvas.testWindowPoint(forDocument: point))
+            event.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - screen.y)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum?.rawValue ?? 0))
+            canvas.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+        }
+        try scroll(24, at: center, phase: .changed)
+        let stepped = try #require(value(of: counter.id, in: session))
+        #expect(abs(stepped - 5) == 2)
+        try scroll(0, at: center, phase: .ended)
+        try scroll(18, at: center, momentum: .begin)
+        try scroll(12, at: away, momentum: .continuous)
+        try scroll(0, at: away, momentum: .end)
+        #expect(canvas.viewportFocus == start && value(of: counter.id, in: session) == stepped)
+        try scroll(12, at: away, phase: .began)
+        #expect(canvas.viewportFocus != start)
+
+        let afterPan = canvas.viewportFocus
+        try scroll(12, at: center, phase: .changed)
+        try scroll(0, at: center, phase: .cancelled)
+        try scroll(12, at: away, momentum: .begin)
+        #expect(canvas.viewportFocus != afterPan)
     }
 }

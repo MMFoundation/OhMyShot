@@ -11,17 +11,29 @@ import UniformTypeIdentifiers
 /// waits for the start, which can itself wait for a quitting copy of the app.
 enum ShortcutsBridge {
     private static var actions: ShortcutActions?
-    private static var waiting: [CheckedContinuation<ShortcutActions, Never>] = []
+    private static var waiting: [UUID: CheckedContinuation<ShortcutActions, any Error>] = [:]
 
     static func started(_ actions: ShortcutActions) {
         self.actions = actions
-        for continuation in waiting { continuation.resume(returning: actions) }
-        waiting = []
+        let pending = waiting.values
+        waiting.removeAll()
+        for continuation in pending { continuation.resume(returning: actions) }
     }
 
-    static func current() async -> ShortcutActions {
+    static func current() async throws -> ShortcutActions {
+        try Task.checkCancellation()
         if let actions { return actions }
-        return await withCheckedContinuation { waiting.append($0) }
+        let id = UUID()
+        let ready = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting[id] = $0 }
+        } onCancel: {
+            Task { @MainActor in
+                waiting.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+        // Launch may have resumed the continuation before the cancellation handler ran.
+        try Task.checkCancellation()
+        return ready
     }
 }
 
@@ -113,7 +125,7 @@ nonisolated enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertibl
     case needsScreenRecording
     case noUploadDestination
     case unreadableImage
-    case needsFormulaPack
+    case needsFormulaPack(FormulaPackIssue)
     case missingCustomShortcut
 
     var localizedStringResource: LocalizedStringResource {
@@ -121,7 +133,7 @@ nonisolated enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertibl
         case .needsScreenRecording: "OhMyShot needs Screen Recording permission. Turn it on in System Settings › Privacy & Security, then try again."
         case .noUploadDestination: "No upload destination is set up. Add one in OhMyShot’s Settings › Sharing."
         case .unreadableImage: "The image couldn’t be read."
-        case .needsFormulaPack: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs."
+        case .needsFormulaPack(let issue): issue.message
         case .missingCustomShortcut: "This custom capture shortcut no longer exists. Choose another one in Shortcuts."
         }
     }
@@ -160,8 +172,7 @@ struct RunCustomCaptureShortcutIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let actions = await ShortcutsBridge.current()
-        try Task.checkCancellation()
+        let actions = try await ShortcutsBridge.current()
         try actions.runCustomCaptureShortcut(id: shortcut.id)
         return .result()
     }
@@ -171,7 +182,7 @@ struct CaptureAreaIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture Area"
     static let description = IntentDescription("Choose an area of the screen and capture it. The screenshot is passed to the next action.")
 
-    @Parameter(title: "After Capture", description: "An extra action for the screenshot, on top of what Settings does after a capture.")
+    @Parameter(title: "After Capture", description: "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot.")
     var after: AfterCaptureOption?
 
     static var parameterSummary: some ParameterSummary {
@@ -186,9 +197,9 @@ struct CaptureAreaIntent: AppIntent {
 
 struct CaptureWindowIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture Window"
-    static let description = IntentDescription("Click a window to capture it with its shadow. The screenshot is passed to the next action.")
+    static let description = IntentDescription("Click a window to capture it. The screenshot includes its shadow if enabled in Settings and goes to the next action.")
 
-    @Parameter(title: "After Capture", description: "An extra action for the screenshot, on top of what Settings does after a capture.")
+    @Parameter(title: "After Capture", description: "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot.")
     var after: AfterCaptureOption?
 
     static var parameterSummary: some ParameterSummary {
@@ -205,7 +216,7 @@ struct CaptureFullscreenIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture Fullscreen"
     static let description = IntentDescription("Capture the whole display under the pointer. The screenshot is passed to the next action.")
 
-    @Parameter(title: "After Capture", description: "An extra action for the screenshot, on top of what Settings does after a capture.")
+    @Parameter(title: "After Capture", description: "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot.")
     var after: AfterCaptureOption?
 
     static var parameterSummary: some ParameterSummary {
@@ -222,7 +233,7 @@ struct CapturePreviousAreaIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture Previous Area"
     static let description = IntentDescription("Capture the area chosen last again, as it is on screen now. The screenshot is passed to the next action.")
 
-    @Parameter(title: "After Capture", description: "An extra action for the screenshot, on top of what Settings does after a capture.")
+    @Parameter(title: "After Capture", description: "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot.")
     var after: AfterCaptureOption?
 
     static var parameterSummary: some ParameterSummary {
@@ -239,7 +250,7 @@ struct SelfTimerIntent: AppIntent {
     static let title: LocalizedStringResource = "Self-Timer"
     static let description = IntentDescription("Choose an area or a window; it is captured once the Self-Timer delay is over. The screenshot is passed to the next action.")
 
-    @Parameter(title: "After Capture", description: "An extra action for the screenshot, on top of what Settings does after a capture.")
+    @Parameter(title: "After Capture", description: "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot.")
     var after: AfterCaptureOption?
 
     static var parameterSummary: some ParameterSummary {
@@ -269,7 +280,7 @@ struct CaptureTextIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String?> {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         return .result(value: try await actions.captureText(keepsLineBreaks: keepsLineBreaks))
     }
 }
@@ -292,7 +303,7 @@ struct RecognizeTextIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String?> {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         return .result(value: try await actions.text(inImage: image.data, keepsLineBreaks: keepsLineBreaks))
     }
 }
@@ -305,7 +316,7 @@ struct CaptureFormulaIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String?> {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         return .result(value: try await actions.captureFormula())
     }
 }
@@ -323,7 +334,7 @@ struct RecognizeFormulaIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String?> {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         return .result(value: try await actions.formula(inImage: image.data))
     }
 }
@@ -343,7 +354,7 @@ struct PinImageIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         try actions.pin(image.data)
         return .result()
     }
@@ -362,7 +373,7 @@ struct AnnotateImageIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         let name = image.filename.isEmpty ? "Shortcut" : (image.filename as NSString).deletingPathExtension
         try await actions.annotate(image.data, name: name)
         return .result()
@@ -382,7 +393,7 @@ struct UploadImageIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<URL> {
-        let actions = await ShortcutsBridge.current()
+        let actions = try await ShortcutsBridge.current()
         let link = try await actions.upload(image.data, filename: image.filename, type: image.type)
         return .result(value: link)
     }
@@ -555,8 +566,7 @@ struct DesktopIconsIntent: AppIntent {
 
 @MainActor
 private func run(_ command: AutomationCommand) async throws {
-    let actions = await ShortcutsBridge.current()
-    try Task.checkCancellation()
+    let actions = try await ShortcutsBridge.current()
     try actions.perform(command)
 }
 
@@ -620,7 +630,7 @@ nonisolated struct OhMyShotShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: DesktopIconsIntent(),
-            phrases: ["Hide desktop icons with \(.applicationName)", "Toggle desktop icons with \(.applicationName)"],
+            phrases: ["\(\.$operation) desktop icons with \(.applicationName)"],
             shortTitle: "Desktop Icons",
             systemImageName: "eye.slash"
         )

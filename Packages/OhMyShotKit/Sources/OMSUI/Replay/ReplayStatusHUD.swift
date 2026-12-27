@@ -39,6 +39,21 @@ public final class ReplayStatusHUD {
             self.durationLabel = durationLabel
             self.microphoneState = microphoneState
         }
+
+        var accessibilityLabel: String {
+            guard isActive, position.isVisible else { return "" }
+            var parts = [isPaused
+                ? String(localized: "Replay paused", bundle: .module)
+                : String(localized: "Instant Replay active, keeping last \(durationLabel)", bundle: .module)]
+            if isSaving { parts.append(String(localized: "Saving replay…", bundle: .module)) }
+            if microphoneState != .hidden {
+                parts.append(String(localized: "Microphone", bundle: .module))
+                parts.append(microphoneState == .muted
+                    ? String(localized: "Muted", bundle: .module)
+                    : String(localized: "On", bundle: .module))
+            }
+            return parts.joined(separator: ", ")
+        }
     }
 
     /// Standard inset from the display's visible frame edges.
@@ -59,9 +74,6 @@ public final class ReplayStatusHUD {
     isolated deinit {
         hide()
     }
-
-    /// Exposed internally for UI tests and snapshot verification.
-    var previewContentView: NSView? { panel?.contentView }
 
     /// Whether the corner HUD panel is currently visible on screen.
     public var isVisible: Bool {
@@ -236,6 +248,6 @@ struct ReplayStatusHUDView: View {
         .overlay(pillShape.strokeBorder(borderColor, lineWidth: borderWidth))
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Instant Replay active, keeping last \(state.durationLabel)", bundle: .module))
+        .accessibilityLabel(Text(verbatim: state.accessibilityLabel))
     }
 }

@@ -24,7 +24,7 @@ public enum MathText {
 
     /// One formula's LaTeX readable, or nil when it holds something this doesn't know.
     public static func readable(_ latex: String) -> String? {
-        var parser = Parser(Array(latex))
+        var parser = Parser(characters: Array(latex))
         guard let atoms = try? parser.expression(), parser.isAtEnd else { return nil }
         let text = joined(atoms).trimmingCharacters(in: .whitespaces)
         return text.isEmpty ? nil : text
@@ -66,9 +66,11 @@ public enum MathText {
         return output
     }
 
+    private static let groupingMarks = Set("+−-=<>/,:;*|" + operators.values.joined() + negated.values.joined())
+
     /// Brackets around a part of a fraction or root that is more than one term.
     fileprivate static func bracketed(_ text: String) -> String {
-        text.count > 1 && text.contains(where: { $0.isWhitespace || "+−-=<>/·×±∓,".contains($0) }) ? "(\(text))" : text
+        text.count > 1 && text.contains(where: { $0.isWhitespace || groupingMarks.contains($0) }) ? "(\(text))" : text
     }
 
     /// `text` raised or lowered: in Unicode's scripts when every character has one, else after `mark`.
@@ -83,10 +85,6 @@ public enum MathText {
     fileprivate struct Parser {
         let characters: [Character]
         var index = 0
-
-        init(_ characters: [Character]) {
-            self.characters = characters
-        }
 
         var isAtEnd: Bool { index >= characters.count }
 
@@ -208,7 +206,7 @@ public enum MathText {
                 if next == "[" {
                     index += 1
                     guard let close = characters[index...].firstIndex(of: "]") else { throw Unknown() }
-                    var inner = Parser(Array(characters[index..<close]))
+                    var inner = Parser(characters: Array(characters[index..<close]))
                     let atoms = try inner.expression()
                     guard inner.isAtEnd else { throw Unknown() }
                     degree = MathText.joined(atoms)

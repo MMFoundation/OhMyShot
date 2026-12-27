@@ -23,12 +23,7 @@ struct GutterReadingTests {
     /// Menlo of 24 pixels, a line every 32: the numbers gray and right-aligned at 56, the code black from 80.
     private func screenshot() throws -> CGImage {
         let (width, height) = (1400, 32 * Self.code.count + 60)
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try whiteOCRContext(width: width, height: height)
         let font = CTFontCreateWithName("Menlo-Regular" as CFString, 24, nil)
         let line = { (text: String, gray: CGFloat) in
             CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
@@ -48,9 +43,8 @@ struct GutterReadingTests {
     }
 
     @Test func theCodeIsReadWithoutItsNumbersAndKeepsItsCommentMark() async throws {
-        var options = VisionPipeline.Options()
-        options.timeout = .seconds(60)
-        let result = try await VisionPipeline(options: options).recognize(try screenshot())
+        let image = try screenshot()
+        let result = try await VisionPipeline(options: .init(timeout: .seconds(60))).recognize(image)
         // Every line as drawn: no numbers, the indentation, the comment's `//`, and the code itself.
         #expect(result.text.split(separator: "\n").map(String.init) == Self.code)
     }

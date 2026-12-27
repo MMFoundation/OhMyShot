@@ -1,12 +1,10 @@
 import AVFoundation
 import CoreImage
 import CoreMedia
-import CoreText
 import Foundation
 import ImageIO
 import OMSRecording
 import Testing
-import VideoToolbox
 @_spi(StudioUI) @testable import OMSStudio
 
 /// One at a time: with a third encoder session at once the same settings made movies two or three times as
@@ -14,32 +12,10 @@ import VideoToolbox
 @Suite(.serialized)
 struct StudioExportTests {
     /// A movie of `seconds` at 30 fps, 320 × 200, its gray stepping up each second.
-    private static func movie(seconds: Int) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 200,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 320,
-            kCVPixelBufferHeightKey as String: 200,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-        for frame in 0..<(seconds * 30) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
-            memset(CVPixelBufferGetBaseAddress(pixels), Int32(60 + frame / 30 * 40), CVPixelBufferGetBytesPerRow(pixels) * 200)
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+    static func movie(seconds: Int) async throws -> URL {
+        try await StudioTestMedia.movie(width: 320, height: 200, frames: 0..<(seconds * 30)) { frame, base, row in
+            memset(base, Int32(60 + frame / 30 * 40), row * 200)
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return url
     }
 
     private static func telemetry() -> StudioTelemetry {
@@ -48,6 +24,47 @@ struct StudioExportTests {
             samples: stride(from: 0.0, through: 3, by: 1.0 / 60).map { .init(time: $0, x: 20 + 30 * $0, y: 50, cursor: 0) },
             clicks: [.init(time: 1, x: 50, y: 50, button: .primary)]
         )
+    }
+
+    @Test func syntheticWritersCheckReadinessOnceAndStopOnFailureTimeoutOrCancellation() async throws {
+        var probes = 0
+        try await StudioTestMedia.waitUntilReady(deadline: .now, status: { .writing }) {
+            probes += 1
+            return true
+        }
+        #expect(probes == 1)
+        await #expect(throws: StudioError.writingFailed("Writer stopped before append")) {
+            try await StudioTestMedia.waitUntilReady(deadline: .now, status: { .failed }) {
+                probes += 1
+                return true
+            }
+        }
+        #expect(probes == 1)
+        await #expect(throws: StudioError.writingFailed("Timed out waiting for media input")) {
+            try await StudioTestMedia.waitUntilReady(deadline: .now, status: { .writing }) { false }
+        }
+        let waiting = Task {
+            try await StudioTestMedia.waitUntilReady(deadline: .now + .seconds(5), status: { .writing }) { false }
+        }
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+    }
+
+    @Test func rejectedFinalAppendCleansUpTheSyntheticMovie() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "OMSRejected-\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+        await #expect(throws: StudioError.writingFailed("Writer rejected a sample")) {
+            try await StudioTestMedia.write(to: url, as: .mov) { writer in
+                let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 200,
+                ])
+                try #require(writer.canAdd(input))
+                writer.add(input)
+                try StudioTestMedia.start(writer)
+                try StudioTestMedia.checkAppend(false, writer: writer)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
     }
 
     @Test func aStudioMovieIsFramedAndCut() async throws {
@@ -72,10 +89,7 @@ struct StudioExportTests {
         #expect(abs(try await asset.load(.duration).seconds - 2.5) < 0.05)
 
         // The background is there around the frame; the recording's gray is inside it.
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let image = try await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600)).image
+        let image = try await StudioTestMedia.exactFrame(AVAssetImageGenerator(asset: asset), at: 0.2)
         #expect(image.width == 420 && image.height == 300)
         #expect(try Self.gray(of: image, x: 10, y: 10) > 240)
         let inside = try Self.gray(of: image, x: 300, y: 100)
@@ -85,31 +99,11 @@ struct StudioExportTests {
     /// A second of 320 × 200 at 30 fps in two flat colors, a gray on the left and an orange on the right,
     /// tagged Rec. 709 as ScreenCaptureKit's frames are.
     private static func twoColorMovie(width: Int = 320, height: Int = 200) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
+        try await StudioTestMedia.movie(width: width, height: height, frames: 0..<30, settings: [
+            AVVideoColorPropertiesKey: StudioTestMedia.rec709,
             AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0],
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-        for frame in 0..<30 {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
-            let row = CVPixelBufferGetBytesPerRow(pixels)
-            let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
+        ]) { _, address, row in
+            let base = address.assumingMemoryBound(to: UInt8.self)
             for y in 0..<height {
                 for x in 0..<width {
                     // BGRA: a gray of 100 on the left, an orange (230, 120, 40) on the right.
@@ -121,12 +115,7 @@ struct StudioExportTests {
                     pixel[3] = 255
                 }
             }
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return url
     }
 
     @Test func theRecordingsColorsComeThroughAsTheyWere() async throws {
@@ -142,22 +131,18 @@ struct StudioExportTests {
         _ = try await StudioExporter.export(composition, to: output)
 
         // Both read back as a player shows them, by their tags.
-        func picture(_ url: URL) async throws -> CGImage {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            return try await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image
-        }
-        let before = try await picture(source)
-        let after = try await picture(output)
+        let before = try await StudioTestMedia.exactFrame(AVAssetImageGenerator(asset: AVURLAsset(url: source)), at: 0.5)
+        let after = try await StudioTestMedia.exactFrame(AVAssetImageGenerator(asset: AVURLAsset(url: output)), at: 0.5)
         for (x, y) in [(80, 100), (240, 100)] {
-            let was = try Self.color(of: before, x: x, y: y), now = try Self.color(of: after, x: x, y: y)
+            let was = try studioRGB(of: before, x: x, y: y), now = try studioRGB(of: after, x: x, y: y)
             for channel in 0..<3 {
                 #expect(abs(was[channel] - now[channel]) <= 4, "at \(x),\(y): \(was) became \(now)")
             }
         }
         // And the movie says how its colors are encoded, as the recording does.
-        let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+        let exported = AVURLAsset(url: output)
+        defer { withExtendedLifetime(exported) {} }
+        let track = try #require(try await exported.loadTracks(withMediaType: .video).first)
         let format = try #require(try await track.load(.formatDescriptions).first)
         let extensions = CMFormatDescriptionGetExtensions(format) as? [String: Any] ?? [:]
         #expect(extensions[kCVImageBufferYCbCrMatrixKey as String] as? String == kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String)
@@ -169,71 +154,17 @@ struct StudioExportTests {
     /// recording of text does. Flat colors weigh the same at every quality.
     private static func scrollingText() async throws -> URL {
         let width = 640, height = 400, fps = 30
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoQualityKey: 0.6, AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalDurationKey: 2,
-                AVVideoAllowFrameReorderingKey: false, kVTCompressionPropertyKey_RealTime as String: true,
-            ],
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-
-        // Three screens of lines of words, drawn once.
-        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let pageContext = try #require(CGContext(
-            data: nil, width: width, height: height * 3, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: bitmapInfo
-        ))
-        pageContext.setFillColor(CGColor(red: 0.97, green: 0.97, blue: 0.97, alpha: 1))
-        pageContext.fill(CGRect(x: 0, y: 0, width: width, height: height * 3))
-        let words = ["screen", "capture", "studio", "movie", "quality", "export", "pointer", "zoom", "frame", "cursor", "the", "of", "and", "a", "to", "in", "is", "that", "for", "with"]
-        let attributes: [NSAttributedString.Key: Any] = [
-            kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("Helvetica" as CFString, 22, nil),
-            kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0.1, green: 0.1, blue: 0.12, alpha: 1),
-        ]
-        var seed: UInt64 = 12345
-        var baseline = Double(height * 3) - 30
-        while baseline > 20 {
-            var line = ""
-            while line.count < 64 {
-                seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                line += words[Int(seed >> 33) % words.count] + " "
-            }
-            pageContext.textPosition = CGPoint(x: 24, y: baseline)
-            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: attributes)), pageContext)
-            baseline -= 32
-        }
-        let page = try #require(pageContext.makeImage())
-
-        for frame in 0..<(4 * fps) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
+        let (page, sRGB, bitmapInfo) = try StudioTestMedia.textPage(
+            width: width, pageHeight: height * 3, fontSize: 22, characters: 64, left: 24, top: 30, lineHeight: 32
+        )
+        return try await StudioTestMedia.movie(
+            width: width, height: height, frames: 0..<(4 * fps), settings: StudioTestMedia.scrollingSettings
+        ) { frame, base, row in
             let context = try #require(CGContext(
-                data: CVPixelBufferGetBaseAddress(pixels), width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: sRGB, bitmapInfo: bitmapInfo
+                data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: sRGB, bitmapInfo: bitmapInfo
             ))
             context.draw(page, in: CGRect(x: 0, y: -height * 2 + frame * 16 % (height * 2), width: width, height: height * 3))
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return url
     }
 
     /// The scrolling text exported at each quality with `project`: the movie's bytes at each, and the bytes the
@@ -262,20 +193,18 @@ struct StudioExportTests {
         return results
     }
 
-    @Test func aBetterQualityMakesALargerMovieOfTheSamePicture() async throws {
-        let source = try await Self.scrollingText()
-        defer { try? FileManager.default.removeItem(at: source) }
-        let made = try await Self.exportedAtEveryQuality(source, project: StudioProject()).mapValues { $0.made }
-        let smaller = try #require(made[.smaller]), standard = try #require(made[.standard]), best = try #require(made[.best])
-        #expect(smaller < standard && standard < best, "\(smaller), \(standard), \(best) bytes")
-    }
-
     @Test func theEstimateIsCloseToTheMovieMadeAtEveryQuality() async throws {
         let source = try await Self.scrollingText()
         defer { try? FileManager.default.removeItem(at: source) }
+        let results = try await Self.exportedAtEveryQuality(source, project: StudioProject())
+        let smaller = try #require(results[.smaller]?.made)
+        let standard = try #require(results[.standard]?.made)
+        let best = try #require(results[.best]?.made)
+        #expect(smaller < standard && standard < best, "\(smaller), \(standard), \(best) bytes")
+
         // The default frame around it. Within half again either way: ten exports of this page at Standard came out
         // 0.72 to 1.30 of the estimate (Docs/perf.md), and another Mac's encoder may spread wider.
-        for (quality, result) in try await Self.exportedAtEveryQuality(source, project: StudioProject()) {
+        for (quality, result) in results {
             let estimate = try #require(result.estimated)
             #expect(Double(estimate) > Double(result.made) / 1.5 && Double(estimate) < Double(result.made) * 1.5, "\(quality): \(estimate) estimated, \(result.made) made")
         }
@@ -298,37 +227,20 @@ struct StudioExportTests {
         // that; the darkest pixel across it is the line's.
         let eased = 1 - 0.75 * 0.75
         let radius = 54 * 2 * (1.0 / 3 + 2.0 / 3 * eased) / 2
-        let across = try (Int(160 + radius * 0.8)...Int(160 + radius + 2)).map { try Self.color(of: frame, x: $0, y: 100) }
+        let across = try (Int(160 + radius * 0.8)...Int(160 + radius + 2)).map { try studioRGB(of: frame, x: $0, y: 100) }
         let line = try #require(across.min { $0.min()! < $1.min()! })
         #expect(line.min()! < 200 && line[2] > 240, "\(line)")
         // Away from the ring, the page is still white.
-        #expect(try Self.color(of: frame, x: 20, y: 20).min()! > 250)
+        #expect(try studioRGB(of: frame, x: 20, y: 20).min()! > 250)
     }
 
     /// A camera's movie of `seconds` at 30 fps, 160 × 120, a flat color each second: red, green, blue, white.
     private static func cameraMovie(seconds: Int) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-camera-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 160, AVVideoHeightKey: 120,
-            AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0],
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 160,
-            kCVPixelBufferHeightKey as String: 120,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
         let colors: [(UInt8, UInt8, UInt8)] = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]
-        for frame in 0..<(seconds * 30) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
-            let row = CVPixelBufferGetBytesPerRow(pixels)
-            let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
+        return try await StudioTestMedia.movie(
+            width: 160, height: 120, frames: 0..<(seconds * 30), settings: [AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0]]
+        ) { frame, address, row in
+            let base = address.assumingMemoryBound(to: UInt8.self)
             let (red, green, blue) = colors[(frame / 30) % colors.count]
             for y in 0..<120 {
                 for x in 0..<160 {
@@ -339,19 +251,15 @@ struct StudioExportTests {
                     pixel[3] = 255
                 }
             }
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return url
     }
 
     @Test func theCameraKeepsInStepAroundCuts() async throws {
         let source = try await Self.movie(seconds: 4)
+        defer { try? FileManager.default.removeItem(at: source) }
         let camera = try await Self.cameraMovie(seconds: 4)
         let output = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mp4")
-        defer { [source, camera, output].forEach { try? FileManager.default.removeItem(at: $0) } }
+        defer { [camera, output].forEach { try? FileManager.default.removeItem(at: $0) } }
         var project = StudioProject(background: .color(red: 1, green: 1, blue: 1), padding: 0, cuts: [2...2.5])
         project.shadow = 0
         project.cornerRadius = 0
@@ -369,11 +277,8 @@ struct StudioExportTests {
         )
         _ = try await StudioExporter.export(composition, to: output)
         func center(at time: Double) async throws -> [Double] {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            let image = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
-            return try Self.color(of: image, x: 100, y: 100)
+            let image = try await StudioTestMedia.exactFrame(AVAssetImageGenerator(asset: AVURLAsset(url: output)), at: time)
+            return try studioRGB(of: image, x: 100, y: 100)
         }
         // Before the camera began, its first frame is held; then each second's color as the camera's movie
         // had it then, the cut left out of both: movie 2.2 s is the recording's 2.7 s, the camera's 1.7 s.
@@ -389,8 +294,9 @@ struct StudioExportTests {
         // Times made from seconds round either way: a camera a 6000th of a second past the recording's end
         // made the composition one a player draws nothing of, though an export read it.
         let source = try await Self.movie(seconds: 4)
+        defer { try? FileManager.default.removeItem(at: source) }
         let camera = try await Self.cameraMovie(seconds: 4)
-        defer { [source, camera].forEach { try? FileManager.default.removeItem(at: $0) } }
+        defer { try? FileManager.default.removeItem(at: camera) }
         var project = StudioProject()
         project.camera = StudioProject.Camera(size: 60)
         for start in [0.3, 0.1, -0.2, 0.7] {
@@ -412,7 +318,7 @@ struct StudioExportTests {
         }
     }
 
-    @Test func theCameraFillsTheFrameWhenItDid() throws {
+    private static func cameraFillScene() -> (StudioTelemetry, StudioRenderer, CIImage, CIImage, CIContext) {
         var project = StudioProject(background: .color(red: 1, green: 1, blue: 1), padding: 0)
         project.shadow = 0
         project.cornerRadius = 0
@@ -420,17 +326,22 @@ struct StudioExportTests {
         let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 4, recordingSize: CGSize(width: 320, height: 200), background: nil)
         let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 320, height: 200))
         let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 160, height: 120))
-        let context = CIContext()
+        return (telemetry, renderer, white, red, CIContext())
+    }
+
+    @Test func theCameraFillsTheFrameWhenItDid() throws {
+        let (telemetry, renderer, white, red, context) = Self.cameraFillScene()
         func corner(at time: Double) throws -> [Double] {
             let frame = try #require(context.createCGImage(renderer.image(source: white, camera: red, at: time), from: CGRect(x: 0, y: 0, width: 320, height: 200)))
             // The top-right corner: never under the bubble, at the bottom-left.
-            return try Self.color(of: frame, x: 300, y: 20)
+            return try studioRGB(of: frame, x: 300, y: 20)
         }
         #expect(try corner(at: 1.5).min()! > 250)
         let filled = try corner(at: 2.5)
         #expect(filled[0] > 250 && filled[1] < 5, "\(filled)")
         #expect(try corner(at: 3.5).min()! > 250)
         // Hidden, the camera shows nowhere.
+        var project = renderer.project
         project.camera.isShown = false
         #expect(StudioRenderer(telemetry: telemetry, project: project, duration: 4, recordingSize: CGSize(width: 320, height: 200), background: nil).camera == nil)
     }
@@ -438,18 +349,11 @@ struct StudioExportTests {
     @Test func theCameraIsNeverShownTwice() throws {
         // A white recording, a red camera that fills the frame from 2 s: the bubble (bottom-left) fades out over
         // the first half of the change, the frame fills over the second, and halfway there is neither.
-        var project = StudioProject(background: .color(red: 1, green: 1, blue: 1), padding: 0)
-        project.shadow = 0
-        project.cornerRadius = 0
-        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, camera: .init(start: 0, fills: [2...3], bubble: project.camera))
-        let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 4, recordingSize: CGSize(width: 320, height: 200), background: nil)
-        let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 320, height: 200))
-        let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 160, height: 120))
+        let (_, renderer, white, red, context) = Self.cameraFillScene()
         let bubble = try #require(renderer.camera?.bubble)
-        let context = CIContext()
         func colors(at time: Double) throws -> (bubble: [Double], corner: [Double]) {
             let frame = try #require(context.createCGImage(renderer.image(source: white, camera: red, at: time), from: CGRect(x: 0, y: 0, width: 320, height: 200)))
-            return (try Self.color(of: frame, x: Int(bubble.midX), y: 199 - Int(bubble.midY)), try Self.color(of: frame, x: 300, y: 20))
+            return (try studioRGB(of: frame, x: Int(bubble.midX), y: 199 - Int(bubble.midY)), try studioRGB(of: frame, x: 300, y: 20))
         }
         // A quarter of the way: the bubble half there, nothing filling.
         let quarter = try colors(at: 2 + StudioRenderer.cameraFade * 0.25)
@@ -487,7 +391,7 @@ struct StudioExportTests {
         ] {
             for step in 0..<24 {
                 let x = Int(cornerX + stepX * Double(step)), y = Int(canvas.height - 1 - (cornerY + stepY * Double(step)))
-                let pixel = try Self.color(of: frame, x: x, y: y)
+                let pixel = try studioRGB(of: frame, x: x, y: y)
                 #expect(abs(pixel[1] - pixel[2]) < 6, "at \(x),\(y): \(pixel)")
                 if pixel[0] > 200, pixel[2] > 10, pixel[2] < 245 { soft += 1 }
             }
@@ -495,7 +399,7 @@ struct StudioExportTests {
         #expect(soft >= 2, "\(soft) soft edge pixels")
         // And the straight edges' outermost pixels, where the camera scaled as it was blended with clear.
         for x in [Int(box.minX), Int(box.maxX) - 1] {
-            let pixel = try Self.color(of: frame, x: x, y: Int(canvas.height - box.midY))
+            let pixel = try studioRGB(of: frame, x: x, y: Int(canvas.height - box.midY))
             #expect(abs(pixel[1] - pixel[2]) < 6, "at \(x): \(pixel)")
         }
     }
@@ -538,7 +442,7 @@ struct StudioExportTests {
             recordingSize: CGSize(width: 320, height: 200), background: nil
         )
         let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [1...1.5])
-        let heard = ProgressLog()
+        let heard = StudioProgressLog()
         var read: URL?
         try await StudioExporter.withMovie(current: nil, composition: { composition }, progress: { heard.add($0) }) { movie, progress in
             read = movie
@@ -570,7 +474,7 @@ struct StudioExportTests {
             let clear = try await Self.redactionFrame(composition: composition, movie: movie, time: 0.3)
             #expect(try Self.gray(of: masked, x: 80, y: 100) < 5)
             #expect(try Self.gray(of: clear, x: 80, y: 100) > 90)
-            #expect(try Self.color(of: masked, x: 240, y: 100)[0] > 200)
+            #expect(try studioRGB(of: masked, x: 240, y: 100)[0] > 200)
         }
         try await verify(movie: nil)
         try await StudioExporter.withMovie(current: nil, composition: { composition }, progress: { _ in }) { movie, _ in
@@ -629,7 +533,7 @@ struct StudioExportTests {
                 }
                 let gray = try Self.gray(of: sample, x: 80, y: 100)
                 #expect(covered ? gray < 12 : gray > 80, "At \(time) s, gray = \(gray)")
-                #expect(try Self.color(of: sample, x: 240, y: 100)[0] > 190)
+                #expect(try studioRGB(of: sample, x: 240, y: 100)[0] > 190)
             }
         }
     }
@@ -653,9 +557,7 @@ struct StudioExportTests {
             frames = AVAssetImageGenerator(asset: composition.asset)
             frames.videoComposition = composition.videoComposition
         }
-        frames.requestedTimeToleranceBefore = .zero
-        frames.requestedTimeToleranceAfter = .zero
-        return try await frames.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+        return try await StudioTestMedia.exactFrame(frames, at: time)
     }
 
     @Test func aGIFOfAnExportedProjectReadsTheMovieInTheHistoryAndLeavesIt() async throws {
@@ -671,13 +573,17 @@ struct StudioExportTests {
         #expect(FileManager.default.fileExists(atPath: current.path(percentEncoded: false)))
     }
 
+    private static func uncutMovie(_ source: URL, duration: Double) async throws -> StudioComposition {
+        let renderer = StudioRenderer(
+            telemetry: telemetry(), project: StudioProject(), duration: duration, recordingSize: CGSize(width: 320, height: 200), background: nil
+        )
+        return try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
+    }
+
     @Test func aGIFThatFailsLeavesNoMovieBehind() async throws {
         let source = try await Self.movie(seconds: 1)
         defer { try? FileManager.default.removeItem(at: source) }
-        let renderer = StudioRenderer(
-            telemetry: Self.telemetry(), project: StudioProject(), duration: 1, recordingSize: CGSize(width: 320, height: 200), background: nil
-        )
-        let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
+        let composition = try await Self.uncutMovie(source, duration: 1)
         var read: URL?
         await #expect(throws: CancellationError.self) {
             try await StudioExporter.withMovie(current: nil, composition: { composition }, progress: { _ in }) { movie, _ in
@@ -692,24 +598,16 @@ struct StudioExportTests {
     @Test func aGIFCancelledWhileItIsMadeLeavesNoMovieBehind() async throws {
         let source = try await Self.movie(seconds: 1)
         defer { try? FileManager.default.removeItem(at: source) }
-        let renderer = StudioRenderer(
-            telemetry: Self.telemetry(), project: StudioProject(), duration: 1, recordingSize: CGSize(width: 320, height: 200), background: nil
-        )
-        let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
-        let boundary = StudioExportBoundary()
+        let composition = try await Self.uncutMovie(source, duration: 1)
         let read = MovieRead()
-        // Cancelled as a running task is, by closing the window, while the GIF is being made of the exported movie.
-        let task = Task {
+        // As when the window closes while the GIF is being made of the exported movie.
+        try await Self.cancelAtBoundary { arrive in
             try await StudioExporter.withMovie(current: nil, composition: { composition }, progress: { _ in }) { movie, _ in
                 read.url = movie
-                await boundary.arrive()
-                try await Task.sleep(for: .seconds(30))
+                await arrive()
+                try Task.checkCancellation()
             }
         }
-        await boundary.waitUntilArrived()
-        task.cancel()
-        await boundary.release()
-        await #expect(throws: CancellationError.self) { try await task.value }
         let movie = try #require(read.url)
         #expect(!FileManager.default.fileExists(atPath: movie.path(percentEncoded: false)))
     }
@@ -718,20 +616,11 @@ struct StudioExportTests {
         let source = try await Self.movie(seconds: 1)
         let output = FileManager.default.temporaryDirectory.appending(path: "OMSStudioCancel-\(UUID()).mp4")
         defer { [source, output].forEach { try? FileManager.default.removeItem(at: $0) } }
-        let renderer = StudioRenderer(
-            telemetry: Self.telemetry(), project: StudioProject(), duration: 1,
-            recordingSize: CGSize(width: 320, height: 200), background: nil
-        )
-        let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
-        let boundary = StudioExportBoundary()
-        let export = Task {
-            try await StudioExporter.export(composition, to: output, finishing: { await boundary.arrive() })
+        let composition = try await Self.uncutMovie(source, duration: 1)
+        try await Self.cancelAtBoundary { arrive in
+            _ = try await StudioExporter.export(composition, to: output, finishing: arrive)
         }
-        await boundary.waitUntilArrived()
-        export.cancel()
-        await boundary.release()
-        await #expect(throws: CancellationError.self) { try await export.value }
-        #expect(!FileManager.default.fileExists(atPath: output.path))
+        try #require(!FileManager.default.fileExists(atPath: output.path))
         let retried = try await StudioExporter.export(composition, to: output)
         #expect(retried.byteCount > 0)
     }
@@ -740,41 +629,9 @@ struct StudioExportTests {
         let source = try await Self.movie(seconds: 3)
         let output = FileManager.default.temporaryDirectory.appending(path: "OMSStudioCancelPump-\(UUID()).mp4")
         defer { [source, output].forEach { try? FileManager.default.removeItem(at: $0) } }
-        let renderer = StudioRenderer(
-            telemetry: Self.telemetry(), project: StudioProject(), duration: 3,
-            recordingSize: CGSize(width: 320, height: 200), background: nil
-        )
-        let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
-        let cancellation = StudioExportCancellation()
-        let export = Task {
-            try await StudioExporter.export(composition, to: output, progress: { _ in cancellation.cancel() })
-        }
-        cancellation.set(export)
-        await #expect(throws: CancellationError.self) { try await export.value }
+        let composition = try await Self.uncutMovie(source, duration: 3)
+        try await StudioExportCancellation.check(composition, to: output) { _ in true }
         #expect(!FileManager.default.fileExists(atPath: output.path))
-    }
-
-    /// What a progress closure heard, in order, from whichever thread told it.
-    nonisolated private final class ProgressLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private var heard: [Double] = []
-
-        var values: [Double] { lock.withLock { heard } }
-
-        func add(_ value: Double) {
-            lock.withLock { heard.append(value) }
-        }
-    }
-
-    /// The pixel's red, green, and blue in sRGB.
-    private static func color(of image: CGImage, x: Int, y: Int) throws -> [Double] {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<3).map { Double(bytes[$0]) }
     }
 
     @Test func compositionHonorsProjectFramesPerSecondAndOutputMaxSide() async throws {
@@ -794,35 +651,78 @@ struct StudioExportTests {
     }
 
     private static func gray(of image: CGImage, x: Int, y: Int) throws -> Double {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        return Double(try #require(context.data).assumingMemoryBound(to: UInt8.self)[1])
+        try studioRGB(of: image, x: x, y: y)[1]
     }
 }
 
-private actor StudioExportBoundary {
-    private var arrived = false
-    private var listener: CheckedContinuation<Void, Never>?
-    private var resume: CheckedContinuation<Void, Never>?
+extension StudioExportTests {
+    private enum BoundaryFailure: Error { case timedOut, neverArrived, ignoredCancellation }
 
-    func arrive() async {
-        await withCheckedContinuation { continuation in
-            resume = continuation
-            arrived = true
-            listener?.resume()
-            listener = nil
+    /// A setup failure and arrival must wake the same waiter. On every exit also release a child
+    /// that reached the callback while the timeout or parent cancellation was being handled.
+    private static func cancelAtBoundary(
+        timeout: Duration = .seconds(30),
+        _ operation: @escaping @MainActor (@escaping @Sendable () async -> Void) async throws -> Void
+    ) async throws {
+        let events = AsyncThrowingStream<Void, Error>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let child = Task {
+            do {
+                try await operation {
+                    events.continuation.yield()
+                    var gate = release.stream.makeAsyncIterator()
+                    _ = await gate.next()
+                }
+                events.continuation.finish()
+            } catch {
+                events.continuation.finish(throwing: error)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            events.continuation.finish(throwing: BoundaryFailure.timedOut)
+        }
+        defer {
+            child.cancel()
+            timer.cancel()
+            release.continuation.finish()
+            events.continuation.finish()
+        }
+        var iterator = events.stream.makeAsyncIterator()
+        guard try await iterator.next() != nil else {
+            try Task.checkCancellation()
+            throw BoundaryFailure.neverArrived
+        }
+        child.cancel()
+        release.continuation.finish()
+        do {
+            _ = try await iterator.next()
+            throw BoundaryFailure.ignoredCancellation
+        } catch is CancellationError {
+            try Task.checkCancellation()
         }
     }
 
-    func waitUntilArrived() async {
-        if arrived { return }
-        await withCheckedContinuation { listener = $0 }
+    @Test func exportFailureBeforeTheCallbackWakesTheCancellingTest() async {
+        await #expect(throws: StudioError.noVideo) {
+            try await Self.cancelAtBoundary { arrive in
+                try await StudioExporter.withMovie(current: nil, composition: { throw StudioError.noVideo }, progress: { _ in }) { _, _ in
+                    await arrive()
+                }
+            }
+        }
+        await #expect(throws: BoundaryFailure.neverArrived) {
+            try await Self.cancelAtBoundary { _ in }
+        }
+        let blocked = AsyncStream<Void>.makeStream()
+        defer { blocked.continuation.finish() }
+        await #expect(throws: BoundaryFailure.timedOut) {
+            try await Self.cancelAtBoundary(timeout: .zero) { _ in
+                var iterator = blocked.stream.makeAsyncIterator()
+                _ = await iterator.next()
+            }
+        }
     }
-
-    func release() { resume?.resume(); resume = nil }
 }
 
 /// The movie a GIF was made from, told from the task making it.
@@ -836,22 +736,103 @@ nonisolated private final class MovieRead: @unchecked Sendable {
     }
 }
 
-nonisolated private final class StudioExportCancellation: @unchecked Sendable {
+/// Cancels from the export's progress handler, even if it fires before the task handle is installed.
+nonisolated final class StudioExportCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<StudioExporter.Movie, Error>?
     private var cancelled = false
 
-    func set(_ task: Task<StudioExporter.Movie, Error>) {
-        lock.withLock {
+    @MainActor
+    static func check(
+        _ composition: StudioComposition, to destination: URL, when shouldCancel: @escaping @Sendable (Double) -> Bool
+    ) async throws {
+        let cancellation = StudioExportCancellation()
+        let export = Task {
+            try await StudioExporter.export(composition, to: destination, progress: { fraction in
+                if shouldCancel(fraction) { cancellation.cancel() }
+            })
+        }
+        cancellation.set(export)
+        defer { export.cancel() }
+        let stopped = await StudioTestMedia.within(.seconds(30)) { await export.result }
+        let result = try #require(stopped, "Export did not stop within 30 seconds")
+        try #require(throws: CancellationError.self) { try result.get() }
+    }
+
+    private func set(_ task: Task<StudioExporter.Movie, Error>) {
+        let cancelNow = lock.withLock {
             self.task = task
-            if cancelled { task.cancel() }
+            return cancelled
+        }
+        if cancelNow { task.cancel() }
+    }
+
+    private func cancel() {
+        let running = lock.withLock {
+            cancelled = true
+            return task
+        }
+        running?.cancel()
+    }
+}
+
+extension StudioExportTests {
+    @MainActor
+    @Test func minimumTrimRetainsOnlyTheChosenFramesInPreviewAndExportAfterReopening() async throws {
+        let source = try await Self.movie(seconds: 4)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTrim-\(UUID())")
+        defer { for file in [source, folder] { try? FileManager.default.removeItem(at: file) } }
+        func document(_ project: StudioProject) -> StudioDocument {
+            StudioDocument(
+                source: source, telemetry: Self.telemetry(), project: project, duration: 4,
+                recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
+            )
+        }
+        let doc = document(.init(padding: 0, cornerRadius: 0, shadow: 0, showsCursor: false))
+        defer { doc.releasePreview() }
+        let tail = try #require(doc.splitAt(2))
+        doc.deleteClip(try #require(doc.project.clips.first?.id))
+        doc.trimEnd(to: 0)
+        try await doc.flushSave()
+        let data = try Data(contentsOf: folder.appending(path: StudioFiles.project))
+        let reopened = document(try JSONDecoder().decode(StudioProject.self, from: data))
+        defer { reopened.releasePreview() }
+        #expect(reopened.project.clips.map(\.id) == [tail])
+        await reopened.makeComposition()
+        let preview = try #require(reopened.composition)
+        let export = try await reopened.makeExportComposition()
+        for composition in [preview, export] {
+            #expect(abs(composition.duration - 0.05) < 1e-6)
+            #expect(composition.segments.map(\.sourceStart) == [2])
+        }
+        let output = folder.appending(path: "trim.mp4")
+        _ = try await StudioExporter.export(export, to: output)
+        for movie in [nil, output] {
+            let frame = try await Self.redactionFrame(composition: preview, movie: movie, time: 0)
+            // The discarded first second is gray 60. The retained third second is gray 140.
+            #expect(try Self.gray(of: frame, x: 160, y: 100) > 110)
         }
     }
 
-    func cancel() {
-        lock.withLock {
-            cancelled = true
-            task?.cancel()
-        }
+    @MainActor
+    @Test func appendingVideoPreservesCutsSpeedAndPausedSourceTime() async throws {
+        let source = try await Self.movie(seconds: 4)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioAppend-\(UUID())")
+        defer { for file in [source, folder] { try? FileManager.default.removeItem(at: file) } }
+        let doc = StudioDocument(
+            source: source, telemetry: Self.telemetry(),
+            project: .init(cuts: [0...1], speeds: [.init(start: 1, end: 2, rate: 2)]), duration: 4,
+            recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
+        )
+        defer { doc.releasePreview() }
+        doc.time = 3
+        let imported = try await doc.appendVideoClip(from: source)
+        #expect(doc.time == 1.5 && doc.shownPrimaryTime == 3)
+        #expect(doc.selectedClip == imported && doc.project.clips.map(\.sourceStart) == [1, 2, 0])
+        #expect(doc.project.clips.map(\.speed) == [2, 1, 1])
+        let composition = try await doc.makeExportComposition()
+        #expect(abs(composition.duration - (2.5 + 4 - 0.4)) < 1e-6)
+        #expect(StudioComposition.sourceTime(doc.time, in: composition.segments) == 3)
+        try await doc.flushSave()
     }
 }

@@ -36,18 +36,18 @@ struct StudioTimeline: View {
     static let heightWithLayouts: CGFloat = 208
     /// How near an edit's end a press grabs that end, in points.
     private static let handleReach: CGFloat = 7
-    /// How far VoiceOver moves an edit's edge per custom action.
-    private static let zoomStep = 0.25
+    typealias ZoomSpan = StudioTimelineSpan<StudioProject.Zoom>
+    typealias LayoutSpan = StudioTimelineSpan<StudioProject.CameraSegment>
     /// Minimum change in recording seconds before issuing another live preview seek during a drag (one 60 fps frame).
     static let scrubStep: Double = 1.0 / 60.0
 
     private enum Drag {
         case scrub
         case select(from: Double)
-        case moveZoom(UUID, grabbedAt: Double, start: Double, end: Double)
-        case resizeZoom(UUID, start: Bool)
-        case moveLayout(UUID, grabbedAt: Double, start: Double, end: Double)
-        case resizeLayout(UUID, start: Bool)
+        case moveZoom(ZoomSpan, grabbedAt: Double)
+        case resizeZoom(ZoomSpan, start: Bool)
+        case moveLayout(LayoutSpan, grabbedAt: Double)
+        case resizeLayout(LayoutSpan, start: Bool)
         case moveSpeed(currentStart: Double, grabbedAt: Double, initialStart: Double, initialEnd: Double)
         case resizeSpeed(Double, start: Bool)
         case cutResize(Double, leading: Bool)
@@ -55,10 +55,10 @@ struct StudioTimeline: View {
 
     enum LaneHit: Equatable, Sendable {
         case ruler
-        case zoomResize(UUID, start: Bool)
-        case zoomMove(UUID)
-        case layoutResize(UUID, start: Bool)
-        case layoutMove(UUID)
+        case zoomResize(ZoomSpan, start: Bool)
+        case zoomMove(ZoomSpan)
+        case layoutResize(LayoutSpan, start: Bool)
+        case layoutMove(LayoutSpan)
         case cutResize(Double, start: Bool)
         case cut(Double)
         case speedResize(Double, start: Bool)
@@ -92,15 +92,15 @@ struct StudioTimeline: View {
             viewportControls
             GeometryReader { geometry in
                 let width = geometry.size.width
-                let request = filmstripRequest(width: width)
+                let projection = StudioTimelineProjection(document)
                 ZStack(alignment: .topLeading) {
                     ruler(width: width)
-                    zooms(width: width)
-                    telemetryTicks(width: width)
-                    clip(width: width, request: request)
-                    if document.canChangeLayoutAlongTheTimeline { layouts(width: width) }
-                    snapGuide(height: geometry.size.height)
-                    ghostPlayhead(width: width, height: geometry.size.height)
+                    zooms(width: width, projection: projection)
+                    telemetryTicks(width: width, projection: projection)
+                    clip(width: width, projection: projection)
+                    if document.canChangeLayoutAlongTheTimeline { layouts(width: width, projection: projection) }
+                    guide(at: snappedX, opacity: 0.65, height: geometry.size.height)
+                    guide(at: drag == nil ? hoverX : nil, opacity: 0.28, height: geometry.size.height)
                     playhead(width: width, height: geometry.size.height)
                 }
                 .frame(width: width, height: geometry.size.height, alignment: .topLeading)
@@ -109,8 +109,7 @@ struct StudioTimeline: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let location):
-                        let clamped = min(max(location.x, Self.inset), max(Self.inset, width - Self.inset))
-                        hoverX = location.x >= Self.inset && location.x <= width - Self.inset ? clamped : nil
+                        hoverX = location.x >= Self.inset && location.x <= width - Self.inset ? location.x : nil
                     case .ended:
                         hoverX = nil
                     }
@@ -151,17 +150,15 @@ struct StudioTimeline: View {
                 .overlay(alignment: .topLeading) {
                     rangeActionCapsule(width: width)
                 }
-                .task(id: request) { await filmstrip.load(source: document.source, request: request) }
             }
             if !document.project.textOverlays.isEmpty {
                 StudioTextOverlayLane(document: document, model: model, viewport: viewport)
                     .padding(.horizontal, Self.inset)
-                    .frame(height: StudioTextOverlayLane.height(for: document.project.textOverlays))
             }
-            if !document.redactionSpans.isEmpty {
-                StudioRedactionLane(document: document, model: model, viewport: viewport)
+            let masks = document.redactionSpans
+            if !masks.isEmpty {
+                StudioRedactionLane(document: document, model: model, viewport: viewport, masks: masks)
                     .padding(.horizontal, Self.inset)
-                    .frame(height: StudioRedactionLane.height(for: document.redactionSpans))
             }
             if viewport.isFit {
                 Color.clear.frame(height: 14)
@@ -207,13 +204,13 @@ struct StudioTimeline: View {
 
     /// Multi-clip track showing split segments and imported external video clips with clickable transitions.
     @ViewBuilder
-    private func multiClipTrack(width: CGFloat) -> some View {
+    private func multiClipTrack(width: CGFloat, segments: [StudioComposition.Segment]) -> some View {
         let clips = document.project.clips
-        let segments = StudioComposition.clipSegments(clips: clips, primaryDuration: document.duration)
         ZStack(alignment: .topLeading) {
-            ForEach(Array(zip(clips.indices, clips)), id: \.1.id) { index, clip in
-                if segments.indices.contains(index) {
-                    let seg = segments[index]
+            ForEach(Array(segments.enumerated()), id: \.element.clipID) { index, seg in
+                if clips.indices.contains(index), clips[index].id == seg.clipID,
+                   viewport.contains(seg.movieStart, seg.movieStart + seg.duration) {
+                    let clip = clips[index]
                     let segLeft = x(seg.movieStart, width: width)
                     let segRight = x(seg.movieStart + seg.duration, width: width)
                     let blockWidth = max(segRight - segLeft - 2, 10)
@@ -254,6 +251,7 @@ struct StudioTimeline: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button { _ = document.splitAt(document.time) } label: { Text("Split at Playhead", bundle: .module) }
+                            .disabled(document.clipConversionIssue != nil)
                         if index > 0 {
                             Button { document.moveClip(clip.id, by: -1) } label: { Text("Move Left", bundle: .module) }
                         }
@@ -266,13 +264,7 @@ struct StudioTimeline: View {
                         }
                         if index > 0 {
                             Menu {
-                                ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
-                                    Button {
-                                        document.updateClip(clip.id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style }
-                                    } label: {
-                                        Text(verbatim: style.displayName)
-                                    }
-                                }
+                                transitionChoices(for: clip.id)
                             } label: {
                                 Text("Transition", bundle: .module)
                             }
@@ -288,13 +280,7 @@ struct StudioTimeline: View {
 
                     if index > 0 {
                         Menu {
-                            ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
-                                Button {
-                                    document.updateClip(clip.id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style }
-                                } label: {
-                                    Text(verbatim: style.displayName)
-                                }
-                            }
+                            transitionChoices(for: clip.id)
                         } label: {
                             Image(systemName: clip.transitionIn == .none ? "circle.dotted" : "circle.lefthalf.filled")
                                 .font(.system(size: 10, weight: .semibold))
@@ -314,8 +300,19 @@ struct StudioTimeline: View {
         }
     }
 
+    private func transitionChoices(for id: UUID) -> some View {
+        ForEach(StudioProject.TransitionStyle.allCases, id: \.self) { style in
+            Button {
+                document.updateClip(id, named: String(localized: "Change Transition", bundle: .module)) { $0.transitionIn = style }
+            } label: {
+                Text(verbatim: style.displayName)
+            }
+        }
+    }
+
     private var viewportControls: some View {
-        HStack(spacing: 8) {
+        let selectionRange = Self.selectionRange(for: document)
+        return HStack(spacing: 8) {
             // Bordered: words alone in a borderless row read as labels, not as buttons.
             Button { viewport.fit() } label: { Text("Fit", bundle: .module) }
                 .buttonStyle(.bordered)
@@ -356,27 +353,35 @@ struct StudioTimeline: View {
         .frame(height: 26)
     }
 
-    private var selectionRange: ClosedRange<Double>? {
-        switch document.selection {
-        case .redaction(let id): document.redactionSpan(for: id).map { $0.start...$0.end }
-        case .textOverlay(let id): document.project.textOverlays.first { $0.id == id }.map { $0.start...$0.end }
-        case .clip(let id): clipRange(for: id)
-        case .freezeFrame(let id): document.project.freezeFrames.first { $0.id == id }.map { max(0, $0.at - 0.5)...min(document.duration, $0.at + 0.5) }
-        case .range(let range): range
-        case .zoom(let id): document.project.zooms.first { $0.id == id }.map { $0.start...$0.end }
-        case .cut(let start): document.project.cuts.first { $0.lowerBound == start }
-        case .speed(let start): document.project.speeds.first { $0.start == start }.map { $0.start...$0.end }
-        case .cameraSegment(let id): document.project.cameraSegments.first { $0.id == id }.map { $0.start...$0.end }
-        case .none: nil
+    static func selectionRange(for document: StudioDocument) -> ClosedRange<Double>? {
+        lazy var projection = StudioTimelineProjection(document)
+        func range(_ lower: Double, _ upper: Double) -> ClosedRange<Double>? {
+            guard lower.isFinite, upper.isFinite, lower <= upper else { return nil }
+            return lower...upper
         }
-    }
-
-    private func clipRange(for id: UUID) -> ClosedRange<Double>? {
-        let segments = StudioComposition.clipSegments(clips: document.project.clips, primaryDuration: document.duration)
-        guard let index = document.project.clips.firstIndex(where: { $0.id == id }),
-              segments.indices.contains(index) else { return nil }
-        let seg = segments[index]
-        return seg.movieStart...(seg.movieStart + seg.duration)
+        switch document.selection {
+        case .redaction(let id):
+            return document.redactionSpan(for: id).flatMap { range($0.start, $0.end) }
+        case .textOverlay(let id):
+            return document.project.textOverlays.first { $0.id == id }.flatMap { range($0.start, $0.end) }
+        case .clip(let id):
+            return projection.segments?.first { $0.clipID == id }.flatMap { range($0.movieStart, $0.movieStart + $0.duration) }
+        case .freezeFrame(let id):
+            return document.project.freezeFrames.first { $0.id == id }.flatMap { range(max(0, $0.at - 0.5), min(document.duration, $0.at + 0.5)) }
+        case .range(let selection):
+            return selection
+        case .zoom(let id):
+            return document.project.zooms.first { $0.id == id }.flatMap { projection.span(for: $0, at: document.time)?.range }
+        case .cut(let start):
+            return document.project.cuts.first { $0.lowerBound == start }
+        case .speed(let start):
+            return document.project.speeds.first { $0.start == start }.flatMap { range($0.start, $0.end) }
+        case .cameraSegment(let id):
+            guard document.canChangeLayoutAlongTheTimeline else { return nil }
+            return document.project.cameraSegments.first { $0.id == id }.flatMap { projection.span(for: $0, at: document.time)?.range }
+        case .none:
+            return nil
+        }
     }
 
     // MARK: Drawing
@@ -430,9 +435,10 @@ struct StudioTimeline: View {
 
     /// Zooms as chips: the chip fill with the scale in label ink (and a subtle sparkles mark on automatic zooms);
     /// the chosen one ringed in the accent, its scale semibold, with grips at its ends.
-    private func zooms(width: CGFloat) -> some View {
-        ForEach(document.project.zooms.filter { viewport.contains($0.start, $0.end) }) { zoom in
-            let left = x(zoom.start, width: width), right = x(zoom.end, width: width)
+    private func zooms(width: CGFloat, projection: StudioTimelineProjection) -> some View {
+        ForEach(projection.spans(document.project.zooms).filter { viewport.contains($0.start, $0.end) }) { span in
+            let zoom = span.source
+            let left = x(span.start, width: width), right = x(span.end, width: width)
             let chosen = document.selectedZoom == zoom.id
             let shape = RoundedRectangle(cornerRadius: Self.zoomHeight / 2, style: .continuous)
             shape
@@ -464,16 +470,16 @@ struct StudioTimeline: View {
                 .accessibilityElement()
                 .accessibilityLabel(
                     zoom.isAutomatic
-                        ? Text("Automatic zoom \(TransportBar.oneDecimal(zoom.scale)) times, \(TransportBar.format(zoom.start)) to \(TransportBar.format(zoom.end))", bundle: .module)
-                        : Text("Zoom \(TransportBar.oneDecimal(zoom.scale)) times, \(TransportBar.format(zoom.start)) to \(TransportBar.format(zoom.end))", bundle: .module)
+                        ? Text("Automatic zoom \(TransportBar.oneDecimal(zoom.scale)) times, \(TransportBar.format(span.start)) to \(TransportBar.format(span.end))", bundle: .module)
+                        : Text("Zoom \(TransportBar.oneDecimal(zoom.scale)) times, \(TransportBar.format(span.start)) to \(TransportBar.format(span.end))", bundle: .module)
                 )
                 .accessibilityAddTraits(chosen ? .isSelected : [])
-                .accessibilityAction { choose(zoom: zoom.id) }
+                .accessibilityAction {
+                    choose(zoom: zoom.id)
+                    model.controller?.seek(toRecordingTime: span.start)
+                }
                 .accessibilityAction(named: Text("Remove Zoom", bundle: .module)) { document.removeZoom(zoom.id) }
-                .accessibilityAction(named: Text("Start Earlier", bundle: .module)) { nudge(zoom.id, start: true, by: -Self.zoomStep) }
-                .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(zoom.id, start: true, by: Self.zoomStep) }
-                .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(zoom.id, start: false, by: -Self.zoomStep) }
-                .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(zoom.id, start: false, by: Self.zoomStep) }
+                .timelineEdgeActions { start, shift in span.setEdge(in: document, start: start, to: (start ? span.start : span.end) + shift) }
         }
     }
 
@@ -526,16 +532,16 @@ struct StudioTimeline: View {
 
     /// Subtle click dots and displayable keystroke ticks along the hairline above the clip track, hidden when empty.
     @ViewBuilder
-    private func telemetryTicks(width: CGFloat) -> some View {
+    private func telemetryTicks(width: CGFloat, projection: StudioTimelineProjection) -> some View {
         let clicks = document.telemetry.clicks
         let keys = document.telemetry.keys.filter { $0.keyCode != StudioTelemetry.Key.unrecordedKeyCode }
         if !clicks.isEmpty || !keys.isEmpty {
             let clipWidth = max(width - Self.inset * 2, 1)
             let clickPositions = Self.visibleEventPositions(
-                times: clicks.map(\.time), viewport: viewport, width: clipWidth, minimumSpacing: 3.5
+                times: projection.events(clicks.map(\.time), in: viewport), viewport: viewport, width: clipWidth, minimumSpacing: 3.5
             )
             let keyPositions = Self.visibleEventPositions(
-                times: keys.map(\.time), viewport: viewport, width: clipWidth, minimumSpacing: 2.5
+                times: projection.events(keys.map(\.time), in: viewport), viewport: viewport, width: clipWidth, minimumSpacing: 2.5
             )
             let strong = contrast == .increased
             Canvas { context, _ in
@@ -592,9 +598,10 @@ struct StudioTimeline: View {
 
     /// The camera's layouts as chips under the clip, like the zooms above it: the chip fill with the layout's
     /// symbol, and its name where there is room, in label ink; the chosen one ringed in the accent with grips.
-    private func layouts(width: CGFloat) -> some View {
-        ForEach(document.project.cameraSegments.filter { viewport.contains($0.start, $0.end) }) { segment in
-            let left = x(segment.start, width: width), right = x(segment.end, width: width)
+    private func layouts(width: CGFloat, projection: StudioTimelineProjection) -> some View {
+        ForEach(projection.spans(document.project.cameraSegments).filter { viewport.contains($0.start, $0.end) }) { span in
+            let segment = span.source
+            let left = x(span.start, width: width), right = x(span.end, width: width)
             let chosen = document.selectedSegment == segment.id
             let shape = RoundedRectangle(cornerRadius: Self.layoutHeight / 2, style: .continuous)
             shape
@@ -627,155 +634,145 @@ struct StudioTimeline: View {
                 }
                 .offset(x: left, y: Self.layoutTop)
                 .accessibilityElement()
-                .accessibilityLabel(Text("\(segment.layout.name), \(TransportBar.format(segment.start)) to \(TransportBar.format(segment.end))", bundle: .module))
+                .accessibilityLabel(Text("\(segment.layout.name), \(TransportBar.format(span.start)) to \(TransportBar.format(span.end))", bundle: .module))
                 .accessibilityAddTraits(chosen ? .isSelected : [])
-                .accessibilityAction { choose(layout: segment.id) }
+                .accessibilityAction {
+                    choose(layout: segment.id)
+                    model.controller?.seek(toRecordingTime: span.start)
+                }
                 .accessibilityAction(named: Text("Remove Layout", bundle: .module)) { document.removeCameraSegment(segment.id) }
-                .accessibilityAction(named: Text("Start Earlier", bundle: .module)) { nudge(layout: segment.id, start: true, by: -Self.zoomStep) }
-                .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(layout: segment.id, start: true, by: Self.zoomStep) }
-                .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(layout: segment.id, start: false, by: -Self.zoomStep) }
-                .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(layout: segment.id, start: false, by: Self.zoomStep) }
+                .timelineEdgeActions { start, shift in span.setEdge(in: document, start: start, to: (start ? span.start : span.end) + shift) }
                 .accessibilityAction(named: Text("Picture in Picture", bundle: .module)) { document.setCameraSegmentLayout(segment.id, .pictureInPicture) }
                 .accessibilityAction(named: Text("Camera Only", bundle: .module)) { document.setCameraSegmentLayout(segment.id, .cameraOnly) }
                 .accessibilityAction(named: Text("Screen Only", bundle: .module)) { document.setCameraSegmentLayout(segment.id, .screenOnly) }
         }
     }
 
-    private func clip(width: CGFloat, request: StudioFilmstripRequest) -> some View {
+    private func clip(width: CGFloat, projection: StudioTimelineProjection) -> some View {
         let left = Self.inset, right = width - Self.inset
         let clipWidth = max(right - left, 1)
         return ZStack(alignment: .topLeading) {
-            if document.isMultiClip {
-                multiClipTrack(width: width)
+            if let segments = projection.segments {
+                multiClipTrack(width: width, segments: segments)
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(nsColor: .quaternaryLabelColor))
-                    .overlay(alignment: .leading) { filmstrip(width: clipWidth, request: request) }
+                    .overlay(alignment: .leading) { filmstrip(width: clipWidth) }
                     .overlay(alignment: .bottomLeading) { waveformOverlay(width: clipWidth) }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(lineColor, lineWidth: lineWidth))
                     .frame(width: clipWidth, height: Self.clipHeight)
                     .pointerStyle(.horizontalText)
                     .offset(x: left, y: Self.clipTop)
-            }
-            if !document.isMultiClip {
                 ForEach(document.project.freezeFrames.filter { viewport.contains($0.at, $0.at) }) { freeze in
-                let chosen = document.selectedFreezeFrame == freeze.id
-                let fx = x(freeze.at, width: width)
-                Button {
-                    document.selection = .freezeFrame(freeze.id)
-                    model.controller?.seek(toRecordingTime: freeze.at)
-                } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "snowflake")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text(verbatim: "\(TransportBar.oneDecimal(freeze.duration))s")
-                            .font(.system(size: 9, weight: .medium).monospacedDigit())
-                    }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Capsule())
-                    .overlay(Capsule().strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 1.5 : lineWidth))
-                    .foregroundStyle(chosen ? Color.accentColor : Color.primary)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button { document.removeFreezeFrame(freeze.id) } label: { Text("Remove Freeze Frame", bundle: .module) }
-                }
-                .offset(x: max(Self.inset, fx - 20), y: Self.clipTop + 2)
-                .accessibilityLabel(Text("Freeze frame at \(TransportBar.format(freeze.at)), \(TransportBar.oneDecimal(freeze.duration)) seconds", bundle: .module))
-            }
-            ForEach(document.project.speeds.filter { viewport.contains($0.start, $0.end) }, id: \.start) { speed in
-                let chosen = document.selectedSpeed == speed.start
-                let speedLeft = x(speed.start, width: width), speedRight = x(speed.end, width: width)
-                let showHandles = speedRight - speedLeft >= Self.handleReach * 3
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.85))
-                    .overlay(
-                        // How fast, where there is room to say.
-                        HStack(spacing: 3) {
-                            Image(systemName: speed.rate < 1 ? "tortoise.fill" : "hare.fill")
+                    let chosen = document.selectedFreezeFrame == freeze.id
+                    let fx = x(freeze.at, width: width)
+                    Button {
+                        document.selection = .freezeFrame(freeze.id)
+                        model.controller?.seek(toRecordingTime: freeze.at)
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "snowflake")
                                 .font(.system(size: 9, weight: .semibold))
-                            if speedRight - speedLeft >= 40 {
-                                Text(verbatim: TransportBar.speed(speed.rate))
-                                    .font(.system(size: 10, weight: chosen ? .semibold : .regular).monospacedDigit())
-                                    .lineLimit(1)
-                            }
+                            Text(verbatim: "\(TransportBar.oneDecimal(freeze.duration))s")
+                                .font(.system(size: 9, weight: .medium).monospacedDigit())
                         }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Capsule())
+                        .overlay(Capsule().strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 1.5 : lineWidth))
                         .foregroundStyle(chosen ? Color.accentColor : Color.primary)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 2 : lineWidth)
-                    )
-                    .overlay(alignment: .leading) { if showHandles { grip(chosen: chosen, leading: true, height: 10) } }
-                    .overlay(alignment: .trailing) { if showHandles { grip(chosen: chosen, leading: false, height: 10) } }
-                    .frame(width: max(speedRight - speedLeft, Self.speedWidth), height: Self.speedHeight)
-                    .pointerStyle(.link)
-                    .contextMenu {
-                        ForEach(StudioProject.speedRates, id: \.self) { rate in
-                            Button {
-                                choose(speed: speed.start)
-                                document.setSpeed(rate)
-                            } label: {
-                                Text(verbatim: TransportBar.speed(rate))
-                            }
-                        }
-                        Divider()
-                        Button { document.removeSpeed(at: speed.start) } label: { Text("Remove Speed", bundle: .module) }
                     }
-                    .offset(x: speedLeft, y: Self.clipTop + Self.clipHeight - Self.speedHeight)
-                    .accessibilityElement()
-                    .accessibilityLabel(Text("\(TransportBar.speed(speed.rate)) speed, \(TransportBar.format(speed.start)) to \(TransportBar.format(speed.end))", bundle: .module))
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                    .accessibilityAction { choose(speed: speed.start) }
-                    .accessibilityAction(named: Text("Remove Speed", bundle: .module)) { document.removeSpeed(at: speed.start) }
-                    .accessibilityAction(named: Text("Start Earlier", bundle: .module)) { nudge(speedAt: speed.start, start: true, by: -Self.zoomStep) }
-                    .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(speedAt: speed.start, start: true, by: Self.zoomStep) }
-                    .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(speedAt: speed.start, start: false, by: -Self.zoomStep) }
-                    .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(speedAt: speed.start, start: false, by: Self.zoomStep) }
-            }
-            ForEach(document.project.cuts.filter { viewport.contains($0.lowerBound, $0.upperBound) }, id: \.lowerBound) { cut in
-                let chosen = document.selectedCut == cut.lowerBound
-                let cutLeft = x(cut.lowerBound, width: width), cutRight = x(cut.upperBound, width: width)
-                let showCutHandles = cutRight - cutLeft >= Self.handleReach * 3
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.85))
-                    .overlay(
-                        // How much shorter the movie is for it, where there is room to say.
-                        HStack(spacing: 4) {
-                            Image(systemName: "scissors")
-                                .font(.system(size: 11, weight: .semibold))
-                            if cutRight - cutLeft >= 64 {
-                                Text(verbatim: "−" + TransportBar.oneDecimal(document.project.playedLength(of: cut)) + " s")
-                                    .font(.system(size: 11).monospacedDigit())
-                                    .lineLimit(1)
-                            }
-                        }
-                        .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 2 : lineWidth)
-                    )
-                    .overlay(alignment: .leading) { if showCutHandles { grip(chosen: chosen, leading: true) } }
-                    .overlay(alignment: .trailing) { if showCutHandles { grip(chosen: chosen, leading: false) } }
-                    .frame(width: max(cutRight - cutLeft, 6), height: Self.clipHeight)
-                    .pointerStyle(.link)
+                    .buttonStyle(.plain)
                     .contextMenu {
-                        Button { document.restoreCut(at: cut.lowerBound) } label: { Text("Restore Cut", bundle: .module) }
+                        Button { document.removeFreezeFrame(freeze.id) } label: { Text("Remove Freeze Frame", bundle: .module) }
                     }
-                    .offset(x: cutLeft, y: Self.clipTop)
-                    .accessibilityElement()
-                    .accessibilityLabel(Text("Cut, \(TransportBar.format(cut.lowerBound)) to \(TransportBar.format(cut.upperBound))", bundle: .module))
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                    .accessibilityAction { choose(cut: cut.lowerBound) }
-                    .accessibilityAction(named: Text("Restore Cut", bundle: .module)) { document.restoreCut(at: cut.lowerBound) }
-                    .accessibilityAction(named: Text("Start Earlier", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: true, by: -Self.zoomStep) }
-                    .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: true, by: Self.zoomStep) }
-                    .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: false, by: -Self.zoomStep) }
-                    .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(cutAt: cut.lowerBound, start: false, by: Self.zoomStep) }
-            }
+                    .offset(x: max(Self.inset, fx - 20), y: Self.clipTop + 2)
+                    .accessibilityLabel(Text("Freeze frame at \(TransportBar.format(freeze.at)), \(TransportBar.oneDecimal(freeze.duration)) seconds", bundle: .module))
+                }
+                ForEach(document.project.speeds.filter { viewport.contains($0.start, $0.end) }, id: \.start) { speed in
+                    let chosen = document.selectedSpeed == speed.start
+                    let speedLeft = x(speed.start, width: width), speedRight = x(speed.end, width: width)
+                    let showHandles = speedRight - speedLeft >= Self.handleReach * 3
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.85))
+                        .overlay(
+                            HStack(spacing: 3) {
+                                Image(systemName: speed.rate < 1 ? "tortoise.fill" : "hare.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                if speedRight - speedLeft >= 40 {
+                                    Text(verbatim: TransportBar.speed(speed.rate))
+                                        .font(.system(size: 10, weight: chosen ? .semibold : .regular).monospacedDigit())
+                                        .lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(chosen ? Color.accentColor : Color.primary)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 2 : lineWidth)
+                        )
+                        .overlay(alignment: .leading) { if showHandles { grip(chosen: chosen, leading: true, height: 10) } }
+                        .overlay(alignment: .trailing) { if showHandles { grip(chosen: chosen, leading: false, height: 10) } }
+                        .frame(width: max(speedRight - speedLeft, Self.speedWidth), height: Self.speedHeight)
+                        .pointerStyle(.link)
+                        .contextMenu {
+                            ForEach(StudioProject.speedRates, id: \.self) { rate in
+                                Button {
+                                    choose(speed: speed.start)
+                                    document.setSpeed(rate)
+                                } label: {
+                                    Text(verbatim: TransportBar.speed(rate))
+                                }
+                            }
+                            Divider()
+                            Button { document.removeSpeed(at: speed.start) } label: { Text("Remove Speed", bundle: .module) }
+                        }
+                        .offset(x: speedLeft, y: Self.clipTop + Self.clipHeight - Self.speedHeight)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("\(TransportBar.speed(speed.rate)) speed, \(TransportBar.format(speed.start)) to \(TransportBar.format(speed.end))", bundle: .module))
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                        .accessibilityAction { choose(speed: speed.start) }
+                        .accessibilityAction(named: Text("Remove Speed", bundle: .module)) { document.removeSpeed(at: speed.start) }
+                        .timelineEdgeActions { start, shift in nudge(speedAt: speed.start, start: start, by: shift) }
+                }
+                ForEach(document.project.cuts.filter { viewport.contains($0.lowerBound, $0.upperBound) }, id: \.lowerBound) { cut in
+                    let chosen = document.selectedCut == cut.lowerBound
+                    let cutLeft = x(cut.lowerBound, width: width), cutRight = x(cut.upperBound, width: width)
+                    let showCutHandles = cutRight - cutLeft >= Self.handleReach * 3
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.85))
+                        .overlay(
+                            HStack(spacing: 4) {
+                                Image(systemName: "scissors")
+                                    .font(.system(size: 11, weight: .semibold))
+                                if cutRight - cutLeft >= 64 {
+                                    Text(verbatim: "−" + TransportBar.oneDecimal(document.project.playedLength(of: cut)) + " s")
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(chosen ? Color.accentColor : lineColor, lineWidth: chosen ? 2 : lineWidth)
+                        )
+                        .overlay(alignment: .leading) { if showCutHandles { grip(chosen: chosen, leading: true) } }
+                        .overlay(alignment: .trailing) { if showCutHandles { grip(chosen: chosen, leading: false) } }
+                        .frame(width: max(cutRight - cutLeft, 6), height: Self.clipHeight)
+                        .pointerStyle(.link)
+                        .contextMenu {
+                            Button { document.restoreCut(at: cut.lowerBound) } label: { Text("Restore Cut", bundle: .module) }
+                        }
+                        .offset(x: cutLeft, y: Self.clipTop)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("Cut, \(TransportBar.format(cut.lowerBound)) to \(TransportBar.format(cut.upperBound))", bundle: .module))
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                        .accessibilityAction { choose(cut: cut.lowerBound) }
+                        .accessibilityAction(named: Text("Restore Cut", bundle: .module)) { document.restoreCut(at: cut.lowerBound) }
+                        .timelineEdgeActions { start, shift in nudge(cutAt: cut.lowerBound, start: start, by: shift) }
+                }
             }
             if let range = document.selectedRange, viewport.contains(range.lowerBound, range.upperBound) {
                 let rangeLeft = x(range.lowerBound, width: width), rangeRight = x(range.upperBound, width: width)
@@ -789,19 +786,19 @@ struct StudioTimeline: View {
         }
     }
 
-    private func filmstripRequest(width: CGFloat) -> StudioFilmstripRequest {
-        let aspect = document.recordingSize.height > 0 ? document.recordingSize.width / document.recordingSize.height : 16.0 / 10
-        return StudioFilmstripRequest(viewport: viewport, width: max(width - Self.inset * 2, 1), aspect: aspect)
-    }
-
     /// Missing frames keep their own slot, so a failed decode cannot shift later pictures to the wrong time.
-    private func filmstrip(width: CGFloat, request: StudioFilmstripRequest) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func filmstrip(width: CGFloat) -> some View {
+        let aspect = document.recordingSize.height > 0 ? document.recordingSize.width / document.recordingSize.height : 16.0 / 10
+        let request = StudioFilmstripRequest(viewport: viewport, width: width, aspect: aspect)
+        let input = StudioTimelineFilmstrip.Input(source: document.source, request: request)
+        return ZStack(alignment: .topLeading) {
             ForEach(request.samples) { sample in
-                if let picture = filmstrip.images[sample.id] {
+                if let frame = filmstrip.frame(for: sample, in: input),
+                   let covers = frame.covers(for: sample, tolerance: request.tolerance,
+                                             masks: document.project.redactions, composition: document.composition) {
                     let left = viewport.position(of: sample.start, width: width)
                     let right = viewport.position(of: sample.end, width: width)
-                    filmstripFrame(picture, sample: sample, request: request)
+                    filmstripFrame(frame.image, covers: covers)
                         .frame(width: max(right - left, 1), height: Self.clipHeight)
                         .clipped()
                         .offset(x: left)
@@ -811,18 +808,19 @@ struct StudioTimeline: View {
         .frame(width: width, height: Self.clipHeight, alignment: .leading)
         .clipped()
         .accessibilityHidden(true)
+        .task(id: input) { await filmstrip.load(source: input.source, request: input.request) }
     }
 
-    private func filmstripFrame(_ picture: CGImage, sample: StudioFilmstripRequest.Sample, request: StudioFilmstripRequest) -> some View {
+    private func filmstripFrame(_ picture: CGImage, covers: [StudioTimelineFilmstrip.Cover]) -> some View {
         Canvas { context, size in
             let scale = max(size.width / CGFloat(picture.width), size.height / CGFloat(picture.height))
             let w = CGFloat(picture.width) * scale, h = CGFloat(picture.height) * scale
             let image = CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
             context.draw(Image(decorative: picture, scale: 2), in: image)
-            for mask in document.project.redactions where mask.mediaAsset == nil && mask.start <= sample.end + request.tolerance && mask.end > sample.start - request.tolerance {
-                let redaction = CGRect(x: image.minX + w * mask.rect.minX, y: image.minY + h * mask.rect.minY,
-                                       width: w * mask.rect.width, height: h * mask.rect.height)
-                let color = mask.style == .solid ? Color(.sRGB, red: mask.color.red, green: mask.color.green, blue: mask.color.blue) : .black
+            for cover in covers {
+                let redaction = CGRect(x: image.minX + w * cover.rect.minX, y: image.minY + h * cover.rect.minY,
+                                       width: w * cover.rect.width, height: h * cover.rect.height)
+                let color = Color(.sRGB, red: cover.color.red, green: cover.color.green, blue: cover.color.blue)
                 context.fill(Path(redaction.integral), with: .color(color))
             }
         }
@@ -873,26 +871,13 @@ struct StudioTimeline: View {
         }
     }
 
-    /// A subtle hover indicator showing where a click or I/O mark on the timeline will land.
     @ViewBuilder
-    private func ghostPlayhead(width: CGFloat, height: CGFloat) -> some View {
-        if let hoverX, drag == nil {
+    private func guide(at position: CGFloat?, opacity: Double, height: CGFloat) -> some View {
+        if let position {
             Rectangle()
-                .fill(Color.accentColor.opacity(0.28))
+                .fill(Color.accentColor.opacity(opacity))
                 .frame(width: 1, height: height)
-                .offset(x: hoverX - 0.5)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder
-    private func snapGuide(height: CGFloat) -> some View {
-        if let snappedX {
-            Rectangle()
-                .fill(Color.accentColor.opacity(0.65))
-                .frame(width: 1, height: height)
-                .offset(x: snappedX - 0.5)
+                .offset(x: position - 0.5)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -926,7 +911,7 @@ struct StudioTimeline: View {
     static func snappedMove(
         start: Double, end: Double, rawShift: Double, limits: ClosedRange<Double>,
         candidates: [Double], duration: Double, width: CGFloat, viewport: StudioTimelineViewport,
-        enabled: Bool = true
+        enabled: Bool = true, clipRange: ClosedRange<Double>? = nil
     ) -> (shift: Double, snappedTime: Double?) {
         let minShift = limits.lowerBound - start
         let maxShift = limits.upperBound - end
@@ -935,43 +920,22 @@ struct StudioTimeline: View {
 
         let length = end - start
         let span = max(width - Self.inset * 2, 1)
-        let movedStart = start + clampedShift
-        let movedEnd = end + clampedShift
-
         var best: (shift: Double, edgeTime: Double, distance: CGFloat)?
-
-        let startCandidates = candidates.filter {
-            $0 >= limits.lowerBound - 1e-9 && $0 <= limits.upperBound - length + 1e-9
-        }
-        let startSnap = snappedTime(
-            movedStart, candidates: startCandidates, duration: duration, width: width, viewport: viewport, enabled: true
-        )
-        if startSnap.snapped {
-            let candidateShift = startSnap.time - start
-            if candidateShift >= minShift - 1e-9, candidateShift <= maxShift + 1e-9 {
-                let boundedShift = min(max(candidateShift, minShift), maxShift)
-                let dist = abs(viewport.position(of: start + boundedShift, width: span) - viewport.position(of: movedStart, width: span))
-                best = (boundedShift, start + boundedShift, dist)
+        func consider(edge: Double, lower: Double, upper: Double) {
+            let moved = edge + clampedShift
+            let allowed = candidates.filter { $0 >= lower - 1e-9 && $0 <= upper + 1e-9 && clipRange?.contains($0) != false }
+            let snap = snappedTime(moved, candidates: allowed, duration: duration, width: width, viewport: viewport)
+            let shift = snap.time - edge
+            guard snap.snapped, clipRange?.contains(snap.time) != false,
+                  shift >= minShift - 1e-9, shift <= maxShift + 1e-9 else { return }
+            let bounded = min(max(shift, minShift), maxShift)
+            let distance = abs(viewport.position(of: edge + bounded, width: span) - viewport.position(of: moved, width: span))
+            if best == nil || distance < best!.distance {
+                best = (bounded, edge + bounded, distance)
             }
         }
-
-        let endCandidates = candidates.filter {
-            $0 >= limits.lowerBound + length - 1e-9 && $0 <= limits.upperBound + 1e-9
-        }
-        let endSnap = snappedTime(
-            movedEnd, candidates: endCandidates, duration: duration, width: width, viewport: viewport, enabled: true
-        )
-        if endSnap.snapped {
-            let candidateShift = endSnap.time - end
-            if candidateShift >= minShift - 1e-9, candidateShift <= maxShift + 1e-9 {
-                let boundedShift = min(max(candidateShift, minShift), maxShift)
-                let dist = abs(viewport.position(of: end + boundedShift, width: span) - viewport.position(of: movedEnd, width: span))
-                if best == nil || dist < best!.distance {
-                    best = (boundedShift, end + boundedShift, dist)
-                }
-            }
-        }
-
+        consider(edge: start, lower: limits.lowerBound, upper: limits.upperBound - length)
+        consider(edge: end, lower: limits.lowerBound + length, upper: limits.upperBound)
         if let best { return (best.shift, best.edgeTime) }
         return (clampedShift, nil)
     }
@@ -991,25 +955,28 @@ struct StudioTimeline: View {
     static func laneHit(
         at point: CGPoint, width: CGFloat, viewport: StudioTimelineViewport,
         zooms: [StudioProject.Zoom], cuts: [ClosedRange<Double>],
-        cameraSegments: [StudioProject.CameraSegment] = [], speeds: [StudioProject.Speed] = []
+        cameraSegments: [StudioProject.CameraSegment] = [], speeds: [StudioProject.Speed] = [],
+        projection: StudioTimelineProjection = .init()
     ) -> LaneHit {
-        // Where the timeline draws a time, and the time it reads at a place, as `x(_:width:)` and `time(_:width:)` do.
         func x(_ t: Double) -> CGFloat { Self.inset + viewport.position(of: t, width: width - Self.inset * 2) }
+        func reaches(_ lower: Double, _ upper: Double) -> Bool {
+            viewport.contains(lower, upper) && point.x >= x(lower) - Self.handleReach && point.x <= x(upper) + Self.handleReach
+        }
         if point.y < Self.rulerHeight { return .ruler }
         if point.y >= Self.zoomTop, point.y <= Self.zoomTop + Self.zoomHeight,
-           let zoom = zooms.last(where: { point.x >= x($0.start) - Self.handleReach && point.x <= x($0.end) + Self.handleReach }) {
-            if abs(point.x - x(zoom.start)) <= Self.handleReach { return .zoomResize(zoom.id, start: true) }
-            if abs(point.x - x(zoom.end)) <= Self.handleReach { return .zoomResize(zoom.id, start: false) }
-            return .zoomMove(zoom.id)
+           let zoom = projection.spans(zooms).last(where: { reaches($0.start, $0.end) }) {
+            if abs(point.x - x(zoom.start)) <= Self.handleReach { return .zoomResize(zoom, start: true) }
+            if abs(point.x - x(zoom.end)) <= Self.handleReach { return .zoomResize(zoom, start: false) }
+            return .zoomMove(zoom)
         }
         if point.y >= Self.layoutTop, point.y <= Self.layoutTop + Self.layoutHeight,
-           let seg = cameraSegments.last(where: { point.x >= x($0.start) - Self.handleReach && point.x <= x($0.end) + Self.handleReach }) {
-            if abs(point.x - x(seg.start)) <= Self.handleReach { return .layoutResize(seg.id, start: true) }
-            if abs(point.x - x(seg.end)) <= Self.handleReach { return .layoutResize(seg.id, start: false) }
-            return .layoutMove(seg.id)
+           let seg = projection.spans(cameraSegments).last(where: { reaches($0.start, $0.end) }) {
+            if abs(point.x - x(seg.start)) <= Self.handleReach { return .layoutResize(seg, start: true) }
+            if abs(point.x - x(seg.end)) <= Self.handleReach { return .layoutResize(seg, start: false) }
+            return .layoutMove(seg)
         }
         if point.y >= Self.clipTop, point.y <= Self.clipTop + Self.clipHeight {
-            if let cut = cuts.first(where: { point.x >= x($0.lowerBound) - Self.handleReach && point.x <= x($0.upperBound) + Self.handleReach }) {
+            if let cut = cuts.first(where: { reaches($0.lowerBound, $0.upperBound) }) {
                 let cutLeft = x(cut.lowerBound), cutRight = x(cut.upperBound)
                 if cutRight - cutLeft >= Self.handleReach * 3 {
                     let distStart = abs(point.x - cutLeft)
@@ -1028,6 +995,7 @@ struct StudioTimeline: View {
             // Where the band is drawn, at least `speedWidth` wide; of two drawn over each other, the later, on top.
             if point.y >= Self.clipTop + Self.clipHeight - Self.speedHeight,
                let speed = speeds.last(where: {
+                   guard viewport.contains($0.start, $0.end) else { return false }
                    let left = x($0.start), right = x($0.end)
                    if right - left >= Self.handleReach * 3 {
                        return point.x >= left - Self.handleReach && point.x <= right + Self.handleReach
@@ -1066,10 +1034,11 @@ struct StudioTimeline: View {
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(Text("Playhead", bundle: .module))
-        .accessibilityValue(TransportBar.spokenPosition(of: document))
+        .accessibilityValue(TransportBar.spokenPosition(of: document, controller: model.controller))
         .accessibilityAdjustableAction { direction in
+            guard let controller = model.controller else { return }
             let step = direction == .increment ? 0.5 : -0.5
-            model.controller?.seek(toRecordingTime: document.time + step)
+            controller.seek(toMovieTime: controller.currentMovieTime + step)
             viewport.reveal(document.time)
         }
     }
@@ -1092,17 +1061,6 @@ struct StudioTimeline: View {
         document.selection = .cameraSegment(id)
     }
 
-    private func nudge(_ id: UUID, start: Bool, by shift: Double) {
-        guard let zoom = document.project.zooms.first(where: { $0.id == id }) else { return }
-        document.setZoomEdge(id, start: start, to: (start ? zoom.start : zoom.end) + shift)
-    }
-
-    private func nudge(layout id: UUID, start: Bool, by shift: Double) {
-        document.updateCameraSegment(id) { segment in
-            if start { segment.start += shift } else { segment.end += shift }
-        }
-    }
-
     private func nudge(cutAt cutStart: Double, start: Bool, by shift: Double) {
         guard let cut = document.project.cuts.first(where: { $0.lowerBound == cutStart }) else { return }
         document.setCutEdge(at: cutStart, start: start, to: (start ? cut.lowerBound : cut.upperBound) + shift)
@@ -1115,37 +1073,47 @@ struct StudioTimeline: View {
 
     // MARK: Dragging
 
-    private func snapCandidates(
+    static func snapCandidates(
+        for document: StudioDocument, playhead: Double? = nil,
         excludingZoom zoomID: UUID? = nil,
         excludingSegment segmentID: UUID? = nil,
         excludingSpeed speedStart: Double? = nil,
-        excludingCut cutStart: Double? = nil,
-        includePlayhead: Bool = true
+        excludingCut cutStart: Double? = nil
     ) -> [Double] {
         var points = document.redactionSpans.flatMap { [$0.start, $0.end] }
-        if includePlayhead { points.append(dragStartPlayhead ?? document.time) }
-        for cut in document.project.cuts where cut.lowerBound != cutStart {
-            points.append(cut.lowerBound)
-            points.append(cut.upperBound)
+        if let playhead { points.append(playhead) }
+        let projection = StudioTimelineProjection(document)
+        if let segments = projection.segments {
+            for segment in segments {
+                points.append(segment.movieStart)
+                points.append(segment.movieStart + segment.duration)
+            }
+        } else {
+            for cut in document.project.cuts where cut.lowerBound != cutStart {
+                points.append(cut.lowerBound)
+                points.append(cut.upperBound)
+            }
+            for speed in document.project.speeds where speed.start != speedStart {
+                points.append(speed.start)
+                points.append(speed.end)
+            }
         }
-        for speed in document.project.speeds where speed.start != speedStart {
-            points.append(speed.start)
-            points.append(speed.end)
-        }
-        for zoom in document.project.zooms where zoom.id != zoomID {
+        for zoom in projection.spans(document.project.zooms) where zoom.source.id != zoomID {
             points.append(zoom.start)
             points.append(zoom.end)
         }
-        for seg in document.project.cameraSegments where seg.id != segmentID {
-            points.append(seg.start)
-            points.append(seg.end)
+        if document.canChangeLayoutAlongTheTimeline {
+            for layout in projection.spans(document.project.cameraSegments) where layout.source.id != segmentID {
+                points.append(layout.start)
+                points.append(layout.end)
+            }
         }
         return points
     }
 
-    private func scrubPreview(to time: Double, snapped: Bool = false) {
+    private func scrubPreview(to time: Double, force: Bool) {
         let clamped = min(max(time, 0), document.timelineDuration)
-        guard Self.shouldSeekPreview(to: clamped, lastSeeked: lastScrubTime, force: snapped) else { return }
+        guard Self.shouldSeekPreview(to: clamped, lastSeeked: lastScrubTime, force: force) else { return }
         lastScrubTime = clamped
         model.controller?.seek(toRecordingTime: clamped)
     }
@@ -1163,105 +1131,85 @@ struct StudioTimeline: View {
             dragMoved = true
         }
         let snapEnabled = !NSEvent.modifierFlags.contains(.command)
+        let playhead = dragStartPlayhead ?? document.time
+        func snap(candidates: [Double], duration: Double) -> (time: Double, snapped: Bool) {
+            let snapped = Self.snappedTime(
+                rawNow, candidates: candidates, duration: duration, width: width, viewport: viewport, enabled: snapEnabled
+            )
+            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
+            return snapped
+        }
+        func move<Edit>(_ span: StudioTimelineSpan<Edit>, grabbedAt: Double, candidates: [Double]) {
+            let full = span.fullRange
+            let moved = Self.snappedMove(
+                start: full.lowerBound, end: full.upperBound, rawShift: rawNow - grabbedAt, limits: span.moveLimits(in: document),
+                candidates: candidates, duration: document.timelineDuration, width: width, viewport: viewport,
+                enabled: snapEnabled, clipRange: span.clipRange
+            )
+            snappedX = moved.snappedTime.map { x($0, width: width) }
+            span.move(in: document, by: moved.shift)
+            let visibleStart = max(span.clipRange?.lowerBound ?? 0, full.lowerBound + moved.shift)
+            scrubPreview(to: visibleStart, force: moved.snappedTime != nil)
+        }
+        func resize<Edit>(_ span: StudioTimelineSpan<Edit>, start: Bool, candidates: [Double]) {
+            let snapped = snap(candidates: candidates, duration: document.timelineDuration)
+            let updated = span.setEdge(in: document, start: start, to: snapped.time)
+            let edge = start ? updated.lowerBound : updated.upperBound
+            if abs(edge - snapped.time) > 1e-6 { snappedX = nil }
+            scrubPreview(to: edge, force: snapped.snapped)
+        }
         switch drag {
         case .scrub:
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(includePlayhead: false),
-                duration: document.timelineDuration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
-            scrubPreview(to: snapped.time, snapped: snapped.snapped)
+            let snapped = snap(candidates: Self.snapCandidates(for: document), duration: document.timelineDuration)
+            scrubPreview(to: snapped.time, force: snapped.snapped)
         case .select(let from):
             guard dragMoved else { return }
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
+            let snapped = snap(candidates: Self.snapCandidates(for: document, playhead: playhead), duration: document.duration)
             let lower = min(from, snapped.time), upper = max(from, snapped.time)
             document.selection = upper - lower > 0.05 ? .range(lower...upper) : .none
-            scrubPreview(to: snapped.time, snapped: snapped.snapped)
-        case .moveZoom(let id, let grabbedAt, let start, let end):
+            scrubPreview(to: snapped.time, force: snapped.snapped)
+        case .moveZoom(let span, let grabbedAt):
             guard dragMoved else { return }
-            let moved = Self.snappedMove(
-                start: start, end: end, rawShift: rawNow - grabbedAt, limits: 0...max(0, document.duration),
-                candidates: snapCandidates(excludingZoom: id),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = moved.snappedTime.map { x($0, width: width) }
-            document.updateZoom(id) { zoom in
-                zoom.start = start + moved.shift
-                zoom.end = end + moved.shift
-            }
-            scrubPreview(to: start + moved.shift, snapped: moved.snappedTime != nil)
-        case .resizeZoom(let id, let start):
+            move(span, grabbedAt: grabbedAt, candidates: Self.snapCandidates(for: document, playhead: playhead, excludingZoom: span.source.id))
+        case .resizeZoom(let span, let start):
             guard dragMoved else { return }
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(excludingZoom: id),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
-            if let updated = document.setZoomEdge(id, start: start, to: snapped.time) {
-                scrubPreview(to: start ? updated.lowerBound : updated.upperBound, snapped: snapped.snapped)
-            }
-        case .moveLayout(let id, let grabbedAt, let start, let end):
+            resize(span, start: start, candidates: Self.snapCandidates(for: document, playhead: playhead, excludingZoom: span.source.id))
+        case .moveLayout(let span, let grabbedAt):
             guard dragMoved else { return }
-            let limits = document.limits(ofCameraSegment: id)
-            let moved = Self.snappedMove(
-                start: start, end: end, rawShift: rawNow - grabbedAt, limits: limits,
-                candidates: snapCandidates(excludingSegment: id),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = moved.snappedTime.map { x($0, width: width) }
-            document.updateCameraSegment(id) { segment in
-                segment.start = start + moved.shift
-                segment.end = end + moved.shift
-            }
-            scrubPreview(to: start + moved.shift, snapped: moved.snappedTime != nil)
-        case .resizeLayout(let id, let start):
+            move(span, grabbedAt: grabbedAt, candidates: Self.snapCandidates(for: document, playhead: playhead, excludingSegment: span.source.id))
+        case .resizeLayout(let span, let start):
             guard dragMoved else { return }
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(excludingSegment: id),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
-            )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
-            if let updated = document.setCameraSegmentEdge(id, start: start, to: snapped.time) {
-                scrubPreview(to: start ? updated.lowerBound : updated.upperBound, snapped: snapped.snapped)
-            }
+            resize(span, start: start, candidates: Self.snapCandidates(for: document, playhead: playhead, excludingSegment: span.source.id))
         case .moveSpeed(let currentStart, let grabbedAt, let initialStart, let initialEnd):
             guard dragMoved else { return }
             let limits = document.limits(ofSpeedAt: currentStart)
             let moved = Self.snappedMove(
                 start: initialStart, end: initialEnd, rawShift: rawNow - grabbedAt, limits: limits,
-                candidates: snapCandidates(excludingSpeed: currentStart),
+                candidates: Self.snapCandidates(for: document, playhead: playhead, excludingSpeed: currentStart),
                 duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
             )
             snappedX = moved.snappedTime.map { x($0, width: width) }
             if let updated = document.moveSpeed(at: currentStart, to: initialStart + moved.shift) {
                 drag = .moveSpeed(currentStart: updated.lowerBound, grabbedAt: grabbedAt, initialStart: initialStart, initialEnd: initialEnd)
-                scrubPreview(to: updated.lowerBound, snapped: moved.snappedTime != nil)
+                scrubPreview(to: updated.lowerBound, force: moved.snappedTime != nil)
             }
         case .resizeSpeed(let speedStart, let start):
             guard dragMoved else { return }
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(excludingSpeed: speedStart),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
+            let snapped = snap(
+                candidates: Self.snapCandidates(for: document, playhead: playhead, excludingSpeed: speedStart), duration: document.duration
             )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
             if let updated = document.setSpeedEdge(at: speedStart, start: start, to: snapped.time) {
                 drag = .resizeSpeed(updated.lowerBound, start: start)
-                scrubPreview(to: start ? updated.lowerBound : updated.upperBound, snapped: snapped.snapped)
+                scrubPreview(to: start ? updated.lowerBound : updated.upperBound, force: snapped.snapped)
             }
         case .cutResize(let cutStart, let leading):
             guard dragMoved else { return }
-            let snapped = Self.snappedTime(
-                rawNow, candidates: snapCandidates(excludingCut: cutStart),
-                duration: document.duration, width: width, viewport: viewport, enabled: snapEnabled
+            let snapped = snap(
+                candidates: Self.snapCandidates(for: document, playhead: playhead, excludingCut: cutStart), duration: document.duration
             )
-            snappedX = snapped.snapped ? x(snapped.time, width: width) : nil
             if let updated = document.setCutEdge(at: cutStart, start: leading, to: snapped.time) {
                 drag = .cutResize(updated.lowerBound, leading: leading)
-                scrubPreview(to: leading ? updated.lowerBound : updated.upperBound, snapped: snapped.snapped)
+                scrubPreview(to: leading ? updated.lowerBound : updated.upperBound, force: snapped.snapped)
             }
         case nil:
             break
@@ -1271,18 +1219,24 @@ struct StudioTimeline: View {
     private func dragEnded(_ value: DragGesture.Value, width: CGFloat) {
         snappedX = nil
         let moved = dragMoved || hypot(value.translation.width, value.translation.height) > 3
-        dragMoved = false
-        lastScrubTime = nil
-        dragStartPlayhead = nil
+        defer {
+            dragMoved = false
+            lastScrubTime = nil
+            dragStartPlayhead = nil
+            document.endContinuousChange()
+            drag = nil
+        }
+        let point = value.startLocation
+        let position: CGFloat
+        if case .scrub = drag {
+            // Finish at the release even when the last live preview was less than a frame ago.
+            position = value.location.x
+        } else {
+            guard !moved else { return }
+            position = point.x
+        }
+        var addZoom = false
         if !moved {
-            // A click: choose what is under it, and move the playhead there (snapping to nearby edit boundaries unless ⌘ is held).
-            let point = value.startLocation
-            let rawAt = time(point.x, width: width)
-            let snapEnabled = !NSEvent.modifierFlags.contains(.command)
-            let at = Self.snappedTime(
-                rawAt, candidates: snapCandidates(includePlayhead: false),
-                duration: document.timelineDuration, width: width, viewport: viewport, enabled: snapEnabled
-            ).time
             let nowUptime = ProcessInfo.processInfo.systemUptime
             let isDoubleClick: Bool = if let prev = lastClick,
                                         nowUptime - prev.uptime <= NSEvent.doubleClickInterval,
@@ -1293,18 +1247,13 @@ struct StudioTimeline: View {
             }
             lastClick = isDoubleClick ? nil : (nowUptime, point)
             switch hit(at: point, width: width) {
-            case .zoomResize(let id, _), .zoomMove(let id):
-                choose(zoom: id)
+            case .zoomResize(let span, _), .zoomMove(let span):
+                choose(zoom: span.source.id)
             case _ where isDoubleClick && point.y >= Self.zoomTop && point.y <= Self.zoomTop + Self.zoomHeight:
                 // A double click on the zooms' lane, off every zoom, adds one there.
-                model.controller?.seek(toRecordingTime: at)
-                document.time = at
-                if document.canAddZoom { document.addZoom() }
-                document.endContinuousChange()
-                drag = nil
-                return
-            case .layoutResize(let id, _), .layoutMove(let id):
-                choose(layout: id)
+                addZoom = true
+            case .layoutResize(let span, _), .layoutMove(let span):
+                choose(layout: span.source.id)
             case .cutResize(let start, _), .cut(let start):
                 choose(cut: start)
             case .speedResize(let start, _), .speed(let start):
@@ -1312,11 +1261,26 @@ struct StudioTimeline: View {
             case .clipRange, .ruler:
                 document.selection = .none
             }
-            model.controller?.seek(toRecordingTime: at)
         }
-        // A dragged edit is taken back in one step.
-        document.endContinuousChange()
-        drag = nil
+        let at = Self.finishScrub(
+            at: time(position, width: width), candidates: Self.snapCandidates(for: document), duration: document.timelineDuration,
+            width: width, viewport: viewport, enabled: !NSEvent.modifierFlags.contains(.command), lastSeeked: lastScrubTime
+        ) { model.controller?.seek(toRecordingTime: $0) }
+        if addZoom {
+            document.time = at
+            if document.canAddZoom { document.addZoom() }
+        }
+    }
+
+    @discardableResult
+    static func finishScrub(
+        at time: Double, candidates: [Double], duration: Double, width: CGFloat, viewport: StudioTimelineViewport,
+        enabled: Bool, lastSeeked: Double?, seek: (Double) -> Void
+    ) -> Double {
+        let release = snappedTime(time, candidates: candidates, duration: duration, width: width, viewport: viewport, enabled: enabled)
+        let target = min(max(release.time, 0), duration)
+        if shouldSeekPreview(to: target, lastSeeked: lastSeeked, force: true) { seek(target) }
+        return target
     }
 
     /// What a drag starting at `point` does: on the ruler, scrub; on a zoom, layout, speed, or cut edge, move or
@@ -1326,24 +1290,22 @@ struct StudioTimeline: View {
         switch hit(at: point, width: width) {
         case .ruler:
             return .scrub
-        case .zoomResize(let id, let start):
-            choose(zoom: id)
+        case .zoomResize(let span, let start):
+            choose(zoom: span.source.id)
             document.beginContinuousChange()
-            return .resizeZoom(id, start: start)
-        case .zoomMove(let id):
-            guard let zoom = document.project.zooms.first(where: { $0.id == id }) else { return .scrub }
-            choose(zoom: id)
+            return .resizeZoom(span, start: start)
+        case .zoomMove(let span):
+            choose(zoom: span.source.id)
             document.beginContinuousChange()
-            return .moveZoom(id, grabbedAt: at, start: zoom.start, end: zoom.end)
-        case .layoutResize(let id, let start):
-            choose(layout: id)
+            return .moveZoom(span, grabbedAt: at)
+        case .layoutResize(let span, let start):
+            choose(layout: span.source.id)
             document.beginContinuousChange()
-            return .resizeLayout(id, start: start)
-        case .layoutMove(let id):
-            guard let layout = document.project.cameraSegments.first(where: { $0.id == id }) else { return .scrub }
-            choose(layout: id)
+            return .resizeLayout(span, start: start)
+        case .layoutMove(let span):
+            choose(layout: span.source.id)
             document.beginContinuousChange()
-            return .moveLayout(id, grabbedAt: at, start: layout.start, end: layout.end)
+            return .moveLayout(span, grabbedAt: at)
         case .speedResize(let start, let isStart):
             choose(speed: start)
             document.beginContinuousChange()
@@ -1370,14 +1332,15 @@ struct StudioTimeline: View {
     /// timeline, which is when their lane is drawn.
     private func hit(at point: CGPoint, width: CGFloat) -> LaneHit {
         Self.laneHit(
-            at: point, width: width, viewport: viewport, zooms: document.project.zooms, cuts: document.project.cuts,
-            cameraSegments: document.canChangeLayoutAlongTheTimeline ? document.project.cameraSegments : [], speeds: document.project.speeds
+            at: point, width: width, viewport: viewport, zooms: document.project.zooms,
+            cuts: document.isMultiClip ? [] : document.project.cuts,
+            cameraSegments: document.canChangeLayoutAlongTheTimeline ? document.project.cameraSegments : [],
+            speeds: document.isMultiClip ? [] : document.project.speeds, projection: StudioTimelineProjection(document)
         )
     }
 
     // MARK: Colors
 
-    /// The chip fill (black 0.08, white 0.16 in Dark), doubled under Increase Contrast.
     static let chipFill = Color(nsColor: NSColor(name: nil) { appearance in
         NSColor(cgColor: Theme.ChipFill.selectedColor(dark: appearance.isDark, contrast: false)) ?? .clear
     })
@@ -1388,4 +1351,15 @@ struct StudioTimeline: View {
     static let contrastHairline = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.isDark ? NSColor(white: 1, alpha: 0.5) : NSColor(white: 0, alpha: 0.35)
     })
+}
+
+private extension View {
+    func timelineEdgeActions(_ nudge: @escaping (Bool, Double) -> Void) -> some View {
+        let step = 0.25
+        return self
+            .accessibilityAction(named: Text("Start Earlier", bundle: .module)) { nudge(true, -step) }
+            .accessibilityAction(named: Text("Start Later", bundle: .module)) { nudge(true, step) }
+            .accessibilityAction(named: Text("End Earlier", bundle: .module)) { nudge(false, -step) }
+            .accessibilityAction(named: Text("End Later", bundle: .module)) { nudge(false, step) }
+    }
 }

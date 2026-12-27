@@ -13,6 +13,7 @@ struct RetentionChangeRequest: Identifiable {
     let count: Int
     /// How many of them are favorites, which only turning History off deletes.
     let favorites: Int
+    let previewOnly: Bool
 }
 
 @MainActor
@@ -62,7 +63,7 @@ final class RetentionSelection: HistoryRetentionProposal {
                 return
             }
             if counts.count > 0 || previewOnly {
-                request = RetentionChangeRequest(retention: retention, count: counts.count, favorites: counts.favorites)
+                request = RetentionChangeRequest(retention: retention, count: counts.count, favorites: counts.favorites, previewOnly: previewOnly)
             } else {
                 settings.historyRetention = retention
             }
@@ -71,6 +72,7 @@ final class RetentionSelection: HistoryRetentionProposal {
 
     func confirm(_ change: RetentionChangeRequest) {
         guard request?.id == change.id else { return }
+        guard !change.previewOnly else { return cancel() }
         settings.historyRetention = change.retention
     }
 

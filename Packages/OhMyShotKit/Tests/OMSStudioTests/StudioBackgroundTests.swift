@@ -1,4 +1,3 @@
-import AVFoundation
 import CoreImage
 import Foundation
 import ImageIO
@@ -19,8 +18,8 @@ struct StudioBackgroundTests {
         return folder
     }
 
-    /// A PNG of `width` × `height`, red on its left half and blue on its right, written somewhere of its own.
-    private static func picture(width: Int, height: Int) throws -> URL {
+    /// A PNG with a red left half and a blue right half, in a fresh temporary folder unless a path is supplied.
+    static func picture(width: Int, height: Int, at path: URL? = nil) throws -> URL {
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -30,11 +29,16 @@ struct StudioBackgroundTests {
         context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
         context.fill(CGRect(x: width / 2, y: 0, width: width - width / 2, height: height))
         let image = try #require(context.makeImage())
-        let url = try folder().appending(path: "chosen.png")
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, image, nil)
-        #expect(CGImageDestinationFinalize(destination))
-        return url
+        let url = try path ?? folder().appending(path: "chosen.png")
+        do {
+            let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            try #require(CGImageDestinationFinalize(destination))
+            return url
+        } catch {
+            if path == nil { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            throw error
+        }
     }
 
     private static func pixelSize(of url: URL) throws -> CGSize {
@@ -43,22 +47,13 @@ struct StudioBackgroundTests {
         return CGSize(width: try #require(properties[kCGImagePropertyPixelWidth] as? Int), height: try #require(properties[kCGImagePropertyPixelHeight] as? Int))
     }
 
-    private static func color(of image: CGImage, x: Int, y: Int) throws -> [Double] {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<3).map { Double(bytes[$0]) }
-    }
-
     // MARK: Keeping
 
     @Test func aPictureIsKeptInTheProjectsFolderOnce() throws {
         let chosen = try Self.picture(width: 64, height: 40)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder); try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let name = try StudioBackgroundPicture.keep(chosen, in: folder)
         #expect(name.hasPrefix(StudioBackgroundPicture.prefix) && name.hasSuffix(".png"))
         #expect(try Data(contentsOf: folder.appending(path: name)) == Data(contentsOf: chosen))
@@ -71,8 +66,9 @@ struct StudioBackgroundTests {
 
     @Test func aLargePictureIsKeptNoLargerThanABackgroundNeeds() throws {
         let chosen = try Self.picture(width: 5000, height: 120)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder); try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let name = try StudioBackgroundPicture.keep(chosen, in: folder)
         let kept = try Self.pixelSize(of: folder.appending(path: name))
         #expect(kept.width == CGFloat(StudioBackgroundPicture.largestSide))
@@ -93,8 +89,9 @@ struct StudioBackgroundTests {
 
     @Test func aPictureIsReadNoLargerThanTheMovieShowsIt() throws {
         let chosen = try Self.picture(width: 2000, height: 1000)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder); try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let name = try StudioBackgroundPicture.keep(chosen, in: folder)
         // Covering 640 × 360 takes it at 0.36 of its size: 720 × 360.
         let small = try #require(StudioBackgroundPicture.image(named: name, in: folder, covering: CGSize(width: 640, height: 360)))
@@ -107,13 +104,11 @@ struct StudioBackgroundTests {
 
     @Test func picturesPutAsideGoWhenTheProjectIsOpenedAgain() throws {
         let first = try Self.picture(width: 64, height: 40)
+        defer { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
         let second = try Self.picture(width: 40, height: 64)
+        defer { try? FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: first.deletingLastPathComponent())
-            try? FileManager.default.removeItem(at: second.deletingLastPathComponent())
-        }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let used = try StudioBackgroundPicture.keep(first, in: folder)
         let aside = try StudioBackgroundPicture.keep(second, in: folder)
         try Data("{}".utf8).write(to: folder.appending(path: StudioFiles.telemetry))
@@ -134,13 +129,11 @@ struct StudioBackgroundTests {
 
     @Test func picturesStayWhileTheProjectCantBeRead() throws {
         let first = try Self.picture(width: 64, height: 40)
+        defer { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
         let second = try Self.picture(width: 40, height: 64)
+        defer { try? FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: first.deletingLastPathComponent())
-            try? FileManager.default.removeItem(at: second.deletingLastPathComponent())
-        }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let named = try StudioBackgroundPicture.keep(first, in: folder)
         let aside = try StudioBackgroundPicture.keep(second, in: folder)
         func open() {
@@ -162,11 +155,9 @@ struct StudioBackgroundTests {
 
     @Test func aPictureGoneFromTheFolderGivesWayToTheDefaultInTheProject() async throws {
         let chosen = try Self.picture(width: 64, height: 40)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent())
-        }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let name = try StudioBackgroundPicture.keep(chosen, in: folder)
         try FileManager.default.removeItem(at: folder.appending(path: name))
         let document = StudioDocument(
@@ -196,7 +187,6 @@ struct StudioBackgroundTests {
 
     // MARK: Drawing
 
-    /// The movie at `time` from a recording that is `recording`, 320 × 200, drawn by `project` with `background`.
     private static func frame(_ project: StudioProject, background: CGImage?, recording: CIImage) throws -> (image: CGImage, layout: StudioRenderer.Layout) {
         let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
         let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 4, recordingSize: CGSize(width: 320, height: 200), background: background)
@@ -208,8 +198,9 @@ struct StudioBackgroundTests {
 
     @Test func aPictureCoversTheMovieAroundTheRecording() throws {
         let chosen = try Self.picture(width: 400, height: 400)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder); try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let name = try StudioBackgroundPicture.keep(chosen, in: folder)
         var project = StudioProject(background: .picture(name), padding: 0.2, aspect: .widescreen)
         project.shadow = 0
@@ -218,10 +209,10 @@ struct StudioBackgroundTests {
         let (image, made) = try Self.frame(project, background: picture, recording: Self.green)
         // The square picture covers the wide movie: its red half on the left, its blue half on the right, cut at the
         // top and bottom rather than stretched.
-        #expect(try Self.color(of: image, x: 2, y: 2) == [255, 0, 0])
-        #expect(try Self.color(of: image, x: Int(made.canvas.width) - 3, y: Int(made.canvas.height) - 3) == [0, 0, 255])
+        #expect(try studioRGB(of: image, x: 2, y: 2) == [255, 0, 0])
+        #expect(try studioRGB(of: image, x: Int(made.canvas.width) - 3, y: Int(made.canvas.height) - 3) == [0, 0, 255])
         // The recording sits on it as it does on a gradient.
-        #expect(try Self.color(of: image, x: Int(made.frame.midX), y: Int(made.canvas.height - made.frame.midY)) == [0, 255, 0])
+        #expect(try studioRGB(of: image, x: Int(made.frame.midX), y: Int(made.canvas.height - made.frame.midY)) == [0, 255, 0])
     }
 
     @Test func theBlurredRecordingIsTheRecordingBehindItself() throws {
@@ -231,59 +222,28 @@ struct StudioBackgroundTests {
         var project = StudioProject(background: .blur, padding: 0.25)
         project.shadow = 0
         let (image, layout) = try Self.frame(project, background: nil, recording: blue.composited(over: red))
-        let left = try Self.color(of: image, x: 2, y: Int(layout.canvas.height) / 2)
-        let right = try Self.color(of: image, x: Int(layout.canvas.width) - 3, y: Int(layout.canvas.height) / 2)
+        let left = try studioRGB(of: image, x: 2, y: Int(layout.canvas.height) / 2)
+        let right = try studioRGB(of: image, x: Int(layout.canvas.width) - 3, y: Int(layout.canvas.height) / 2)
         #expect(left[0] > 200 && left[2] < 60, "\(left)")
         #expect(right[2] > 200 && right[0] < 60, "\(right)")
         // Blurred: between them, the colors run together.
-        let middle = try Self.color(of: image, x: Int(layout.canvas.width) / 2, y: 2)
+        let middle = try studioRGB(of: image, x: Int(layout.canvas.width) / 2, y: 2)
         #expect(middle[0] > 40 && middle[2] > 40, "\(middle)")
         // And it follows the recording as it plays.
         let (green, _) = try Self.frame(project, background: nil, recording: Self.green)
-        let corner = try Self.color(of: green, x: 2, y: 2)
+        let corner = try studioRGB(of: green, x: 2, y: 2)
         #expect(corner[1] > 240 && corner[0] < 15 && corner[2] < 15, "\(corner)")
     }
 
     // MARK: The movie made
 
-    /// A one-second movie, 320 × 200, a flat gray.
-    private static func movie() async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 200,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 320,
-            kCVPixelBufferHeightKey as String: 200,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-        for frame in 0..<30 {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-            let pixels = try #require(buffer)
-            CVPixelBufferLockBaseAddress(pixels, [])
-            memset(CVPixelBufferGetBaseAddress(pixels), 128, CVPixelBufferGetBytesPerRow(pixels) * 200)
-            CVPixelBufferUnlockBaseAddress(pixels, [])
-            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
-        }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return url
-    }
-
     @Test func theMovieTakesItsPictureFromTheProjectAndTheDefaultWhenItHasGone() async throws {
         let chosen = try Self.picture(width: 400, height: 400)
+        defer { try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent()) }
         let folder = try Self.folder()
-        let source = try await Self.movie()
-        defer {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: chosen.deletingLastPathComponent())
-            try? FileManager.default.removeItem(at: source)
-        }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try await StudioExportTests.movie(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: source) }
         // The default gradient, painted as a flat magenta for this test.
         let magenta = try #require(CGContext(
             data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -305,7 +265,7 @@ struct StudioBackgroundTests {
             let renderer = try await document.makeExportComposition().renderer
             let canvas = CGRect(origin: .zero, size: renderer.layout.canvas)
             let image = try #require(Self.context.createCGImage(renderer.image(source: Self.green, at: 0.5), from: canvas))
-            return try Self.color(of: image, x: 1, y: 1)
+            return try studioRGB(of: image, x: 1, y: 1)
         }
         #expect(try await corner() == [255, 0, 0])
         try FileManager.default.removeItem(at: folder.appending(path: name))

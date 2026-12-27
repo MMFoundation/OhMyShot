@@ -5,33 +5,12 @@ import Testing
 @testable import OMSCore
 
 struct UploaderMultipartTests {
-    private struct Rig {
-        let uploader: Uploader
-        let secrets: InMemorySecretStore
-        let resources: ActiveResources
-        let temporary: URL
-        let file: URL
-        let content: Data
-    }
-
     /// A file of 2,500 bytes uploaded in parts of 1,024: three parts, the last one short.
-    private func rig(size: Int = 2500) throws -> Rig {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "OMSMultipartTests-\(UUID().uuidString)")
-        let temporary = directory.appending(path: "tmp")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let content = Data((0..<size).map { UInt8(($0 * 7) % 251) })
-        let file = directory.appending(path: "big.mov")
-        try content.write(to: file)
-        let secrets = InMemorySecretStore()
-        let resources = ActiveResources()
-        let uploader = Uploader(
-            secrets: secrets, resources: resources, sessionConfiguration: StubURLProtocol.configuration, temporaryDirectory: temporary,
-            multipartThreshold: 1000, multipartPartSize: 1024
-        )
-        return Rig(uploader: uploader, secrets: secrets, resources: resources, temporary: temporary, file: file, content: content)
+    private func rig(size: Int = 2500) throws -> UploadTestRig {
+        try UploadTestRig(size: size, multipart: true)
     }
 
-    private func s3(_ host: String, rig: Rig, settings: S3Settings? = nil) throws -> UploadDestination {
+    private func s3(_ host: String, rig: UploadTestRig, settings: S3Settings? = nil) throws -> UploadDestination {
         let target = UploadDestination(
             name: "Test", fileNaming: .original,
             configuration: .s3(settings ?? S3Settings(endpoint: URL(string: "https://\(host)")!, bucket: "bk", keyPrefix: "videos", acl: "public-read"))
@@ -47,6 +26,7 @@ struct UploaderMultipartTests {
 
     @Test func aLargeFileGoesInPartsAndIsCompletedInOrder() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "mp-a.test"
         let target = try s3(host, rig: rig)
         StubURLProtocol.install(host: host) { seen in
@@ -70,7 +50,7 @@ struct UploaderMultipartTests {
         }
 
         let seen = StubURLProtocol.requests(host: host)
-        #expect(seen.map(\.method) == ["POST", "PUT", "PUT", "PUT", "POST"])
+        try #require(seen.map(\.method) == ["POST", "PUT", "PUT", "PUT", "POST"])
         // Each part is the next piece of the file, and its signed hash is that piece's.
         let parts = seen.filter { $0.method == "PUT" }
         #expect(parts.reduce(Data()) { $0 + $1.body } == rig.content)
@@ -100,6 +80,7 @@ struct UploaderMultipartTests {
 
     @Test func aFileUnderTheThresholdStillGoesInOneRequest() async throws {
         let rig = try rig(size: 900)
+        defer { rig.cleanup() }
         let host = "mp-b.test"
         let target = try s3(host, rig: rig)
         StubURLProtocol.install(host: host) { _ in (200, [:], "") }
@@ -107,8 +88,36 @@ struct UploaderMultipartTests {
         #expect(StubURLProtocol.requests(host: host).map(\.method) == ["PUT"])
     }
 
+    @Test(arguments: [2048, 2049, 2068, 2069, 2500])
+    func fileProgressReachesOneExactlyOnceEvenForAShortFinalPart(size: Int) async throws {
+        let rig = try rig(size: size)
+        defer { rig.cleanup() }
+        let host = "mp-progress-\(size).test"
+        let target = try s3(host, rig: rig)
+        let progress = Mutex<[Double]>([])
+        StubURLProtocol.install(host: host) { seen in
+            if seen.url.query() == "uploads=" { return (200, [:], "<UploadId>parts</UploadId>") }
+            if seen.method == "PUT" { return (200, ["ETag": "part"], "") }
+            if seen.method == "POST" {
+                return (200, [:], "<CompleteMultipartUploadResult><!-- <Error> --></CompleteMultipartUploadResult>")
+            }
+            return (500, [:], "")
+        }
+        _ = try await rig.uploader.upload(fileAt: rig.file, to: target) { fraction in
+            progress.withLock { $0.append(fraction) }
+        }
+        let fractions = progress.withLock { $0 }
+        #expect(fractions == fractions.sorted())
+        #expect(fractions.last == 1)
+        #expect(fractions.filter { $0 == 1 }.count == 1)
+        let requests = StubURLProtocol.requests(host: host)
+        #expect(requests.filter { $0.method == "PUT" }.count == (size + 1023) / 1024)
+        #expect(requests.last?.method == "POST")
+    }
+
     @Test func aFailedPartAbortsTheUploadSoTheServerKeepsNothing() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "mp-c.test"
         let target = try s3(host, rig: rig)
         StubURLProtocol.install(host: host) { seen in
@@ -132,27 +141,29 @@ struct UploaderMultipartTests {
 
     @Test func cancellingAbortsTheUploadToo() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "mp-d.test"
         let target = try s3(host, rig: rig)
-        // The second part is answered only once the test has cancelled, however slowly the test runs.
-        let secondPart = Arrival(), answer = DispatchSemaphore(value: 0)
-        StubURLProtocol.install(host: host) { seen in
+        // The abort must reach storage while the second part is still unanswered.
+        let secondPart = UploadResponseGate { $0.method == "PUT" && $0.url.query()?.contains("partNumber=2") == true }
+        defer { secondPart.open() }
+        secondPart.install(host: host) { seen in
             let query = seen.url.query() ?? ""
             if seen.method == "POST", query == "uploads=" { return (200, [:], "<UploadId>up-3</UploadId>") }
-            if seen.method == "PUT", query.contains("partNumber=2") {
-                secondPart.mark()
-                _ = answer.wait(timeout: .now() + 5)
-                return (200, ["ETag": "\"e\""], "")
-            }
             if seen.method == "PUT" { return (200, ["ETag": "\"e\""], "") }
             return (204, [:], "")
         }
         let task = Task { try await rig.uploader.upload(fileAt: rig.file, to: target) }
-        for _ in 0..<1000 where !secondPart.isMarked { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(secondPart.isMarked)
-        task.cancel()
-        // The stub answers one request at a time: let it go on to the abort, and the other tests' requests.
-        answer.signal()
+        do {
+            try await requireEventually { secondPart.waitingCount == 1 }
+            task.cancel()
+            try await requireEventually { StubURLProtocol.requests(host: host).last?.method == "DELETE" }
+        } catch {
+            task.cancel()
+            secondPart.open()
+            _ = await task.result
+            throw error
+        }
         await #expect(throws: CancellationError.self) { try await task.value }
         let abort = try #require(StubURLProtocol.requests(host: host).last)
         #expect(abort.method == "DELETE")
@@ -161,21 +172,40 @@ struct UploaderMultipartTests {
         #expect(rig.resources.isIdle)
     }
 
-    @Test func anErrorInsideAnOkCompleteIsAFailure() async throws {
+    @Test(arguments: [
+        "<Error><Code>InternalError</Code><Message>no luck</Message></Error>",
+        "<Error xmlns=\"urn:s3\"><Code>InternalError</Code><Message>no luck</Message></Error>",
+        "<Error ><Message>no luck</Message></Error>",
+        "<Error id=\"truncated\"><Message>no luck</Message>",
+        " \n<?xml version=\"1.0\"?><s:Error xmlns:s=\"urn:s3\" id=\"x\"><Message>no luck</Message></s:Error>"
+    ])
+    func anErrorInsideAnOkCompleteIsAFailure(body: String) async throws {
         let rig = try rig()
-        let host = "mp-e.test"
+        defer { rig.cleanup() }
+        let host = "\(UUID().uuidString.lowercased()).test"
         let target = try s3(host, rig: rig)
         StubURLProtocol.install(host: host) { seen in
             let query = seen.url.query() ?? ""
             if seen.method == "POST", query == "uploads=" { return (200, [:], "<UploadId>up-4</UploadId>") }
             if seen.method == "PUT" { return (200, ["ETag": "\"e\""], "") }
-            if seen.method == "POST" { return (200, [:], "<Error><Code>InternalError</Code><Message>no luck</Message></Error>") }
+            if seen.method == "POST" { return (200, [:], body) }
             return (204, [:], "")
         }
+        let progress = Mutex<[Double]>([])
         await #expect(throws: UploadError.server(status: 500, message: "no luck")) {
-            try await rig.uploader.upload(fileAt: rig.file, to: target)
+            try await rig.uploader.upload(fileAt: rig.file, to: target) { fraction in
+                progress.withLock { $0.append(fraction) }
+            }
         }
+        #expect(progress.withLock { $0.last } == 1)
         #expect(StubURLProtocol.requests(host: host).last?.method == "DELETE")
+    }
+
+    @Test func s3ErrorFieldsNeedBothMatchingTags() {
+        let damaged = Uploader.s3Error(in: "</Code><Code>missing end<Message>message</Message>")
+        #expect(damaged.code == nil && damaged.message == "message")
+        let absent = Uploader.s3Error(in: "not XML")
+        #expect(absent.code == nil && absent.message == nil)
     }
 
     @Test func partsGrowSoAHugeFileStaysUnderTenThousand() {
@@ -190,6 +220,7 @@ struct UploaderMultipartTests {
 
     @Test func s3DeleteIsASignedDeleteOfTheStoredKey() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "del-a.test"
         let target = try s3(host, rig: rig)
         StubURLProtocol.install(host: host) { _ in (204, [:], "") }
@@ -209,6 +240,7 @@ struct UploaderMultipartTests {
 
     @Test func aFileAlreadyGoneCountsAsDeletedButAWrongKeyDoesNot() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "del-b.test"
         let target = try s3(host, rig: rig)
         let record = UploadRecord(
@@ -225,6 +257,7 @@ struct UploaderMultipartTests {
 
     @Test func webDAVDeleteSendsBasicAuthToTheStoredPath() async throws {
         let rig = try rig()
+        defer { rig.cleanup() }
         let host = "del-c.test"
         let target = UploadDestination(name: "Dav", configuration: .webDAV(WebDAVSettings(baseURL: URL(string: "https://\(host)/dav/me")!, username: "u", keyPrefix: "a/b c")))
         try rig.secrets.setSecret("pw", field: SecretField.webDAVPassword, of: target.id)
@@ -247,20 +280,19 @@ struct UploaderMultipartTests {
 
     @Test func recordsWithoutAStoredKeyCantBeDeletedByRequest() async throws {
         let rig = try rig()
-        let target = UploadDestination(name: "Custom", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://c.test/up")))
+        defer { rig.cleanup() }
+        let uploadHost = "\(UUID().uuidString.lowercased()).test"
+        let browserHost = "\(UUID().uuidString.lowercased()).test"
+        for host in [uploadHost, browserHost] { StubURLProtocol.install(host: host) { _ in (204, [:], "") } }
+        let target = UploadDestination(name: "Custom", configuration: .customHTTP(CustomHTTPSettings(requestURL: "https://\(uploadHost)/up")))
+        let address = URL(string: "https://\(browserHost)/del")!
         let record = UploadRecord(
             captureID: nil, date: .now, fileName: "x.png", destination: target,
-            result: UploadResult(link: URL(string: "https://x.test/a")!, deletionURL: URL(string: "https://x.test/del"), fileName: "x.png")
+            result: UploadResult(link: URL(string: "https://\(browserHost)/a")!, deletionURL: address, fileName: "x.png")
         )
-        await #expect(throws: UploadError.self) { try await rig.uploader.delete(record, from: target) }
-        #expect(record.removal == .openAddress(URL(string: "https://x.test/del")!))
+        try await expectInvalidDeletion(record, from: target, using: rig.uploader)
+        #expect(record.removal == .openAddress(address))
+        #expect(StubURLProtocol.requests(host: uploadHost).isEmpty)
+        #expect(StubURLProtocol.requests(host: browserHost).isEmpty)
     }
-}
-
-/// Whether a request has reached the stub storage, as the stub's thread marks it.
-private final class Arrival: @unchecked Sendable {
-    private let lock = NSLock()
-    private var marked = false
-    func mark() { lock.withLock { marked = true } }
-    var isMarked: Bool { lock.withLock { marked } }
 }

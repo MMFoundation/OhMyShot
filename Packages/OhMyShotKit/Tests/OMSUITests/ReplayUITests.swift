@@ -56,8 +56,10 @@ struct ReplayUITests {
         let button = try #require(controller.statusBarButton)
         let appName = AppIdentity.displayName
 
-        controller.setReplayActive(true, durationLabel: "30s")
-        #expect(button.accessibilityLabel() == String(localized: "\(appName), Instant Replay on (30s)", bundle: .module))
+        for duration in ["30s", "2m"] {
+            controller.setReplayActive(true, durationLabel: duration)
+            #expect(button.accessibilityLabel() == String(localized: "\(appName), Instant Replay on (\(duration))", bundle: .module))
+        }
 
         controller.setReplayActive(false)
         #expect(button.accessibilityLabel() == appName)

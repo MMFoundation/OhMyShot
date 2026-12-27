@@ -1,5 +1,3 @@
-import Foundation
-
 /// Which of a set of items show, and in what order, as a Customize sheet in Settings chooses them: the menu bar
 /// launcher's tiles (Settings › General › Menu bar › Customize Tiles…) and the toolbar under All-In-One's area
 /// (Settings › Capture › All-In-One › Customize Toolbar…). Items go by a name that stays the same from version to

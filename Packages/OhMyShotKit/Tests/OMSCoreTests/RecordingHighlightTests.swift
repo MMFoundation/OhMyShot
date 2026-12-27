@@ -5,10 +5,8 @@ import Testing
 @MainActor
 struct RecordingHighlightSettingTests {
     @Test func anAreaIsOutlinedUnlessChosenOtherwise() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.recordingHighlight == .outline)
         for highlight in RecordingHighlight.allCases {
             settings.recordingHighlight = highlight
@@ -17,8 +15,7 @@ struct RecordingHighlightSettingTests {
     }
 
     @Test func aChoiceNoLongerKnownFallsBackToTheOutline() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("flash", forKey: "recordingHighlight")
         #expect(SettingsStore(defaults: defaults).recordingHighlight == .outline)

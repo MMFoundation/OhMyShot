@@ -6,10 +6,7 @@ nonisolated extension AnnotationDocument {
     /// The document's marks and canvas already incorporate rotations, flips and editor resizes.
     /// Only crop, backdrop placement and the final export scale remain.
     public func visibleRedactions(imageSize: CGSize, exportSize: CGSize) throws -> [CGRect] {
-        var masks = items.compactMap { item -> CGRect? in
-            guard case .redaction(let mark) = item.shape else { return nil }
-            return mark.rect.standardized.integral
-        }
+        var masks = redactedRects.map { $0.standardized.integral }
         guard !masks.isEmpty else { return [] }
         let canvas = canvas.standardized.integral
         guard imageSize.width > 0, imageSize.height > 0, exportSize.width > 0, exportSize.height > 0,

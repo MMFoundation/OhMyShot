@@ -49,7 +49,7 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
             }
         }
 
-        public var supportsFreeze: Bool {
+        private var usesAreaControls: Bool {
             switch self {
             case .area, .allInOne, .selfTimer: true
             case .fullscreen, .window, .previousArea, .scrolling: false
@@ -60,19 +60,9 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
             self != .scrolling
         }
 
-        public var supportsLoupe: Bool {
-            switch self {
-            case .area, .allInOne, .selfTimer: true
-            case .fullscreen, .window, .previousArea, .scrolling: false
-            }
-        }
-
-        public var supportsTextSnap: Bool {
-            switch self {
-            case .area, .allInOne, .selfTimer: true
-            case .fullscreen, .window, .previousArea, .scrolling: false
-            }
-        }
+        public var supportsFreeze: Bool { usesAreaControls }
+        public var supportsLoupe: Bool { usesAreaControls }
+        public var supportsTextSnap: Bool { usesAreaControls }
 
         public var supportsDesktopIconHide: Bool {
             switch self {
@@ -173,9 +163,7 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
 
         public init() {}
 
-        public var hasOverrides: Bool {
-            copy != nil || save != nil || showQuickAccess != nil || upload != nil || pin || annotate != .none
-        }
+        public var hasOverrides: Bool { self != Self() }
 
         public var suppressesStandardDefaults: Bool {
             pin || annotate != .none
@@ -197,11 +185,7 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
 
         public init() {}
 
-        public var hasOverrides: Bool {
-            freezeScreen != nil || showsPointer != nil || selection != .free || loupeStyle != nil
-                || loupeSize != nil || snapSelectionToText != nil || hidesDesktopIcons != nil
-                || selfTimerDelay != nil || windowShadow != nil || windowBackground != nil
-        }
+        public var hasOverrides: Bool { self != Self() }
     }
 
     /// Export and formatting overrides. `nil` inherits the global default.
@@ -217,10 +201,7 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
 
         public init() {}
 
-        public var hasOverrides: Bool {
-            format != nil || quality != nil || retinaAtOneX != nil || convertsToSRGB != nil
-                || addsBorder != nil || addsWatermark != nil || background != nil || clipboardFormat != nil
-        }
+        public var hasOverrides: Bool { self != Self() }
     }
 
     public var id: UUID
@@ -284,7 +265,8 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
     /// Strips overrides that do not apply to the current mode so saved shortcuts stay tidy.
     public mutating func pruneInapplicableOverrides() {
         pruneAfterCaptureOverrides()
-        pruneCaptureOverrides()
+        pruneOverlayOverrides()
+        pruneEnvironmentOverrides()
         pruneOutputOverrides()
     }
 
@@ -293,11 +275,6 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
             afterCapture = AfterCaptureOverrides()
             afterCapture.annotate = mode.supportsInPlaceAnnotation ? .inPlace : .editor
         }
-    }
-
-    private mutating func pruneCaptureOverrides() {
-        pruneOverlayOverrides()
-        pruneEnvironmentOverrides()
     }
 
     private mutating func pruneOverlayOverrides() {

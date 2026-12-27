@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import OMSStudio
 
 /// A Studio recording's project, kept beside it in the history, and the movie exported from Studio that takes the
 /// recording's place.
@@ -32,6 +34,9 @@ extension HistoryStore {
     /// time it is asked for, while the history still holds it. Studio films that copy, which never moves, so
     /// a movie exported into the history while the Studio window is open never becomes what it films.
     public func studioSource(for item: HistoryItem) throws -> URL {
+        beginWrite()
+        defer { endWrite() }
+        let item = try currentItem(matching: item)
         let source = studioSourceURL(for: item)
         guard !FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else { return source }
         // Once a movie has taken its place, the history no longer holds the recording as it was made.
@@ -41,9 +46,10 @@ extension HistoryStore {
         return source
     }
 
-    /// Whether a movie exported from Studio has taken the recording's place in the history.
+    /// An interrupted export may already have replaced the recording. Never adopt it as the source.
     public func hasStudioMovie(_ item: HistoryItem) -> Bool {
         FileManager.default.fileExists(atPath: studioMovieMarkerURL(for: item).path(percentEncoded: false))
+            || StudioFiles.hasPendingExport(in: studioURL(for: item))
     }
 
     /// Keeps a movie exported from Studio, the file at `exported` (moved in), in place of the recording, which
@@ -54,17 +60,25 @@ extension HistoryStore {
         of item: HistoryItem, withFileAt exported: URL, pixelWidth: Int, pixelHeight: Int, duration: TimeInterval, project: Data
     ) throws -> HistoryItem {
         _ = try studioSource(for: item)
+        // A second writer must not mistake a live export for an interrupted one and replace its
+        // pending settings. The directory lock is released even if the process exits mid-commit.
+        let folder = studioURL(for: item)
+        let lock = open(folder.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard lock >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return try replaceMovie(
             of: item, with: exported, pixelWidth: pixelWidth, pixelHeight: pixelHeight, duration: duration,
-            studioMarker: (studioMovieMarkerURL(for: item), project)
+            studioMarker: (studioMovieMarkerURL(for: item), folder.appending(path: StudioFiles.pendingExport), project)
         )
     }
 
     /// The settings the movie in the history was made with, when one exported from Studio is there: the
     /// Studio window compares them with the project's to know whether the movie is still its own.
-    /// Returns nil when no export exists or the previous export was invalidated.
+    /// Returns nil when no export exists or the previous export was invalidated or interrupted.
     public func studioMovieProject(of item: HistoryItem) -> Data? {
-        guard let data = try? Data(contentsOf: studioMovieMarkerURL(for: item)), !data.isEmpty else { return nil }
+        guard !StudioFiles.hasPendingExport(in: studioURL(for: item)),
+              let data = try? Data(contentsOf: studioMovieMarkerURL(for: item)), !data.isEmpty else { return nil }
         return data
     }
 
@@ -72,6 +86,9 @@ extension HistoryStore {
     /// recovery attaches a missing camera or telemetry), while keeping the marker file so History still knows
     /// `fileURL(for:)` holds an exported movie rather than the raw recording.
     public func invalidateStudioMovieExport(of item: HistoryItem) {
+        beginWrite()
+        defer { endWrite() }
+        guard (try? currentItem(matching: item)) != nil else { return }
         let marker = studioMovieMarkerURL(for: item)
         guard FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)) else { return }
         do {
@@ -83,7 +100,7 @@ extension HistoryStore {
 
     /// In the project, there once a movie exported from Studio has taken the recording's place: the settings
     /// that movie was made with.
-    private func studioMovieMarkerURL(for item: HistoryItem) -> URL {
-        studioURL(for: item).appending(path: "exported.json")
+    package func studioMovieMarkerURL(for item: HistoryItem) -> URL {
+        studioURL(for: item).appending(path: StudioFiles.exportedProject)
     }
 }

@@ -73,12 +73,7 @@ public struct ScreenshotOutput: Codable, Equatable, Sendable {
     /// A short name that changes with every part of the watermark, stable from launch to launch (`hashValue` is not).
     private static func fingerprint(of watermark: Watermark) -> String {
         let text = "\(watermark.text)|\(watermark.tone.rawValue)|\(watermark.opacity)|\(watermark.size)"
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x100_0000_01b3
-        }
-        return String(hash, radix: 36)
+        return String(ExportedFiles.cacheHash(text), radix: 36)
     }
 }
 

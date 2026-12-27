@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OMSCore
 import Testing
 @testable import OMSAnnotate
 
@@ -14,31 +15,14 @@ struct PictureEditingTests {
 
     private let scratch = ScratchDefaults()
 
-    private func makeDefaults() -> UserDefaults {
-        scratch.make()
-    }
-
     private func makeSession(defaults: UserDefaults? = nil) -> AnnotationSession {
-        let session = AnnotationSession(image: makeBase(), scale: 2, tool: .arrow, defaults: defaults ?? makeDefaults())
+        let session = AnnotationSession(image: makeBase(), scale: 2, tool: .arrow, defaults: defaults ?? scratch.make())
         session.undoManager.groupsByEvent = false
         return session
     }
 
-    private func step(_ session: AnnotationSession, _ change: () -> Void) {
-        session.undoManager.beginUndoGrouping()
-        change()
-        session.undoManager.endUndoGrouping()
-    }
-
     private func makeCanvas(_ session: AnnotationSession) -> (canvas: AnnotationCanvasView, window: NSWindow) {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = window.contentView!.bounds
-        window.contentView!.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, window)
+        mountCanvas(session, size: CGSize(width: 400, height: 300))
     }
 
     private func rectangle() -> Annotation {
@@ -238,6 +222,71 @@ struct PictureEditingTests {
 
     // MARK: Canvas lock
 
+    @Test func straighteningFitsOnlyTurnedMarksAndUndoesAsOneChange() {
+        let session = makeSession()
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        let turned = Annotation(shape: .rectangle(Box(rect: CGRect(x: -15, y: 40, width: 80, height: 20))), style: Style(), rotation: .pi / 2)
+        let clipped = rectangle().translated(by: CGSize(width: -150, height: 0))
+        var before = session.document
+        before.items = [turned, clipped]
+        step(session) { session.commit(before, selecting: [turned.id, clipped.id], actionName: "Add") }
+        step(session) { canvas.straightenSelection(nil) }
+        let grown = session.document
+        #expect(grown.canvas.minX < 0 && grown.canvas.contains(grown.items[0].bounds(scale: grown.scale)))
+        #expect(!grown.canvas.intersects(clipped.bounds(scale: grown.scale)))
+        canvas.undo(nil)
+        #expect(session.document == before)
+        canvas.redo(nil)
+        #expect(session.document == grown)
+        canvas.undo(nil)
+        session.locksCanvas = true
+        step(session) { canvas.straightenSelection(nil) }
+        #expect(session.document.canvas == before.canvas && session.document.items[0].rotation == nil)
+    }
+
+    @Test func straighteningAlsoReleasesTheRoomATurnNeeded() {
+        let session = makeSession()
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        let mark = Annotation(shape: .rectangle(Box(rect: CGRect(x: 15, y: 10, width: 20, height: 80))), style: Style(), rotation: .pi / 2)
+        var document = session.document
+        document.items = [mark]
+        let grown = session.fitted(document, holding: [mark.id])
+        #expect(grown.canvas.minX < 0)
+        step(session) { session.commit(grown, selecting: [mark.id], actionName: "Add") }
+        step(session) { canvas.straightenSelection(nil) }
+        #expect(session.document.canvas == document.imageBounds && session.document.canvasBeforeGrowing == nil)
+        canvas.undo(nil)
+        #expect(session.document == grown)
+    }
+
+    @Test func changingOnlyHighlightWidthResamplesThePreviewAsExportDoes() throws {
+        let session = makeSession()
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        // The capture's black band is 20 pixels tall, exactly the initial 10-point stroke at 2×.
+        let stroke = Stroke(points: [CGPoint(x: 40, y: 50), CGPoint(x: 80, y: 50)])
+        let mark = Annotation(shape: .highlighter(stroke), style: Style(color: .marker, lineWidth: 10, shadow: false))
+        var document = session.document
+        document.items = [mark]
+        step(session) { session.commit(document, selecting: [mark.id], actionName: "Add") }
+        func check(_ expected: HighlightGround) throws {
+            let layer = try #require(canvas.markLayer(for: mark.id))
+            let current = try #require(session.document.item(mark.id))
+            let sampled = HighlightGround.under(current, in: session.picture, origin: .zero, scale: session.document.scale)
+            #expect(layer.ground == sampled && sampled == expected)
+            #expect(layer.compositingFilter as? String == (expected == .dark ? "screenBlendMode" : "multiplyBlendMode"))
+            let export = Pixels(try #require(AnnotationRenderer.flatten(session.document, base: session.base)))
+            #expect(expected == .dark ? export[60, 50].r > 10 : export[60, 50].r < 5)
+        }
+        try check(.dark)
+        step(session) { session.changeSettings("Width") { $0.lineWidth = 28 } }
+        try check(.light)
+        canvas.undo(nil)
+        try check(.dark)
+    }
+
     private func swatch() -> (name: String, size: CGSize) {
         (name: "a.png", size: CGSize(width: 60, height: 40))
     }
@@ -264,7 +313,7 @@ struct PictureEditingTests {
     }
 
     @Test func theLockIsRememberedForTheNextEditorAndTellsListeners() {
-        let defaults = makeDefaults()
+        let defaults = scratch.make()
         let session = makeSession(defaults: defaults)
         var heard: [AnnotationSession.Event] = []
         session.observe { heard.append($0) }
@@ -289,6 +338,98 @@ struct PictureEditingTests {
     }
 
     // MARK: Crop ratios
+
+    enum CropExit: CaseIterable { case changeTool, done, export }
+
+    @Test(arguments: CropExit.allCases)
+    func undoingResetKeepsExcludedPixelsOutOfTheRenderedCrop(exit: CropExit) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        var document = AnnotationDocument(pixelSize: CGSize(width: 200, height: 100), scale: 2)
+        document.canvas = CGRect(x: 50, y: 0, width: 100, height: 100)
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(document.imageBounds)
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 45, height: 100))
+        let image = try #require(context.makeImage())
+        let session = AnnotationSession(image: image, scale: 2, document: document, tool: .arrow, defaults: scratch.make())
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        session.tool = .crop
+        canvas.resetCrop()
+        #expect(canvas.pendingCrop == document.imageBounds)
+        canvas.undo(nil)
+        #expect(canvas.pendingCrop == document.canvas)
+        canvas.redo(nil)
+        #expect(canvas.pendingCrop == document.imageBounds)
+        canvas.undo(nil)
+        #expect(canvas.documentForImageSize.canvas == document.canvas)
+        switch exit {
+        case .changeTool: session.tool = .rectangle
+        case .done:
+            canvas.commitCrop()
+            session.leavePictureMode()
+        case .export: canvas.commitPendingEdits()
+        }
+        #expect(session.document == document && !session.hasUnkeptChanges)
+        let pixels = Pixels(try #require(AnnotationRenderer.flatten(session.document, base: image)))
+        #expect(pixels.width == 100 && pixels.height == 100)
+        #expect(pixels[5, 50].b > 245 && pixels[5, 50].r < 10)
+        #expect(!session.undoManager.canUndo && session.undoManager.canRedo)
+        canvas.redo(nil)
+        #expect(session.document.canvas == document.imageBounds)
+    }
+
+    @Test func aNewCropDraftSurvivesUndoOfOtherChanges() {
+        let session = makeSession()
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        step(session) { session.crop(to: CGRect(x: 20, y: 0, width: 160, height: 100)) }
+        step(session) {
+            session.changeAdjustments("Brightness") {
+                $0.isColorEnabled = true
+                $0.brightness = 70
+            }
+        }
+        session.tool = .crop
+        canvas.chooseCropRatio(.fixed(1, 1))
+        let draft = CGRect(x: 50, y: 0, width: 100, height: 100)
+        canvas.undo(nil)
+        #expect(canvas.pendingCrop == draft && session.cropRatio == .fixed(1, 1))
+        canvas.undo(nil)
+        #expect(canvas.pendingCrop == draft && session.cropRatio == .fixed(1, 1))
+        step(session) { canvas.commitPendingEdits() }
+        #expect(session.document.canvas == draft)
+    }
+
+    @Test func tinyNewAndResizedCropsKeepThePreviousDraftAndRatio() throws {
+        let session = makeSession()
+        let (canvas, window) = makeCanvas(session)
+        defer { window.close() }
+        session.tool = .crop
+        canvas.chooseCropRatio(.fixed(1, 1))
+        let draft = try #require(canvas.pendingCrop)
+        let dimensions = canvas.cropDimensionText
+        func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: canvas.testWindowPoint(forDocument: CGPoint(x: x, y: draft.midY)), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        // Start a new frame in the margin, then drag the right edge almost onto the left edge.
+        for (start, end) in [(10.0, 13.0), (draft.maxX, draft.minX + 3)] {
+            canvas.mouseDown(with: try event(.leftMouseDown, x: start))
+            canvas.mouseDragged(with: try event(.leftMouseDragged, x: end))
+            #expect(canvas.cropDimensionText != dimensions)
+            canvas.mouseUp(with: try event(.leftMouseUp, x: end))
+            #expect(canvas.pendingCrop == draft && canvas.cropDimensionText == dimensions)
+            #expect(session.cropRatio == .fixed(1, 1))
+        }
+        step(session) { canvas.commitPendingEdits() }
+        #expect(session.document.canvas == draft)
+    }
 
     @Test func aChosenRatioFitsThePictureAndTheCropKeepsIt() throws {
         let session = makeSession()
@@ -329,10 +470,7 @@ struct PictureEditingTests {
         session.tool = .crop
         canvas.chooseCropRatio(.fixed(16, 9))
         #expect(session.cropRatio == .fixed(16, 9) && canvas.pendingCrop != session.document.canvas)
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
+        let escape = try key("\u{1B}", keyCode: 53)
         canvas.keyDown(with: escape)
         // The frame is the whole canvas again, any shape, and the chip says Free.
         #expect(session.tool == .crop && session.cropRatio == .free)
@@ -350,10 +488,7 @@ struct PictureEditingTests {
         defer { window.close() }
         session.lockTool(.rectangle)
         #expect(session.tool == .rectangle && session.isToolLocked)
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
+        let escape = try key("\u{1B}", keyCode: 53)
         #expect(canvas.handleKey(escape))
         #expect(session.tool == .select && !session.isToolLocked)
         #expect(!canvas.handleKey(escape))
@@ -378,10 +513,7 @@ struct PictureEditingTests {
         defer { window.close() }
         let canvasBefore = session.document.canvas
         session.tool = .crop
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
+        let escape = try key("\u{1B}", keyCode: 53)
         canvas.keyDown(with: escape)
         #expect(session.tool != .crop && !session.tool.isPictureMode)
         #expect(session.document.canvas == canvasBefore && !session.undoManager.canUndo)
@@ -394,6 +526,11 @@ struct PictureEditingTests {
         #expect(session.tool != .crop && session.document.canvas == canvasBefore && !session.undoManager.canUndo)
     }
 
+    private func cropMouse(_ type: NSEvent.EventType, on canvas: AnnotationCanvasView, at point: CGPoint) throws -> NSEvent {
+        let window = try #require(canvas.window)
+        return try mouseEvent(type, at: canvas.convert(point, to: nil), in: window)
+    }
+
     /// Escape in the middle of a crop drag ends the drag with it: the frame it was making never comes back with the
     /// pointer's next move, and nothing is cropped.
     @Test func escapeDuringACropDragEndsTheDrag() throws {
@@ -402,21 +539,12 @@ struct PictureEditingTests {
         defer { window.close() }
         let canvasBefore = session.document.canvas
         session.tool = .crop
-        func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
-        canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 200, y: 150)))
+        let escape = try key("\u{1B}", keyCode: 53)
+        canvas.mouseDown(with: try cropMouse(.leftMouseDown, on: canvas, at: CGPoint(x: 200, y: 150)))
         canvas.keyDown(with: escape)
         #expect(session.tool != .crop)
-        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 260, y: 190)))
-        canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 260, y: 190)))
+        canvas.mouseDragged(with: try cropMouse(.leftMouseDragged, on: canvas, at: CGPoint(x: 260, y: 190)))
+        canvas.mouseUp(with: try cropMouse(.leftMouseUp, on: canvas, at: CGPoint(x: 260, y: 190)))
         #expect(canvas.pendingCrop == nil)
         // A tool change crops to any frame left behind.
         session.tool = .rectangle
@@ -425,34 +553,37 @@ struct PictureEditingTests {
 
     /// Escape that ends a drag in Crop, a pan as well as the frame's, brings back the controls the drag hid, as the drag's
     /// end would have: a resized frame put back keeps Crop in hand, with its controls.
-    @Test func escapeDuringACropDragBringsTheControlsBack() throws {
-        let session = makeSession()
-        let (canvas, window) = makeCanvas(session)
-        defer { window.close() }
-        session.tool = .crop
-        func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
+    @Test func escapeDuringACropDragBringsTheControlsBack() async throws {
+        weak var releasedCanvas: AnnotationCanvasView?
+        try autoreleasepool {
+            let session = makeSession()
+            let (canvas, window) = makeCanvas(session)
+            releasedCanvas = canvas
+            defer {
+                canvas.removeFromSuperview()
+                window.close()
+            }
+            session.tool = .crop
+            let escape = try key("\u{1B}", keyCode: 53)
+            canvas.mouseDown(with: try cropMouse(.leftMouseDown, on: canvas, at: CGPoint(x: 200, y: 150)))
+            canvas.mouseDragged(with: try cropMouse(.leftMouseDragged, on: canvas, at: CGPoint(x: 260, y: 190)))
+            canvas.mouseUp(with: try cropMouse(.leftMouseUp, on: canvas, at: CGPoint(x: 260, y: 190)))
+            #expect(canvas.pendingCrop != nil)
+            var refreshedWhileDragging: [Bool] = []
+            canvas.onViewportChange = { [weak canvas] in
+                if let canvas { refreshedWhileDragging.append(canvas.isDragging) }
+            }
+
+            canvas.mouseDown(with: try cropMouse(.leftMouseDown, on: canvas, at: CGPoint(x: 230, y: 170)))
+            #expect(canvas.isDragging)
+            let beforeEscape = refreshedWhileDragging.count
+            canvas.keyDown(with: escape)
+
+            #expect(session.tool == .crop && canvas.pendingCrop == session.document.canvas)
+            #expect(refreshedWhileDragging.dropFirst(beforeEscape).last == false)
         }
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
-        canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 200, y: 150)))
-        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 260, y: 190)))
-        canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 260, y: 190)))
-        #expect(canvas.pendingCrop != nil)
-        var refreshedWhileDragging: [Bool] = []
-        canvas.onViewportChange = { refreshedWhileDragging.append(canvas.isDragging) }
-
-        canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 230, y: 170)))
-        #expect(canvas.isDragging)
-        canvas.keyDown(with: escape)
-
-        #expect(session.tool == .crop && canvas.pendingCrop == session.document.canvas)
-        #expect(refreshedWhileDragging.last == false)
+        await Task.yield()
+        #expect(releasedCanvas == nil)
     }
 
     @Test func settingTheRatioTellsTheCapsuleOnce() {
@@ -546,10 +677,7 @@ struct PictureEditingTests {
         canvas.chooseCropRatio(.fixed(16, 9))
         #expect(canvas.pendingCrop != originalCanvas)
         capsule.show(kind: .crop, settings: ToolSettings(), hasSelection: false, cropRatio: session.cropRatio)
-        func findChips(_ view: NSView) -> [CapsuleChip] {
-            (view as? CapsuleChip).map { [$0] } ?? view.subviews.flatMap(findChips)
-        }
-        let cancelChip = try #require(findChips(capsule).first { $0.accessibilityLabel() == "Cancel" })
+        let cancelChip = try #require(capsuleChips(in: capsule).first { $0.accessibilityLabel() == "Cancel" })
         cancelChip.performClick(nil)
         #expect(session.tool == .arrow && session.document.canvas == originalCanvas && !session.undoManager.canUndo)
     }
@@ -561,7 +689,6 @@ struct PictureEditingTests {
         #expect(model.widthText == "1600" && model.heightText == "900" && model.scaleText == "100")
         #expect(!model.canResize)
 
-        // Typing Width updates Height, Scale, and canResize immediately.
         model.updateWidthText("800")
         #expect(model.sizing.size == CGSize(width: 800, height: 450))
         #expect(model.heightText == "450" && model.scaleText == "50")
@@ -573,16 +700,13 @@ struct PictureEditingTests {
         model.updateWidthText("0")
         #expect(!model.hasValidInput && !model.canResize)
 
-        // Typing an oversized width marks allowed = false and keeps canResize = false.
         model.updateWidthText("20000")
         #expect(!model.allowed && !model.canResize)
 
-        // Typing Scale live updates Width and Height immediately.
         model.updateScaleText("75")
         #expect(model.sizing.size == CGSize(width: 1200, height: 675))
         #expect(model.widthText == "1200" && model.heightText == "675" && model.canResize)
 
-        // Non-Retina 1× document reports isRetina = false.
         let nonRetina = ImageSizeModel(document: AnnotationDocument(pixelSize: CGSize(width: 800, height: 600), scale: 1))
         #expect(!nonRetina.isRetina)
     }

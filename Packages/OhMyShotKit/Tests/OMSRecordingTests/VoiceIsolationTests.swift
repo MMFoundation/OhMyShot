@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import Synchronization
 import Testing
 @testable import OMSRecording
 
@@ -127,6 +128,7 @@ struct VoiceIsolationTests {
         let voice = Self.voice(seconds: 3)
         let noisy = zip(voice, Self.noise(count: voice.count)).map { $0 + $1 }
         let out = try Self.isolate(noisy).out
+        try #require(out.count == noisy.count)
         let gaps = noisy.indices.filter(Self.isBetweenSyllables)
         let before = Self.decibels(ArraySlice(gaps.map { noisy[$0] }))
         let after = Self.decibels(ArraySlice(gaps.map { out[$0] }))
@@ -162,32 +164,67 @@ struct VoiceIsolationTests {
     /// The samples of an audio track of the movie at `url`, decoded, one channel at 48 kHz.
     static func decoded(track index: Int, of url: URL) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
-        let track = try await asset.loadTracks(withMediaType: .audio)[index]
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: VoiceIsolator.readingSettings)
-        reader.add(output)
-        reader.startReading()
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        try #require(tracks.indices.contains(index))
+        let track = tracks[index]
+        let settings = RecordingAudio.pcmSettings(channels: 1, sampleRate: Self.rate)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: settings)
         var samples: [Float] = []
-        while let buffer = output.copyNextSampleBuffer() {
-            if let floats = IsolatedStream.floats(of: buffer) { samples += floats }
+        try TestMedia.readSamples(of: asset, from: output) { buffer, _ in
+            samples += try #require(IsolatedStream.floats(of: buffer))
         }
         return samples
+    }
+
+    @Test(.enabled(if: VoiceIsolation.isAvailable))
+    func invalidInputAfterLatencyStopsTheWholeStream() throws {
+        let stream = IsolatedStream(isolator: try VoiceIsolator())
+        #expect(stream.isolate(TestMedia.audio(at: 0, channels: 1)) == nil)
+        #expect(stream.isolate(TestMedia.audio(at: 0.02, frames: 14_400, channels: 1)) != nil)
+        #expect(stream.problem == nil)
+        // The effect accepts only mono floats. A malformed middle buffer must not be skipped as latency.
+        #expect(stream.isolate(TestMedia.audio(at: 0.32, channels: 2)) == nil)
+        #expect(stream.problem == "could not read microphone samples")
+        #expect(stream.isolate(TestMedia.audio(at: 0.34, channels: 1)) == nil)
+        #expect(stream.finish() == nil)
+    }
+
+    @Test(.enabled(if: VoiceIsolation.isAvailable))
+    func failedMiddleOutputPreservesTheOriginalAndRemovesScratch() async throws {
+        let (url, _) = try await Self.recordedMovie(seconds: 1)
+        let scratch = TestMedia.temporaryMovie()
+        defer { [url, scratch].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let original = try Data(contentsOf: url)
+        let attempts = Mutex(0)
+        await #expect(throws: VoiceIsolation.IsolationError.renderingFailed("could not create isolated microphone samples")) {
+            _ = try await VoiceIsolation.isolate(movieAt: url, using: scratch, progress: nil) { samples, time in
+                let attempt = attempts.withLock { $0 += 1; return $0 }
+                guard attempt != 2 else { return nil }
+                return IsolatedStream.sampleBuffer(of: samples, at: time)
+            }
+        }
+        #expect(attempts.withLock { $0 } == 2)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
     }
 
     /// The microphone's track of a recording, isolated: the voice in step with the Mac's sound and where it was to within a
     /// sample or two, its noise gone, and every other track as it was, in its place.
     @Test(.enabled(if: VoiceIsolation.isAvailable)) func aRecordingsMicrophoneIsIsolatedInPlace() async throws {
-        let (url, _) = try await Self.recordedMovie(seconds: 3)
+        let (url, microphone) = try await Self.recordedMovie(seconds: 3)
         let original = url.deletingPathExtension().appendingPathExtension("original.mov")
         let scratch = url.deletingPathExtension().appendingPathExtension("voice.mov")
         defer { [url, original, scratch].forEach { try? FileManager.default.removeItem(at: $0) } }
         try FileManager.default.copyItem(at: url, to: original)
         let durationBefore = try await AVURLAsset(url: url).load(.duration)
 
-        let progress = ProgressLog()
-        #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) { progress.add($0) } == .isolated)
+        let progress = Mutex<Double?>(nil)
+        let outcome = try await VoiceIsolation.isolate(movieAt: url, using: scratch) { value in
+            progress.withLock { $0 = value }
+        }
+        #expect(outcome == .isolated)
         #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
-        #expect(progress.values.last == 1)
+        #expect(progress.withLock { $0 } == 1)
 
         let asset = AVURLAsset(url: url)
         #expect(try await asset.load(.duration) == durationBefore)
@@ -198,18 +235,19 @@ struct VoiceIsolationTests {
             channels.append(CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame ?? 0)
             #expect(abs(try await track.load(.timeRange).duration.seconds - durationBefore.seconds) < 0.05)
         }
-        #expect(channels == [2, 1])
+        try #require(channels == [2, 1])
 
         // What the Mac played is copied as it was.
         let systemBefore = try await Self.decoded(track: 0, of: original)
         let systemAfter = try await Self.decoded(track: 0, of: url)
-        #expect(systemBefore.count == systemAfter.count)
+        try #require(abs(systemBefore.count - microphone.count) < 1_100)
         #expect(systemBefore == systemAfter)
 
         // The voice is where it was.
         let before = try await Self.decoded(track: 1, of: original)
         let after = try await Self.decoded(track: 1, of: url)
-        #expect(abs(before.count - after.count) < 1_100)
+        try #require(abs(before.count - microphone.count) < 1_100)
+        try #require(abs(before.count - after.count) < 1_100)
         #expect(abs(Self.lag(of: after, against: before, within: 6_000)) <= 2)
         let gaps = before.indices.filter { Self.isBetweenSyllables($0) && $0 < after.count }
         let noiseBefore = Self.decibels(ArraySlice(gaps.map { before[$0] }))
@@ -250,19 +288,5 @@ struct VoiceIsolationTests {
         #expect(try await VoiceIsolation.isolate(movieAt: url, using: scratch) == .alreadyIsolated)
         #expect(try Data(contentsOf: url) == isolated)
         #expect(!FileManager.default.fileExists(atPath: scratch.path(percentEncoded: false)))
-    }
-}
-
-/// What a progress callback was told, in order, from any thread.
-private final class ProgressLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var reported: [Double] = []
-
-    func add(_ value: Double) {
-        lock.withLock { reported.append(value) }
-    }
-
-    var values: [Double] {
-        lock.withLock { reported }
     }
 }

@@ -11,14 +11,7 @@ extension OverlayController {
     func startAllInOneSetup(
         on display: DisplayInfo, area: CGRect, sizing: Bool = false, ratio: AspectRatio? = nil, targets: [WindowTarget] = [], restoring: Bool = false
     ) -> Bool {
-        let fitted = restoring
-            ? AreaFrame.fitted(area, in: display.frame, minimum: 1 / display.pixelsPerPoint, pixelsPerPoint: display.pixelsPerPoint)
-            : setupArea(area, on: display)
-        guard let entry = entries[display.id], var area = fitted else { return false }
-        if restoring, let ratio = options.overrides.lockedAspectRatio {
-            area = AreaFrame.framed(area, on: display, keeping: ratio, cropping: true)
-            guard !area.isEmpty else { return false }
-        }
+        guard let entry = entries[display.id], let area = setupArea(area, on: display, restoring: restoring) else { return false }
         hovered = nil
         pressedWindow = nil
         allInOneSelectedWindows = []
@@ -30,16 +23,20 @@ extension OverlayController {
             showsCopy: options.allInOne?.showsCopy ?? true, kind: sizing ? .sizing : .allInOne,
             ratio: (sizing ? ratio : nil) ?? options.overrides.lockedAspectRatio, windowFrames: targets.map(\.frame),
             annotates: sizing && purpose == .annotate,
-            defaultSelfTimerDelay: options.allInOne?.selfTimerDelay ?? 5,
+            defaultSelfTimerDelay: options.allInOneTimerPreset ?? options.allInOne?.selfTimerDelay ?? 5,
             toolbar: options.allInOne?.toolbar ?? ItemLayout()
         )
         setup.onShapeKept = { [weak self] shape in self?.keepShapeIfUnlocked(shape) }
+        setup.onWindowAdjustmentChanged = { [weak self, weak setup] in
+            guard let self, let setup, self.setup === setup else { return }
+            updateSetupWindowPreviews(in: setup)
+        }
         setup.onAreaAdjusted = { [weak self, weak setup] _ in
-            self?.allInOneCaptureWindows = []
-            self?.framed = nil
-            self?.clearAllInOneSetupSnapshots()
-            if let setup { self?.updateSecondaryWindowOutlines([], excluding: setup.display.id) }
-            setup?.setWindowSnapshotStatus(nil)
+            guard let self, let setup, self.setup === setup else { return }
+            allInOneCaptureWindows = []
+            framed = nil
+            clearAllInOneSetupSnapshots()
+            updateSecondaryWindowOutlines([], excluding: setup.display.id)
         }
         setup.codeFinder = codes
         setup.edgeTolerance = measureTolerance
@@ -90,7 +87,7 @@ extension OverlayController {
                 setup?.removeFromSuperview()
                 setUpRecording(on: display, target: area == display.frame ? .display : .area(area))
             } else if case .selfTimer(let seconds) = choice {
-                endAllInOne(.selfTimer(seconds ?? currentSelfTimerDelay), area, on: display)
+                endAllInOne(.selfTimer(seconds ?? currentSelfTimerDelay ?? options.allInOneTimerPreset), area, on: display)
             } else {
                 endAllInOne(choice, area, on: display)
             }
@@ -115,17 +112,9 @@ extension OverlayController {
         case .markUp?: startAllInOneAnnotation(on: display, area: rect, windows: targets)
         case .color?: turnToColor()
         case .selfTimer(let seconds)?:
-            endAllInOne(
-                .selfTimer(currentSelfTimerDelay ?? seconds), rect, on: display,
-                windowID: scrollingWindowID ?? (targets.count == 1 ? targets[0].id : nil),
-                targets: targets
-            )
+            endAllInOne(.selfTimer(currentSelfTimerDelay ?? seconds), rect, on: display, targets: targets)
         case let mode?:
-            endAllInOne(
-                mode, rect, on: display,
-                windowID: scrollingWindowID ?? (targets.count == 1 ? targets[0].id : nil),
-                targets: targets
-            )
+            endAllInOne(mode, rect, on: display, windowID: scrollingWindowID, targets: targets)
         case nil where marksUpChosenAreas: startAllInOneAnnotation(on: display, area: rect, windows: targets)
         case nil: startAllInOneSetup(on: display, area: rect, targets: targets)
         }
@@ -144,24 +133,7 @@ extension OverlayController {
             startAnnotating(on: display.id, area: area, windows: windows)
             return
         }
-        // When running live (freezeScreen == false), capture a fresh display frame now so the frozen backdrop matches
-        // what is on screen at the moment Mark Up is chosen; the overlay is held for it meanwhile.
-        holdForAnnotation()
-        let currentSession = session
-        let showsCursor = options.overrides.showsPointer ?? showsPointer
-        Task { [weak self] in
-            guard let self, self.isActive, self.session == currentSession else { return }
-            if let fresh = try? await self.captureOverlayDisplay(display, showsCursor: showsCursor, includingOwnWindowID: nil) {
-                guard self.isActive, self.session == currentSession else { return }
-                entry.view.show(fresh, frozen: true)
-                self.startAnnotating(on: display.id, area: area, windows: windows)
-            } else if let existing = entry.view.frame() {
-                entry.view.show(existing, frozen: true)
-                self.startAnnotating(on: display.id, area: area, windows: windows)
-            } else {
-                self.startAnnotating(on: display.id, area: area, windows: windows)
-            }
-        }
+        freezeForAnnotation(on: display, area: area, windows: windows)
     }
 
     /// Ends All-In-One with what to do with `area`: on a frozen screen, the area as it was frozen goes along.
@@ -181,7 +153,12 @@ extension OverlayController {
             captureAllInOneTextWithFocusSensitiveTargets(captureWindows, choice: choice, area: area, display: display)
             return
         }
-        let frozen = holdsStill && !((choice == .text || choice == .translate) && !captureWindows.isEmpty) ? frozenArea(area, on: [display]) : nil
+        let frozen: CapturedFrame?
+        switch choice {
+        case .selfTimer: frozen = nil
+        case .text, .translate: frozen = holdsStill && captureWindows.isEmpty ? frozenArea(area, on: [display]) : nil
+        default: frozen = holdsStill ? frozenArea(area, on: [display]) : nil
+        }
         Log.capture.notice("All-In-One \(String(describing: choice), privacy: .public) on \(NSStringFromRect(area), privacy: .public)")
         if captureWindows.isEmpty {
             end(.allInOne(choice, area, display: display, frozen: frozen), scrollingWindowID: scrollingWindowID)

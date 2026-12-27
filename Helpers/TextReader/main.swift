@@ -304,7 +304,7 @@ func straightened(_ file: URL, _ how: Straightening) -> (file: URL, original: CG
     return CGImageDestinationFinalize(destination) ? (url, image) : nil
 }
 
-/// The system's memory pressure, or what the job says to take it to be.
+/// Use the higher of the sender's pressure and the current system reading.
 func pressure(for job: Job) -> MemoryPressure {
     max(job.pressure ?? .normal, MemoryPressure.current())
 }
@@ -316,8 +316,7 @@ func picture(of job: Job) throws -> URL {
 }
 
 /// L1, with the pack beside it when it loads.
-func reading(with pack: String?, languages: [String]?) async -> (engine: any OCREngine, invalidPack: String?) {
-    let vision = pipeline(for: languages)
+func reading(with pack: String?, vision: VisionPipeline) async -> (engine: any OCREngine, invalidPack: String?) {
     guard let pack else { return (vision, nil) }
     do {
         return (PairedReading(first: vision, second: try await reader(for: pack)), nil)
@@ -420,7 +419,7 @@ for try await line in FileHandle.standardInput.bytes.lines {
         case .text:
             let file = try picture(of: job)
             let vision = pipeline(for: job.languages)
-            let primary = await reading(with: job.pack, languages: job.languages)
+            let primary = await reading(with: job.pack, vision: vision)
             var result = try await primary.engine.recognize(fileAt: file)
             var invalidPack = primary.invalidPack
             var vlmUsed = false

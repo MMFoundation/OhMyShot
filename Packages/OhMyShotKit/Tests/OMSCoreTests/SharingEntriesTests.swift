@@ -30,10 +30,14 @@ struct SharingEntriesTests {
         #expect(menu.entries(state: .idle, hasLink: false, canDelete: false) == [.upload(named: "Home"), .uploadTo([work, home])])
     }
 
-    @Test func theDefaultTargetIsTheDefaultElseTheFirst() {
+    @Test func aLostDefaultLeavesOnlyExplicitChoices() {
         #expect(UploadMenu(targets: [work, home]).defaultTarget == home)
         let other = UploadTarget(id: UUID(), name: "Other", isDefault: false)
-        #expect(UploadMenu(targets: [work, other]).defaultTarget == work)
+        for targets in [[work], [work, other]] {
+            let menu = UploadMenu(targets: targets)
+            #expect(!menu.hasDefault && menu.defaultTarget == nil)
+            #expect(menu.entries(state: .idle, hasLink: false, canDelete: false) == [.uploadTo(targets)])
+        }
         #expect(UploadMenu.upload.defaultTarget == nil)
         #expect(UploadMenu.hidden.defaultTarget == nil)
     }

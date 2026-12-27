@@ -5,22 +5,26 @@ Dark pictures are inverted first (darkfix.py): the model reads dark ink on light
 """
 import json, sys, time
 from pathlib import Path
-import torch
-from PIL import Image
-from transformers import AutoProcessor, PPFormulaNetForConditionalGeneration
 
 sys.path.insert(0, str(Path(__file__).parent))
-from usage import usage
-from darkfix import light
+from l3_corpus import formula_images
 
 model_dir, corpus, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 device = sys.argv[4] if len(sys.argv) > 4 else "cpu"
+pattern = sys.argv[5] if len(sys.argv) > 5 else "f*_*.png"
+pictures = formula_images(corpus, pattern)
+
+import torch
+from PIL import Image
+from transformers import AutoProcessor, PPFormulaNetForConditionalGeneration
+from usage import usage
+from darkfix import light
+
 torch.set_grad_enabled(False)
 processor = AutoProcessor.from_pretrained(model_dir)
 model = PPFormulaNetForConditionalGeneration.from_pretrained(model_dir, dtype=torch.float32).to(device).eval()
 preds, times, tokens = {}, {}, {}
-pattern = sys.argv[5] if len(sys.argv) > 5 else "f*_*.png"
-for png in sorted(corpus.glob(pattern)):
+for png in pictures:
     image = light(Image.open(png))
     t = time.perf_counter()
     inputs = processor(images=image, return_tensors="pt").to(device)

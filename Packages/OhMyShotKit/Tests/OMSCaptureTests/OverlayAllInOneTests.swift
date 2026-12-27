@@ -127,9 +127,7 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
 
         let setup = try #require(controller.allInOneSetup)
         let loading = setup.accessibilityValue() as? String
-        for _ in 0..<200 where setup.accessibilityValue() as? String == loading {
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        try await waitUntil(200, interval: .milliseconds(2)) { setup.accessibilityValue() as? String != loading }
         #expect(setup.accessibilityValue() as? String != loading)
         #expect(controller.pregrabbedWindow(for: target) == nil)
 
@@ -158,12 +156,7 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         let target = WindowTarget(id: 71, frame: sourceFrame, ownerName: "App", title: nil)
         let image = try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1).image
         controller.injectWindowSnapshots { sessionID, selected in
-            var confirmed = WindowTarget(
-                id: selected.id, frame: movedFrame, ownerName: selected.ownerName,
-                title: selected.title, pid: selected.pid
-            )
-            confirmed.isPopupMenu = selected.isPopupMenu
-            confirmed.isFocusSensitive = selected.isFocusSensitive
+            let confirmed = selected.with(frame: movedFrame)
             let pixels = CapturedFrame(image: image, hdrImage: nil, displayID: Self.displayB.id, frame: movedFrame)
             return WindowSnapshot(
                 sessionID: sessionID, target: confirmed, frame: pixels, pictureFrame: movedFrame,
@@ -235,7 +228,6 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         }
 
         #expect(controller.allInOneSetup?.display.id == right.id)
-        #expect(controller.allInOneSetup?.display.id != middle.id)
     }
 
     @Test func mixedPopupTextLoadsOrdinarySnapshotsAndKeepsSelectionOrder() async throws {
@@ -293,12 +285,7 @@ struct OverlayAllInOneSnapshotSetupTests: OverlayControllerTestSupport {
         let pixels = try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1)
         controller.injectWindowSnapshots { sessionID, selected in
             let frame = confirmedFrames[selected.id] ?? selected.frame
-            var target = WindowTarget(
-                id: selected.id, frame: frame, ownerName: selected.ownerName,
-                title: selected.title, pid: selected.pid
-            )
-            target.isPopupMenu = selected.isPopupMenu
-            target.isFocusSensitive = selected.isFocusSensitive
+            let target = selected.with(frame: frame)
             let image = try #require(pixels.cropped(to: frame))
             return WindowSnapshot(
                 sessionID: sessionID, target: target, frame: image, pictureFrame: frame,
@@ -542,7 +529,6 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
             return WindowSnapshot(sessionID: sessionID, target: target, frame: capture, pictureFrame: target.frame,
                                   pixelsPerPoint: 2, capturedAt: Date())
         }
-        controller.injectHoverWindows([left, far])
         let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.injectHoverWindows([left, far])
         controller.overlayView(view, didSelectWindows: [left, far], modifiers: [])
@@ -550,7 +536,7 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
         _ = setup.debugAct("return")
 
         let loading = setup.accessibilityValue() as? String
-        for _ in 0..<100 where setup.accessibilityValue() as? String == loading { try await Task.sleep(for: .milliseconds(2)) }
+        try await waitUntil(100, interval: .milliseconds(2)) { setup.accessibilityValue() as? String != loading }
         #expect(captureCount == 2)
         #expect(setup.accessibilityValue() as? String != loading)
         #expect(controller.allInOneSetup === setup)
@@ -613,8 +599,7 @@ struct OverlayAllInOneSetupFlowTests: OverlayControllerTestSupport {
 
         // Backspace clears the framed area and returns to free area selection across both displays.
         _ = setup1.debugAct("backspace")
-        #expect(controller.isActive)
-        #expect(outcomes.isEmpty)
+        expectActiveSession(controller, outcomes: outcomes)
         #expect(controller.allInOneSetup == nil)
         let viewA = try #require(controller.overlayView(for: Self.displayA.id))
         let viewB = try #require(controller.overlayView(for: Self.displayB.id))

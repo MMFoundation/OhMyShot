@@ -13,33 +13,12 @@ struct EditorReturnTests {
         PictureStore.use(URL.temporaryDirectory.appending(path: "OhMyShotKit Tests \(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory))
     }
 
-    private func makeCanvas(tool: AnnotationTool) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
-        let context = try #require(CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: try #require(context.makeImage()), scale: 1, tool: tool, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, session, window)
-    }
-
     private func returnKey(code: UInt16 = 36) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code
-        ))
+        try key("\r", keyCode: code)
     }
 
     @Test func returnCopiesAndClosesWithNothingToFinish() throws {
-        let (canvas, _, window) = try makeCanvas(tool: .arrow)
+        let (canvas, _, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow)
         defer { window.close() }
         var returned = 0
         canvas.onReturn = { returned += 1 }
@@ -50,7 +29,7 @@ struct EditorReturnTests {
 
     /// Crop's Return applies the frame and leaves Crop mode, as Done does: the window stays.
     @Test func cropKeepsItsReturn() throws {
-        let (canvas, session, window) = try makeCanvas(tool: .crop)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .crop)
         defer { window.close() }
         var returned = 0
         canvas.onReturn = { returned += 1 }
@@ -59,29 +38,34 @@ struct EditorReturnTests {
         #expect(session.tool != .crop && !session.tool.isPictureMode)
     }
 
+    @Test func theInitialCropCanChangeRatioAndMoveBeforeReturn() throws {
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .crop)
+        defer { window.close() }
+        canvas.onReturn = { Issue.record("Crop should consume Return") }
+        #expect(canvas.pendingCrop == session.document.canvas && canvas.cropDimensionText != nil)
+        canvas.chooseCropRatio(.fixed(1, 1))
+        #expect(canvas.pendingCrop == CGRect(x: 100, y: 0, width: 200, height: 200))
+        try press(canvas, in: window, from: CGPoint(x: 200, y: 100), to: CGPoint(x: 230, y: 100))
+        let moved = CGRect(x: 130, y: 0, width: 200, height: 200)
+        #expect(canvas.pendingCrop == moved)
+        canvas.keyDown(with: try returnKey())
+        #expect(session.document.canvas == moved)
+        #expect(session.tool != .crop && !session.tool.isPictureMode)
+        session.undo()
+        #expect(session.document.canvas == session.document.imageBounds)
+    }
+
     @Test func spaceDragPansAZoomedCanvasWithoutDrawingMarks() throws {
-        let (canvas, session, window) = try makeCanvas(tool: .arrow)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow)
         defer { window.close() }
         canvas.zoomIn()
         let initialFocus = try #require(canvas.viewportFocus)
-        let spaceDown = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
-        ))
+        let spaceDown = try key(" ", keyCode: 49, windowNumber: window.windowNumber)
         canvas.keyDown(with: spaceDown)
         #expect(canvas.isSpaceHeld)
-        let down = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: CGPoint(x: 200, y: 100), modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let dragged = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: CGPoint(x: 150, y: 80), modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let up = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: CGPoint(x: 150, y: 80), modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let down = try mouseEvent(.leftMouseDown, at: CGPoint(x: 200, y: 100), in: window)
+        let dragged = try mouseEvent(.leftMouseDragged, at: CGPoint(x: 150, y: 80), in: window)
+        let up = try mouseEvent(.leftMouseUp, at: CGPoint(x: 150, y: 80), in: window)
         canvas.mouseDown(with: down)
         canvas.mouseDragged(with: dragged)
         canvas.mouseUp(with: up)
@@ -97,7 +81,7 @@ struct EditorReturnTests {
     }
 
     @Test func marqueeSelectionSelectsEnclosedMarksAndSupportsShiftAdditiveSelection() throws {
-        let (canvas, session, window) = try makeCanvas(tool: .select)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .select)
         defer { window.close() }
         let first = Annotation(shape: .rectangle(Box(rect: CGRect(x: 20, y: 20, width: 30, height: 30))), style: Style())
         let second = Annotation(shape: .rectangle(Box(rect: CGRect(x: 200, y: 100, width: 40, height: 40))), style: Style())
@@ -106,18 +90,9 @@ struct EditorReturnTests {
         session.commit(document, actionName: "Add")
 
         func drag(from start: CGPoint, to end: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws {
-            let down = try #require(NSEvent.mouseEvent(
-                with: .leftMouseDown, location: canvas.convert(start, to: nil), modifierFlags: modifiers, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-            let move = try #require(NSEvent.mouseEvent(
-                with: .leftMouseDragged, location: canvas.convert(end, to: nil), modifierFlags: modifiers, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-            let up = try #require(NSEvent.mouseEvent(
-                with: .leftMouseUp, location: canvas.convert(end, to: nil), modifierFlags: modifiers, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
+            let down = try mouseEvent(.leftMouseDown, at: canvas.convert(start, to: nil), in: window, modifiers: modifiers)
+            let move = try mouseEvent(.leftMouseDragged, at: canvas.convert(end, to: nil), in: window, modifiers: modifiers)
+            let up = try mouseEvent(.leftMouseUp, at: canvas.convert(end, to: nil), in: window, modifiers: modifiers)
             canvas.mouseDown(with: down)
             canvas.mouseDragged(with: move)
             #expect(canvas.marqueeRect != nil)
@@ -133,21 +108,15 @@ struct EditorReturnTests {
     }
 
     @Test func doubleClickTextEditCommandClickSelectionEyedropperAndSmartGuides() throws {
-        let (canvas, session, window) = try makeCanvas(tool: .arrow)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow)
         defer { window.close() }
 
         // 1. Canvas color eyedropper (I key) samples capture pixel color and sets current tool color.
-        let iDown = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "i", charactersIgnoringModifiers: "i", isARepeat: false, keyCode: 34
-        ))
+        let iDown = try key("i", keyCode: 34, windowNumber: window.windowNumber)
         canvas.keyDown(with: iDown)
         #expect(canvas.isPickingColor)
         let sampled = try #require(canvas.sampleColor(at: CGPoint(x: 10, y: 10)))
-        let clickPick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: canvas.convert(CGPoint(x: 50, y: 50), to: nil), modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let clickPick = try mouseEvent(.leftMouseDown, at: canvas.convert(CGPoint(x: 50, y: 50), to: nil), in: window)
         canvas.mouseDown(with: clickPick)
         #expect(!canvas.isPickingColor)
         #expect(session.settings(for: .arrow).color == sampled)
@@ -170,15 +139,11 @@ struct EditorReturnTests {
         session.commit(doc, actionName: "Setup")
         session.select([])
 
-        let interiorViewPt = CGPoint(x: canvas.bounds.minX + 90 * (canvas.bounds.width / 800), y: canvas.bounds.minY + 80 * (canvas.bounds.height / 400))
-        let cmdDown = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: canvas.convert(interiorViewPt, to: nil), modifierFlags: .command, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let cmdUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: canvas.convert(interiorViewPt, to: nil), modifierFlags: .command, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let interior = CGPoint(x: 90, y: 80)
+        try #require(!filledBox.contains(interior, tolerance: 5 / canvas.zoom, scale: doc.scale, interior: false))
+        let click = canvas.testWindowPoint(forDocument: interior)
+        let cmdDown = try mouseEvent(.leftMouseDown, at: click, in: window, modifiers: .command)
+        let cmdUp = try mouseEvent(.leftMouseUp, at: click, in: window, modifiers: .command)
         canvas.mouseDown(with: cmdDown)
         canvas.mouseUp(with: cmdUp)
         #expect(session.selection == [filledBox.id])
@@ -187,20 +152,11 @@ struct EditorReturnTests {
         // Click on the top edge at x = 215 (between the topLeft handle at 200 and top handle at 230) so it moves rather than reshapes.
         session.tool = .select
         session.select([targetBox.id])
-        let edgePt = canvas.windowPoint(forDocument: CGPoint(x: 215, y: 40))
-        let nearTopPt = canvas.windowPoint(forDocument: CGPoint(x: 215, y: 41))
-        let moveDown = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: edgePt, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let moveDrag = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: nearTopPt, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let moveUp = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp, location: nearTopPt, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let edgePt = canvas.testWindowPoint(forDocument: CGPoint(x: 215, y: 40))
+        let nearTopPt = canvas.testWindowPoint(forDocument: CGPoint(x: 215, y: 41))
+        let moveDown = try mouseEvent(.leftMouseDown, at: edgePt, in: window)
+        let moveDrag = try mouseEvent(.leftMouseDragged, at: nearTopPt, in: window)
+        let moveUp = try mouseEvent(.leftMouseUp, at: nearTopPt, in: window)
         canvas.mouseDown(with: moveDown)
         canvas.mouseDragged(with: moveDrag)
         #expect(!canvas.alignmentGuides.isEmpty)
@@ -209,11 +165,8 @@ struct EditorReturnTests {
 
         // 4. Double-clicking `textMark` while `.pen` is selected enters inline text editing directly.
         session.tool = .pen
-        let textPt = canvas.windowPoint(forDocument: CGPoint(x: 310, y: 130))
-        let doubleClick = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: textPt, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1
-        ))
+        let textPt = canvas.testWindowPoint(forDocument: CGPoint(x: 310, y: 130))
+        let doubleClick = try mouseEvent(.leftMouseDown, at: textPt, in: window, clickCount: 2)
         canvas.mouseDown(with: doubleClick)
         #expect(canvas.isEditingText)
     }
@@ -225,14 +178,11 @@ struct EditorReturnTests {
     }
 
     @Test func eyedropperReturnCancelsSupportsBackgroundRejectsNonColorToolsAndSamplesPlacedImages() throws {
-        let (canvas, session, window) = try makeCanvas(tool: .arrow)
+        let (canvas, session, window) = try makeEditorCanvas(defaults: scratch.make(), tool: .arrow)
         defer { window.close() }
         var returned = 0
         canvas.onReturn = { returned += 1 }
-        let iKey = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "i", charactersIgnoringModifiers: "i", isARepeat: false, keyCode: 34
-        ))
+        let iKey = try key("i", keyCode: 34, windowNumber: window.windowNumber)
 
         // Return cancels an active eyedropper instead of copying and closing.
         canvas.keyDown(with: iKey)
@@ -275,10 +225,7 @@ struct EditorReturnTests {
         session.tool = .background
         canvas.keyDown(with: iKey)
         #expect(canvas.isPickingColor)
-        let clickGreen = try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: canvas.windowPoint(forDocument: CGPoint(x: 100, y: 100)), modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let clickGreen = try mouseEvent(.leftMouseDown, at: canvas.testWindowPoint(forDocument: CGPoint(x: 100, y: 100)), in: window)
         canvas.mouseDown(with: clickGreen)
         #expect(!canvas.isPickingColor)
         guard case .color(let backdropColor) = session.document.backdrop?.fill else {

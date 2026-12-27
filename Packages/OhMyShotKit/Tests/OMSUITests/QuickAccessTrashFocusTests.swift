@@ -74,18 +74,7 @@ extension QuickAccessWindowTests.QuickAccessTrashFocusTests {
             actions.preferences = { QuickAccessPreferences(size: .small, closesAfterAction: false) }
         }) { cards, make in
             defer { cards.dismissAll() }
-            cards.maximumCards = 5
-            let captures = try (1...7).map {
-                try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100)
-            }
-            captures.forEach(cards.add)
-            let visibleIDs = [captures[0].id, captures[1].id, captures[3].id, captures[5].id, captures[6].id]
-            let overflowIDs = [captures[2].id, captures[4].id]
-            #expect(cards.selectOverflowItem(captures[0].id))
-            #expect(cards.selectOverflowItem(captures[1].id))
-            #expect(cards.selectOverflowItem(captures[3].id))
-            #expect(cards.visibleItems.map(\.id) == visibleIDs)
-            #expect(cards.overflowItems.map(\.id) == overflowIDs)
+            let (captures, visibleIDs, overflowIDs) = try make.promotedStack(in: cards)
 
             let focused = captures[3]
             let neighbor = captures[5]

@@ -8,6 +8,8 @@ import Testing
 
 @MainActor
 struct InPlaceAnnotationTests {
+    private let scratch = ScratchDefaults()
+
     /// A display's frozen frame: 400 × 300 points at 2×, white with a black block at (100, 50) pt.
     private func frame() -> CGImage {
         let context = CGContext(
@@ -22,11 +24,17 @@ struct InPlaceAnnotationTests {
         return context.makeImage()!
     }
 
-    private func view(selection: CGRect = CGRect(x: 80, y: 40, width: 100, height: 60)) -> InPlaceAnnotationView {
-        InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: selection,
-            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
+    private func view(
+        selection: CGRect = CGRect(x: 80, y: 40, width: 100, height: 60),
+        actions: InPlaceAnnotationView.Actions = .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
+    ) -> InPlaceAnnotationView {
+        let defaults = scratch.make()
+        let annotator = InPlaceAnnotationView(
+            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: selection, actions: actions,
+            toolPreferences: EditorToolPreferences(defaults: defaults)
         )
+        annotator.canvas.shortcuts = EditorShortcuts(defaults: defaults)
+        return annotator
     }
 
     @Test func theSelectionIsTheCanvasInWholePixels() {
@@ -47,43 +55,124 @@ struct InPlaceAnnotationTests {
         #expect(annotator.canvas.pictureFrame == annotator.canvas.bounds)
     }
 
+    @Test(arguments: [false, true])
+    func escapeThroughTheCanvasCancelsTheWholeFrameDrag(moved: Bool) async throws {
+        let annotator = view()
+        let window = mountInPlace(annotator)
+        defer { window.close() }
+        annotator.session.tool = .select
+        var loupe: CGPoint?
+        annotator.onEdgeDrag = { loupe = $0 }
+        annotator.codeFinder = CodeFinder(isOn: { true }, find: { _ in
+            [FoundCode(payload: "frame", isMatrix: true, box: CGRect(x: 20, y: 10, width: 40, height: 40))]
+        })
+        annotator.begin()
+        let before = annotator.selectionRect
+        func event(_ type: NSEvent.EventType, offset: CGFloat) throws -> NSEvent {
+            let point = CGPoint(x: before.maxX + offset, y: before.midY)
+            return try #require(NSEvent.mouseEvent(
+                with: type, location: annotator.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        annotator.mouseDown(with: try event(.leftMouseDown, offset: 0))
+        if moved {
+            annotator.mouseDragged(with: try event(.leftMouseDragged, offset: 25))
+            #expect(annotator.selectionRect != before)
+        }
+        #expect(annotator.session.isInLiveChange && loupe != nil && annotator.toolbar.isHidden)
+        #expect(window.firstResponder === annotator.canvas)
+        try annotator.pressKey("\u{1b}", keyCode: 53)
+        #expect(!annotator.session.isInLiveChange && loupe == nil && !annotator.toolbar.isHidden)
+        #expect(annotator.selectionRect == before)
+        annotator.mouseDragged(with: try event(.leftMouseDragged, offset: 50))
+        annotator.mouseUp(with: try event(.leftMouseUp, offset: 50))
+        #expect(annotator.selectionRect == before && loupe == nil)
+        #expect(!annotator.session.undoManager.canUndo)
+        for _ in 0..<100 where annotator.codeChips.shownPayloads.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(annotator.codeChips.shownPayloads == ["frame"] && !annotator.codeChips.isHidden)
+    }
+
     @Test func theResultIsTheSelectionWithItsMarksMovedIntoIt() throws {
         let annotator = view()
-        var document = annotator.session.document
-        document.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
-        annotator.session.commit(document, actionName: "Add")
+        annotator.commitRectangle()
         let result = try #require(annotator.result())
-        #expect(result.capture.width == 200 && result.capture.height == 120)
+        try #require(result.capture.width == 200 && result.capture.height == 120)
         #expect(result.document.pixelSize == CGSize(width: 200, height: 120))
         #expect(result.document.canvas == CGRect(x: 0, y: 0, width: 200, height: 120))
         guard case .rectangle(let box) = result.document.items.first?.shape else { Issue.record("no rectangle"); return }
         #expect(box.rect == CGRect(x: 10, y: 10, width: 20, height: 20))
         // The black block at (100, 50) pt is (40, 20) px into the selection.
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(result.capture, in: CGRect(x: -45, y: -(120 - 1 - 25), width: 200, height: 120))
-        #expect(pixel[0] < 10 && pixel[3] == 255)
+        let pixel = Pixels(result.capture)[45, 25]
+        #expect(pixel.r < 10 && pixel.a == 255)
     }
 
     @Test func openingInTheEditorWithoutTheToolbarKeepsTheMarks() throws {
         var opened: [InPlaceAnnotationView.Result] = [], others = 0
-        let annotator = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
-            actions: .init(copy: { _ in others += 1 }, save: { _ in others += 1 }, openInEditor: { opened.append($0) }, cancel: { others += 1 })
-        )
+        let annotator = view(actions: .init(
+            copy: { _ in others += 1 }, save: { _ in others += 1 }, openInEditor: { opened.append($0) }, cancel: { others += 1 }
+        ))
         #expect(!annotator.hasMarks)
-        var document = annotator.session.document
-        document.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
-        annotator.session.commit(document, actionName: "Add")
+        annotator.commitRectangle()
         #expect(annotator.hasMarks)
         // As a display change finishes it: once, into the editor, with the marks; never copied, saved, or thrown away.
-        annotator.openInEditorIfMarked()
-        annotator.openInEditorIfMarked()
+        #expect(annotator.openInEditorIfMarked())
+        #expect(annotator.openInEditorIfMarked())
         let result = try #require(opened.first)
         #expect(opened.count == 1)
         #expect(others == 0)
         #expect(result.document.items.count == 1)
         #expect(result.area == CGRect(x: 80, y: 40, width: 100, height: 60))
+    }
+
+    @Test func failedEditorHandoffLeavesMarksEditableForRetry() {
+        var opened = 0
+        let view = self.view(actions: .init(
+            copy: { _ in }, save: { _ in }, openInEditor: { opened += $0.document.items.count },
+            cancel: { Issue.record("Interrupted handoff discarded the capture") }
+        ))
+        var document = view.session.document
+        let original = document.canvas
+        document.canvas = original.offsetBy(dx: 1000, dy: 0)
+        document.items = [Annotation(shape: .rectangle(Box(rect: original)), style: Style())]
+        view.session.commit(document, actionName: "Draw")
+        #expect(!view.openInEditorIfMarked())
+        #expect(opened == 0 && view.hasMarks)
+        document.canvas = original
+        view.session.commit(document, actionName: "Restore selection")
+        #expect(view.openInEditorIfMarked())
+        #expect(opened == 1)
+    }
+
+    @Test func quittingRequiresAnExplicitChoiceAndWaitsForTheNamePrompt() async {
+        var prompts = 0, saves = 0, discards = 0
+        var actions = InPlaceAnnotationView.Actions(
+            copy: { _ in }, save: { _ in Issue.record("Missing name prompt") },
+            openInEditor: { _ in }, cancel: { discards += 1 }
+        )
+        actions.prepareSave = { result, _ in
+            await Task.yield()
+            prompts += 1
+            guard prompts > 1 else { return nil }
+            return { saves += result.document.items.count }
+        }
+        func marked() -> InPlaceAnnotationView {
+            let view = self.view(actions: actions)
+            view.commitRectangle(view.session.document.canvas, actionName: "Draw")
+            return view
+        }
+        let view = marked()
+        #expect(await !view.finishBeforeQuitting { .cancel })
+        #expect(view.hasMarks && discards == 0 && prompts == 0)
+        #expect(await !view.finishBeforeQuitting { .save })
+        #expect(view.hasMarks && saves == 0 && prompts == 1)
+        view.canvas.save(nil)
+        #expect(await view.finishBeforeQuitting { Issue.record("Duplicate prompt"); return .discard })
+        #expect(saves == 1 && prompts == 2 && discards == 0)
+        #expect(await marked().finishBeforeQuitting { .discard })
+        #expect(discards == 1)
     }
 
     @Test func cancellingTheNameKeepsTheSameCanvasAndUndoStepsUntilOneConfirmedSave() async throws {
@@ -96,12 +185,9 @@ struct InPlaceAnnotationTests {
             if prompts == 1 { return nil }
             return { delivered.append(result) }
         }
-        let view = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
-        )
-        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
-        window.contentView = view
+        let view = self.view(actions: actions)
+        let window = mountInPlace(view)
+        defer { window.close() }
         window.makeFirstResponder(view.canvas)
         let session = view.session
         // Two drags are separate AppKit events. These two synthetic draws otherwise share one run-loop event.
@@ -142,13 +228,8 @@ struct InPlaceAnnotationTests {
             await withCheckedContinuation { resume = $0 }
             return { others += 1 }
         }
-        let view = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
-        )
-        var doc = view.session.document
-        doc.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
-        view.session.commit(doc, actionName: "Draw")
+        let view = self.view(actions: actions)
+        view.commitRectangle(actionName: "Draw")
         view.canvas.save(nil)
         let task = try #require(view.preparingSave)
         let deadline = ContinuousClock.now + .seconds(5)
@@ -168,17 +249,9 @@ struct InPlaceAnnotationTests {
             openInEditor: { _ in Issue.record("Unexpected editor") }, cancel: { discarded += 1 }
         )
         actions.prepareSave = { _, _ in nil }
-        let view = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300),
-            selection: CGRect(x: 80, y: 40, width: 100, height: 60), actions: actions
-        )
-        var doc = view.session.document
-        doc.items = [Annotation(shape: .rectangle(Box(rect: CGRect(x: 170, y: 90, width: 20, height: 20))), style: Style())]
-        view.session.commit(doc, actionName: "Draw")
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ))
+        let view = self.view(actions: actions)
+        view.commitRectangle(actionName: "Draw")
+        let escape = try key("\u{1b}", keyCode: 53)
         view.toolbar.onAction?(.cancel)
         view.canvas.save(nil)
         view.keyDown(with: escape)
@@ -192,10 +265,9 @@ struct InPlaceAnnotationTests {
 
     @Test func aDisplayChangeWithOnlyAnEmptyTextMarkKeepsNothing() {
         var actions = 0
-        let annotator = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
-            actions: .init(copy: { _ in actions += 1 }, save: { _ in actions += 1 }, openInEditor: { _ in actions += 1 }, cancel: { actions += 1 })
-        )
+        let annotator = view(actions: .init(
+            copy: { _ in actions += 1 }, save: { _ in actions += 1 }, openInEditor: { _ in actions += 1 }, cancel: { actions += 1 }
+        ))
         // A click with Text: an empty mark, its caret waiting.
         let blank = Annotation(shape: .text(TextBlock(origin: CGPoint(x: 170, y: 90), string: "", fontSize: 20, look: .label)), style: Style())
         annotator.session.beginLiveChange()
@@ -246,22 +318,15 @@ struct InPlaceAnnotationTests {
 
     @Test func picturesModesAreNotOfferedInPlace() throws {
         let annotator = view()
-        #expect(!AnnotationCanvasView.inPlaceTools.contains(.crop) && !AnnotationCanvasView.inPlaceTools.contains(.background))
         // The toolbar offers the same tools, grouped as the rail groups them.
         #expect(InPlaceToolbar.toolGroups == [
             [.select], [.arrow, .line, .rectangle, .ellipse, .pen, .highlighter, .highlightBox], [.text, .counter], [.redact, .spotlight, .magnifier],
         ])
         #expect(Array(InPlaceToolbar.toolGroups.joined()) == AnnotationCanvasView.inPlaceTools)
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8
-        ))
+        let event = try key("c", keyCode: 8)
         annotator.canvas.keyDown(with: event)
         #expect(annotator.session.tool == .select)
-        let arrow = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0
-        ))
+        let arrow = try key("a", keyCode: 0)
         annotator.canvas.keyDown(with: arrow)
         #expect(annotator.session.tool == .arrow)
     }
@@ -276,60 +341,51 @@ struct InPlaceAnnotationTests {
 
     @Test func toolbarIncludesSelectAndProtectsMarksFromAccidentalSelectionMove() throws {
         let annotator = view()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let window = mountInPlace(annotator)
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
         annotator.begin()
         #expect(annotator.toolbar.hasSelectChip)
         #expect(annotator.toolbar.selectedTool == .select)
 
         // With no marks yet, dragging inside moves the capture selection.
-        annotator.simulateDrag(from: CGPoint(x: 120, y: 60), to: CGPoint(x: 140, y: 70))
+        try annotator.dragInPlace(from: CGPoint(x: 120, y: 60), to: CGPoint(x: 140, y: 70))
         #expect(annotator.selectionRect == CGRect(x: 100, y: 50, width: 100, height: 60))
 
         // Add a mark inside the selection (in document pixels, scale = 2 -> selection is 200..400 x 100..220).
-        let mark = Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())
-        var document = annotator.session.document
-        document.items = [mark]
-        annotator.session.commit(document, actionName: "Add")
+        let mark = annotator.commitRectangle(CGRect(x: 250, y: 140, width: 30, height: 30))
         annotator.session.tool = .select
 
         // Now dragging on empty space inside the selection (clear of the 12 pt corner handles) marquee-selects the mark
         // instead of shifting the selection rect!
         let beforeRect = annotator.selectionRect
-        annotator.simulateDrag(from: CGPoint(x: 118, y: 65), to: CGPoint(x: 155, y: 95))
+        try annotator.dragInPlace(from: CGPoint(x: 118, y: 65), to: CGPoint(x: 155, y: 95))
         #expect(annotator.selectionRect == beforeRect)
         #expect(annotator.session.selection == [mark.id])
 
         // Holding Space while dragging inside moves the selection rect even when marks exist.
-        annotator.simulateKey(" ", keyCode: 49)
-        annotator.simulateDrag(from: CGPoint(x: 150, y: 80), to: CGPoint(x: 170, y: 90))
+        try annotator.pressKey(" ", keyCode: 49)
+        try annotator.dragInPlace(from: CGPoint(x: 150, y: 80), to: CGPoint(x: 170, y: 90))
         #expect(annotator.selectionRect == beforeRect.offsetBy(dx: 20, dy: 10))
         #expect(annotator.placementZone == .below)
 
         // Moving the selection near the bottom of the display transitions `placementZone` to `.above`.
-        annotator.simulateKey(" ", keyCode: 49)
-        annotator.simulateDrag(from: CGPoint(x: 170, y: 90), to: CGPoint(x: 170, y: 260))
+        try annotator.pressKey(" ", keyCode: 49)
+        try annotator.dragInPlace(from: CGPoint(x: 170, y: 90), to: CGPoint(x: 170, y: 260))
         #expect(annotator.placementZone == .above)
     }
 
     /// An edge taken hold of a little way from the frame moves with the pointer, keeping that distance, and the
     /// magnifier follows the pixel just inside it until the drag ends.
-    @Test func aDraggedEdgeKeepsWhereItWasTakenHoldOf() {
+    @Test func aDraggedEdgeKeepsWhereItWasTakenHoldOf() throws {
         let annotator = view()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let window = mountInPlace(annotator)
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
         annotator.begin()
         var lens: [CGPoint?] = []
         annotator.onEdgeDrag = { lens.append($0) }
 
         // The selection is 80…180 × 40…100 pt; pressed 4 pt inside its right edge and dragged 24 pt right.
-        annotator.simulateDrag(from: CGPoint(x: 176, y: 70), to: CGPoint(x: 200, y: 70))
+        try annotator.dragInPlace(from: CGPoint(x: 176, y: 70), to: CGPoint(x: 200, y: 70))
         #expect(annotator.selectionRect == CGRect(x: 80, y: 40, width: 124, height: 60))
         // At 2× a pixel is half a point: the lens sits a quarter point inside the edge, across from the pointer.
         #expect(lens.first == CGPoint(x: 179.75, y: 70))
@@ -339,36 +395,121 @@ struct InPlaceAnnotationTests {
 
     /// Where the selection meets the display's edge its line is drawn stepped in: the line is what is held, so it stays
     /// under the pointer from the first move.
-    @Test func anEdgeAtTheDisplaysEdgeIsHeldByItsDrawnLine() {
+    @Test func anEdgeAtTheDisplaysEdgeIsHeldByItsDrawnLine() throws {
         let annotator = view(selection: CGRect(x: 300, y: 40, width: 100, height: 60))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let window = mountInPlace(annotator)
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
         annotator.begin()
         let line = SelectionChromeView.drawnFrame(for: annotator.selectionRect, in: annotator.bounds)
         #expect(line.maxX == 400 - SelectionChromeView.reach)
         // Pressed on the drawn line and moved 2 pt in: the edge lands under the pointer.
-        annotator.simulateDrag(from: CGPoint(x: line.maxX, y: 70), to: CGPoint(x: line.maxX - 2, y: 70), steps: 2)
+        try annotator.dragInPlace(from: CGPoint(x: line.maxX, y: 70), to: CGPoint(x: line.maxX - 2, y: 70), steps: 2)
         #expect(annotator.selectionRect.maxX == line.maxX - 2)
+    }
+
+    @Test(arguments: [640, 720, 1100])
+    func accessoriesKeepEveryControlReachableInAllPlacements(width: Int) throws {
+        var actions = InPlaceAnnotationView.Actions(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
+        actions.pin = { _ in }
+        actions.upload = { _ in }
+        let saved = SavedColors(defaults: scratch.make())
+        for index in 0..<SavedColors.limit { saved.add(RGBA(red: Double(index) / 12, green: 0.4, blue: 0.3)) }
+        let host = CGRect(x: 0, y: 0, width: width, height: 460)
+        let placements: [(InPlaceAnnotationView.PlacementZone, CGRect)] = [
+            (.below, CGRect(x: 40, y: 30, width: 100, height: 60)),
+            (.above, CGRect(x: width - 110, y: 370, width: 100, height: 60)),
+            (.inside, host),
+        ]
+        for (zone, rect) in placements {
+            let view = InPlaceAnnotationView(
+                frame: try whiteCapture(width: width, height: 460), scale: 1, size: host.size, selection: rect, actions: actions,
+                toolPreferences: EditorToolPreferences(defaults: scratch.make()), areaBackground: BackdropPreset(name: "Test", backdrop: Backdrop())
+            )
+            view.capsule.savedColors = saved
+            view.session.tool = .arrow
+            let window = mountInPlace(view)
+            defer { window.close() }
+            #expect(view.placementZone == zone)
+            let bar = try #require(view.toolbar.enclosingScrollView)
+            let pill = try #require(view.capsule.enclosingScrollView)
+            #expect(!bar.frame.intersects(pill.frame))
+            #expect(bar.hasHorizontalScroller == (width < 1000))
+            let chips = buttons(in: view.toolbar).compactMap { $0 as? RailChip }
+            #expect(chips.count == InPlaceToolbar.toolGroups.joined().count + InPlaceToolbar.Action.allCases.count)
+            for viewport in [bar, pill] {
+                let row = try #require(viewport.documentView)
+                #expect(host.insetBy(dx: 8, dy: 8).contains(viewport.frame))
+                #expect(viewport.contentSize.height >= row.fittingSize.height)
+                #expect(viewport.hasHorizontalScroller == (row.fittingSize.width > host.width - 16))
+                let controls = buttons(in: row)
+                try #require(!controls.isEmpty)
+                for button in controls where !button.isHidden {
+                    button.scrollToVisible(button.bounds)
+                    #expect(viewport.frame.contains(button.convert(button.bounds, to: view)))
+                }
+            }
+        }
+    }
+
+    private func dragFrame(_ view: InPlaceAnnotationView, from start: CGPoint, to end: CGPoint, shift: Bool) throws {
+        let window = try #require(view.window)
+        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+            try mouseEvent(type, at: view.convert(point, to: nil), in: window, modifiers: shift ? .shift : [])
+        }
+        view.mouseDown(with: try event(.leftMouseDown, at: start))
+        view.mouseDragged(with: try event(.leftMouseDragged, at: end))
+        view.mouseUp(with: try event(.leftMouseUp, at: end))
+    }
+
+    @Test(arguments: [20, 380], [50, 250])
+    func shiftDragAgainstEitherSideKeepsASquareInEveryQuadrant(x: Int, y: Int) throws {
+        let view = view(selection: CGRect(x: 160, y: 120, width: 80, height: 60))
+        let window = mountInPlace(view)
+        defer { window.close() }
+        let start = CGPoint(x: x, y: y)
+        let end = CGPoint(x: x == 20 ? 10 : 390, y: 150)
+        try dragFrame(view, from: start, to: end, shift: true)
+        #expect(view.selectionRect == CGRect(x: x == 20 ? 0 : 380, y: y == 50 ? 50 : 230, width: 20, height: 20))
+        view.session.undo()
+        try dragFrame(view, from: start, to: end, shift: false)
+        #expect(view.selectionRect == Geometry.rect(from: start, to: end, square: false))
+    }
+
+    @Test func tooLittleRoomForASquareKeepsTheOriginalSelection() throws {
+        let view = view()
+        let window = mountInPlace(view)
+        defer { window.close() }
+        let original = view.selectionRect
+        try dragFrame(view, from: CGPoint(x: 395, y: 40), to: CGPoint(x: 400, y: 140), shift: true)
+        #expect(view.selectionRect == original && !view.session.undoManager.canUndo)
+    }
+
+    @Test func shiftResizingKeepsTheOppositeCornerAndProportionsEvenAfterCrossingIt() throws {
+        let rect = CGRect(x: 300, y: 70, width: 60, height: 30)
+        let view = view(selection: rect)
+        let window = mountInPlace(view)
+        defer { window.close() }
+        try dragFrame(view, from: CGPoint(x: 360, y: 100), to: CGPoint(x: 330, y: 180), shift: true)
+        #expect(view.selectionRect == CGRect(x: 300, y: 70, width: 100, height: 50))
+        view.session.undo()
+        try dragFrame(view, from: rect.origin, to: CGPoint(x: 395, y: 240), shift: true)
+        #expect(view.selectionRect == CGRect(x: 360, y: 100, width: 40, height: 20))
+        view.session.undo()
+        try dragFrame(view, from: rect.origin, to: CGPoint(x: 395, y: 240), shift: false)
+        #expect(view.selectionRect == CGRect(x: 360, y: 100, width: 35, height: 140))
     }
 
     /// A right-click away from the marks backs out one step, as Escape does, but never cancels with marks drawn.
     @Test func aRightClickBacksOutAStepAndKeepsTheMarks() {
         var cancelled = false
-        let annotator = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
-            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true })
-        )
+        let annotator = view(actions: .init(
+            copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: { cancelled = true }
+        ))
         annotator.session.tool = .counter
         annotator.backOut()
         #expect(annotator.session.tool == .select)
 
-        let mark = Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())
-        var document = annotator.session.document
-        document.items = [mark]
-        annotator.session.commit(document, actionName: "Add")
+        let mark = annotator.commitRectangle(CGRect(x: 250, y: 140, width: 30, height: 30))
         annotator.session.select([mark.id])
         annotator.backOut()
         #expect(annotator.session.selection.isEmpty)
@@ -395,7 +536,7 @@ struct InPlaceAnnotationTests {
         #expect(annotator.codeChips.shownPayloads == ["https://example.com"])
         // The selection's canvas starts at (160, 80) pixels at 2×: the code lies at (90, 45) points, 20 across, and
         // its chip stands half over its top-right corner.
-        let chip = try #require(annotator.codeChips.debugChipFrames.first)
+        let chip = try #require(annotator.codeChips.subviews.compactMap { $0 as? NSButton }.first).frame
         #expect(chip.midX == 110 && chip.midY == 45)
         #expect(!annotator.codeChips.isHidden)
         annotator.session.tool = .pen
@@ -414,11 +555,8 @@ struct InPlaceAnnotationTests {
     /// again); over marks a card offers to copy the code but not to open its page, which would end the capture.
     @Test func aCodesCardHasTheKeysWhileOpenAndOffersNoLinkOverMarks() async throws {
         let annotator = view()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let window = mountInPlace(annotator)
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
         annotator.codeFinder = CodeFinder(isOn: { true }, find: { _ in
             [FoundCode(payload: "https://example.com", isMatrix: true, box: CGRect(x: 20, y: 10, width: 40, height: 40))]
         })
@@ -426,48 +564,43 @@ struct InPlaceAnnotationTests {
         for _ in 0..<100 where annotator.codeChips.shownPayloads.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
-        annotator.simulateKey("q", keyCode: 12)
-        #expect(annotator.codeChips.isShowingCard && annotator.codeChips.debugCardOffersOpen)
+        try annotator.pressKey("q", keyCode: 12)
+        #expect(annotator.codeChips.isShowingCard)
+        let actions = buttons(in: annotator.codeChips).map(\.title)
+        #expect(actions.contains(CodeChipWording.copy) && actions.contains(CodeChipWording.openLink))
         #expect(window.firstResponder is NSButton)
-        annotator.simulateKey("\u{1b}", keyCode: 53)
+        try annotator.pressKey("\u{1b}", keyCode: 53)
         #expect(!annotator.codeChips.isShowingCard)
         #expect(window.firstResponder === annotator.canvas)
 
-        let mark = Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())
-        var document = annotator.session.document
-        document.items = [mark]
-        annotator.session.commit(document, actionName: "Add")
-        annotator.simulateKey("q", keyCode: 12)
-        #expect(annotator.codeChips.isShowingCard && !annotator.codeChips.debugCardOffersOpen)
+        annotator.commitRectangle(CGRect(x: 250, y: 140, width: 30, height: 30))
+        try annotator.pressKey("q", keyCode: 12)
+        #expect(annotator.codeChips.isShowingCard)
+        let remaining = buttons(in: annotator.codeChips).map(\.title)
+        #expect(remaining.contains(CodeChipWording.copy) && !remaining.contains(CodeChipWording.openLink))
     }
 
-    @Test func blankDoubleClickDoesNotCopyWithMarksAndCommandEOpensInEditor() {
+    @Test func blankDoubleClickDoesNotCopyWithMarksAndCommandEOpensInEditor() throws {
         var copied = 0
         var opened = 0
-        let annotator = InPlaceAnnotationView(
-            frame: frame(), scale: 2, size: CGSize(width: 400, height: 300), selection: CGRect(x: 80, y: 40, width: 100, height: 60),
-            actions: .init(copy: { _ in copied += 1 }, save: { _ in }, openInEditor: { _ in opened += 1 }, cancel: {})
-        )
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = annotator
+        let annotator = view(actions: .init(
+            copy: { _ in copied += 1 }, save: { _ in }, openInEditor: { _ in opened += 1 }, cancel: {}
+        ))
+        let window = mountInPlace(annotator)
         defer { window.close() }
-        annotator.layoutSubtreeIfNeeded()
         annotator.begin()
 
         // Add a mark so the session has annotations to protect.
-        let mark = Annotation(shape: .rectangle(Box(rect: CGRect(x: 250, y: 140, width: 30, height: 30))), style: Style())
-        var document = annotator.session.document
-        document.items = [mark]
-        annotator.session.commit(document, actionName: "Add")
+        annotator.commitRectangle(CGRect(x: 250, y: 140, width: 30, height: 30))
         annotator.session.tool = .select
 
         // Double-clicking blank canvas with marks drawn must not close & copy.
-        annotator.simulateDrag(from: CGPoint(x: 95, y: 55), to: CGPoint(x: 95, y: 55), steps: 1, clickCount: 2)
+        try annotator.dragInPlace(from: CGPoint(x: 95, y: 55), to: CGPoint(x: 95, y: 55), steps: 1, clickCount: 2)
         #expect(copied == 0)
 
         // ⌘E opens the marked selection in the editor.
-        annotator.simulateKey("e", keyCode: 14, modifiers: .command)
+        let open = try key("e", keyCode: 14, modifiers: .command, windowNumber: window.windowNumber)
+        #expect(window.performKeyEquivalent(with: open))
         #expect(opened == 1)
     }
 }

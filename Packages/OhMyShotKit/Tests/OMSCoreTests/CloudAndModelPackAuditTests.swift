@@ -5,6 +5,12 @@ import Foundation
 import Synchronization
 import Testing
 
+// Queuing and cancelling must be serialized, but need not compete with unrelated UI tests for the main actor.
+@globalActor
+private actor AdmissionTestActor {
+    static let shared = AdmissionTestActor()
+}
+
 struct CloudAndModelPackAuditTests {
     private func directory() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OMS-Audit-" + UUID().uuidString, directoryHint: .isDirectory)
@@ -14,11 +20,8 @@ struct CloudAndModelPackAuditTests {
 
     @MainActor
     @Test func credentialsAndAutomaticSendingFollowTheNormalizedOrigin() async throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let secrets = InMemorySecretStore()
-        let store = CloudModelStore(defaults: defaults, secrets: secrets)
+        let (store, defaults, secrets, cleanup) = try makeCloudStore(prefix: "")
+        defer { cleanup() }
         store.choose(.other)
         var model = try #require(store.model)
         model.address = "https://A.example/v1"
@@ -65,7 +68,7 @@ struct CloudAndModelPackAuditTests {
         guard model.needsKey else { return }
         let host = try #require(model.host)
         CloudStubProtocol.install(host: host, .init(status: 401, body: "unexpected request"))
-        let reader = CloudReader(secrets: secrets, resources: ActiveResources(), sessionConfiguration: CloudStubProtocol.configuration)
+        let reader = CloudStubProtocol.reader(secrets, ActiveResources())
         let picture = try #require(CloudReader.testPicture())
         await #expect(throws: CloudReadingError.keyMissing) { try await reader.read(picture, with: model) }
         #expect(CloudStubProtocol.requests(host: host).isEmpty)
@@ -73,8 +76,7 @@ struct CloudAndModelPackAuditTests {
 
     @MainActor
     @Test func unscopedLegacyCredentialsAndConsentFailClosed() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "")
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = CloudModel(kind: .openAICompatible, name: "service", address: "https://changed.example", model: "reader")
         defaults.set(try JSONEncoder().encode(model), forKey: "cloudModel")
@@ -169,7 +171,7 @@ struct CloudAndModelPackAuditTests {
         await reopened.refresh()
         #expect(reopened.needsRepair(pack) && reopened.installedFolder(of: pack) == nil)
         reopened.download(pack)
-        try await eventually { if case .installed = reopened.state(of: pack) { true } else { false } }
+        try await requireEventually(timeout: .seconds(8)) { if case .installed = reopened.state(of: pack) { true } else { false } }
         #expect(!reopened.needsRepair(pack))
         #expect(try Data(contentsOf: weights) == files["weights.bin"])
         #expect(!FileManager.default.fileExists(atPath: compiled.path))
@@ -193,7 +195,7 @@ struct CloudAndModelPackAuditTests {
         center.onFailed = { _, _ in failed = true }
         center.onRemoved = { removed = true }
         center.remove(pack)
-        try await eventually { failed }
+        try await requireEventually(timeout: .seconds(8)) { failed }
         #expect(!removed && center.state(of: pack) != .available)
         #expect(FileManager.default.fileExists(atPath: weights.path))
         await center.refresh()
@@ -211,12 +213,6 @@ struct CloudAndModelPackAuditTests {
         #"IFS= read -r line; id=$(printf '%s\n' "$line" | sed -E 's/.*"id":"([^"]+)".*/\1/')"#
     }
 
-    @MainActor private func eventually(_ check: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(8)
-        while !check() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(check())
-    }
-
     @MainActor
     @Test func aHelperHangingAfterItsAnswerDoesNotHoldTheNextIndexingRun() async throws {
         let folder = try directory()
@@ -229,10 +225,10 @@ struct CloudAndModelPackAuditTests {
         defer { reader.stop() }
         let first = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         reader.readNow()
-        try await eventually { store.text(of: first) == "read" }
+        try await requireEventually(timeout: .seconds(8)) { store.text(of: first) == "read" }
         let second = try store.add(data: Data([2]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         reader.enqueue(second, immediately: true)
-        try await eventually { store.text(of: second) == "read" && resources.isIdle }
+        try await requireEventually(timeout: .seconds(8)) { store.text(of: second) == "read" && resources.isIdle }
     }
 
     @MainActor
@@ -251,11 +247,11 @@ struct CloudAndModelPackAuditTests {
         defer { reader.stop() }
         let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         reader.readNow()
-        try await eventually { FileManager.default.fileExists(atPath: script.path + ".ready") }
+        try await requireEventually(timeout: .seconds(8)) { FileManager.default.fileExists(atPath: script.path + ".ready") }
         reader.enqueue(item, immediately: false)
         let generation = reader.generation
         #expect(reader.cancelPendingAndIncrementGeneration() == generation + 1)
-        try await eventually { resources.isIdle && FileManager.default.fileExists(atPath: script.path + ".late") }
+        try await requireEventually(timeout: .seconds(8)) { resources.isIdle && FileManager.default.fileExists(atPath: script.path + ".late") }
         #expect(store.text(of: item) == nil && reader.reading == 0 && !reader.starting)
     }
 
@@ -299,13 +295,32 @@ struct CloudAndModelPackAuditTests {
         #expect(text == "Vision" && reported.withLock { $0 } == bad)
     }
 
+    @AdmissionTestActor
+    private func queueVLM(_ id: String, in processes: TextReaderProcesses) async throws -> Task<MemoryPressure, Error> {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        var starts = started.makeAsyncIterator()
+        var pending = false
+        let waiter = Task {
+            pending = true
+            defer { pending = false }
+            signal.yield()
+            return try await processes.admitVLM(id, until: .now + .seconds(4))
+        }
+        // The same actor cannot resume here until admitVLM suspends on the occupied slot.
+        await starts.next()
+        try #require(pending)
+        return waiter
+    }
+
+    @AdmissionTestActor
     @Test func admissionChecksCurrentPressureAndCancelsQueuedWaiters() async throws {
         let pressure = Mutex(MemoryPressure.normal)
-        let processes = TextReaderProcesses { pressure.withLock { $0 } }
+        let processes = TextReaderProcesses(currentPressure: { pressure.withLock { $0 } }, monitorsSystemPressure: false)
+        defer { processes.terminateAll() }
         let deadline = ContinuousClock.now + .seconds(4)
         #expect(try await processes.admitVLM("first", until: deadline) == .normal)
-        let cancelled = Task { try await processes.admitVLM("cancelled", until: deadline) }
-        let queued = Task { try await processes.admitVLM("queued", until: deadline) }
+        let cancelled = try await queueVLM("cancelled", in: processes)
+        let queued = try await queueVLM("queued", in: processes)
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
         pressure.withLock { $0 = .critical }
@@ -314,14 +329,15 @@ struct CloudAndModelPackAuditTests {
         processes.finished("queued")
     }
 
-    @MainActor
+    @AdmissionTestActor
     @Test func shutdownKillsTheActiveHelperCleansOnlyOwnedFilesAndRejectsQueuedLaunches() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let owned = root.appending(path: "temporary"), original = root.appending(path: "original")
         try Data().write(to: owned)
         try Data().write(to: original)
-        let processes = TextReaderProcesses()
+        let processes = TextReaderProcesses(currentPressure: { .normal }, monitorsSystemPressure: false)
+        defer { processes.terminateAll() }
         try processes.register("running", temporaryInput: owned) {}
         try processes.register("queued", temporaryInput: nil) {}
         _ = try await processes.admitVLM("running", until: .now + .seconds(3))
@@ -330,12 +346,13 @@ struct CloudAndModelPackAuditTests {
         process.arguments = ["90"]
         process.terminationHandler = { _ in processes.finished("running") }
         try processes.launch(process, for: "running")
-        let queued = Task { try await processes.admitVLM("queued", until: .now + .seconds(3)) }
+        let queued = try await queueVLM("queued", in: processes)
         processes.terminateAll()
         await #expect(throws: CancellationError.self) { try await queued.value }
-        try await eventually { !process.isRunning }
+        try await requireEventually(timeout: .seconds(8)) { !process.isRunning }
         #expect(!FileManager.default.fileExists(atPath: owned.path))
         #expect(FileManager.default.fileExists(atPath: original.path))
         #expect(throws: CancellationError.self) { try processes.register("later", temporaryInput: nil) {} }
+        await #expect(throws: CancellationError.self) { try await processes.admitVLM("late", until: .now + .seconds(3)) }
     }
 }

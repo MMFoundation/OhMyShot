@@ -11,30 +11,39 @@ import UniformTypeIdentifiers
 private typealias CloudTextReader = (model: CloudModel, read: @Sendable (CGImage, Bool) async throws -> CloudReading)
 private typealias ElementsTask = Task<TextRecognitionWindowController.Elements.Found, Never>
 
+extension NSPasteboard {
+    func writeRecognizedText(_ text: String) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string) else { return false }
+        clearContents()
+        return writeObjects([item])
+    }
+}
+
 private struct TextDelivery {
     let selection: CGRect
     let joinLines: Bool
     let copiesToClipboard: Bool
-    let clipboard: Int
-    let usesCloud: Bool
+    let clipboard: Int?
     let done: ((String?) -> Void)?
 
     var clipboardChanged: Bool {
-        usesCloud && copiesToClipboard && NSPasteboard.general.changeCount != clipboard
+        guard let clipboard else { return false }
+        return NSPasteboard.general.changeCount != clipboard
     }
 }
 
 extension TextCaptureCoordinator {
     /// The URL API's `capture-text` with a file: its text goes to the clipboard as a selection's does, the card (when
     /// it is on) by the pointer. Nothing is highlighted: the picture is not on screen.
-    /// - Parameter copiesToClipboard: false for a shortcut's action, which hands the text on instead.
     func recognize(fileAt url: URL, joinLines: Bool, copiesToClipboard: Bool = true, done: ((String?) -> Void)? = nil) async {
         await runReading(done: done) { [self] in
             let loaded = await Self.load(.file(url), fallbackScale: 1)
             guard !Task.isCancelled else { done?(nil); return }
             guard let loaded else {
                 Log.capture.error("Could not read \(url.lastPathComponent, privacy: .private) to recognize its text")
-                highlight.finish(copied: nil, announces: true)
+                clearResultCard()
+                highlight.finish(copied: nil, announces: true, announcement: String(localized: "The image couldn’t be read."))
                 done?(nil)
                 return
             }
@@ -116,10 +125,11 @@ extension TextCaptureCoordinator {
             image: image, scale: capturedScale, source: String(localized: "Screen Area"), place: place, allowsCloud: allowsCloud
         )
         let probe = LatencyProbe("ocr.recognize")
-        let clipboard = NSPasteboard.general.changeCount
+        defer { probe.discard() }
         let cloud = allowsCloud ? captureTextCloud?() : nil
+        let clipboard = copiesToClipboard && cloud != nil ? NSPasteboard.general.changeCount : nil
         let delivery = TextDelivery(selection: selection, joinLines: joinLines, copiesToClipboard: copiesToClipboard,
-                                    clipboard: clipboard, usesCloud: cloud != nil, done: done)
+                                    clipboard: clipboard, done: done)
         let cloudReading = startCloudReading(cloud, image: image, delivery: delivery)
         waitingForCloud = cloudReading
         let reader = readers?()
@@ -134,13 +144,15 @@ extension TextCaptureCoordinator {
         let visionLines = vision?.lines
         guard !Task.isCancelled else { done?(nil); return }
         // A photograph of a page Vision read put straight: its tables and formulas are read on it straightened too.
-        if let how = vision?.straightening, formulas != nil, let picture = await how.drawn(from: image) {
-            formulas?.cancel()
-            formulas = startElementReading(reader, image: picture, place: place, straightening: how)
+        if let how = vision?.straightening, formulas != nil {
+            let picture = await how.drawn(from: image)
+            guard !Task.isCancelled else { done?(nil); return }
+            if let picture {
+                formulas?.cancel()
+                formulas = startElementReading(reader, image: picture, place: place, straightening: how)
+            }
         }
-        if let visionLines {
-            snapshot.cachedLines = visionLines
-        }
+        snapshot.cachedLines = visionLines
         // Asked at once, while the screen still shows what the picture does: before any wait for the cloud model.
         let appText = Self.appText(for: visionLines, in: settings.readsAppText ? place : nil, layout: displays.layout)
 
@@ -162,22 +174,25 @@ extension TextCaptureCoordinator {
             return
         }
         snapshot.cachedLines = lines
-        probe.end()
-
         guard !Task.isCancelled else { done?(nil); return }
+        probe.end()
         await presentRecognizedLines(lines, snapshot: snapshot, note: note, appNote: appNote, delivery: delivery)
     }
 
     private func startCloudReading(
         _ cloud: CloudTextReader?, image: CGImage, delivery: TextDelivery
     ) -> Task<CloudReading, any Error>? {
-        let selection = delivery.selection
-        if let cloud, !cloud.model.isLocal, selection.width > 0, selection.height > 0 {
-            let host = cloud.model.host ?? cloud.model.displayName
-            highlight.updateStatus(String(localized: "Sending to \(host)… · Esc"))
-        }
+        if let cloud, !cloud.model.isLocal { showCloudStatus(cloud.model, over: delivery.selection) }
         let joinLines = delivery.joinLines
         return cloud.map { cloud in Task { try await cloud.read(image, joinLines) } }
+    }
+
+    private func showCloudStatus(_ model: CloudModel, over selection: CGRect) {
+        guard selection.width > 0, selection.height > 0 else { return }
+        let host = model.host ?? model.displayName
+        highlight.updateStatus(highlight.takesEscape
+            ? String(localized: "Sending to \(host)… · Esc")
+            : String(localized: "Sending to \(host)…"))
     }
 
     /// - Parameter straightening: how `image` was put straight from the picture captured, whose pixels what is found is
@@ -214,11 +229,7 @@ extension TextCaptureCoordinator {
         _ cloudReading: Task<CloudReading, any Error>, cloud: CloudTextReader, snapshot: inout CapturedSnapshot,
         formulas: ElementsTask?, probe: LatencyProbe, delivery: TextDelivery
     ) async -> String? {
-        let selection = delivery.selection
-        if cloud.model.isLocal, selection.width > 0, selection.height > 0 {
-            let host = cloud.model.host ?? cloud.model.displayName
-            highlight.updateStatus(String(localized: "Sending to \(host)… · Esc"))
-        }
+        if cloud.model.isLocal { showCloudStatus(cloud.model, over: delivery.selection) }
         let started = ContinuousClock.now
         let outcome = await Self.first(cloudReading, within: Self.cloudWait)
         guard !Task.isCancelled else { delivery.done?(nil); return nil }
@@ -227,20 +238,22 @@ extension TextCaptureCoordinator {
         switch outcome {
         case .success(let cloudText)? where !cloudText.isComplete:
             snapshot.cachedCloud = cloudText
+            snapshot.cachedCloudModel = cloud.model
             note = String(localized: "\(cloud.model.displayName) stopped before the end of the text. Using this Mac’s reading instead.")
         case .success(let cloudText)?:
             snapshot.cachedCloud = cloudText
+            snapshot.cachedCloudModel = cloud.model
             let text = cloudText.text
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 deliverCloudText(text, cloud: cloud, snapshot: snapshot, started: started, formulas: formulas, probe: probe, delivery: delivery)
                 return nil
             }
-            note = String(localized: "\(cloud.model.displayName) found no text, so this Mac’s reading was copied.")
+            note = String(localized: "\(cloud.model.displayName) found no text. Using this Mac’s reading instead.")
         case .failure(let error)?:
-            note = String(localized: "\(cloud.model.displayName) couldn’t read it, so this Mac’s reading was copied: \(error.localizedDescription)")
+            note = String(localized: "\(cloud.model.displayName) couldn’t read it. Using this Mac’s reading instead. \(error.localizedDescription)")
         case nil:
             cloudReading.cancel()
-            note = String(localized: "\(cloud.model.displayName) took too long, so this Mac’s reading was copied.")
+            note = String(localized: "\(cloud.model.displayName) took too long. Using this Mac’s reading instead.")
         }
         highlight.updateStatus(nil)
         Log.capture.notice("Capture Text falls back to this Mac's reading: the cloud model gave no complete text")
@@ -254,21 +267,10 @@ extension TextCaptureCoordinator {
         onTextRecognized?()
         formulas?.cancel()
         probe.end()
-        last = nil
         let readBy = String(localized: "Read by \(cloud.model.displayName)")
         Log.capture.notice("Capture Text read \(text.count, privacy: .public) characters with the cloud model, \(String(describing: ContinuousClock.now - started), privacy: .public) after Vision's reading")
-        if delivery.clipboardChanged {
-            keepUncopied(text, note: readBy, near: delivery.selection, openInPanel: openInPanel(for: snapshot))
-            delivery.done?(nil)
-            return
-        }
-        if delivery.copiesToClipboard { copy(text) }
-        highlight.finish(copied: text, announces: !showsCard)
-        if showsCard {
-            presentCard(.copied(text: text, joined: delivery.joinLines, canJoin: false), near: delivery.selection,
-                        note: readBy, openInPanel: openInPanel(for: snapshot))
-        }
-        delivery.done?(text)
+        let result = ReadingResult(text: text, selection: delivery.selection, note: readBy)
+        finishText(result, snapshot: snapshot, delivery: delivery, showsCard: showsCard)
     }
 
     private func refineSecondReading(
@@ -335,31 +337,18 @@ extension TextCaptureCoordinator {
     ) async {
         let selection = delivery.selection, joinLines = delivery.joinLines, copiesToClipboard = delivery.copiesToClipboard
         // The card says where the text came from only when it shows anyway.
-        var recognition = Recognition(lines: lines, selection: selection, joined: joinLines, copiesToClipboard: copiesToClipboard, note: note ?? (showsCard ? appNote : nil))
-        let text = assemble(recognition)
+        let recognition = Recognition(lines: lines, selection: selection, joined: joinLines, copiesToClipboard: copiesToClipboard, note: note ?? (showsCard ? appNote : nil))
+        let text = recognition.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             await presentCodes(in: snapshot, note: note, delivery: delivery)
             return
         }
         onTextRecognized?()
-        // After a wait for the cloud model, something copied meanwhile stays on the clipboard.
-        if delivery.clipboardChanged {
-            last = nil
-            keepUncopied(text, note: note, near: selection, openInPanel: openInPanel(for: snapshot))
-            delivery.done?(nil)
-            return
-        }
-        if copiesToClipboard { copy(text) }
-        recognition.joined = joinLines
-        last = recognition
-        highlight.finish(copied: text, announces: !showsCard)
-        Log.capture.notice("Capture Text copied \(text.count, privacy: .public) characters in \(lines.count, privacy: .public) lines")
+        Log.capture.notice("Capture Text read \(text.count, privacy: .public) characters in \(lines.count, privacy: .public) lines")
         // The cloud model's failure is said even with the card off: Capture Text would otherwise read differently
         // without a word.
-        if showsCard || note != nil {
-            presentCard(.copied(text: text, joined: joinLines, canJoin: canJoin(recognition)), near: selection, note: recognition.note, openInPanel: openInPanel(for: snapshot))
-        }
-        delivery.done?(text)
+        let result = ReadingResult(text: text, selection: selection, note: recognition.note, recognition: recognition)
+        finishText(result, snapshot: snapshot, delivery: delivery, showsCard: showsCard || note != nil)
     }
 
     private func presentCodes(in snapshot: CapturedSnapshot, note: String?, delivery: TextDelivery) async {
@@ -368,7 +357,6 @@ extension TextCaptureCoordinator {
         var seenPayloads = Set<String>()
         let uniqueCodes = detectedCodes.filter { seenPayloads.insert($0.payload).inserted }
         guard !uniqueCodes.isEmpty else {
-            last = nil
             Log.capture.notice("Capture Text found no text")
             finishEmptyReading(snapshot, note: note, delivery: delivery)
             return
@@ -377,23 +365,12 @@ extension TextCaptureCoordinator {
         let foundCodes = uniqueCodes.map { FoundCode(payload: $0.payload, isMatrix: $0.kind.isMatrix, box: $0.box) }
         let codeSummary = summary(of: foundCodes)
         onTextRecognized?()
-        if delivery.clipboardChanged {
-            last = nil
-            keepUncopied(copiedText, note: note ?? codeSummary, near: delivery.selection, openInPanel: openInPanel(for: snapshot))
-            delivery.done?(nil)
-            return
-        }
-        if delivery.copiesToClipboard { copy(copiedText) }
-        last = nil
         let announcement = foundCodes.count == 1
             ? String(localized: "Copied \(foundCodes[0].displaySummary)")
             : codeSummary
-        highlight.finish(copied: copiedText, announces: !showsCard, announcement: announcement)
-        Log.capture.notice("Capture Text fell back to \(uniqueCodes.count, privacy: .public) code(s), copied \(copiedText.count, privacy: .public) characters")
-        if showsCard || note != nil {
-            presentCard(.copied(text: copiedText, joined: false, canJoin: false), near: delivery.selection, note: note ?? codeSummary, openInPanel: openInPanel(for: snapshot))
-        }
-        delivery.done?(copiedText)
+        Log.capture.notice("Capture Text read \(uniqueCodes.count, privacy: .public) code(s), \(copiedText.count, privacy: .public) characters")
+        let result = ReadingResult(text: copiedText, selection: delivery.selection, note: note ?? codeSummary)
+        finishText(result, snapshot: snapshot, delivery: delivery, showsCard: showsCard || note != nil, announcement: announcement)
     }
 
     private func summary(of foundCodes: [FoundCode]) -> String {
@@ -406,8 +383,10 @@ extension TextCaptureCoordinator {
     }
 
     private func finishEmptyReading(_ snapshot: CapturedSnapshot, note: String?, delivery: TextDelivery) {
-        highlight.finish(copied: nil, announces: !showsCard)
-        if showsCard || note != nil { presentCard(.empty, near: delivery.selection, note: note, openInPanel: openInPanel(for: snapshot)) }
+        let presentsCard = showsCard || note != nil
+        highlight.finish(copied: nil, announces: !presentsCard)
+        if presentsCard { presentCard(.empty, near: delivery.selection, note: note, openInPanel: openInPanel(for: snapshot)) }
+        else { clearResultCard() }
         delivery.done?(nil)
     }
 
@@ -451,48 +430,95 @@ extension TextCaptureCoordinator {
         return nil
     }
 
-    /// Shows text read but not copied, because the clipboard changed while the cloud model read it: the card, with Copy,
-    /// shows even while it is off.
-    private func keepUncopied(_ text: String, note: String?, near selection: CGRect, openInPanel: (() -> Void)?) {
-        uncopied = (text, note, selection)
-        highlight.finish(copied: text, announces: false)
-        presentCard(.notCopied(text: text), near: selection, note: String(localized: "You copied something else while it was read."), openInPanel: openInPanel)
-        Log.capture.notice("Capture Text left \(text.count, privacy: .public) characters off the clipboard, which changed meanwhile")
+    struct ReadingResult {
+        let text: String
+        let selection: CGRect
+        let note: String?
+        var recognition: Recognition?
+        var formula = false
+
+        var copiedCard: TextResultHUD.State {
+            if formula { return .copiedFormula(latex: text) }
+            guard let recognition else { return .copied(text: text, joined: false, canJoin: false) }
+            // Offer the switch only when joining lines would change the text.
+            var other = recognition
+            other.joined.toggle()
+            return .copied(text: text, joined: recognition.joined, canJoin: other.text != text)
+        }
     }
 
-    /// The card's Copy, for text that wasn't copied.
+    /// The card can retry a refused write or toggle a delivered reading. Neither action retains the screenshot.
+    struct ReadingState {
+        private(set) var last: Recognition?
+        private(set) var uncopied: ReadingResult?
+
+        mutating func publish(
+            _ result: ReadingResult, copiesToClipboard: Bool, clipboardChanged: Bool, write: (String) -> Bool
+        ) -> Bool {
+            let delivered = !copiesToClipboard || (!clipboardChanged && write(result.text))
+            last = delivered ? result.recognition : nil
+            uncopied = delivered ? nil : result
+            return delivered
+        }
+    }
+
+    private func finishText(
+        _ result: ReadingResult, snapshot: CapturedSnapshot, delivery: TextDelivery, showsCard: Bool, announcement: String? = nil
+    ) {
+        let delivered = finishReading(result, snapshot: snapshot, copiesToClipboard: delivery.copiesToClipboard,
+                                      showsCard: showsCard, clipboardChanged: delivery.clipboardChanged, announcement: announcement)
+        delivery.done?(delivered ? result.text : nil)
+    }
+
+    @discardableResult
+    func finishReading(
+        _ result: ReadingResult, snapshot: CapturedSnapshot, copiesToClipboard: Bool, showsCard: Bool,
+        clipboardChanged: Bool = false, announcement: String? = nil
+    ) -> Bool {
+        guard publish(result, copiesToClipboard: copiesToClipboard, clipboardChanged: clipboardChanged,
+                      showsCard: showsCard, openInPanel: openInPanel(for: snapshot)) else {
+            highlight.hide()
+            return false
+        }
+        highlight.finish(copied: result.text, announces: copiesToClipboard && !showsCard, formula: result.formula, announcement: announcement)
+        return true
+    }
+
+    /// A card action may run during the next reading. Only the initial delivery should retire a highlight.
+    @discardableResult
+    private func publish(
+        _ result: ReadingResult, copiesToClipboard: Bool, clipboardChanged: Bool = false,
+        showsCard: Bool = true, openInPanel: (() -> Void)?
+    ) -> Bool {
+        let delivered = readingState.publish(result, copiesToClipboard: copiesToClipboard, clipboardChanged: clipboardChanged) {
+            NSPasteboard.general.writeRecognizedText($0)
+        }
+        guard delivered else {
+            let reason = clipboardChanged
+                ? String(localized: "You copied something else while it was read.")
+                : String(localized: "Couldn’t copy. Try again.")
+            presentCard(.notCopied(text: result.text), near: result.selection, note: reason, openInPanel: openInPanel)
+            Log.capture.notice("Text left off the clipboard (changed: \(clipboardChanged, privacy: .public))")
+            return false
+        }
+        if showsCard {
+            presentCard(result.copiedCard, near: result.selection, note: result.note, openInPanel: openInPanel)
+        } else {
+            clearResultCard()
+        }
+        return true
+    }
+
     func copyUncopied() {
-        guard let uncopied else { return }
-        copy(uncopied.text)
-        self.uncopied = nil
-        presentCard(.copied(text: uncopied.text, joined: false, canJoin: false), near: uncopied.selection, note: uncopied.note, openInPanel: hud.onOpenInPanel)
+        guard let uncopied = readingState.uncopied else { return }
+        publish(uncopied, copiesToClipboard: true, openInPanel: hud.onOpenInPanel)
     }
 
-    /// The card's switch: copies the text again with the other line-break choice.
     func toggleJoin() {
-        guard var recognition = last else { return }
+        guard var recognition = readingState.last else { return }
         recognition.joined.toggle()
-        let text = assemble(recognition)
-        if recognition.copiesToClipboard { copy(text) }
-        last = recognition
-        presentCard(.copied(text: text, joined: recognition.joined, canJoin: true), near: recognition.selection, note: recognition.note, openInPanel: hud.onOpenInPanel)
-    }
-
-    private func assemble(_ recognition: Recognition) -> String {
-        TextAssembler.assemble(recognition.lines, options: .init(joinsWrappedLines: recognition.joined))
-    }
-
-    /// Whether joining lines would change the text at all.
-    private func canJoin(_ recognition: Recognition) -> Bool {
-        var other = recognition
-        other.joined.toggle()
-        return assemble(other) != assemble(recognition)
-    }
-
-    func copy(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        let result = ReadingResult(text: recognition.text, selection: recognition.selection, note: recognition.note, recognition: recognition)
+        publish(result, copiesToClipboard: recognition.copiesToClipboard, openInPanel: hud.onOpenInPanel)
     }
 
     // MARK: OCR panel
@@ -509,19 +535,21 @@ extension TextCaptureCoordinator {
     /// A picture of the screen (`place`) takes the characters of the apps there for the lines they show alike, while
     /// Settings says so (L0, Docs/ocr.md › Text from apps); they are asked as soon as Vision has read, and their
     /// characters go over the second reading's.
+    @discardableResult
     func openPanel(
         image: CGImage, scale: CGFloat, source: String, translating: Bool = false, place: AppTextPlace? = nil,
         cachedLines: [OCRLine]? = nil, secondReadingDone: Bool = false, newWindow: Bool = false, allowsCloud: Bool = true
-    ) {
+    ) -> TextRecognitionWindowController? {
         openPanel(.init(image: image, scale: scale, source: source, place: place, allowsCloud: allowsCloud,
                         cachedLines: cachedLines, secondReadingDone: secondReadingDone),
                   translating: translating, newWindow: newWindow)
     }
 
+    @discardableResult
     func openPanel(
         _ snapshot: CapturedSnapshot, translating: Bool = false, newWindow: Bool = false,
         in target: TextRecognitionWindowController? = nil
-    ) {
+    ) -> TextRecognitionWindowController? {
         cancelTranslatorRelease()
         let controller: TextRecognitionWindowController
         if let target {
@@ -548,12 +576,13 @@ extension TextCaptureCoordinator {
         } else {
             analyze = analyzer(for: snapshot.place, cachedLines: snapshot.recognizedElements?.translationLines ?? snapshot.cachedLines)
         }
-        controller.show(
+        let accepted = controller.show(
             image: snapshot.image, scale: snapshot.scale, source: snapshot.source, translating: translating,
             elements: panelElements(readsTables: !isTerminal(snapshot.place)), secondReadingRefiner: refiner,
-            seededCloudReading: snapshot.cachedCloud, allowsCloud: snapshot.allowsCloud,
+            seededCloudReading: snapshot.cachedCloud, seededCloudModel: snapshot.cachedCloudModel, allowsCloud: snapshot.allowsCloud,
             recognizedElements: snapshot.recognizedElements, analyze: analyze
         )
+        return accepted ? controller : nil
     }
 
     private func makeSecondReadingRefiner(
@@ -704,21 +733,14 @@ extension TextCaptureCoordinator {
     func openPanel(from pasteboard: NSPasteboard, source: String) -> Bool {
         guard let content = PasteboardImage.read(pasteboard) else { return false }
         Task {
+            let name = if case .file(let url) = content { url.lastPathComponent } else { source }
             let fallbackScale = displays.layout.sharpestPixelsPerPoint ?? 1
             guard let loaded = await Self.load(content, fallbackScale: fallbackScale) else {
                 Log.capture.error("Could not read the image on the pasteboard to recognize its text")
-                if case .file(let url) = content {
-                    showFailure(.unreadableFile, source: url.lastPathComponent)
-                } else {
-                    showFailure(.unreadableFile, source: source)
-                }
+                showFailure(.unreadableFile, source: name)
                 return
             }
-            if case .file(let url) = content {
-                openPanel(image: loaded.image, scale: loaded.scale, source: url.lastPathComponent)
-            } else {
-                openPanel(image: loaded.image, scale: loaded.scale, source: source)
-            }
+            openPanel(image: loaded.image, scale: loaded.scale, source: name)
         }
         return true
     }
@@ -729,11 +751,6 @@ extension TextCaptureCoordinator {
         if !openPanel(from: .general, source: source) {
             showFailure(.noImageOnClipboard, source: source)
         }
-    }
-
-    /// Alias for `openClipboardImage()`, used by the Recognize Text from Clipboard shortcut.
-    func recognizeClipboard() {
-        openClipboardImage()
     }
 
     /// Asks for an image file to open.

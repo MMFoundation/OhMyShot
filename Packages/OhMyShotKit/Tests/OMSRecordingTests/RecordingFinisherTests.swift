@@ -119,7 +119,6 @@ struct RecordingFinisherTests {
             finishReports.withLock { $0.append(value) }
         }
         let finishValues = finishReports.withLock { $0 }
-        #expect(!finishValues.isEmpty)
         #expect(finishValues.last == 1.0)
         for pair in zip(finishValues, finishValues.dropFirst()) {
             #expect(pair.0 <= pair.1)
@@ -131,7 +130,6 @@ struct RecordingFinisherTests {
             exportReports.withLock { $0.append(value) }
         }
         let exportValues = exportReports.withLock { $0 }
-        #expect(!exportValues.isEmpty)
         #expect(exportValues.last == 1.0)
         for pair in zip(exportValues, exportValues.dropFirst()) {
             #expect(pair.0 <= pair.1)

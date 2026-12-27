@@ -1,6 +1,21 @@
+import AVFoundation
 import Foundation
 import OMSCore
 import OSLog
+
+extension RecordingAudio {
+    static func pcmSettings(channels: Int, sampleRate: some Numeric) -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+    }
+}
 
 extension RecordingAudio.Microphone {
     /// Resolves `id` (its unique ID; empty for the system's default) to an attached microphone, reporting

@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// Output resolution cap for screen and window recordings. `.native` records at the source's own framebuffer pixels;
@@ -39,9 +38,7 @@ public enum RecordingResolution: String, CaseIterable, Identifiable, Codable, Se
     public func resolvedSize(sourceWidth: Int, sourceHeight: Int) -> (width: Int, height: Int) {
         let baseWidth = max(2, sourceWidth - sourceWidth % 2)
         let baseHeight = max(2, sourceHeight - sourceHeight % 2)
-        guard let bounds = pixelBounds, baseWidth > 0, baseHeight > 0 else {
-            return (baseWidth, baseHeight)
-        }
+        guard let bounds = pixelBounds else { return (baseWidth, baseHeight) }
         let landscape = baseWidth >= baseHeight
         let maxW = landscape ? bounds.longSide : bounds.shortSide
         let maxH = landscape ? bounds.shortSide : bounds.longSide

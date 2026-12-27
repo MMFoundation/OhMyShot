@@ -99,13 +99,13 @@ struct RecordingEditTests {
         model.pixelsPerPoint = 2.0
         model.scale = 1.0
         #expect(model.gifDimensions(scale: 1.0) == "1440 × 900")
-        #expect(model.gifDimensions(scale: 0.75) == "1080 × 674")
+        #expect(model.gifDimensions(scale: 0.75) == "1080 × 675")
         #expect(model.gifDimensions(scale: 0.5) == "720 × 450")
 
         // When the toolbar Size is already smaller than on-screen 1× (0.25 < 0.5), GIF scales from that smaller size.
         model.scale = 0.25
         #expect(model.gifDimensions(scale: 1.0) == "720 × 450")
-        #expect(model.gifDimensions(scale: 0.5) == "360 × 224")
+        #expect(model.gifDimensions(scale: 0.5) == "360 × 225")
 
         // Standard 1× recording: on-screen 1× size equals native pixels.
         model.pixelWidth = 1280
@@ -120,6 +120,14 @@ struct RecordingEditTests {
         model.scale = 0.5
         #expect(model.gifDimensions(scale: 1.0) == "640 × 360")
         #expect(model.gifDimensions(scale: 0.5) == "320 × 180")
+
+        // A portrait recording is sized after rotation. Each side is at least a pixel.
+        model.pixelWidth = 2880
+        model.pixelHeight = 6880
+        #expect(model.gifDimensions(scale: 1) == "804 × 1920")
+        model.pixelWidth = 2
+        model.pixelHeight = 4
+        #expect(model.gifDimensions(scale: 0.5) == "1 × 1")
     }
 
     @Test func gifFrameRateOptionsPreserveCustomDefaultSortedUniquely() {
@@ -131,72 +139,49 @@ struct RecordingEditTests {
         #expect(model.gifFrameRateOptions == [10, 15, 20, 24, 30])
     }
 
-    @Test func makeGIFPassesOneOffOptionsWithoutMarkingUnkeptEdits() async {
-        let url = URL(fileURLWithPath: "/tmp/ohmyshot-gif-override-test.mp4")
-
-        // Explicit one-off GIFExportOptions passed to makeGIF(options:).
-        do {
-            var capturedEdit: RecordingEdit?
-            var continuation: CheckedContinuation<Void, Never>?
+    @Test func makeGIFPassesOneOffOptionsWithoutMarkingUnkeptEdits() async throws {
+        func scenario(defaultFPS: Int, requests: [GIFExportOptions?]) async throws {
+            let url = URL.temporaryDirectory.appending(path: "\(UUID()).mp4")
+            let (edits, report) = AsyncStream<RecordingEdit>.makeStream()
+            let reader = AsyncEventReader(edits)
             let controller = RecordingWindowController(
                 fileURL: url, title: "Test", pixelWidth: 2880, pixelHeight: 1800,
-                pixelsPerPoint: 2, hasOriginal: false, defaultGIFFrameRate: 15,
+                pixelsPerPoint: 2, hasOriginal: false, defaultGIFFrameRate: defaultFPS,
                 actions: .init(
-                    keep: { _, _ in url },
-                    revert: { url },
+                    keep: { _, _ in url }, revert: { url },
                     makeGIF: { edit, progress in
-                        capturedEdit = edit
                         progress(1)
-                        continuation?.resume()
-                        continuation = nil
+                        report.yield(edit)
                     },
-                    save: { _ in nil },
-                    copy: { _ in }
+                    save: { _ in nil }, copy: { _ in }
                 )
             )
-            defer { controller.close {} }
-
-            #expect(!controller.hasUnkeptEdits)
-            let override = GIFExportOptions(framesPerSecond: 30, scale: 0.75)
-            await withCheckedContinuation { cont in
-                continuation = cont
-                controller.makeGIF(options: override)
+            var closed = false
+            defer {
+                report.finish()
+                if !closed { controller.close() }
             }
-            #expect(capturedEdit?.gifOptions == override)
-            #expect(capturedEdit?.isNone == true)
             #expect(!controller.hasUnkeptEdits)
+            for options in requests {
+                if let options { controller.makeGIF(options: options) }
+                else { controller.makeGIF() }
+                let edit = try #require(await waitForEvent(from: reader), "No GIF export request arrived")
+                let deadline = ContinuousClock.now + .seconds(3)
+                while controller.isMakingGIF, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+                try #require(!controller.isMakingGIF)
+                #expect(edit.gifOptions == (options ?? GIFExportOptions(framesPerSecond: defaultFPS, scale: 1)))
+                #expect(edit.isNone)
+                #expect(!controller.hasUnkeptEdits)
+            }
+            controller.close { closed = true }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !closed, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(closed)
         }
 
-        // Calling makeGIF() with nil options uses the controller's defaultGIFFrameRate and model scale.
-        do {
-            var capturedEdit: RecordingEdit?
-            var continuation: CheckedContinuation<Void, Never>?
-            let controller = RecordingWindowController(
-                fileURL: url, title: "Test", pixelWidth: 2880, pixelHeight: 1800,
-                pixelsPerPoint: 2, hasOriginal: false, defaultGIFFrameRate: 20,
-                actions: .init(
-                    keep: { _, _ in url },
-                    revert: { url },
-                    makeGIF: { edit, progress in
-                        capturedEdit = edit
-                        progress(1)
-                        continuation?.resume()
-                        continuation = nil
-                    },
-                    save: { _ in nil },
-                    copy: { _ in }
-                )
-            )
-            defer { controller.close {} }
-
-            await withCheckedContinuation { cont in
-                continuation = cont
-                controller.makeGIF()
-            }
-            #expect(capturedEdit?.gifOptions == GIFExportOptions(framesPerSecond: 20, scale: 1.0))
-            #expect(capturedEdit?.isNone == true)
-            #expect(!controller.hasUnkeptEdits)
-        }
+        let override = GIFExportOptions(framesPerSecond: 30, scale: 0.75)
+        try await scenario(defaultFPS: 15, requests: [override, nil])
+        try await scenario(defaultFPS: 20, requests: [nil])
     }
 
     @Test func makeGIFPopoverSegmentedControlsMatchFullCardWidthAndUpdateModel() throws {
@@ -315,7 +300,7 @@ struct RecordingEditTests {
                 copy: { _ in }
             )
         )
-        defer { controller.debugDiscardAndClose() }
+        defer { controller.discardEditsAndClose() }
 
         let window = try #require(controller.window)
         #expect(controller.mode == .recordingEditor)

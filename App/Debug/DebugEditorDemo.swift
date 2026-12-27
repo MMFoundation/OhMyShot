@@ -6,14 +6,16 @@ import OMSAnnotate
 import OMSCore
 import OSLog
 
-/// The annotation editor on the drawn demo page (never the screen), with a mark of every kind, for
-/// scripted screenshots. Its edits go to a file in the debug snapshot folder, never to the history.
+/// The editor on a drawn page keeps edits only in the debug snapshot folder.
 @MainActor
 enum DebugEditorDemo {
     private static var editor: AnnotationEditorWindowController?
 
     /// The demo editor's window, while it is open.
-    static var window: NSWindow? { editor?.window }
+    static var window: NSWindow? {
+        guard let editor, !editor.didClose else { return nil }
+        return editor.window
+    }
 
     /// - Parameters:
     ///   - marks: whether to start with the sample marks.
@@ -22,45 +24,68 @@ enum DebugEditorDemo {
     static func open(marks: Bool, spot: Bool, tool: AnnotationTool?, select: Int?, editText: Int?, actualSize: Bool, hidden: Bool = false, dark: Bool = false) {
         editor?.close()
         guard let page = DebugPanelDemo.image(), let image = dark ? inverted(page) : page else { return }
-        let file = DebugHooks.snapshotDirectory.appending(path: "editor-demo.png")
-        try? FileManager.default.createDirectory(at: DebugHooks.snapshotDirectory, withIntermediateDirectories: true)
         var document = AnnotationDocument(pixelSize: CGSize(width: image.width, height: image.height), scale: 2)
         if marks { document.items = sampleMarks(spot: spot) }
+        // An unedited first drag must render this particular page and its marks.
         let controller = AnnotationEditorWindowController(
-            image: image, scale: 2, document: document, title: "Annotate Demo", fileURL: file,
-            actions: .init(
-                keep: { document, png, _ in
-                    try? png.write(to: file, options: .atomic)
-                    Log.app.notice("debug.editor-demo kept \(document.items.count, privacy: .public) mark(s), \(png.count, privacy: .public) bytes")
-                    return file
-                },
-                save: { file in
-                    Log.app.notice("debug.editor-demo save \(file.lastPathComponent, privacy: .public)")
-                    return file
-                }
-            )
+            image: image, scale: 2, document: document, title: "Annotate Demo", fileURL: nil,
+            actions: fileActions(in: DebugHooks.snapshotDirectory)
         )
-        controller.onClose = {
+        controller.onClose = { [weak controller] in
             Task { @MainActor in
-                editor = nil
+                if let controller, editor === controller { editor = nil }
                 MemoryRelief.endEventWait()
             }
         }
         editor = controller
         if hidden { controller.showBehindWallpaper() } else { controller.show() }
-        Task {
+        Task { [weak controller] in
             // After the window has laid out, so the selection's capsule finds its place.
             try? await Task.sleep(for: .milliseconds(300))
+            guard let controller, editor === controller, !controller.didClose else { return }
             controller.preview(tool: tool, select: select, editText: editText, actualSize: actualSize)
             Log.app.notice("debug.editor-demo open, \(controller.session.document.items.count, privacy: .public) mark(s)")
         }
+    }
+
+    static func fileActions(in directory: URL) -> AnnotationEditorWindowController.Actions {
+        var kept: (url: URL, file: DebugCaptureFixtures.File)?
+        func current(_ url: URL) -> URL? {
+            guard let kept, kept.url == url, DebugCaptureFixtures.File(url) == kept.file else { return nil }
+            return url
+        }
+        var actions = AnnotationEditorWindowController.Actions(
+            keep: { document, png, _ in
+                let url = kept.flatMap { current($0.url) } ?? directory.appending(path: "editor-demo-\(UUID()).png")
+                do {
+                    try DebugHooks.writeSnapshot(png, to: url)
+                    guard let file = DebugCaptureFixtures.File(url) else { throw CocoaError(.fileWriteUnknown) }
+                    kept = (url, file)
+                    Log.app.notice("debug.editor-demo kept \(document.items.count, privacy: .public) mark(s), \(png.count, privacy: .public) bytes")
+                    return url
+                } catch {
+                    Log.app.error("debug.editor-demo keep failed: \(error.localizedDescription, privacy: .public)")
+                    return nil
+                }
+            },
+            save: { url in
+                guard let file = current(url) else {
+                    Log.app.error("debug.editor-demo save failed: missing or replaced file")
+                    return nil
+                }
+                Log.app.notice("debug.editor-demo save \(file.lastPathComponent, privacy: .public)")
+                return file
+            }
+        )
+        actions.fileToHandOver = current
+        return actions
     }
 
     /// Acts on the open demo editor: drag=x1,y1,x2,y2 (capture pixels) with tool=, shift=1, option=1,
     /// cmd=1, clicks=2; key=<characters>&code=<key code>[&cmd=1|&shift=1]; type=<text> into the text being
     /// edited. Logs a summary afterwards.
     static func act(on other: AnnotationEditorWindowController?, _ value: (String) -> String?) {
-        guard let editor = editor ?? other else {
+        guard let editor = editor ?? other, !editor.didClose else {
             Log.app.error("debug.editor-act: no editor open")
             return
         }
@@ -192,7 +217,7 @@ enum DebugEditorDemo {
         return nil
     }
 
-    /// A mark of every kind, placed on the demo page's parts (in its pixels, at 2×).
+    /// Representative marks positioned in the demo page's 2× pixels.
     private static func sampleMarks(spot: Bool) -> [Annotation] {
         var marks: [Annotation] = [
             Annotation(shape: .highlighter(Stroke(points: [CGPoint(x: 84, y: 318), CGPoint(x: 880, y: 318)])), style: Style(color: .marker, lineWidth: 18, shadow: false)),

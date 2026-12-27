@@ -26,9 +26,11 @@ tag, and CI builds every push to main the way it does (Releasing from CI, below)
 - The system background activity scheduler checks every six hours (± one hour). Enabling checks also checks at launch
   unless the last check was less than 4.5 hours ago. Automatic checks remain on by default and can be disabled in Settings.
 - A found version is persisted by build number and stays at the top of the status menu, with an arrow beside its icon,
-  until the installed build catches up. Opening/dismissing Sparkle does not erase it. Settings also shows the version.
-  A reminder offers Update Now and Remind Me Tomorrow, at most once per version per day, when no capture, recording,
-  editor or modal is active. If busy, the menu remains available; finishing a capture, activation and scheduled wakes retry the reminder.
+  until that version is installed or skipped. Settings also shows the version. Dismissing Sparkle leaves the reminder in place.
+  A reminder offers Update Now, Remind Me Tomorrow and Skip This Version at most once per version per day, when no
+  capture, recording, editor or modal is active. If busy, the menu remains available and the app retries after a capture,
+  on activation or on a scheduled wake. Skipping clears the pending update and stops automatic reminders for that version.
+  A manual check can still find it.
 - Downloads and installation still require confirmation. The updater never forces a restart during a capture.
 - Debug builds have no production feed. `ohmyshot-dev://debug/updates-preview` shows a **simulated** 0.2.0 menu reminder
   and the Unreleased notes for visual QA, without checking or downloading an update.
@@ -222,9 +224,12 @@ builds the packages for Intel as well.) So did the build for `arch=arm64` until 
 release compiled MLX and the rest for Intel too, half of all its compiling, for an app that links none of it. The script
 now gives `ARCHS=arm64` to every target.
 
-`Scripts/release.sh --check` makes only the checks of step 4 that need no Mac (nothing uncommitted, the tag, the
-section in CHANGELOG.md, the feed's build number, and with `--publish` gh). CI runs
-`Scripts/release.sh --build-only`, including the notices and updater checks, without distribution signing.
+`Scripts/release.sh --check` verifies a three-part version, a positive build number, the working tree,
+the tag, the changelog section and every build number in the existing appcast. It also checks for
+untracked inputs under App, Config, Extensions, Helpers, Packages, Scripts and Tools/dmg. With
+`--publish` it checks GitHub access. Network errors and malformed feeds stop the release. Only a new
+distribution with no published feed should use `--first-release`, which permits an HTTP 404.
+CI runs `Scripts/release.sh --build-only` for the build, notices and updater checks without distribution signing.
 
 Both command-line Release builds use `Config/ReleaseBuild.xcconfig` for the app, the packages and the helpers.
 Keep the complete application bundle together. The MCP executable, share extension and text reader resolve

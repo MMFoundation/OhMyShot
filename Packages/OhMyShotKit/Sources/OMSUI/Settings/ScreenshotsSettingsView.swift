@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import AppKit
 import OMSCore
+import OMSDesign
 import SwiftUI
 
 /// Settings › Screenshots: what happens to a screenshot, and the file and picture it is kept as. The folder saves go to
@@ -11,8 +11,6 @@ struct ScreenshotsSettingsView: View {
     let destinations: UploadDestinationStore
     let backgrounds: SettingsDependencies.Backgrounds
     private var hasDestination: Bool { destinations.defaultDestination != nil }
-    @State private var backgroundPresets: [SettingsDependencies.Backgrounds.Choice] = []
-    @State private var automaticBackground: UUID?
 
     var body: some View {
         SettingsPane {
@@ -31,16 +29,11 @@ struct ScreenshotsSettingsView: View {
                 HelpTopic(String(localized: "Background", bundle: .module), Text("Sets the automatic background for new captures. Rounded corners and shadow rounds area and display captures and adds a soft shadow. Window captures keep native rounded corners; their native shadow is controlled separately in Capture › Windows. In Capture › Windows, Screenshot background uses the saved preset selected here, skipping Rounded corners and shadow for windows. Save a background as a preset with the editor’s Background tool.", bundle: .module)),
                 HelpTopic(String(localized: "Hide", bundle: .module), Text("Screenshots of an area or a display leave out the menu bar or the Dock, with the wallpaper in their place. They stay on your screen, and a window’s capture never has them.", bundle: .module)),
             ]) {
-                Picker(selection: Binding(
-                        get: { automaticBackground },
-                    set: { choice in
-                        automaticBackground = choice
-                        backgrounds.setAutomatic(choice)
-                    }
-                )) {
+                let presets = backgrounds.snapshot
+                Picker(selection: Binding(get: { presets.automatic }, set: { backgrounds.setAutomatic($0) })) {
                     Text("None", bundle: .module).tag(UUID?.none)
-                    if !backgroundPresets.isEmpty { Divider() }
-                    ForEach(backgroundPresets) { preset in
+                    if !presets.choices.isEmpty { Divider() }
+                    ForEach(presets.choices) { preset in
                         Text(preset.name).tag(Optional(preset.id))
                     }
                 } label: {
@@ -48,11 +41,7 @@ struct ScreenshotsSettingsView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                .disabled(backgroundPresets.isEmpty)
-                .onAppear {
-                    backgroundPresets = backgrounds.presets()
-                    automaticBackground = backgrounds.automatic()
-                }
+                .disabled(presets.choices.isEmpty)
             }
             SettingsRow(String(localized: "Hide", bundle: .module)) {
                 HStack(spacing: 12) {
@@ -93,25 +82,7 @@ struct ScreenshotsSettingsView: View {
                         HStack(spacing: 8) {
                             Text("Quality", bundle: .module)
                                 .accessibilityHidden(true)
-                            // Steps of 5 percent, rounded here rather than given as the slider's step: a stepped
-                            // slider draws a dot for each stop under its track, eleven crowded under a short track,
-                            // inset from its ends and covered by the knob.
-                            Slider(value: Binding {
-                                settings.screenshotQuality
-                            } set: {
-                                settings.screenshotQuality = ($0 * 20).rounded() / 20
-                            }, in: ScreenshotOutput.qualities) {
-                                Text("Quality", bundle: .module)
-                            }
-                            .labelsHidden()
-                            .frame(width: 110)
-                            // The slider spans 50 to 100 percent, so it would read as 0 to 100 of that.
-                            .accessibilityValue(Text(settings.screenshotQuality, format: .percent.precision(.fractionLength(0))))
-                            Text(settings.screenshotQuality, format: .percent.precision(.fractionLength(0)))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40, alignment: .trailing)
-                                .accessibilityHidden(true)
+                            ScreenshotQualitySlider(quality: $settings.screenshotQuality)
                         }
                     }
                 }
@@ -229,72 +200,53 @@ struct ScreenshotsSettingsView: View {
     }
 }
 
+/// Shared by Screenshots and the per-shortcut output settings, each with its own visible label.
+struct ScreenshotQualitySlider: View {
+    @Binding var quality: Double
+
+    var body: some View {
+        let percent = Text(quality, format: .percent.precision(.fractionLength(0)))
+        // Round to 5 percent here. A stepped slider draws eleven crowded dots under the short track.
+        Slider(value: Binding {
+            quality
+        } set: {
+            quality = ($0 * 20).rounded() / 20
+        }, in: ScreenshotOutput.qualities) {
+            Text("Quality", bundle: .module)
+        }
+        .labelsHidden()
+        .frame(width: 110)
+        // VoiceOver should read the actual percent, not progress through the 50 to 100 percent range.
+        .accessibilityValue(percent)
+        percent.monospacedDigit()
+            .foregroundStyle(.secondary)
+            .frame(width: 40, alignment: .trailing)
+            .accessibilityHidden(true)
+    }
+}
+
 extension ScreenshotsSettingsView {
     fileprivate var watermarkSizeProgress: Double {
         let span = Watermark.sizeRange.upperBound - Watermark.sizeRange.lowerBound
-        guard span > 0 else { return 0 }
         return min(max((settings.watermarkSize - Watermark.sizeRange.lowerBound) / span, 0), 1)
     }
 }
 
 /// Full-width two-option segmented control for watermark tone so Dark/Light aligns cleanly with the sliders below in every locale.
-private struct WatermarkToneSegmentedControl: NSViewRepresentable {
+private struct WatermarkToneSegmentedControl: View {
     @Binding var selection: Watermark.Tone
     @Environment(\.locale) private var locale
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection)
-    }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(
-            labels: [localized("Dark"), localized("Light")],
-            trackingMode: .selectOne,
-            target: context.coordinator,
-            action: #selector(Coordinator.changed(_:))
+    var body: some View {
+        NativeSegmentedControl(
+            selection: $selection, options: [(.dark, localized("Dark")), (.light, localized("Light"))],
+            accessibilityLabel: localized("Tone"), invalidSelection: .dark
         )
-        control.segmentDistribution = .fillEqually
-        control.controlSize = .regular
-        control.setAccessibilityLabel(localized("Tone"))
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sync(control)
-        return control
-    }
-
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.selection = $selection
-        let titles = [localized("Dark"), localized("Light")]
-        for (index, title) in titles.enumerated() where control.label(forSegment: index) != title {
-            control.setLabel(title, forSegment: index)
-        }
-        control.setAccessibilityLabel(localized("Tone"))
-        sync(control)
-    }
-
-    private func sync(_ control: NSSegmentedControl) {
-        let target = selection == .dark ? 0 : 1
-        if control.selectedSegment != target {
-            control.selectedSegment = target
-        }
     }
 
     private func localized(_ key: String.LocalizationValue) -> String {
         var resource = LocalizedStringResource(key, bundle: .atURL(Bundle.module.bundleURL))
         resource.locale = locale
         return String(localized: resource)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var selection: Binding<Watermark.Tone>
-
-        init(selection: Binding<Watermark.Tone>) {
-            self.selection = selection
-        }
-
-        @objc func changed(_ sender: NSSegmentedControl) {
-            selection.wrappedValue = sender.selectedSegment == 1 ? .light : .dark
-        }
     }
 }

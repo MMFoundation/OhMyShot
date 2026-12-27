@@ -7,6 +7,10 @@ import OMSCore
 import Testing
 import SwiftUI
 
+func firstRecorder(in view: NSView) -> ShortcutRecorderField? {
+    (view as? ShortcutRecorderField) ?? view.subviews.lazy.compactMap { firstRecorder(in: $0) }.first
+}
+
 @MainActor
 struct SettingsAndTextUIAuditTests {
     private actor CloudReader {
@@ -91,7 +95,7 @@ struct SettingsAndTextUIAuditTests {
         doc.model.load(image: image, scale: 2, analyze: Self.analysis("Text", tables: [grid]))
         try await until { doc.model.phase == .ready }
         doc.model.textEdited("Hand edited")
-        doc.model.updateTableCell(row: 1, column: 1, value: "9")
+        doc.model.updateTableCell(source: doc.model.source, tableIndex: nil, row: 1, column: 1, value: "9")
         doc.model.pane = .table
         let revision = doc.model.revision
         doc.model.confirmDiscardEdits = { Issue.record("A failed import shouldn't prompt to discard edits"); return true }
@@ -348,10 +352,7 @@ struct SettingsAndTextUIAuditTests {
         defer { window.close() }
         window.setContentSize(CGSize(width: 540, height: 590))
         host.view.layoutSubtreeIfNeeded()
-        func recorder(in view: NSView) -> ShortcutRecorderField? {
-            (view as? ShortcutRecorderField) ?? view.subviews.lazy.compactMap { recorder(in: $0) }.first
-        }
-        let control = try #require(recorder(in: host.view))
+        let control = try #require(firstRecorder(in: host.view))
         #expect(control.shortcut == .keys(oldKey))
         // Exercise the editor's draft binding. Menu and system shortcuts on the test Mac mustn't open a dialog.
         control.conflictPolicy = .init(menuItem: .allow, systemShortcut: .allow)
@@ -401,10 +402,16 @@ struct SettingsAndTextUIAuditTests {
         highlight.show(area, status: "Reading")
         highlight.cancel()
         highlight.cancel()
-        #expect(!highlight.takesEscape && highlight.currentStatus == nil && callbacks == 0)
+        #expect(highlight.currentStatus == nil && highlight.breathing == nil && callbacks == 0)
+        #if DEBUG
+        #expect(!highlight.takesEscape)
+        #endif
         highlight.show(area)
         highlight.finish(copied: "Read", announces: false)
         highlight.cancel()
+        #expect(highlight.currentStatus == nil && highlight.breathing == nil && callbacks == 0)
+        #if DEBUG
         #expect(!highlight.takesEscape && !highlight.simulateEscape() && callbacks == 0)
+        #endif
     }
 }

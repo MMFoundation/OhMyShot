@@ -98,12 +98,7 @@ enum PieceMerge {
     /// fits one column whole is the owner's, and needs nothing.) So: two lines on one row, the first reaching
     /// the left column's right edge, the second starting at the right column's left edge, over each other.
     static func crossings(in lines: [OCRLine], pieces: [CGRect]) -> [[Int]] {
-        var joined: [Int: Int] = [:]
-        func root(_ index: Int) -> Int {
-            var index = index
-            while let parent = joined[index] { index = parent }
-            return index
-        }
+        lazy var joined = DisjointSets(count: lines.count)
         var involved = Set<Int>()
         for left in pieces {
             for right in pieces where right.minY == left.minY && right.height == left.height
@@ -119,15 +114,14 @@ enum PieceMerge {
                         let b = lines[second].box
                         guard b.minX <= leftEdge + slack, b.minX >= leftEdge - 1, a.minX < b.minX, a.maxX > b.minX,
                               ReadingOrder.verticalOverlap(a, b) > 0.5 else { continue }
-                        let (x, y) = (root(first), root(second))
-                        if x != y { joined[y] = x }
+                        joined.join(first, second)
                         involved.formUnion([first, second])
                     }
                 }
             }
         }
         var groups: [Int: [Int]] = [:]
-        for index in involved { groups[root(index), default: []].append(index) }
+        for index in involved { groups[joined.root(index), default: []].append(index) }
         return groups.values
             .map { $0.sorted { lines[$0].box.minX < lines[$1].box.minX } }
             .sorted { $0[0] < $1[0] }

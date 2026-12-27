@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import OMSMedia
@@ -34,17 +35,21 @@ nonisolated enum StudioBackgroundPicture {
             data = try ImageExporter.encoded(image, as: opaque ? .jpeg : .png)
             fileExtension = opaque ? "jpg" : "png"
         }
-        let digest = data.withUnsafeBytes { raw -> UInt64 in
-            // FNV-1a, as the editor names its pictures: enough to tell one person's pictures apart.
-            raw.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
-        }
-        let name = prefix + String(format: "%016llx", digest) + "." + fileExtension
+        let name = fileName(for: data, fileExtension: fileExtension)
         let destination = self.url(named: name, in: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
             try data.write(to: destination, options: .atomic)
         }
         return name
+    }
+
+    private static func fileName(for data: Data, fileExtension: String) -> String {
+        let digest = data.withUnsafeBytes { raw -> UInt64 in
+            // FNV-1a, as the editor names its pictures: enough to tell one person's pictures apart.
+            raw.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
+        }
+        return prefix + String(format: "%016llx", digest) + "." + fileExtension
     }
 
     /// Where the picture named `name` is kept: always in `folder` itself, whatever the name says.
@@ -74,7 +79,19 @@ nonisolated enum StudioBackgroundPicture {
     static func removeUnused(in folder: URL, keeping used: (String) -> Bool) {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { return }
         for name in names where name.hasPrefix(prefix) && !used(name) {
-            try? FileManager.default.removeItem(at: url(named: name, in: folder))
+            let file = url(named: name, in: folder)
+            let digest = file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count)
+            // An arbitrary folder can also contain notes, subdirectories or links named "background-*".
+            guard digest.count == 16, digest.allSatisfy(\.isHexDigit), !file.pathExtension.isEmpty,
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink == false,
+                  let image = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  pixelSize(of: image) != nil, let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+                  fileName(for: data, fileExtension: file.pathExtension) == name else { continue }
+            // A directory swapped in during inspection must never be recursively removed.
+            file.withUnsafeFileSystemRepresentation { path in
+                if let path { _ = unlink(path) }
+            }
         }
     }
 

@@ -3,8 +3,7 @@ import Testing
 @testable import OMSOCR
 
 struct ProseLinearScanTests {
-    /// The former rule, kept only as a bounded reference to verify the optimization preserves every
-    /// punctuation/spacing decision, including skipped emoji, combining marks and non-Latin scripts.
+    /// A bounded reference that checks each neighbor independently, including across a run of spaces.
     private func legacy(_ text: String) -> String {
         func square(_ character: Character) -> Bool { Script.isCJK(character) && !Script.isHangul(character) }
         var characters = Array(text)
@@ -28,7 +27,8 @@ struct ProseLinearScanTests {
         }
         var result: [Character] = []
         for (index, character) in characters.enumerated() {
-            if character == " ", let last = result.last, square(last), index + 1 < characters.count, square(characters[index + 1]) { continue }
+            if character == " ", let last = result.last, square(last),
+               let next = characters[(index + 1)...].first(where: { $0 != " " }), square(next) { continue }
             result.append(character)
         }
         return String(result)
@@ -54,6 +54,7 @@ struct ProseLinearScanTests {
         #expect(TextAssembler.asProse("甲" + middle + "乙") == "甲" + String(repeating: "， ", count: 25_000) + "乙")
         let blanks = String(repeating: " ", count: 50_000)
         #expect(TextAssembler.asProse(blanks) == blanks)
+        #expect(TextAssembler.asProse("甲" + blanks + "乙") == "甲乙")
         #expect(TextAssembler.asProse("Hello" + middle + "world") == "Hello" + middle + "world")
     }
 }

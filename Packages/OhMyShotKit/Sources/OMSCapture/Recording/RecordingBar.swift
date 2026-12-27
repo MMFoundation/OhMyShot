@@ -1,16 +1,8 @@
 import AppKit
 import AVFoundation
-import CoreMedia
 import OMSCore
 import OMSDesign
 import QuartzCore
-
-/// Ephemeral microphone input-level monitor used while the recording setup bar is visible and a
-/// microphone is enabled with granted permission. Zero activity when stopped or ungranted.
-protocol MicrophoneLevelMonitoring: AnyObject {
-    func start(deviceID: String, onLevel: @escaping (CGFloat) -> Void)
-    func stop()
-}
 
 /// The recording bar: after choosing what to record, a small glass capsule under it holding what the
 /// recording is kept as (a movie or a GIF), what it takes along (the Mac's sound, the microphone, clicks),
@@ -51,6 +43,18 @@ final class RecordingBar: NSView {
     var onCursorCamera: ((Bool, Double, Bool, Double) -> Void)?
     var onRecord: (() -> Void)?
     var onCancel: (() -> Void)?
+
+    func onChoiceChange(_ receive: @escaping (RecordingChoices.Change) -> Void) {
+        onOutput = { receive(.output($0)) }
+        onToggle = { receive(.toggle($0)) }
+        onMicrophone = { receive(.microphone($0)) }
+        onCamera = { receive(.camera($0)) }
+        onCameraStyle = { receive(.cameraStyle($0)) }
+        onResolution = { receive(.resolution($0)) }
+        onTargetSize = { receive(.targetSize(mb: $0, stops: $1)) }
+        onCursorCamera = { receive(.cursorCamera(click: $0, clickScale: $1, follow: $2, followScale: $3)) }
+    }
+
     /// The all-windows selector requires an explicit selection before Record can run.
     var canRecord = true {
         didSet { recordButton.isEnabled = canRecord }
@@ -58,7 +62,7 @@ final class RecordingBar: NSView {
 
     static let height: CGFloat = 42
     private static let inset: CGFloat = 6
-    private static let chip: CGFloat = 30
+    private static let chip = CapsuleBar.chip
 
     private let container: NSView
     private let backing = NSView()
@@ -83,7 +87,6 @@ final class RecordingBar: NSView {
     private var showsResolutionChip: Bool
     /// A window is recorded on its own: what the app shows over the screen can't be in it.
     private(set) var recordsWindow: Bool
-    private let compact: Bool
     private var optionsButton: BarButton?
     private var cursorCameraButton: BarButton?
     private var resolutionButton: BarButton?
@@ -102,7 +105,7 @@ final class RecordingBar: NSView {
     private var levelMonitoringStopped = false
     /// Current normalized microphone input level (0...1) shown in the setup bar, for tests.
     private(set) var microphoneInputLevel: CGFloat = 0
-    /// Whether the live microphone input-level monitor is currently running, for tests.
+    /// Whether the bar owns a starting or active microphone monitor, for tests.
     var isMonitoringMicrophoneLevel: Bool { levelMonitor != nil }
     /// Injectable hooks for deterministic unit testing of microphone permission & live monitoring.
     var microphoneAuthorizationStatus: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
@@ -119,20 +122,12 @@ final class RecordingBar: NSView {
         self.recordsWindow = recordsWindow
         self.showsResolutionChip = showsResolution
         self.sourcePixelSize = sourcePixelSize
-        self.compact = compact
         self.deviceName = deviceName
         container = GlassSurface.makeContainer()
         recordButton = BarButton(title: String(localized: "Record", bundle: .module), image: NSImage(), target: nil, action: nil)
         cancelButton = BarButton(title: String(localized: "Cancel", bundle: .module), image: NSImage(), target: nil, action: nil)
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-        addSubview(container)
+        CapsuleBar.installShell(on: self, container: container)
 
         stack.orientation = .horizontal
         stack.spacing = 2
@@ -143,7 +138,7 @@ final class RecordingBar: NSView {
         stack.makeRoom()
         if !compact {
             for output in RecordingOutput.barChoices { stack.addArrangedSubview(makeOutput(output)) }
-            addDivider()
+            CapsuleBar.addDivider(to: stack)
         }
         for toggle in Toggle.allCases {
             let button = makeToggle(toggle)
@@ -173,7 +168,7 @@ final class RecordingBar: NSView {
             targetSizeButton = sizeButton
             stack.addArrangedSubview(sizeButton)
         }
-        addDivider()
+        CapsuleBar.addDivider(to: stack)
         configureRecordButton()
         stack.addArrangedSubview(recordButton)
         configureCancelButton()
@@ -219,7 +214,7 @@ final class RecordingBar: NSView {
         syncMicrophoneMonitoring()
     }
 
-    /// Stops any active microphone level monitor immediately (called before recording begins or when the bar closes).
+    /// Dismisses the meter and requests teardown before recording begins or when the bar closes.
     func stopLevelMonitoring() {
         levelMonitoringStopped = true
         tearDownMicrophoneMonitor()
@@ -227,12 +222,7 @@ final class RecordingBar: NSView {
 
     override func layout() {
         super.layout()
-        let radius = bounds.height / 2
-        container.frame = bounds
-        GlassSurface.layout(container: container, backing: backing, cornerRadius: radius)
-        stack.place(in: GlassSurface.contentBounds(of: container, backing: backing))
-        layer?.cornerRadius = radius
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        CapsuleBar.layoutShell(on: self, container: container, backing: backing, stack: stack)
     }
 
     /// Shows the choices as they are now, updating whether a standalone window is targeted, whether the resolution
@@ -277,12 +267,11 @@ final class RecordingBar: NSView {
         // A GIF has no sound: the sound chips show off and can't be pressed, and keep their state.
         // Studio draws the keys and composites the camera itself, so a window recorded for it can show both.
         let studio = choices.output == .studio
-        let keysApply = !self.recordsWindow || studio
-        let cameraApplies = !self.recordsWindow || studio
+        let allowsOverlays = !self.recordsWindow || studio
         states = [
             .systemAudio: choices.recordsSystemAudio, .clicks: choices.showsClicks,
-            .keystrokes: choices.showsKeystrokes && keysApply && keysAllowed,
-            .camera: choices.camera && cameraApplies && cameraAllowed(choices),
+            .keystrokes: choices.showsKeystrokes && allowsOverlays && keysAllowed,
+            .camera: choices.camera && allowsOverlays && cameraAllowed(choices),
             .microphone: choices.recordsMicrophone && microphoneAllowed(choices),
         ]
         for (toggle, button) in toggles {
@@ -290,8 +279,7 @@ final class RecordingBar: NSView {
             let enabled = switch toggle {
             case .systemAudio, .microphone: choices.output.hasAudio
             case .clicks: true
-            case .keystrokes: keysApply
-            case .camera: cameraApplies
+            case .keystrokes, .camera: allowsOverlays
             }
             // Without access, the chip steps back but can still be pressed: it asks, or says where to turn it on.
             let blocked = (toggle == .keystrokes && !keysAllowed) || (toggle == .camera && !cameraAllowed(choices))
@@ -351,13 +339,7 @@ final class RecordingBar: NSView {
     private func applyAppearance() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            GlassSurface.setBackgroundColor(NSColor.windowBackgroundColor.cgColor, container: container, backing: backing)
-            let dark = effectiveAppearance.isDark
-            layer?.borderWidth = contrast ? 1 : 0.5
-            layer?.borderColor = contrast
-                ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
-                : NSColor.separatorColor.cgColor
-            let (selected, hover) = CapsuleBar.chipFills(dark: dark, increasedContrast: contrast)
+            let (selected, hover) = CapsuleBar.paintShell(on: self, container: container, backing: backing, contrast: contrast)
             for (candidate, button) in outputs {
                 button.layer?.backgroundColor = candidate == output ? selected : button === hovered ? hover : .clear
             }
@@ -492,17 +474,20 @@ final class RecordingBar: NSView {
         let monitor = makeLevelMonitor()
         levelMonitor = monitor
         monitoredMicrophoneID = microphoneID
-        setMicrophoneInputLevel(0, visible: true)
-        monitor.start(deviceID: microphoneID) { [weak self] level in
-            guard let self, self.levelMonitor != nil else { return }
-            self.setMicrophoneInputLevel(level, visible: true)
+        monitor.start(deviceID: microphoneID) { [weak self, weak monitor] event in
+            guard let self, let monitor, self.levelMonitor === monitor else { return }
+            switch event {
+            case .level(let level): setMicrophoneInputLevel(level, visible: true)
+            case .failed: tearDownMicrophoneMonitor()
+            }
         }
     }
 
     private func tearDownMicrophoneMonitor() {
-        levelMonitor?.stop()
+        let monitor = levelMonitor
         levelMonitor = nil
         monitoredMicrophoneID = nil
+        monitor?.stop()
         setMicrophoneInputLevel(0, visible: false)
     }
 
@@ -553,31 +538,11 @@ final class RecordingBar: NSView {
     }
 
     private func configureChip(_ button: BarButton) {
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.cornerRadius = Self.chip / 2
-        button.contentTintColor = .labelColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: Self.chip).isActive = true
-        button.onHover = { [weak self, weak button] inside in
-            guard let self, let button else { return }
-            if inside {
-                hovered = button
-            } else if hovered === button {
-                hovered = nil
-            }
+        button.configureChip { [weak self] button, inside in
+            guard let self else { return }
+            if inside { hovered = button } else if hovered === button { hovered = nil }
             applyAppearance()
         }
-    }
-
-    private func addDivider() {
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(6, after: last) }
-        stack.addArrangedSubview(divider)
-        stack.setCustomSpacing(6, after: divider)
     }
 
     @objc private func showOptions(_ sender: NSButton) {
@@ -653,16 +618,16 @@ final class RecordingBar: NSView {
             tip = String(localized: "Cursor zoom and follow mouse are available for Video and Studio recordings", bundle: .module)
             value = String(localized: "Off", bundle: .module)
         } else if clickToZoom && followMouse {
-            let clickText = Self.zoomLabel(clickZoomScale)
-            let followText = Self.zoomLabel(followZoomScale)
+            let clickText = SettingsStore.recordingZoomLabel(clickZoomScale)
+            let followText = SettingsStore.recordingZoomLabel(followZoomScale)
             tip = String(localized: "Click to Zoom (\(clickText)) & Follow Mouse (\(followText))", bundle: .module)
             value = tip
         } else if clickToZoom {
-            let clickText = Self.zoomLabel(clickZoomScale)
+            let clickText = SettingsStore.recordingZoomLabel(clickZoomScale)
             tip = String(localized: "Click to Zoom: \(clickText)", bundle: .module)
             value = tip
         } else if followMouse {
-            let followText = Self.zoomLabel(followZoomScale)
+            let followText = SettingsStore.recordingZoomLabel(followZoomScale)
             tip = String(localized: "Follow Mouse: \(followText)", bundle: .module)
             value = tip
         } else {
@@ -674,68 +639,49 @@ final class RecordingBar: NSView {
         button.setAccessibilityHelp(tip)
     }
 
-    private static func zoomLabel(_ scale: Double) -> String {
-        scale.formatted(.number.precision(.fractionLength(0...1))) + "×"
-    }
-
     @objc private func showCursorCameraMenu(_ sender: NSButton) {
         makeCursorCameraMenu().popUp(under: sender)
     }
 
     func makeCursorCameraMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(.sectionHeader(title: String(localized: "Click to Zoom", bundle: .module)))
-        let clickToggle = NSMenuItem(
-            title: String(localized: "Zoom on Clicks (Sharp Text)", bundle: .module),
-            action: #selector(clickToZoomToggled(_:)),
-            keyEquivalent: ""
-        )
-        clickToggle.target = self
-        clickToggle.state = clickToZoom ? .on : .off
-        menu.addItem(clickToggle)
+        func addGroup(
+            _ title: String, toggle: String, level: String, enabled: Bool, scale: Double,
+            toggleAction: Selector, levelAction: Selector
+        ) {
+            menu.addItem(.sectionHeader(title: title))
+            let toggleItem = NSMenuItem(title: toggle, action: toggleAction, keyEquivalent: "")
+            toggleItem.target = self
+            toggleItem.state = enabled ? .on : .off
+            menu.addItem(toggleItem)
 
-        let clickLevelItem = NSMenuItem(
-            title: String(localized: "Click Zoom Level (\(Self.zoomLabel(clickZoomScale)))", bundle: .module),
-            action: nil,
-            keyEquivalent: ""
-        )
-        let clickSubmenu = NSMenu()
-        for preset in SettingsStore.recordingZoomPresets {
-            let item = NSMenuItem(title: Self.zoomLabel(preset), action: #selector(clickZoomScaleChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = preset
-            item.state = abs(clickZoomScale - preset) < 0.05 ? .on : .off
-            clickSubmenu.addItem(item)
+            let levelItem = NSMenuItem(title: level, action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for preset in SettingsStore.recordingZoomPresets(including: scale) {
+                let item = NSMenuItem(title: SettingsStore.recordingZoomLabel(preset), action: levelAction, keyEquivalent: "")
+                item.target = self
+                item.representedObject = preset
+                item.state = scale == preset ? .on : .off
+                submenu.addItem(item)
+            }
+            levelItem.submenu = submenu
+            menu.addItem(levelItem)
         }
-        clickLevelItem.submenu = clickSubmenu
-        menu.addItem(clickLevelItem)
-
+        addGroup(
+            String(localized: "Click to Zoom", bundle: .module),
+            toggle: String(localized: "Zoom on Clicks (Sharp Text)", bundle: .module),
+            level: String(localized: "Click Zoom Level (\(SettingsStore.recordingZoomLabel(clickZoomScale)))", bundle: .module),
+            enabled: clickToZoom, scale: clickZoomScale,
+            toggleAction: #selector(clickToZoomToggled(_:)), levelAction: #selector(clickZoomScaleChosen(_:))
+        )
         menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: String(localized: "Follow Mouse", bundle: .module)))
-        let followToggle = NSMenuItem(
-            title: String(localized: "Follow Mouse Pointer", bundle: .module),
-            action: #selector(followMouseToggled(_:)),
-            keyEquivalent: ""
+        addGroup(
+            String(localized: "Follow Mouse", bundle: .module),
+            toggle: String(localized: "Follow Mouse Pointer", bundle: .module),
+            level: String(localized: "Follow Zoom Level (\(SettingsStore.recordingZoomLabel(followZoomScale)))", bundle: .module),
+            enabled: followMouse, scale: followZoomScale,
+            toggleAction: #selector(followMouseToggled(_:)), levelAction: #selector(followZoomScaleChosen(_:))
         )
-        followToggle.target = self
-        followToggle.state = followMouse ? .on : .off
-        menu.addItem(followToggle)
-
-        let followLevelItem = NSMenuItem(
-            title: String(localized: "Follow Zoom Level (\(Self.zoomLabel(followZoomScale)))", bundle: .module),
-            action: nil,
-            keyEquivalent: ""
-        )
-        let followSubmenu = NSMenu()
-        for preset in SettingsStore.recordingZoomPresets {
-            let item = NSMenuItem(title: Self.zoomLabel(preset), action: #selector(followZoomScaleChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = preset
-            item.state = abs(followZoomScale - preset) < 0.05 ? .on : .off
-            followSubmenu.addItem(item)
-        }
-        followLevelItem.submenu = followSubmenu
-        menu.addItem(followLevelItem)
         return menu
     }
 
@@ -979,7 +925,11 @@ final class RecordingBar: NSView {
         guard toggle == .microphone || toggle == .camera else { return onToggle?(toggle) ?? () }
         // Microphones and cameras are chosen from a menu; the chip shows the choice once it is made.
         sender.state = states[toggle] == true ? .on : .off
-        toggle == .microphone ? showMicrophoneMenu(from: sender) : showCameraMenu(from: sender)
+        if toggle == .microphone {
+            showMicrophoneMenu(from: sender)
+        } else {
+            makeCameraMenu().popUp(under: sender)
+        }
     }
 
     /// No microphone, or one of the Mac's: the one recorded is checked, the system's default when none was
@@ -1050,10 +1000,6 @@ final class RecordingBar: NSView {
 
     /// No camera, or one of the Mac's, then the bubble's shape, size, where it is while it shows, and whether it is
     /// mirrored.
-    private func showCameraMenu(from button: NSButton) {
-        makeCameraMenu().popUp(under: button)
-    }
-
     private func makeCameraMenu() -> NSMenu {
         let menu = NSMenu()
         let showing = states[.camera] == true
@@ -1181,109 +1127,6 @@ final class RecordingBar: NSView {
     }
 }
 
-/// Ephemeral `AVCaptureSession` audio-level reader active only while the recording setup bar is visible with
-/// an authorized microphone selected. Runs off the main thread and releases its capture lease on `stop()`.
-private final class LiveMicrophoneLevelMonitor: MicrophoneLevelMonitoring {
-    private var lease: ActiveResources.Lease?
-    private var runner: SessionRunner?
-    private var onLevel: ((CGFloat) -> Void)?
-    private var isRunning = false
-
-    isolated deinit {
-        stop()
-    }
-
-    func start(deviceID: String, onLevel: @escaping (CGFloat) -> Void) {
-        stop()
-        isRunning = true
-        self.onLevel = onLevel
-        lease = ActiveResources.shared.acquire(.captureStream)
-        let runner = SessionRunner(deviceID: deviceID) { [weak self] level in
-            Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
-                self.onLevel?(level)
-            }
-        }
-        self.runner = runner
-        runner.start()
-    }
-
-    func stop() {
-        isRunning = false
-        onLevel = nil
-        runner?.stop()
-        runner = nil
-        lease?.end()
-        lease = nil
-    }
-}
-
-private nonisolated final class SessionRunner: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.ohmyshot.mic-level", qos: .utility)
-    private let deviceID: String
-    private let onLevel: @Sendable (CGFloat) -> Void
-    private var session: AVCaptureSession?
-    private var output: AVCaptureAudioDataOutput?
-    private var stopped = false
-    private var lastReportTime: CFTimeInterval = 0
-    private var lastQuantized = -1
-
-    init(deviceID: String, onLevel: @escaping @Sendable (CGFloat) -> Void) {
-        self.deviceID = deviceID
-        self.onLevel = onLevel
-    }
-
-    func start() {
-        queue.async { [self] in
-            guard !stopped else { return }
-            guard let device = (deviceID.isEmpty ? nil : AVCaptureDevice(uniqueID: deviceID))
-                ?? AVCaptureDevice.default(for: .audio),
-                let input = try? AVCaptureDeviceInput(device: device) else { return }
-            let session = AVCaptureSession()
-            let output = AVCaptureAudioDataOutput()
-            session.beginConfiguration()
-            guard session.canAddInput(input), session.canAddOutput(output) else {
-                session.commitConfiguration()
-                return
-            }
-            session.addInput(input)
-            session.addOutput(output)
-            session.commitConfiguration()
-            output.setSampleBufferDelegate(self, queue: queue)
-            guard !stopped else {
-                output.setSampleBufferDelegate(nil, queue: nil)
-                return
-            }
-            self.session = session
-            self.output = output
-            session.startRunning()
-        }
-    }
-
-    func stop() {
-        queue.async { [self] in
-            stopped = true
-            output?.setSampleBufferDelegate(nil, queue: nil)
-            session?.stopRunning()
-            session = nil
-            output = nil
-        }
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard !stopped else { return }
-        let now = CACurrentMediaTime()
-        guard now - lastReportTime >= 0.05 else { return }
-        let power = connection.audioChannels.map(\.averagePowerLevel).max() ?? -160
-        let normalized = CGFloat(max(0, min(1, (power + 50) / 44)))
-        let quantized = Int((normalized * 20).rounded())
-        guard quantized != lastQuantized else { return }
-        lastReportTime = now
-        lastQuantized = quantized
-        onLevel(CGFloat(quantized) / 20)
-    }
-}
-
 #if DEBUG
 /// The recording bar alone, for rendering checks.
 public enum RecordingBarDemo {
@@ -1293,19 +1136,7 @@ public enum RecordingBarDemo {
         bar.stopLevelMonitoring()
         let size = bar.fittingSize
         let room: CGFloat = 24
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: size.width + room * 2, height: size.height + room * 2),
-            styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-        if let screen = NSScreen.screens.first {
-            window.setFrameOrigin(CGPoint(x: screen.frame.midX - window.frame.width / 2, y: screen.frame.midY - window.frame.height / 2))
-        }
+        let window = debugToolbarRenderWindow(size: size, margin: room, dark: dark)
         let content = NSView(frame: CGRect(origin: .zero, size: window.frame.size))
         bar.frame = CGRect(x: room, y: room, width: size.width, height: size.height)
         content.addSubview(bar)

@@ -8,18 +8,17 @@ import Testing
 /// Selecting captures in Capture History, as in Finder, and what asks before captures leave it. Nothing is shown.
 @MainActor
 struct HistorySelectionTests {
+    private let preferences = UITestPreferences()
+
     private func model(
         count: Int, editing: Set<String> = [], trashed: @escaping (HistoryItem) throws -> Void = { _ in },
         canPreview: @escaping (HistoryItem, Bool) -> Bool = { _, _ in true },
         handOver: ((HistoryItem) -> URL?)? = nil, handOverAll: (([HistoryItem]) async -> [URL]?)? = nil
     ) throws -> (HistoryModel, [HistoryItem]) {
-        let suite = "OMSUITests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try preferences.make()
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistorySelectionTests-\(UUID().uuidString)"))
-        var actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: trashed
-        )
+        var actions = HistoryActions.inert
+        actions.moveToTrash = trashed
         actions.canPreview = canPreview
         actions.isBeingEdited = { editing.contains($0.fileName) }
         actions.fileToHandOver = handOver
@@ -37,6 +36,7 @@ struct HistorySelectionTests {
             if notify { blockedAttempts += 1 }
             return false
         })
+        defer { history.release() }
         let movie = HistoryItem(kind: .recording, pixelWidth: 10, pixelHeight: 10, appName: nil, fileName: "review.mp4")
         history.items = [items[0], movie, items[1]]
         #expect(history.visiblePreviewURLs.map(\.lastPathComponent) == ["0.png", "1.png"])
@@ -50,6 +50,7 @@ struct HistorySelectionTests {
 
     @Test func aClickSelectsOneAndCommandClickAddsOrTakesAway() throws {
         let (model, items) = try model(count: 4)
+        defer { model.release() }
         model.click(items[1].id, modifiers: [])
         #expect(model.selection == [items[1].id])
         model.click(items[3].id, modifiers: .command)
@@ -61,6 +62,7 @@ struct HistorySelectionTests {
 
     @Test func shiftClickSelectsTheRunFromTheLastClick() throws {
         let (model, items) = try model(count: 5)
+        defer { model.release() }
         model.click(items[3].id, modifiers: [])
         model.click(items[1].id, modifiers: .shift)
         #expect(model.selection == Set(items[1...3].map(\.id)))
@@ -71,6 +73,7 @@ struct HistorySelectionTests {
 
     @Test func selectAllTakesEveryCaptureShown() throws {
         let (model, items) = try model(count: 3)
+        defer { model.release() }
         model.selectAll()
         #expect(model.selectedItems.map(\.id) == items.map(\.id))
     }
@@ -79,6 +82,7 @@ struct HistorySelectionTests {
     @Test func severalCapturesAskBeforeTheyGo() throws {
         var trashed: [UUID] = []
         let (model, items) = try model(count: 3) { trashed.append($0.id) }
+        defer { model.release() }
         model.click(items[0].id, modifiers: [])
         model.click(items[1].id, modifiers: .command)
         model.trashSelection()
@@ -92,6 +96,7 @@ struct HistorySelectionTests {
 
     @Test func theToolbarsTrashTakesWhatIsShown() throws {
         let (model, items) = try model(count: 3)
+        defer { model.release() }
         model.trashShown()
         #expect(model.trashRequest?.isEverything == true)
         #expect(model.trashRequest?.items.count == items.count)
@@ -101,6 +106,7 @@ struct HistorySelectionTests {
         let (model, items) = try model(count: 2) { item in
             if item.fileName == "1.png" { throw CocoaError(.fileWriteNoPermission) }
         }
+        defer { model.release() }
         model.selectAll()
         model.moveToTrash(items)
         #expect(model.trashFailure != nil)
@@ -110,6 +116,7 @@ struct HistorySelectionTests {
     @Test func aCaptureOpenInTheEditorCannotBeTrashedFromHistory() throws {
         var attempted = false
         let (model, items) = try model(count: 1, editing: ["0.png"]) { _ in attempted = true }
+        defer { model.release() }
         model.selectAll()
         model.moveToTrash(items)
         #expect(!attempted)
@@ -119,6 +126,7 @@ struct HistorySelectionTests {
 
     @Test func combinedTextAndCompareUseOnlyTheVisibleSelectionInGridOrder() throws {
         let (model, items) = try model(count: 3)
+        defer { model.release() }
         model.click(items[2].id, modifiers: [])
         #expect(model.imageSelection(from: nil, minimum: 2).isEmpty)
         model.click(items[0].id, modifiers: .command)
@@ -136,6 +144,7 @@ struct HistorySelectionTests {
     /// a card's menu outside the selection takes that card alone; a recording among them turns both off.
     @Test func collageAndPDFTakeTheSelectionInTheGridsOrder() throws {
         let (model, items) = try model(count: 4)
+        defer { model.release() }
         model.click(items[3].id, modifiers: [])
         model.click(items[0].id, modifiers: .command)
         model.click(items[2].id, modifiers: .command)
@@ -174,6 +183,7 @@ struct HistorySelectionTests {
             asked.append(item.fileName)
             return URL(filePath: "/converted/\(item.fileName)")
         })
+        defer { model.release() }
         model.click(items[3].id, modifiers: [])
         model.click(items[0].id, modifiers: .command)
         model.click(items[2].id, modifiers: .command)
@@ -195,6 +205,7 @@ struct HistorySelectionTests {
             asked.append(item.fileName)
             return item.fileName == "1.png" ? nil : URL(filePath: "/converted/\(item.fileName)")
         })
+        defer { model.release() }
         model.selectAll()
         #expect(model.filesToHandOver(from: items[2].id).isEmpty)
         #expect(asked == ["0.png", "1.png"])
@@ -217,6 +228,7 @@ struct HistorySelectionTests {
                 return fails ? nil : items.map { URL(filePath: "/converted/\($0.fileName)") }
             }
         )
+        defer { model.release() }
         model.click(items[2].id, modifiers: [])
         model.click(items[0].id, modifiers: .command)
         #expect(await model.filesToShare(from: items[2].id).map(\.path) == ["/converted/0.png", "/converted/2.png"])
@@ -281,10 +293,8 @@ struct HistorySelectionTests {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryCopyTests-\(UUID().uuidString)"))
         var copiedSingle: [UUID] = []
         var copiedMulti: [[UUID]] = []
-        var actions = HistoryActions(
-            restore: { _ in }, copy: { copiedSingle.append($0.id) }, save: { _ in }, open: { _ in }, annotate: { _ in },
-            reveal: { _ in }, recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        var actions = HistoryActions.inert
+        actions.copy = { copiedSingle.append($0.id) }
         actions.copyFiles = { copiedMulti.append($0.map(\.id)) }
         let model = HistoryModel(store: store, settings: SettingsStore(defaults: defaults), actions: actions)
         defer { model.release() }
@@ -356,10 +366,7 @@ struct HistorySelectionTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryFilters-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        let actions = HistoryActions.inert
         let settings = SettingsStore(defaults: defaults)
         settings.historyRetention = .oneWeek
         let model = HistoryModel(store: store, settings: settings, actions: actions)
@@ -411,13 +418,11 @@ struct HistorySelectionTests {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryUndoTrash-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: store.directory) }
         var trashed: [UUID] = []
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: {
-                trashed.append($0.id)
-                store.delete($0)
-            }
-        )
+        var actions = HistoryActions.inert
+        actions.moveToTrash = {
+            trashed.append($0.id)
+            store.delete($0)
+        }
         let first = try store.add(data: Data([1]), name: "0", fileExtension: "png", kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil)
         let second = try store.add(data: Data([2]), name: "1", fileExtension: "png", kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil)
         let model = HistoryModel(
@@ -467,12 +472,10 @@ struct HistorySelectionTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryStagedGuard-\(UUID().uuidString)"))
-        var actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in
-                if shouldThrow { throw CocoaError(.fileWriteNoPermission) }
-            }
-        )
+        var actions = HistoryActions.inert
+        actions.moveToTrash = { _ in
+            if shouldThrow { throw CocoaError(.fileWriteNoPermission) }
+        }
         actions.isBeingEdited = { editing.contains($0.fileName) }
         let model = HistoryModel(store: store, settings: SettingsStore(defaults: defaults), actions: actions)
         defer { model.release() }
@@ -507,10 +510,7 @@ struct HistorySelectionTests {
         var translatedAction: [UUID] = []
         var translatedOverride: [UUID] = []
         var retried = 0
-        var actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { _ in }
-        )
+        var actions = HistoryActions.inert
         actions.translate = { translatedAction.append($0.id) }
         let model = HistoryModel(store: store, settings: SettingsStore(defaults: defaults), actions: actions)
         defer { model.release() }
@@ -521,10 +521,14 @@ struct HistorySelectionTests {
         await model.waitForDiskUsage()
         let bytes = try #require(model.totalDiskBytes)
         #expect(bytes >= 6144)
-        #expect(model.diskUsageSummary.contains("2"))
-        #expect(HistoryModel.formattedDiskUsage(count: 0, bytes: nil) == String(localized: "0 captures", bundle: .module))
+        #expect(model.diskUsageSummary.contains(String(localized: "\(2) captures", bundle: .module)))
+        for count in [0, 1] {
+            #expect(HistoryModel.formattedDiskUsage(count: count, bytes: nil) == String(localized: "\(count) captures", bundle: .module))
+        }
         let formatted = HistoryModel.formattedDiskUsage(count: 42, bytes: 1_048_576)
-        #expect(formatted.contains("42") && formatted.contains("·"))
+        let captures = String(localized: "\(42) captures", bundle: .module)
+        let size = ByteCountFormatter.string(fromByteCount: 1_048_576, countStyle: .file)
+        #expect(formatted == String(localized: "\(captures) · \(size)", bundle: .module))
 
         // Quick Look multi-item preview URLs follow the active filter in grid order.
         #expect(model.visiblePreviewURLs == [store.fileURL(for: first), store.fileURL(for: second)])
@@ -557,10 +561,8 @@ struct HistorySelectionTests {
         let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryLIFO-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: store.directory) }
         var trashed: [UUID] = []
-        let actions = HistoryActions(
-            restore: { _ in }, copy: { _ in }, save: { _ in }, open: { _ in }, annotate: { _ in }, reveal: { _ in },
-            recognizeText: { _ in }, pin: { _ in }, moveToTrash: { trashed.append($0.id) }
-        )
+        var actions = HistoryActions.inert
+        actions.moveToTrash = { trashed.append($0.id) }
         let model = HistoryModel(store: store, settings: SettingsStore(defaults: defaults), actions: actions)
         defer { model.release() }
         let first = try store.add(data: Data([1, 2, 3]), fileExtension: "png", kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil)

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Apps are the choices; windows are revealed only inside the chosen app. No system/helper processes
-/// enter this model: WindowCatalog has already filtered the shareable content to normal applications.
+/// Groups the windows WindowCatalog found eligible by app. Only the chosen app's windows are shown.
 struct WindowPickerModel {
     struct Application: Equatable {
         let processID: pid_t
@@ -24,7 +23,7 @@ struct WindowPickerModel {
         let unique = windows.filter { seen.insert($0.target.id).inserted }
         all = Dictionary(grouping: unique, by: \.processID).compactMap { pid, windows in
             guard let first = windows.first else { return nil }
-            // Visible windows lead, preserving ScreenCaptureKit's order within each group.
+            // Visible windows lead, preserving the catalog's order within each group.
             let ordered = windows.filter(\.isOnScreen) + windows.filter { !$0.isOnScreen }
             return Application(processID: pid, name: first.target.ownerName, windows: ordered)
         }.sorted {

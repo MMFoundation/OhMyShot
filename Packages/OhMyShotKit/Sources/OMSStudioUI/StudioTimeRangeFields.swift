@@ -1,3 +1,4 @@
+@_spi(StudioUI) import OMSStudio
 import Foundation
 import SwiftUI
 
@@ -7,28 +8,36 @@ struct StudioTimeRangeFields: View {
     let end: Double
     /// Returns the effective range after the document applies its limits, so clamped input reads correctly.
     let change: (Double, Bool) -> ClosedRange<Double>
-    @State private var startText = ""
-    @State private var endText = ""
-    @State private var invalid = false
-    @FocusState private var focused: Field?
+    @State private var draft = StudioTimeRangeDraft()
+    @FocusState private var focused: StudioTimeRangeDraft.Field?
 
-    private enum Field: Hashable { case start, end }
+    @ViewBuilder
+    static func primary<Edit: StudioPrimaryEdit>(_ edit: Edit, in document: StudioDocument) -> some View {
+        if let span = StudioTimelineProjection(document).span(for: edit, at: document.time) {
+            StudioTimeRangeFields(start: span.start, end: span.end) { value, start in
+                span.setEdge(in: document, start: start, to: value)
+            }
+            .id(span.id)
+        } else {
+            Text("These frames are outside the current edit.", bundle: .module)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 6) {
             LabeledContent {
-                TextField(text: $startText) { Text("Start time", bundle: .module) }
+                TextField(text: $draft.startText) { Text("Start time", bundle: .module) }
                     .labelsHidden()
                     .focused($focused, equals: .start)
-                    .onSubmit { commit(.start); focused = nil }
+                    .onSubmit { focused = nil }
                     .accessibilityLabel(Text("Start time", bundle: .module))
                     .accessibilityIdentifier("studio-start-time")
             } label: { Text("Start", bundle: .module) }
             LabeledContent {
-                TextField(text: $endText) { Text("End time", bundle: .module) }
+                TextField(text: $draft.endText) { Text("End time", bundle: .module) }
                     .labelsHidden()
                     .focused($focused, equals: .end)
-                    .onSubmit { commit(.end); focused = nil }
+                    .onSubmit { focused = nil }
                     .accessibilityLabel(Text("End time", bundle: .module))
                     .accessibilityIdentifier("studio-end-time")
             } label: { Text("End", bundle: .module) }
@@ -36,7 +45,7 @@ struct StudioTimeRangeFields: View {
                 Text(verbatim: StudioTimeInput.format(max(0, end - start)))
                     .foregroundStyle(.secondary)
             } label: { Text("Duration", bundle: .module) }
-            if invalid {
+            if !draft.invalid.isEmpty {
                 Text("Enter a time such as 0:12.50.", bundle: .module)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -49,35 +58,42 @@ struct StudioTimeRangeFields: View {
         .onChange(of: start) { _, _ in refresh() }
         .onChange(of: end) { _, _ in refresh() }
         .onChange(of: focused) { before, _ in
-            if let before { commit(before) }
+            if let before { draft.commit(before, start: start, end: end, change: change) }
         }
     }
 
     private func refresh() {
-        invalid = false
-        startText = StudioTimeInput.format(start)
-        endText = StudioTimeInput.format(end)
+        draft = StudioTimeRangeDraft(startText: StudioTimeInput.format(start), endText: StudioTimeInput.format(end))
     }
+}
 
-    private func commit(_ field: Field) {
+struct StudioTimeRangeDraft {
+    enum Field: Hashable { case start, end }
+    var startText = ""
+    var endText = ""
+    var invalid: Set<Field> = []
+
+    mutating func commit(
+        _ field: Field, start: Double, end: Double, change: (Double, Bool) -> ClosedRange<Double>
+    ) {
         let text = field == .start ? startText : endText
+        let original = field == .start ? start : end
+        invalid.remove(field)
         // Text left as shown moves nothing, though it shows the time to the hundredth only.
-        if text == StudioTimeInput.format(field == .start ? start : end) {
-            invalid = false
-            return
-        }
+        guard text != StudioTimeInput.format(original) else { return }
         guard let time = StudioTimeInput.parse(text) else {
-            invalid = true
+            invalid.insert(field)
             return
         }
-        invalid = false
-        if time != (field == .start ? start : end) {
-            let effective = change(time, field == .start)
-            startText = StudioTimeInput.format(effective.lowerBound)
-            endText = StudioTimeInput.format(effective.upperBound)
-        } else {
-            refresh()
+        if time == original {
+            if field == .start { startText = StudioTimeInput.format(start) }
+            else { endText = StudioTimeInput.format(end) }
+            return
         }
+        let effective = change(time, field == .start)
+        startText = StudioTimeInput.format(effective.lowerBound)
+        endText = StudioTimeInput.format(effective.upperBound)
+        invalid.removeAll()
     }
 }
 

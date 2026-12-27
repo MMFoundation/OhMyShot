@@ -19,7 +19,7 @@ extension OverlayView {
     func confirmSelection(with event: NSEvent) {
         if handleKeyboardFrameReturn(event) { return }
         if confirmAutomaticSelection(with: event.modifierFlags) { return }
-        if confirmWindowSelection(with: event.modifierFlags) { return }
+        if confirmWindowSelection(target: hoveredWindow, element: pickedElement?.frame, modifiers: event.modifierFlags) { return }
         confirmReading(with: event)
     }
 
@@ -95,16 +95,17 @@ extension OverlayView {
         return delegate?.overlayView(self, confirmAutomaticWindowWith: modifiers) == true
     }
 
-    private func confirmWindowSelection(with modifiers: NSEvent.ModifierFlags) -> Bool {
+    @discardableResult
+    func confirmWindowSelection(target: WindowTarget?, element: CGRect?, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard mode == .window else { return false }
         if selectedWindows.count == 1 {
             delegate?.overlayView(self, didSelectWindow: selectedWindows[0], modifiers: modifiers)
         } else if !selectedWindows.isEmpty {
             delegate?.overlayView(self, didSelectWindows: selectedWindows, modifiers: modifiers)
-        } else if let element = pickedElement {
-            delegate?.overlayView(self, didSelectElement: element.frame, modifiers: modifiers)
-        } else if let hoveredWindow {
-            delegate?.overlayView(self, didSelectWindow: hoveredWindow, modifiers: modifiers)
+        } else if let target, let element {
+            delegate?.overlayView(self, didSelectElement: element, in: target, modifiers: modifiers)
+        } else if let target {
+            delegate?.overlayView(self, didSelectWindow: target, modifiers: modifiers)
         } else {
             return false
         }

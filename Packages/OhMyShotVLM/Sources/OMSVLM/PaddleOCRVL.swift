@@ -124,7 +124,6 @@ public final class PaddleOCRVL {
                 for period in 1...min(64, tokens.count / 4) {
                     let copies = max(4, (12 + period - 1) / period)
                     let start = tokens.count - period * copies
-                    guard start >= 0 else { continue }
                     if tokens[start..<(tokens.count - period)].elementsEqual(tokens[(start + period)...]) {
                         tokens.removeLast(period * (copies - 1))
                         return .repeats
@@ -135,12 +134,8 @@ public final class PaddleOCRVL {
         }
     }
 
-    /// The tokens the model reads from `picture` given `prompt`, greedily, up to its end token or `maximum` tokens;
-    /// `shouldStop` is asked before each token.
-    public func read(_ picture: PaddleOCRVLPicture, prompt: Prompt, maximum: Int = 2048, detectsRepetition: Bool = false,
-                     shouldStop: () -> Bool = { false }) -> (tokens: [Int], ending: Ending) {
-        guard maximum > 0 else { return ([], .length) }
-        guard !shouldStop() else { return ([], .stopped) }
+    /// Run the picture and prompt through the language model with a fresh cache for this reading.
+    func prefill(_ picture: PaddleOCRVLPicture, prompt: Prompt) -> (logits: MLXArray, caches: [KeyValueCache], position: Int) {
         let tokens = self.tokens(prompt, picture: picture)
         let (positions, delta) = self.positions(tokens, picture: picture)
         let language = model.languageModel
@@ -151,18 +146,27 @@ public final class PaddleOCRVL {
         let features = seen(picture).asType(embedded.dtype).expandedDimensions(axis: 0)
         let merged = concatenated([embedded[0..., ..<start], features, embedded[0..., (start + picture.tokens)...]], axis: 1)
         let flat = positions.flatMap { $0 }
-        var logits = language(merged, positions: MLXArray(flat, [3, tokens.count]), caches: caches)
+        let logits = language(merged, positions: MLXArray(flat, [3, tokens.count]), caches: caches)
+        return (logits, caches, tokens.count + delta)
+    }
 
+    /// The tokens the model reads from `picture` given `prompt`, greedily, up to its end token or `maximum` tokens;
+    /// `shouldStop` is asked before each token.
+    public func read(_ picture: PaddleOCRVLPicture, prompt: Prompt, maximum: Int = 2048, detectsRepetition: Bool = false,
+                     shouldStop: () -> Bool = { false }) -> (tokens: [Int], ending: Ending) {
+        guard maximum > 0 else { return ([], .length) }
+        guard !shouldStop() else { return ([], .stopped) }
+        let language = model.languageModel
+        var state = prefill(picture, prompt: prompt)
         var generation = Generation(maximum: maximum, detectsRepetition: detectsRepetition)
-        var position = tokens.count + delta
         while true {
             if shouldStop() { return (generation.tokens, .stopped) }
-            let token = logits[0, -1].argMax().item(Int.self)
+            let token = state.logits[0, -1].argMax().item(Int.self)
             if let ending = generation.accept(token, endToken: configuration.endToken) { return (generation.tokens, ending) }
             let next = language.model.embedTokens.embeddings(MLXArray([Int32(token)]).expandedDimensions(axis: 0))
-            let at = MLXArray([Int32](repeating: Int32(position), count: 3), [3, 1])
-            logits = language(next, positions: at, caches: caches)
-            position += 1
+            let at = MLXArray([Int32](repeating: Int32(state.position), count: 3), [3, 1])
+            state.logits = language(next, positions: at, caches: state.caches)
+            state.position += 1
         }
     }
 }

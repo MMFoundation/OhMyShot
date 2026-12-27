@@ -96,7 +96,7 @@ public final class LiveTranslationToolbar {
     }
 
     private let actions: Actions
-    private var panel: ToolbarPanel?
+    private var panel: ControlBarPanel?
     private var view: ToolbarContentView?
     private var lease: ActiveResources.Lease?
     private static let shadowRoom: CGFloat = 24
@@ -122,18 +122,10 @@ public final class LiveTranslationToolbar {
         content.apply(state)
         let size = content.fittingSize
         let capsuleFrame = Self.frame(for: size, near: area, displays: displays)
-        let panel = ToolbarPanel(frame: capsuleFrame.insetBy(dx: -Self.shadowRoom, dy: -Self.shadowRoom))
+        let panel = ControlBarPanel(frame: capsuleFrame.insetBy(dx: -Self.shadowRoom, dy: -Self.shadowRoom))
         content.frame = CGRect(origin: .zero, size: panel.frame.size)
         panel.contentView = content
-        panel.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
-        panel.orderFrontRegardless()
-        if panel.alphaValue < 1 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Theme.Motion.fade
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-        }
+        panel.showWithFade()
         self.panel = panel
         self.view = content
         self.lease = ActiveResources.shared.acquire(.window)
@@ -152,7 +144,7 @@ public final class LiveTranslationToolbar {
         lease = nil
     }
 
-    private func resizePanelIfNeeded(view: ToolbarContentView, panel: ToolbarPanel) {
+    private func resizePanelIfNeeded(view: ToolbarContentView, panel: ControlBarPanel) {
         let desiredWidth = view.fittingSize.width + Self.shadowRoom * 2
         guard abs(desiredWidth - panel.frame.width) > 1 else { return }
         var frame = panel.frame
@@ -176,30 +168,6 @@ public final class LiveTranslationToolbar {
     }
 }
 
-private final class ToolbarPanel: NSPanel {
-    init(frame: CGRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        level = RecordingWindowLevel.chrome
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
-        isMovableByWindowBackground = true
-        animationBehavior = .none
-        isReleasedWhenClosed = false
-        allowsToolTipsWhenApplicationIsInactive = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
 final class ToolbarContentView: NSView {
     private let actions: LiveTranslationToolbar.Actions
     private var state = LiveTranslationToolbar.State()
@@ -219,7 +187,7 @@ final class ToolbarContentView: NSView {
     private let refreshButton = CardButton(style: .barIcon, title: String(localized: "Refresh Translation", bundle: .module), symbolName: "arrow.clockwise")
     private let copyButton = CardButton(style: .barIcon, title: String(localized: "Copy Translation", bundle: .module), symbolName: "doc.on.doc")
     private let closeButton = CardButton(style: .barIcon, title: String(localized: "Stop Live Translate", bundle: .module), symbolName: "xmark")
-    private var displayOptions: (any NSObjectProtocol)?
+    private let displayOptions = DisplayOptionsObserver()
 
     private static let height: CGFloat = 42
 
@@ -227,8 +195,14 @@ final class ToolbarContentView: NSView {
         self.actions = actions
         replaceButton = CapsuleTextButton(title: String(localized: "Replace", bundle: .module))
         besideButton = CapsuleTextButton(title: String(localized: "Beside", bundle: .module))
-        scopeButton = CapsuleTextButton(title: String(localized: "Screen", bundle: .module), showsChevron: true)
-        languageButton = CapsuleTextButton(title: String(localized: "Auto", bundle: .module), showsChevron: true)
+        scopeButton = CapsuleTextButton(
+            title: String(localized: "Screen", bundle: .module),
+            popUpLabel: String(localized: "Choose what Live Translate watches", bundle: .module)
+        )
+        languageButton = CapsuleTextButton(
+            title: String(localized: "Auto", bundle: .module),
+            popUpLabel: String(localized: "Target translation language", bundle: .module)
+        )
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -263,11 +237,9 @@ final class ToolbarContentView: NSView {
 
         scopeButton.target = self
         scopeButton.action = #selector(scopeClicked(_:))
-        scopeButton.toolTip = String(localized: "Choose what Live Translate watches", bundle: .module)
 
         languageButton.target = self
         languageButton.action = #selector(languageClicked(_:))
-        languageButton.toolTip = String(localized: "Target translation language", bundle: .module)
 
         recordVisibilityButton.target = self
         recordVisibilityButton.action = #selector(recordVisibilityClicked)
@@ -317,36 +289,14 @@ final class ToolbarContentView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-    }
-
     override var fittingSize: NSSize {
         NSSize(width: ceil(stack.fittingSize.width), height: Self.height)
     }
 
-    private var capsuleRect: CGRect {
-        let size = fittingSize
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    }
-
     override func layout() {
         super.layout()
-        let capsule = capsuleRect
-        let radius = capsule.height / 2
-        container.frame = capsule
-        GlassSurface.layout(container: container, cornerRadius: radius)
-        backing.frame = container.bounds
-        backing.layer?.cornerRadius = radius
-        stack.frame = backing.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rim.frame = backing.bounds
-        let inset = rim.lineWidth / 2
-        rim.path = CGPath(roundedRect: backing.bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil)
-        CATransaction.commit()
-        layer?.shadowPath = CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil)
         applyAppearance()
+        layoutToolbarCapsule(container: container, backing: backing, stack: stack, rim: rim)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -356,29 +306,14 @@ final class ToolbarContentView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.installContainer()
-                self?.needsLayout = true
-            }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            self?.installContainer()
+            self?.needsLayout = true
         }
     }
 
     private func installContainer() {
-        let wantsSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let isSolid = !GlassSurface.isGlass(container) && container.superview != nil
-        guard container.superview == nil || wantsSolid != isSolid else { return }
-        container.removeFromSuperview()
-        backing.removeFromSuperview()
-        container = GlassSurface.makeContainer(reduceTransparency: wantsSolid)
-        GlassSurface.attach(backing: backing, to: container)
-        addSubview(container, positioned: .below, relativeTo: nil)
-        needsLayout = true
+        installToolbarCapsule(container: &container, backing: backing)
     }
 
     func apply(_ state: LiveTranslationToolbar.State) {
@@ -413,10 +348,9 @@ final class ToolbarContentView: NSView {
 
         recordVisibilityButton.isSelected = state.appearsInRecordings
         recordVisibilityButton.symbolName = state.appearsInRecordings ? "video.fill" : "video.slash"
-        recordVisibilityButton.symbolTint = state.appearsInRecordings ? .controlAccentColor : nil
         recordVisibilityButton.title = state.appearsInRecordings
-            ? String(localized: "Visible in recordings (click to hide from recordings)", bundle: .module)
-            : String(localized: "Hidden from recordings (click to include in recordings)", bundle: .module)
+            ? String(localized: "Included in OhMyShot area and display recordings. Click to hide.", bundle: .module)
+            : String(localized: "Hidden from OhMyShot area and display recordings. Click to include.", bundle: .module)
 
         let paused = state.status == .paused
         pauseButton.isSelected = paused
@@ -461,6 +395,13 @@ final class ToolbarContentView: NSView {
     @objc private func copyClicked() { if state.canCopy { actions.onCopy() } }
     @objc private func closeClicked() { actions.onClose() }
 
+    private func addChoice(to menu: NSMenu, title: String, id: String, selected: String, action: Selector) {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = id
+        item.state = id == selected ? .on : .off
+    }
+
     @objc private func scopeClicked(_ sender: NSView) {
         let menu = NSMenu()
         let items: [(LiveTranslationToolbar.ScopeChoice, String)] = [
@@ -469,11 +410,7 @@ final class ToolbarContentView: NSView {
             (.window, String(localized: "Select Window…", bundle: .module)),
         ]
         for (choice, title) in items {
-            let item = NSMenuItem(title: title, action: #selector(scopeChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = choice.rawValue
-            item.state = state.scope == choice ? .on : .off
-            menu.addItem(item)
+            addChoice(to: menu, title: title, id: choice.rawValue, selected: state.scope.rawValue, action: #selector(scopeChosen(_:)))
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY - 4), in: sender)
     }
@@ -486,19 +423,12 @@ final class ToolbarContentView: NSView {
 
     @objc private func languageClicked(_ sender: NSView) {
         let menu = NSMenu()
-        let auto = NSMenuItem(title: String(localized: "Automatic", bundle: .module), action: #selector(languageChosen(_:)), keyEquivalent: "")
-        auto.target = self
-        auto.representedObject = ""
-        auto.state = state.targetLanguageID.isEmpty ? .on : .off
-        menu.addItem(auto)
+        let action = #selector(languageChosen(_:))
+        addChoice(to: menu, title: String(localized: "Automatic", bundle: .module), id: "", selected: state.targetLanguageID, action: action)
         if !state.availableLanguages.isEmpty {
             menu.addItem(.separator())
             for option in state.availableLanguages {
-                let item = NSMenuItem(title: option.name, action: #selector(languageChosen(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = option.id
-                item.state = state.targetLanguageID == option.id ? .on : .off
-                menu.addItem(item)
+                addChoice(to: menu, title: option.name, id: option.id, selected: state.targetLanguageID, action: action)
             }
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY - 4), in: sender)
@@ -515,6 +445,7 @@ private final class CapsuleTextButton: NSControl {
     var label: String {
         didSet {
             guard label != oldValue else { return }
+            if showsChevron { setAccessibilityValue(label) } else { setAccessibilityLabel(label) }
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
@@ -522,6 +453,8 @@ private final class CapsuleTextButton: NSControl {
     var isSelected = false {
         didSet {
             guard isSelected != oldValue else { return }
+            setAccessibilityValue(NSNumber(value: isSelected))
+            invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
@@ -529,13 +462,21 @@ private final class CapsuleTextButton: NSControl {
     private var hovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
 
-    init(title: String, showsChevron: Bool = false) {
+    init(title: String, popUpLabel: String? = nil) {
         self.label = title
-        self.showsChevron = showsChevron
+        self.showsChevron = popUpLabel != nil
         super.init(frame: .zero)
         setAccessibilityElement(true)
-        setAccessibilityRole(showsChevron ? .popUpButton : .button)
-        setAccessibilityLabel(title)
+        if let popUpLabel {
+            toolTip = popUpLabel
+            setAccessibilityRole(.popUpButton)
+            setAccessibilityLabel(popUpLabel)
+            setAccessibilityValue(title)
+        } else {
+            setAccessibilityRole(.radioButton)
+            setAccessibilityLabel(title)
+            setAccessibilityValue(NSNumber(value: isSelected))
+        }
     }
 
     @available(*, unavailable)
@@ -552,6 +493,10 @@ private final class CapsuleTextButton: NSControl {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func accessibilityPerformPress() -> Bool {
+        sendAction(action, to: target)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -562,18 +507,7 @@ private final class CapsuleTextButton: NSControl {
     override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func mouseDown(with event: NSEvent) {
-        NSApp.preventWindowOrdering()
-        pressed = true
-        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let inside = bounds.contains(convert(next.locationInWindow, from: nil))
-            if next.type == .leftMouseUp {
-                pressed = false
-                if inside { sendAction(action, to: target) }
-                return
-            }
-            pressed = inside
-        }
-        pressed = false
+        trackButtonPress { pressed = $0 }
     }
 
     override func draw(_ dirtyRect: NSRect) {

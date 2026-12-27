@@ -14,7 +14,7 @@ The default products directory is `Packages/OhMyShotKit/.build/out/Products/Debu
 Tools/measure-demo/render.sh /path/to/Debug /path/to/output
 ```
 
-`DEVELOPER_DIR` can select the Xcode installation. The script uses `xcrun`, the host architecture, and this project's macOS 26 deployment target. It compiles only the renderer and links the existing `OMSCapture.o`, `OMSCore.o`, and `OMSPixels.o` objects. The Debug `OMSCapture.swiftmodule` must support testable imports and match those objects.
+`DEVELOPER_DIR` can select the Xcode installation. The script uses `xcrun`, the host architecture, and this project's macOS 15 deployment target. It compiles only the renderer. Package builds provide `libOMSCapture.a` and dynamic libraries. For an app build, pass `build/Build/Products/Debug` to use the individual `OMSCapture`, `OMSCore`, and `OMSDesign` objects and the frameworks in `PackageFrameworks`. Keep the matching Debug modules and resource bundles in the products directory. `OMSCapture` must support testable imports.
 
 The 760 × 480 animation shows a loose drag around a low-contrast card, Medium tolerance snapping to the supported edges, High tolerance retaining the drawn area, and snapping disabled/enabled for subsequent drags. The card is 300 × 160 points; the loose selection is 360 × 220 points. Re-enabling snapping intentionally takes effect on the next drag.
 
@@ -23,6 +23,6 @@ The renderer checks exact geometry and measurements, then decodes every GIF fram
 - `measurement-snapping.gif`
 - `frame-00.png` and subsequent exact render frames
 - `measurement-snapping-validation.json`
-- `build-input-sha256.txt`, containing hashes of the linked package objects
+- `build-input-sha256.txt`, containing hashes of the linked package binaries
 
 Review the frames and animation before updating `Docs/assets/measurement-snapping.gif`. Rebuild and rerender after changing the measurement implementation. Native input handling and the Settings toggle require their own application checks.

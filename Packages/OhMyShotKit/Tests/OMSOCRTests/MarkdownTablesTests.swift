@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import OMSOCR
 
@@ -43,6 +44,39 @@ struct MarkdownTablesTests {
         #expect(rows?[1] == ["`a | b`", "bitwise or"])
         #expect(rows?[2] == ["|", "a pipe"])
         #expect(rows?[3] == ["$\\lvert x \\rvert$", "absolute value"])
+    }
+
+    @Test func codeSpansCloseWithTheSameNumberOfBackticks() {
+        let text = #"""
+        | Example | Value |
+        |---|---|
+        | ``a`b`` | first |
+        | ``a|b`` | second |
+        | ```a``|\|``` | third |
+        | unmatched ` | fourth |
+        """#
+        #expect(MarkdownTables.tables(in: text).first?.rows == [
+            ["Example", "Value"], ["``a`b``", "first"], ["``a|b``", "second"],
+            ["```a``||```", "third"], ["unmatched `", "fourth"],
+        ])
+    }
+
+    @Test func pipesRoundTripAfterLiteralBackslashes() {
+        let table = OCRTable(rows: [
+            ["Example", "Value"], ["a|b", "zero"], [#"a\|b"#, "one"], [#"a\\|b"#, "two"],
+            [#"C:\folder\name"#, #"\\server\share"#], [#"\|x\\|y|"#, "several"],
+        ])
+        #expect(MarkdownTables.tables(in: table.markdown) == [table])
+        #expect(MarkdownTables.cells(of: #"|a\\|b\\|"#) == ["a\\", "b\\"])
+        #expect(MarkdownTables.cells(of: #"|a\|b|c\|"#) == ["a|b", "c|"])
+    }
+
+    @Test func windowsLineBreaksPreserveRowsAndBlankLines() {
+        let text = "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |"
+        let tables = [OCRTable(rows: [["a", "b"], ["1", "2"]]), OCRTable(rows: [["c", "d"], ["3", "4"]])]
+        #expect(MarkdownTables.tables(in: text) == tables)
+        #expect(MarkdownTables.tables(in: text.replacingOccurrences(of: "\n", with: "\r\n")) == tables)
+        #expect(MarkdownTables.tables(in: "a | b\r\n\r\n---|---").isEmpty)
     }
 
     @Test func severalTablesAreFoundInOrder() {

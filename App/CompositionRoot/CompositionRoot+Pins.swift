@@ -165,8 +165,7 @@ extension CompositionRoot {
         chooser.orderFrontRegardless()
     }
 
-    /// The capture a picture pin came from while its file still holds the pin's picture. Once the editor keeps later edits
-    /// in it, or it leaves the history, Save and a drag take the pin's own picture as it leaves the app (`ownPicture`).
+    /// Save and Annotate can reuse the capture only while its file still has the modification date the pin shows.
     private func unchangedCapture(of pin: PinController.Pin) -> HistoryItem? {
         guard case .capture(let id) = pin.origin, let entry = history.item(id: id) else { return nil }
         let file = history.fileURL(for: entry).path(percentEncoded: false)

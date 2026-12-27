@@ -78,35 +78,14 @@ final class PPOCRPixels {
         let width = max(Int(max(distance(quad[0], quad[1]), distance(quad[2], quad[3]))), 1)
         let height = max(Int(max(distance(quad[0], quad[3]), distance(quad[1], quad[2]))), 1)
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)]
-        guard let matrix = Self.homography(from: corners, to: quad) else { return nil }
+        // The warp samples the source quad at each destination pixel, as in cv2.getPerspectiveTransform.
+        guard let matrix = Straightening.homography(from: corners, to: quad) else { return nil }
         let warped = bytes.withUnsafeBufferPointer {
             Resample.warpCubic($0, width: self.width, height: self.height, matrix: matrix, toWidth: width, toHeight: height)
         }
         guard Double(height) / Double(width) >= verticalRatio else { return PPOCRPixels(width: width, height: height, bytes: warped) }
         let turned = warped.withUnsafeBufferPointer { Resample.turnedCounterclockwise($0, width: width, height: height) }
         return PPOCRPixels(width: height, height: width, bytes: turned)
-    }
-
-    /// The 3 × 3 perspective map (row-major) taking each of `from`'s four points to the same one of `to`'s, as
-    /// `cv2.getPerspectiveTransform` solves it; nil when the points don't make one.
-    static func homography(from: [CGPoint], to: [CGPoint]) -> [Double]? {
-        // Eight equations in the map's eight unknowns (the ninth is 1), solved by elimination.
-        var rows: [[Double]] = []
-        for (p, q) in zip(from, to) {
-            let x = Double(p.x), y = Double(p.y), u = Double(q.x), v = Double(q.y)
-            rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
-            rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
-        }
-        for column in 0..<8 {
-            guard let pivot = (column..<8).max(by: { abs(rows[$0][column]) < abs(rows[$1][column]) }), abs(rows[pivot][column]) > 1e-12 else { return nil }
-            rows.swapAt(column, pivot)
-            for row in 0..<8 where row != column {
-                let factor = rows[row][column] / rows[column][column]
-                guard factor != 0 else { continue }
-                for k in column..<9 { rows[row][k] -= factor * rows[column][k] }
-            }
-        }
-        return (0..<8).map { rows[$0][8] / rows[$0][$0] } + [1]
     }
 
     /// Writes `rows` of the picture into `array` (1 × 3 × H × W float32, already filled with the padding) from its top-left

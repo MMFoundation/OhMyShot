@@ -46,18 +46,8 @@ nonisolated enum MagnifierPainter {
         redactions: [(item: Annotation, coverage: Redactor.Coverage?)], scale: CGFloat
     ) -> CGImage? {
         let area = lensArea(of: magnifier)
-        guard
-            area.width >= 1, area.height >= 1, let (width, height) = AnnotationRenderer.bitmapDimensions(for: area.size)
-        else { return nil }
         let space = picture.image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
-        // y down, with the area's corner at the origin.
-        context.translateBy(x: 0, y: area.height)
-        context.scaleBy(x: 1, y: -1)
-        context.translateBy(x: -area.minX, y: -area.minY)
+        guard let context = AnnotationRenderer.bitmapContext(in: area, space: space) else { return nil }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(area)
         context.clip(to: canvas.standardized)
@@ -91,12 +81,8 @@ nonisolated enum MagnifierPainter {
         }
         // The lens on its shadow: blurs and drops are in the context's device pixels, y up unless shown flipped.
         context.saveGState()
-        let toDevice = context.userSpaceToDeviceSpaceTransform
-        let factor = sqrt(abs(toDevice.a * toDevice.d - toDevice.b * toDevice.c))
-        let drop = shadowDrop * scale * factor
-        context.setShadow(
-            offset: CGSize(width: 0, height: flippedBacking ? drop : -drop), blur: shadowBlur * scale * factor,
-            color: CGColor(gray: 0, alpha: shadowOpacity)
+        AnnotationRenderer.applyShadow(
+            to: context, scale: scale, flippedBacking: flippedBacking, drop: shadowDrop, blur: shadowBlur, opacity: shadowOpacity
         )
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.addPath(circle)

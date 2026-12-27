@@ -70,13 +70,15 @@ nonisolated public struct LaserTrail: Sendable {
     /// smoothed through the middles of its neighbors. Nil once it has faded.
     public func outline(at time: TimeInterval) -> CGPath? {
         guard isVisible(at: time) else { return nil }
-        var live = points.filter { radius(of: $0, at: time) > 0.2 }
-        guard live.count >= 2 else { return nil }
-        if live.count > Self.mostDrawn {
-            let stride = Double(live.count - 1) / Double(Self.mostDrawn - 1)
-            live = (0..<Self.mostDrawn).map { live[Int((Double($0) * stride).rounded())] }
+        var vertices = points.compactMap { point -> (location: CGPoint, radius: CGFloat)? in
+            let radius = radius(of: point, at: time)
+            return radius > 0.2 ? (point.location, radius) : nil
         }
-        let vertices = live.map { (location: $0.location, radius: max(0.01, radius(of: $0, at: time))) }
+        guard vertices.count >= 2 else { return nil }
+        if vertices.count > Self.mostDrawn {
+            let stride = Double(vertices.count - 1) / Double(Self.mostDrawn - 1)
+            vertices = (0..<Self.mostDrawn).map { vertices[Int((Double($0) * stride).rounded())] }
+        }
         let count = vertices.count
         func direction(_ from: CGPoint, _ to: CGPoint) -> CGVector {
             let dx = to.x - from.x, dy = to.y - from.y

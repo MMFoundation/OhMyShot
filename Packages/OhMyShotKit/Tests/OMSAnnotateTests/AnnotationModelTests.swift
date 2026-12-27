@@ -59,9 +59,10 @@ struct AnnotationModelTests {
     }
 
     @Test func bentArrowsAreHitOnTheirCurve() {
-        let arrow = Annotation(shape: .arrow(Arrow(start: CGPoint(x: 0, y: 100), end: CGPoint(x: 200, y: 100), bend: 40)), style: Style(lineWidth: 4))
+        let bend = Arrow(start: CGPoint(x: 0, y: 100), end: CGPoint(x: 200, y: 100), bend: 40)
+        let arrow = Annotation(shape: .arrow(bend), style: Style(lineWidth: 4))
         // Bending 40 to the right of travel (rightward) puts the middle 40 below the line on screen.
-        #expect(ArrowPath.middle(of: arrow.arrowValue!).y == 140)
+        #expect(ArrowPath.middle(of: bend).y == 140)
         #expect(arrow.contains(CGPoint(x: 100, y: 140), tolerance: 3, scale: 1))
         #expect(!arrow.contains(CGPoint(x: 100, y: 100), tolerance: 3, scale: 1))
     }
@@ -138,12 +139,5 @@ struct AnnotationModelTests {
         // Held to its axis by Shift, it moves as dragged.
         let held = AlignmentSnapping.snap(moving, translatedBy: raw, in: document, threshold: 4, axisLockedX: false, axisLockedY: true)
         #expect(held.delta == raw && held.guides.isEmpty)
-    }
-}
-
-extension Annotation {
-    var arrowValue: Arrow? {
-        if case .arrow(let arrow) = shape { return arrow }
-        return nil
     }
 }

@@ -107,8 +107,7 @@ struct CardButtonsLayoutTests {
     /// settings, and put back by Reset.
     @MainActor
     @Test func settingsKeepTheCardButtonsAndResetPutsThemBack() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.quickAccessButtons.isDefault)

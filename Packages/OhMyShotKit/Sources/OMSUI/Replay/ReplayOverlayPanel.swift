@@ -195,9 +195,6 @@ public final class ReplayOverlayPanel {
         hide()
     }
 
-    /// Exposed internally for UI tests and snapshot verification.
-    var previewContentView: NSView? { panel?.contentView }
-
     public var isVisible: Bool {
         panel?.isVisible == true
     }

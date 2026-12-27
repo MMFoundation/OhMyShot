@@ -28,6 +28,7 @@ open class HoverTagButton: NSButton {
     open override var toolTip: String? {
         get { help }
         set {
+            guard help != newValue else { return }
             help = newValue
             syncSystemToolTip()
             if HoverTag.shared.isShowing(for: self) { HoverTag.shared.withdraw(from: self) }
@@ -240,25 +241,11 @@ public final class HoverTag {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
-        panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        // Chrome, never content: kept out of captures taken while it shows.
-        panel.sharingType = .none
-        panel.setAccessibilityElement(false)
-
+        let panel = makePassiveNotePanel(stationary: false)
         let content = NSView()
         content.wantsLayer = true
         panel.contentView = content
         capsule.wantsLayer = true
-        capsule.layer?.borderWidth = 0.5
         capsule.layer?.shadowColor = .black
         capsule.layer?.shadowOpacity = 0.18
         capsule.layer?.shadowRadius = 8
@@ -281,4 +268,23 @@ public final class HoverTag {
         capsule.layer?.borderColor = Theme.Material.edge(dark: dark, contrast: contrast)
         label.textColor = dark ? NSColor(white: 1, alpha: 0.92) : NSColor(white: 0, alpha: 0.85)
     }
+}
+
+/// Hover help and toolbar notes never receive clicks or focus. Their owners provide the accessible text.
+@MainActor
+package func makePassiveNotePanel(stationary: Bool) -> NSPanel {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.isReleasedWhenClosed = false
+    panel.hidesOnDeactivate = false
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.animationBehavior = .none
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, stationary ? .stationary : .transient, .ignoresCycle]
+    // Chrome, never content: kept out of captures taken while it shows.
+    panel.sharingType = .none
+    panel.setAccessibilityElement(false)
+    return panel
 }

@@ -5,11 +5,36 @@ import Testing
 
 @MainActor
 struct SettingsStoreTests {
+    @Test func recordingZoomChoicesIncludeDefaultsAndSavedIntermediateScales() throws {
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
+        #expect(settings.recordingClickZoomScale == 2.5 && settings.recordingFollowZoomScale == 2)
+        #expect(SettingsStore.recordingZoomPresets == [1.5, 2, 2.5, 3, 5, 8, 10])
+
+        settings.recordingClickZoomScale = 2.51
+        settings.recordingFollowZoomScale = 1.2
+        let reopened = SettingsStore(defaults: defaults)
+        #expect(reopened.recordingClickZoomScale == 2.51 && reopened.recordingFollowZoomScale == 1.2)
+        for current in [reopened.recordingClickZoomScale, reopened.recordingFollowZoomScale] {
+            let choices = SettingsStore.recordingZoomPresets(including: current)
+            #expect(choices == (SettingsStore.recordingZoomPresets + [current]).sorted())
+            #expect(Set(choices.map { SettingsStore.recordingZoomLabel($0) }).count == choices.count)
+        }
+        reopened.resetToDefaults()
+        for store in [reopened, SettingsStore(defaults: defaults)] {
+            #expect(store.recordingClickZoomScale == 2.5 && store.recordingFollowZoomScale == 2)
+            #expect(SettingsStore.recordingZoomPresets(including: store.recordingClickZoomScale) == SettingsStore.recordingZoomPresets)
+            #expect(SettingsStore.recordingZoomPresets(including: store.recordingFollowZoomScale) == SettingsStore.recordingZoomPresets)
+        }
+    }
+
+    @Test func replayBadgeLabelsUseSecondsAndWholeMinutes() {
+        #expect(ReplayDuration.allCases.map(\.shortLabel) == ["15s", "30s", "1m", "2m", "3m", "5m"])
+    }
+
     @Test func theReplaysSoundIsKeptAndStartsWithBoth() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.replaySound == .all)
         settings.replaySound = .microphone
         #expect(SettingsStore(defaults: defaults).replaySound == .microphone)
@@ -18,10 +43,8 @@ struct SettingsStoreTests {
     }
 
     @Test func instantReplaySettingsPersistClampAndReset() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
 
         #expect(!settings.replayEnabled)
         #expect(settings.replayDuration == .seconds30)
@@ -77,42 +100,25 @@ struct SettingsStoreTests {
         #expect(reopened.replayDisplays.count == 0)
     }
 
-    /// The recording bar opens with the last of Video and GIF; a Studio take is never kept for the next.
-    @Test func studioIsNotKeptForTheNextRecording() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+    /// The bar reopens on Video or GIF. Studio applies to a single take and audio belongs to Record Audio.
+    @Test(arguments: [RecordingOutput.studio, .audio])
+    func transientOutputsDoNotReplaceTheRecordingBarsChoice(_ output: RecordingOutput) throws {
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.recordingOutput == .video)
         settings.recordingOutput = .gif
-        settings.recordingOutput = .studio
+        settings.recordingOutput = output
         #expect(settings.recordingOutput == .gif)
         #expect(SettingsStore(defaults: defaults).recordingOutput == .gif)
-        // Kept by a version before this one.
-        defaults.set(RecordingOutput.studio.rawValue, forKey: "recordingOutput")
-        #expect(SettingsStore(defaults: defaults).recordingOutput == .video)
-    }
-
-    /// Sound alone is Record Audio's: the bar never opens on it, whatever was kept.
-    @Test func soundAloneIsNeverKeptAsTheBarsChoice() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
-        settings.recordingOutput = .gif
-        settings.recordingOutput = .audio
-        #expect(settings.recordingOutput == .gif)
-        #expect(SettingsStore(defaults: defaults).recordingOutput == .gif)
-        defaults.set(RecordingOutput.audio.rawValue, forKey: "recordingOutput")
+        // An earlier version might have saved this value.
+        defaults.set(output.rawValue, forKey: "recordingOutput")
         #expect(SettingsStore(defaults: defaults).recordingOutput == .video)
     }
 
     /// Voice Isolation changes how a voice sounds: off until it is turned on, and kept once it is.
     @Test func voiceIsolationIsOffUntilTurnedOn() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(!settings.recordingIsolatesVoice)
         settings.recordingIsolatesVoice = true
         #expect(SettingsStore(defaults: defaults).recordingIsolatesVoice)
@@ -122,10 +128,8 @@ struct SettingsStoreTests {
     }
 
     @Test func watermarkStyleFileCounterAndExtendedPreferencesPersistAndClamp() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
 
         #expect(settings.watermarkTone == .dark)
         #expect(settings.watermarkOpacity == 0.15)
@@ -179,12 +183,6 @@ struct SettingsStoreTests {
 
 @MainActor
 struct FileSettingsTests {
-    private func makeSettings() throws -> (SettingsStore, UserDefaults, () -> Void) {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        return (SettingsStore(defaults: defaults), defaults, { defaults.removePersistentDomain(forName: suite) })
-    }
-
     @Test func screenshotsAreSavedAsTheyAreTakenUnlessAskedOtherwise() throws {
         let (settings, _, cleanUp) = try makeSettings()
         defer { cleanUp() }
@@ -267,6 +265,52 @@ struct FileSettingsTests {
         #expect(settings.nextFileNumber == 4)
     }
 
+    @Test func aLateReleaseCannotReturnANumberReusedAfterResetOrCancellation() async throws {
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
+        settings.fileNamePattern = "Shot {counter}"
+        let old = settings.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        // A renamed save finishes encoding after a reset and another save of Shot 1.
+        let finished = Task { @MainActor in settings.release(old) }
+        settings.resetFileCounter()
+        let new = settings.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        #expect(new.name == old.name)
+        await finished.value
+        #expect(settings.nextFileNumber == 2)
+        settings.release(new)
+        #expect(settings.nextFileNumber == 1)
+        _ = settings.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        settings.release(new)
+        #expect(SettingsStore(defaults: defaults).nextFileNumber == 2)
+    }
+
+    @Test(arguments: [Int.max - 1, Int.max])
+    func exhaustedFileCounterKeepsDistinctNamesAcrossCancellationAndRelaunch(start: Int) throws {
+        let (_, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
+        defaults.set("Shot {counter}", forKey: "fileNamePattern")
+        defaults.set(start, forKey: "nextFileNumber")
+        let settings = SettingsStore(defaults: defaults)
+        let preview = settings.nextFileName(date: .now, appName: nil, windowTitle: nil)
+        let first = settings.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        #expect(first.name == preview && first.number == start)
+        let second = settings.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        #expect(second.name != first.name && second.number == Int.max)
+        settings.release(first)
+        settings.release(second)
+        #expect(settings.nextFileNumber == Int.max)
+        let reopened = SettingsStore(defaults: defaults)
+        let third = reopened.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        #expect(third.name != first.name && third.name != second.name)
+        reopened.fileNamePattern = String(repeating: "色", count: 100) + "{counter}"
+        let long = reopened.reserveFileName(date: .now, appName: nil, windowTitle: nil)
+        #expect(long.name.utf8.count <= FilenameTemplate.longestName)
+        #expect(long.name != reopened.nextFileName(date: .now, appName: nil, windowTitle: nil))
+        reopened.resetFileCounter()
+        reopened.release(third)
+        #expect(reopened.nextFileNumber == 1)
+    }
+
     @Test func aPatternWithNoCounterTakesNoNumbers() throws {
         let (settings, _, cleanUp) = try makeSettings()
         defer { cleanUp() }
@@ -281,10 +325,8 @@ struct FileSettingsTests {
 @MainActor
 struct CopyLinkSettingTests {
     @Test func theLinkIsCopiedAfterAnUploadUnlessTurnedOff() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.copyLinkAfterUpload)
         settings.copyLinkAfterUpload = false
         #expect(!SettingsStore(defaults: defaults).copyLinkAfterUpload)
@@ -294,10 +336,8 @@ struct CopyLinkSettingTests {
 @MainActor
 struct UpdateSettingTests {
     @Test func releaseBuildsLookForUpdatesUnlessTurnedOff() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.checksForUpdates)
         settings.checksForUpdates = false
         #expect(!SettingsStore(defaults: defaults).checksForUpdates)
@@ -307,10 +347,8 @@ struct UpdateSettingTests {
 @MainActor
 struct UploadAfterCaptureSettingTests {
     @Test func capturesAreNotUploadedUnlessAskedFor() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(!settings.uploadAfterCapture)
         settings.uploadAfterCapture = true
         #expect(SettingsStore(defaults: defaults).uploadAfterCapture)
@@ -320,10 +358,8 @@ struct UploadAfterCaptureSettingTests {
 @MainActor
 struct SelectingSettingsTests {
     @Test func screenshotsLeaveOutThePointerUnlessAskedFor() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(!settings.screenshotShowsCursor)
         settings.screenshotShowsCursor = true
         #expect(SettingsStore(defaults: defaults).screenshotShowsCursor)
@@ -332,8 +368,7 @@ struct SelectingSettingsTests {
     /// All-In-One opens with nothing chosen unless asked to remember its area. An area kept while remembering was on by
     /// default goes once it is off, so L doesn't bring it back long after it was taken; one kept by choice stays.
     @Test func allInOneRemembersItsAreaOnlyWhenAskedTo() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(!SettingsStore(defaults: defaults).allInOneRemembersArea)
         let display = DisplayInfo(
@@ -355,10 +390,8 @@ struct SelectingSettingsTests {
 
     /// Shift keeps a square until Settings name another shape; a value that is no shape is a square too.
     @Test func shiftKeepsASquareUnlessAnotherShapeIsKept() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
         #expect(settings.areaShape.isEmpty && settings.areaRatio == nil)
         settings.areaShape = "16:9"
         #expect(settings.areaRatio == AspectRatio(width: 16, height: 9))
@@ -371,8 +404,7 @@ struct SelectingSettingsTests {
 
     /// Only a shape the picker lists is kept: a square is the empty one, and an absurd or unlisted shape is a square.
     @Test func onlyAShapeThePickerListsIsKept() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         for shape in AspectRatio.presets.dropFirst().map(\.label) {
             defaults.set(shape, forKey: "areaShape")

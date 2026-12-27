@@ -16,38 +16,25 @@ nonisolated struct WindowPicture: Sendable {
 
     /// Only fully covered window pixels may borrow display color. A display has already blended
     /// fractional coverage over the desktop; reusing that RGB would bake it into translucent windows and edges.
-    @concurrent static func render(base: CGImage, matte: CGImage, backdrop: CGImage, shadow: Bool) async -> Self {
-        let window = CGRect(x: 0, y: 0, width: matte.width, height: matte.height)
-        let canvas = CGRect(x: 0, y: 0, width: base.width, height: base.height)
-        guard matte.width == backdrop.width, matte.height == backdrop.height,
-              let alpha = AlphaPlane(matte), let peak = alpha.peak, peak > 0,
-              let threshold = alpha.threshold(at: peak) else { return Self(image: base) }
-        let placed = shadow ? threshold.placement(of: window, in: base, peak: peak) : (window == canvas ? window : nil)
-        guard let placed, canvas.contains(placed) else { return Self(image: base) }
-        let native = Self(image: base, windowPixels: placed)
-        guard peak == 255, !Task.isCancelled, let mask = threshold.grayImage else { return native }
-        return native.replacingColors(with: backdrop, at: placed, mask: mask, canvas: canvas)
-    }
-
-    /// Keeps `base`'s own pixels while recording where the window body sits inside its shadow,
-    /// used when a display-bound backdrop omitted the window (e.g. under Stage Manager).
-    @concurrent static func native(base: CGImage, matte: CGImage, shadow: Bool) async -> Self {
+    /// A missing backdrop (for example, when Stage Manager omitted the window) keeps the isolated
+    /// pixels and still locates the window within its shadow.
+    @concurrent static func render(base: CGImage, matte: CGImage, backdrop: CGImage?, shadow: Bool) async -> Self {
+        if let backdrop, matte.width != backdrop.width || matte.height != backdrop.height { return Self(image: base) }
         let window = CGRect(x: 0, y: 0, width: matte.width, height: matte.height)
         let canvas = CGRect(x: 0, y: 0, width: base.width, height: base.height)
         guard let alpha = AlphaPlane(matte), let peak = alpha.peak, peak > 0,
               let threshold = alpha.threshold(at: peak) else { return Self(image: base) }
         let placed = shadow ? threshold.placement(of: window, in: base, peak: peak) : (window == canvas ? window : nil)
         guard let placed, canvas.contains(placed) else { return Self(image: base) }
-        return Self(image: base, windowPixels: placed)
+        let native = Self(image: base, windowPixels: placed)
+        guard let backdrop, peak == 255, !Task.isCancelled, let mask = threshold.grayImage else { return native }
+        return native.replacingColors(with: backdrop, at: placed, mask: mask, canvas: canvas)
     }
 
-    /// Fast pre-check (< 1 ms) that a display-bound `[window] + wallpaper` backdrop actually shows
-    /// the window's own opaque content from `matte`. Ordinary and sidebar-vibrancy windows match
-    /// tightly across most opaque pixels; only a full-bleed tinted glass window or a compositor
-    /// passthrough that dropped the window disagrees strongly enough to require wallpaper comparison.
+    /// Samples opaque pixels to decide whether a display-bound backdrop likely shows the window.
+    /// A strongly tinted window can also differ from its matte, so a mismatch calls for a wallpaper check.
     static func backdropShowsWindowContent(matte: CGImage, backdrop: CGImage) -> Bool {
         guard matte.width == backdrop.width, matte.height == backdrop.height,
-              matte.width > 0, matte.height > 0,
               let mattePixels = PixelGrid(matte), let backdropPixels = PixelGrid(backdrop) else {
             return false
         }
@@ -65,13 +52,10 @@ nonisolated struct WindowPicture: Sendable {
         return closeCount * 100 >= opaqueCount * 15
     }
 
-    /// Confirms whether `backdrop` (`[window] + wallpaper`) is indistinguishable from `wallpaper`
-    /// alone over the window's opaque interior — proving the display-bound filter omitted the window
-    /// and showed straight through to the desktop wallpaper.
+    /// Estimates whether the backdrop shows just the wallpaper over the window's opaque interior.
     static func backdropMatchesWallpaper(matte: CGImage, backdrop: CGImage, wallpaper: CGImage) -> Bool {
         guard matte.width == backdrop.width, matte.height == backdrop.height,
               backdrop.width == wallpaper.width, backdrop.height == wallpaper.height,
-              matte.width > 0, matte.height > 0,
               let mattePixels = PixelGrid(matte),
               let backdropPixels = PixelGrid(backdrop),
               let wallpaperPixels = PixelGrid(wallpaper) else {
@@ -109,8 +93,7 @@ nonisolated struct WindowPicture: Sendable {
         }
     }
 
-    /// Zero-copy 32-bit RGB pixel reader for fast grid sampling, falling back to an sRGB RGBA8 buffer
-    /// only for unusual pixel formats.
+    /// Samples 32-bit RGB provider data when available, converting other formats to a full sRGB RGBA8 bitmap.
     private struct PixelGrid {
         private let backingData: CFData?
         private let fallbackContext: CGContext?
@@ -226,6 +209,18 @@ nonisolated struct WindowPicture: Sendable {
         context.clip(to: destination, mask: mask)
         context.draw(backdrop, in: destination)
         return Self(image: context.makeImage() ?? image, windowPixels: placed)
+    }
+
+    /// A full-size RGBA bitmap for window hit testing and popup bounds, with alpha at byte 3.
+    static func rgbaContext(for image: CGImage) -> CGContext? {
+        guard let context = CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ), context.data != nil else { return nil }
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context
     }
 
     private struct AlphaPlane {

@@ -39,7 +39,7 @@ final class ColorPickerCoordinator {
     /// - Parameters:
     ///   - keyboard: a key took it, so the card takes the keyboard too.
     ///   - copiesToClipboard: false for scripted checks, which never touch the clipboard.
-    func deliver(_ color: ScreenColor, at point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool = false, copiesToClipboard: Bool = true) {
+    func deliver(_ color: ScreenColor, at point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool, copiesToClipboard: Bool) {
         if modifiers.contains(.option) {
             card.show(color, near: point, format: settings.colorFormat, fromKeyboard: keyboard)
             return
@@ -69,18 +69,4 @@ final class ColorPickerCoordinator {
             }
         }
     }
-
-    #if DEBUG
-    /// The color card for `color`, against `other` when given, behind the desktop picture: its window, for
-    /// a scripted capture. Nothing shows.
-    func debugHiddenCard(_ color: ScreenColor, against other: ScreenColor?) -> NSWindow? {
-        card.show(color, near: NSScreen.main.map { CGPoint(x: $0.visibleFrame.midX, y: $0.visibleFrame.midY) } ?? .zero, format: settings.colorFormat)
-        if let other { card.showContrast(with: other) }
-        return card.debugHide()
-    }
-
-    func debugDismissCard() {
-        card.dismiss()
-    }
-    #endif
 }

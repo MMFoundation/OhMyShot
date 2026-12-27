@@ -88,7 +88,6 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
         case .amazonS3:
             usesPathStyle = false
         case .s3Compatible:
-            usesPathStyle = true
             region = "auto"
         case .webDAV, .customHTTP:
             break
@@ -155,12 +154,7 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
     }
 
     public static func defaultName(for kind: Kind) -> String {
-        switch kind {
-        case .amazonS3: String(localized: "Amazon S3", bundle: .module)
-        case .s3Compatible: String(localized: "S3-compatible storage", bundle: .module)
-        case .webDAV: String(localized: "WebDAV", bundle: .module)
-        case .customHTTP: String(localized: "Custom server", bundle: .module)
-        }
+        kind == .customHTTP ? String(localized: "Custom server", bundle: .module) : title(for: kind)
     }
 
     /// Whether a custom destination sends a deletion request, which then deletes its test upload too.
@@ -230,20 +224,24 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
         guard let url = UploadAddress.http(address), url.fragment == nil else {
             return String(localized: "Enter the upload address, starting with http:// or https://.", bundle: .module)
         }
+        let query = UploadAddress.splitQuery(address, excluding: Set(parameters.map { $0.name.trimmed }))
+        if query.hasDuplicates { return CustomHTTPSettings.duplicateParameterIssue }
         do {
             _ = try ShareXTemplate(address, scope: .request)
-            for value in UploadAddress.splitQuery(address).parameters.values {
+            for value in query.parameters.values {
                 _ = try ShareXTemplate(value, scope: .request)
             }
         } catch {
             return error.localizedDescription
         }
         if fileFormName.trimmed.isEmpty, bodyType == .multipartFormData { return String(localized: "Enter the name of the form field the file goes in.", bundle: .module) }
-        let rowGroups = bodyType == .multipartFormData ? [parameters, headers, arguments] : [parameters, headers]
-        for rows in rowGroups {
+        let rowGroups = [(parameters, false), (headers, true), (bodyType == .multipartFormData ? arguments : [], false)]
+        for (rows, isHeader) in rowGroups {
             let names = rows.map { $0.name.trimmed }
             if names.contains("") { return String(localized: "Fill in or remove the empty row.", bundle: .module) }
-            if Set(names).count != names.count { return String(localized: "Two rows have the same name.", bundle: .module) }
+            if isHeader ? CustomHTTPSettings.hasDuplicateHeaders(names) : Set(names).count != names.count {
+                return CustomHTTPSettings.duplicateNameIssue
+            }
             for row in rows {
                 if row.value.isEmpty && !row.isStored {
                     return String(localized: "Enter a value for \(row.name.trimmed).", bundle: .module)
@@ -325,13 +323,12 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
             return (UploadDestination(id: id, name: title, fileNaming: fileNaming, configuration: .webDAV(settings)), secrets)
         case .customHTTP:
             let activeArguments = bodyType == .multipartFormData ? arguments : []
-            let query = UploadAddress.splitQuery(requestURL.trimmed)
             let explicit = parameters.map { $0.name.trimmed }
-            let inline = query.parameters.filter { !explicit.contains($0.key) }
+            let query = UploadAddress.splitQuery(requestURL.trimmed, excluding: Set(explicit))
             let settings = CustomHTTPSettings(
                 method: method,
                 requestURL: query.address,
-                parameterNames: explicit + inline.keys.sorted(),
+                parameterNames: explicit + query.names.sorted(),
                 headerNames: headers.map { $0.name.trimmed },
                 bodyType: bodyType,
                 fileFormName: fileFormName.trimmed,
@@ -342,7 +339,7 @@ public struct UploadDestinationDraft: Equatable, Identifiable, Sendable {
                 errorMessageTemplate: errorMessageTemplate.trimmed,
                 deletionRequest: deletionRequest
             )
-            var secrets = Dictionary(uniqueKeysWithValues: inline.map { (SecretField.parameter($0.key), $0.value) })
+            var secrets = Dictionary(uniqueKeysWithValues: query.parameters.map { (SecretField.parameter($0.key), $0.value) })
             for row in parameters where !row.value.isEmpty { secrets[SecretField.parameter(row.name.trimmed)] = row.value }
             for row in headers where !row.value.isEmpty { secrets[SecretField.header(row.name.trimmed)] = row.value }
             for row in activeArguments where !row.value.isEmpty { secrets[SecretField.argument(row.name.trimmed)] = row.value }

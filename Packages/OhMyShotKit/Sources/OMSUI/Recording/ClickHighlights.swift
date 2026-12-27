@@ -13,6 +13,8 @@ public final class ClickHighlights {
     private var panel: NSPanel?
     private var monitor: Any?
     private var area: CGRect = .zero
+    private weak var canvas: CALayer?
+    private var activeSince: TimeInterval?
 
     /// The ring's diameter as it starts and as it ends, and how long it takes.
     private static let startSize: CGFloat = 18
@@ -28,22 +30,49 @@ public final class ClickHighlights {
 
     /// Lies over `area` (global points) and starts drawing rings at presses inside it.
     public func show(over area: CGRect) {
-        self.area = area
         let panel = self.panel ?? makePanel()
         panel.setFrame(area, display: false)
         panel.orderFrontRegardless()
         self.panel = panel
-        if monitor == nil {
-            monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-                // Global monitors are called on the main thread.
-                MainActor.assumeIsolated { self?.ring(at: NSEvent.mouseLocation, secondary: event.type != .leftMouseDown) }
-            }
+        setCanvas(panel.contentView?.layer, over: area)
+        resume()
+    }
+
+    func setCanvas(_ layer: CALayer?, over area: CGRect) {
+        self.area = area
+        canvas = layer
+    }
+
+    public func pause() {
+        activeSince = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for case let ring as CAShapeLayer in canvas?.sublayers ?? [] {
+            ring.removeAllAnimations()
+            ring.removeFromSuperlayer()
+        }
+        CATransaction.commit()
+    }
+
+    public func resume() {
+        activeSince = CACurrentMediaTime()
+        guard panel != nil, monitor == nil else { return }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            // Global monitors are called on the main thread.
+            MainActor.assumeIsolated { self?.handlePress(event) }
         }
     }
 
+    func handlePress(_ event: NSEvent) {
+        // A global event has no local window. Its screen point stays fixed even if a drag has begun.
+        ring(at: event.locationInWindow, secondary: event.type != .leftMouseDown, timestamp: event.timestamp)
+    }
+
     public func hide() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        pause()
+        canvas = nil
         panel?.orderOut(nil)
         panel = nil
     }
@@ -54,8 +83,8 @@ public final class ClickHighlights {
 
     /// A ring at `point` (global points) when it is inside what is recorded: the accent, a dimmer one for
     /// other buttons than the main one.
-    private func ring(at point: CGPoint, secondary: Bool) {
-        guard let ring = addRing(at: point, secondary: secondary) else { return }
+    private func ring(at point: CGPoint, secondary: Bool, timestamp: TimeInterval = CACurrentMediaTime()) {
+        guard let ring = addRing(at: point, secondary: secondary, timestamp: timestamp) else { return }
 
         let start = Self.startSize / Self.endSize
         CATransaction.begin()
@@ -87,8 +116,8 @@ public final class ClickHighlights {
 
     /// The ring for a press at `point` (global points), added over what is recorded at its full size; nil
     /// outside it.
-    private func addRing(at point: CGPoint, secondary: Bool) -> CAShapeLayer? {
-        guard let panel, let host = panel.contentView?.layer, area.contains(point) else { return nil }
+    func addRing(at point: CGPoint, secondary: Bool, timestamp: TimeInterval = CACurrentMediaTime()) -> CAShapeLayer? {
+        guard let activeSince, timestamp >= activeSince, let canvas, area.contains(point) else { return nil }
         let ring = CAShapeLayer()
         let bounds = CGRect(x: 0, y: 0, width: Self.endSize, height: Self.endSize)
         ring.bounds = bounds
@@ -97,8 +126,8 @@ public final class ClickHighlights {
         ring.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
         ring.strokeColor = NSColor.controlAccentColor.withAlphaComponent(secondary ? 0.55 : 0.9).cgColor
         ring.lineWidth = 3
-        ring.contentsScale = panel.backingScaleFactor
-        host.addSublayer(ring)
+        ring.contentsScale = panel?.backingScaleFactor ?? canvas.contentsScale
+        canvas.addSublayer(ring)
         return ring
     }
 

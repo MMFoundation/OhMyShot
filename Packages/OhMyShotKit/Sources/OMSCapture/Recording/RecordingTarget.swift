@@ -24,10 +24,9 @@ public struct RecordingChoices: Equatable, Sendable {
     public var microphoneID: String
     /// Clicks drawn as the system draws them.
     public var showsClicks: Bool
-    /// The keys pressed, shown near the bottom of what is recorded; never in a window recording, which
-    /// takes the window alone.
+    /// Show keystrokes over the recording. Only Studio can add them to a window recording.
     public var showsKeystrokes: Bool
-    /// The camera in a bubble over what is recorded; never in a window recording.
+    /// Show the camera in a bubble. Only Studio can add it to a window recording.
     public var camera: Bool
     /// Which camera, by its unique ID; empty for the system's default.
     public var cameraID: String
@@ -96,5 +95,50 @@ public struct RecordingChoices: Equatable, Sendable {
     /// Whether anything is left to record: the screen, or for sound alone, a sound.
     public var recordsAnything: Bool {
         output.recordsScreen || recordsSystemAudio || recordsMicrophone
+    }
+}
+
+extension RecordingChoices {
+    /// Edits shared by the recording setup and the compact window picker.
+    enum Change {
+        case output(RecordingOutput)
+        case toggle(RecordingBar.Toggle)
+        case microphone(String?)
+        case camera(String?)
+        case cameraStyle(CameraStyle)
+        case resolution(RecordingResolution)
+        case targetSize(mb: Int, stops: Bool)
+        case cursorCamera(click: Bool, clickScale: Double, follow: Bool, followScale: Double)
+    }
+
+    mutating func apply(_ change: Change) {
+        switch change {
+        case .output(let output): self.output = output
+        case .toggle(let toggle):
+            switch toggle {
+            case .systemAudio: systemAudio.toggle()
+            case .microphone: microphone.toggle()
+            case .camera: camera.toggle()
+            case .clicks: showsClicks.toggle()
+            case .keystrokes: showsKeystrokes.toggle()
+            }
+        // Choosing none keeps the last device ID for the next time it is enabled.
+        case .microphone(let id):
+            microphone = id != nil
+            if let id { microphoneID = id }
+        case .camera(let id):
+            camera = id != nil
+            if let id { cameraID = id }
+        case .cameraStyle(let style): cameraStyle = style
+        case .resolution(let resolution): self.resolution = resolution
+        case .targetSize(let mb, let stops):
+            targetSizeMB = RecordingSizeTarget.clampedMB(mb)
+            stopsAtTargetSize = stops
+        case .cursorCamera(let click, let clickScale, let follow, let followScale):
+            clickToZoom = click
+            clickZoomScale = SettingsStore.clampedRecordingZoom(clickScale)
+            followMouse = follow
+            followZoomScale = SettingsStore.clampedRecordingZoom(followScale)
+        }
     }
 }

@@ -78,6 +78,12 @@ public struct SettingsDependencies {
     /// Customize Toolbar…; nil leaves the row out.
     public let allInOneToolbar: (() -> AllInOneToolbarChoices)?
 
+    /// Read on demand so a pack installed or disabled while Settings stays open applies to both search and the pane.
+    var hasFormulaPack: Bool {
+        modelPacks?.installedFolder(of: ModelPackCatalog.ppFormulaNetPlusL) != nil
+            && settings.isModelPackEnabled(ModelPackCatalog.ppFormulaNetPlusL.id)
+    }
+
     /// What Settings › Sharing does with a finished upload.
     public struct UploadRecordActions {
         public var copyLink: (UploadRecord) -> Void
@@ -129,7 +135,37 @@ public struct SettingsDependencies {
         public init(presets: @escaping () -> [Choice], automatic: @escaping () -> UUID?, setAutomatic: @escaping (UUID?) -> Void) {
             self.presets = presets
             self.automatic = automatic
-            self.setAutomatic = setAutomatic
+            self.setAutomatic = { id in
+                // An open picker can still send an item the editor has just removed.
+                if let id, !presets().contains(where: { $0.id == id }) { return }
+                setAutomatic(id)
+            }
+        }
+
+        /// Read during rendering so changes to the editor's observable presets update every open pane and sheet.
+        var snapshot: Snapshot {
+            let choices = presets()
+            let names = Dictionary(choices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let selected = automatic().flatMap { names[$0] == nil ? nil : $0 }
+            return Snapshot(choices: choices, names: names, automatic: selected)
+        }
+
+        struct Snapshot {
+            let choices: [Choice]
+            let names: [UUID: String]
+            let automatic: UUID?
+
+            /// A deleted override renders with no backdrop. Inheriting the automatic preset would change the capture.
+            func resolved(_ override: CustomCaptureShortcut.BackgroundOverride?) -> CustomCaptureShortcut.BackgroundOverride? {
+                if case .preset(let id) = override, names[id] == nil { return .some(.none) }
+                return override
+            }
+
+            func summary(for shortcut: CustomCaptureShortcut) -> String {
+                var shown = shortcut
+                shown.output.background = resolved(shortcut.output.background)
+                return shown.summaryItems(backgroundName: { names[$0] }).joined(separator: " · ")
+            }
         }
 
         public static let none = Backgrounds(presets: { [] }, automatic: { nil }, setAutomatic: { _ in })
@@ -257,7 +293,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     public func show(_ tab: SettingsTab, landingOn row: String? = nil) {
         // Opened afresh, the window starts at the pane asked for with nothing to go back to.
         if window?.isVisible == true { navigator.go(to: tab) } else { navigator.start(at: tab) }
-        if let row { navigator.target.land(on: row) }
+        navigator.target.land(on: row, in: tab)
         if windowLease == nil {
             windowLease = ActiveResources.shared.acquire(.window)
         }
@@ -279,6 +315,11 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     }
 
     #if DEBUG
+    /// Every pane is given this window's navigation target, even when two windows share their stores.
+    public func debugOpenSheet(_ name: Notification.Name, id: String? = nil) {
+        NotificationCenter.default.post(name: name, object: navigator.target, userInfo: id.map { ["id": $0] })
+    }
+
     /// Opens the first pane the search found, as Return in the search field does, for scripted checks.
     public func debugOpenFirstResult() {
         guard let first = SettingsTab.found(navigator.query, hiding: navigator.hiddenRows()).first else { return }
@@ -302,6 +343,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     #endif
 
     public func windowWillClose(_ notification: Notification) {
+        navigator.target.clear()
         retention.cancel()
         AppActivation.windowWillClose(window)
         windowLease?.end()
@@ -320,7 +362,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         }
     }
 
-    /// The titles of the rows the panes don't draw now, which a search doesn't find.
+    /// The titles of rows and optional controls the panes don't draw now, which a search doesn't find.
     /// - Parameter glassIsAvailable: Whether this Mac draws Liquid Glass, without which General has no Appearance row.
     static func hiddenRowTitles(
         for dependencies: SettingsDependencies, glassIsAvailable: Bool = SettingsWindowGlass.isAvailable
@@ -328,6 +370,12 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         var hidden = Set<String>()
         if dependencies.updates == nil {
             hidden.insert(String(localized: "Updates", bundle: .module))
+        }
+        if dependencies.allInOneToolbar == nil {
+            hidden.insert(String(localized: "Customize Toolbar…", bundle: .module))
+        }
+        if dependencies.launcherTiles == nil {
+            hidden.insert(String(localized: "Customize Menu Bar", bundle: .module))
         }
         if !glassIsAvailable {
             hidden.insert(String(localized: "Appearance", bundle: .module))
@@ -355,27 +403,19 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     }
 
     private static func hiddenShortcutTitles(for dependencies: SettingsDependencies, hasDestination: Bool) -> Set<String> {
-        let hasFormulaPack = dependencies.modelPacks?.installedFolder(of: ModelPackCatalog.ppFormulaNetPlusL) != nil
-            && dependencies.settings.isModelPackEnabled(ModelPackCatalog.ppFormulaNetPlusL.id)
-        var hidden = Set<String>()
-        for shortcut in CaptureShortcut.allCases where shortcut.isAvailable {
-            if !shows(shortcut, hasDestination: hasDestination, hasFormulaPack: hasFormulaPack) {
-                hidden.insert(shortcut.title)
-            }
-        }
-        return hidden
-    }
-
-    private static func shows(_ shortcut: CaptureShortcut, hasDestination: Bool, hasFormulaPack: Bool) -> Bool {
-        (!shortcut.needsUploadDestination || hasDestination || HotkeyCenter.hasShortcut(for: shortcut.name))
-            && (!shortcut.needsFormulaPack || hasFormulaPack || HotkeyCenter.hasShortcut(for: shortcut.name))
+        let listed = Set(ShortcutsSettingsView.listed(hasDestination: hasDestination, hasFormulaPack: dependencies.hasFormulaPack) {
+            HotkeyCenter.hasShortcut(for: $0.name)
+        })
+        return Set(CaptureShortcut.allCases.filter { $0.isAvailable && !listed.contains($0) }.map(\.title))
     }
 
     private static func makeContent(
         for tab: SettingsTab, dependencies: SettingsDependencies, retention: RetentionSelection, target: SettingsSearchTarget
     ) -> NSViewController {
         // Where the sidebar's search sends the pane.
-        func host(_ view: some View) -> NSViewController { Self.host(view.environment(target)) }
+        func host(_ view: some View) -> NSViewController {
+            Self.host(view.environment(target).environment(\.settingsTab, tab))
+        }
         return switch tab {
         case .general:
             host(GeneralSettingsView(
@@ -417,10 +457,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
                 customShortcuts: dependencies.customShortcuts,
                 destinations: dependencies.destinations,
                 backgrounds: dependencies.backgrounds
-            ) { [modelPacks = dependencies.modelPacks, settings = dependencies.settings] in
-                modelPacks?.installedFolder(of: ModelPackCatalog.ppFormulaNetPlusL) != nil
-                    && settings.isModelPackEnabled(ModelPackCatalog.ppFormulaNetPlusL.id)
-            })
+            ) { dependencies.hasFormulaPack })
         case .permissions:
             host(PermissionsSettingsView(permissions: dependencies.permissions, relaunch: dependencies.relaunch))
         case .automation:

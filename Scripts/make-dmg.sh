@@ -32,13 +32,23 @@ codesign --verify --deep --strict "$APP" || fail "the app's signature doesn't ve
 
 WORK=$(mktemp -d)
 VOLUME="$WORK/volume"
+attached=0
 detach() {
-  hdiutil detach "$VOLUME" >/dev/null 2>&1 || { sleep 2; hdiutil detach -force "$VOLUME" >/dev/null 2>&1; }
+  hdiutil detach "$VOLUME" >/dev/null 2>&1 || { sleep 2; hdiutil detach -force "$VOLUME" >/dev/null 2>&1 || return 1; }
+  attached=0
 }
-trap 'detach || true; rm -rf "$WORK"' EXIT
+cleanup() {
+  if [ "$attached" = 1 ] && ! detach; then
+    echo "make-dmg: leaving $WORK in place because the image is still mounted" >&2
+    return
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 # hdiutil, which says nothing worth reading unless it fails (and on macOS 27 warns that diskutil will replace it).
 image() {
   hdiutil "$@" > "$WORK/hdiutil.log" 2>&1 || { cat "$WORK/hdiutil.log" >&2; fail "hdiutil $1 failed"; }
+  if [ "$1" = attach ]; then attached=1; fi
 }
 
 echo "Making $DMG..."

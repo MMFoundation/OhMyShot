@@ -109,6 +109,40 @@
         }
       }
     },
+    "%@ couldn’t read it. Using this Mac’s reading instead. %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ no pudo leerlo. Se usará el reconocimiento de este Mac. %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ n’a pas pu lire le texte. Utilisation du texte reconnu sur ce Mac. %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@で読み取れなかったため、このMacでの読み取り結果を使用します。%2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 未能识别文本，已改用此 Mac 的识别结果。%2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 無法辨識文字，已改用這部 Mac 的辨識結果。%2$@"
+          }
+        }
+      }
+    },
     "%@ found no text, so this Mac’s reading was copied." : {
       "localizations" : {
         "es" : {
@@ -139,6 +173,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 沒有找到文字，已拷貝這台 Mac 讀取的文字。"
+          }
+        }
+      }
+    },
+    "%@ found no text. Using this Mac’s reading instead." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no encontró texto. Se usará el reconocimiento de este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n’a trouvé aucun texte. Utilisation du texte reconnu sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でテキストが見つからなかったため、このMacでの読み取り結果を使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未找到文本，已改用此 Mac 的识别结果。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 找不到文字，已改用這部 Mac 的辨識結果。"
           }
         }
       }
@@ -245,37 +313,36 @@
         }
       }
     },
-    "A little more powerful." : {
-      "extractionState" : "stale",
+    "%@ took too long. Using this Mac’s reading instead." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cada vez más potente."
+            "value" : "%@ tardó demasiado. Se usará el reconocimiento de este Mac."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toujours plus performant."
+            "value" : "%@ a mis trop de temps à répondre. Utilisation du texte reconnu sur ce Mac."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アップデートで、もっと便利に。"
+            "value" : "%@の処理がタイムアウトしたため、このMacでの読み取り結果を使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每次更新，更进一步。"
+            "value" : "%@ 响应超时，已改用此 Mac 的识别结果。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每次更新，更進一步。"
+            "value" : "%@ 回應逾時，已改用這部 Mac 的辨識結果。"
           }
         }
       }
@@ -720,40 +787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已上傳舊版本，可在「最近的上傳」中查看連結。"
-          }
-        }
-      }
-    },
-    "An extra action for the screenshot, on top of what Settings does after a capture." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Una acción más para la captura, además de lo que hacen los Ajustes después de capturar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une action de plus pour la capture d’écran, en plus de ce que font les réglages après une capture."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「設定」のキャプチャ後の操作に加えて、スクリーンショットに対して行う操作です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在“设置”的截图后操作之外，对截图额外执行的操作。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在「設定」的擷取後動作之外，對截圖額外執行的動作。"
           }
         }
       }
@@ -2811,36 +2844,36 @@
         }
       }
     },
-    "Click a window to capture it with its shadow. The screenshot is passed to the next action." : {
+    "Click a window to capture it. The screenshot includes its shadow if enabled in Settings and goes to the next action." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Haz clic en una ventana para capturarla con su sombra. La captura pasa a la siguiente acción."
+            "value" : "Haz clic en una ventana para capturarla. La captura incluye la sombra si está activada en Ajustes y se pasa a la siguiente acción."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cliquez sur une fenêtre pour la capturer avec son ombre. La capture d’écran est transmise à l’action suivante."
+            "value" : "Cliquez sur une fenêtre pour la capturer. La capture inclut l’ombre si cette option est activée dans Réglages et passe à l’action suivante."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウインドウをクリックすると、影付きでキャプチャします。スクリーンショットは次のアクションに渡されます。"
+            "value" : "ウインドウをクリックして撮影します。設定で有効にしている場合は影も含めて、スクリーンショットを次のアクションに渡します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点按一个窗口，连同阴影一起截取。截图会传递给下一个操作。"
+            "value" : "点按窗口即可截图。如果在设置中启用了窗口阴影，截图会包含阴影。截图会传给下一步操作。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按一下視窗以連同陰影擷取。截圖會傳遞給下一個動作。"
+            "value" : "按一下視窗即可截圖。如果在設定中啟用了視窗陰影，截圖會包含陰影。截圖會傳給下一個動作。"
           }
         }
       }
@@ -3456,6 +3489,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法拷貝圖片，剪貼簿未改變。"
+          }
+        }
+      }
+    },
+    "Couldn’t copy. Try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo copiar. Vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copie a échoué. Réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーできませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法复制，请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法拷貝，請再試一次。"
           }
         }
       }
@@ -4665,6 +4732,40 @@
         }
       }
     },
+    "Enable the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto › Paquetes de modelos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte › Packs de modèles."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotの「設定」›「テキスト」›「モデルパック」で「数式」を有効にしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 OhMyShot 的“设置 › 文字 › 模型包”中启用“数学公式”模型包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在 OhMyShot 的「設定 › 文字 › 模型套件」中啟用「數學公式」模型套件。"
+          }
+        }
+      }
+    },
     "Export as PDF…" : {
       "localizations" : {
         "es" : {
@@ -5130,7 +5231,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "非表示"
+            "value" : "隠す"
           }
         },
         "zh-Hans" : {
@@ -6209,41 +6310,6 @@
         }
       }
     },
-    "Let’s Go" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Empezar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "C’est parti"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使い始める"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开始使用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開始使用"
-          }
-        }
-      }
-    },
     "Link copied" : {
       "localizations" : {
         "es" : {
@@ -6514,41 +6580,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "記錄顯示器資訊"
-          }
-        }
-      }
-    },
-    "Made for your next great capture." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Para tu próxima gran captura."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pour votre prochaine belle capture."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次の素敵なキャプチャのために。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为你的下一次精彩截图而来。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "為你的下一次精彩截圖而來。"
           }
         }
       }
@@ -7775,41 +7806,6 @@
         }
       }
     },
-    "OhMyShot checks at launch and about every six hours through its website, with GitHub as a backup. It asks before downloading. Update reminders stay until you install the new version." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot busca actualizaciones al iniciarse y aproximadamente cada seis horas en su web, con GitHub como alternativa. Pide permiso antes de descargar. Los avisos permanecen hasta que instales la nueva versión."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot recherche les mises à jour au lancement et environ toutes les six heures sur son site, avec GitHub en secours. Il demande votre accord avant le téléchargement. Les rappels restent visibles jusqu’à l’installation de la nouvelle version."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot は起動時と約6時間ごとに公式サイトで更新を確認し、接続できない場合は GitHub を使用します。ダウンロード前に確認します。更新の通知は、新しいバージョンをインストールするまで表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 在启动时及大约每六小时通过官网检查更新，GitHub 作为备用。下载前会征求你的同意，更新提示会持续显示，直到安装新版本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 在啟動時及大約每六小時透過官網檢查更新，GitHub 作為備用。下載前會徵求你的同意，更新提示會持續顯示，直到安裝新版本。"
-          }
-        }
-      }
-    },
     "OhMyShot couldn’t identify the app or tool that sent this URL." : {
       "localizations" : {
         "es" : {
@@ -8590,6 +8586,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "釘選影像…"
+          }
+        }
+      }
+    },
+    "Pin and Annotate skip automatic copying, saving, uploading and Quick Access. Upload can copy a link instead of the image. The next action still receives the screenshot." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fijar y Anotar omiten la copia, el guardado y la subida automáticos, así como el acceso rápido. Subir puede copiar un enlace en lugar de la imagen. La siguiente acción seguirá recibiendo la captura."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Épingler et Annoter ignorent la copie, l’enregistrement et l’envoi automatiques ainsi que l’accès rapide. L’envoi peut copier un lien à la place de l’image. L’action suivante reçoit toujours la capture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピン留めと注釈では、自動コピー、自動保存、自動アップロード、クイックアクセスを省略します。アップロード時には画像の代わりにリンクをコピーできます。どの場合も次のアクションにはスクリーンショットが渡されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择置顶或标注时，会跳过自动复制、保存、上传和快速访问。上传时可以复制链接而非图片。下一步操作仍会收到截图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇置頂或標註時，會略過自動拷貝、儲存、上傳和快速取用。上傳時可拷貝連結來取代圖片。下一個動作仍會收到截圖。"
           }
         }
       }
@@ -10351,6 +10381,40 @@
         }
       }
     },
+    "Repair the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repara el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto › Paquetes de modelos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réparez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte › Packs de modèles."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotの「設定」›「テキスト」›「モデルパック」で「数式」を修復してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 OhMyShot 的“设置 › 文字 › 模型包”中修复“数学公式”模型包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在 OhMyShot 的「設定 › 文字 › 模型套件」中修復「數學公式」模型套件。"
+          }
+        }
+      }
+    },
     "Replay" : {
       "localizations" : {
         "es" : {
@@ -11550,6 +11614,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已取消定時器。"
+          }
+        }
+      }
+    },
+    "Sending to %@…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviando a %@…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi à %@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に送信中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在发送到 %@…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在傳送至 %@⋯"
           }
         }
       }
@@ -13907,6 +14005,40 @@
         }
       }
     },
+    "This replay is no longer available." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta repetición ya no está disponible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette rediffusion n’est plus disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このリプレイは利用できなくなりました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此回放已不可用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此回放已無法使用。"
+          }
+        }
+      }
+    },
     "This update includes improvements and fixes." : {
       "localizations" : {
         "es" : {
@@ -14020,7 +14152,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Basculer"
+            "value" : "Afficher ou masquer"
           }
         },
         "ja" : {
@@ -14073,41 +14205,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開啟或關閉即時回放"
-          }
-        }
-      }
-    },
-    "Tools" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Herramientas"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Outils"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ツール"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "工具"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "工具"
           }
         }
       }
@@ -14928,41 +15025,6 @@
         }
       }
     },
-    "Version %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Versión %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Version %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "バージョン %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "版本 %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "版本 %@"
-          }
-        }
-      }
-    },
     "Watched window closed. Live Translate stopped." : {
       "localizations" : {
         "es" : {
@@ -14993,76 +15055,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "監視的視窗已關閉，即時翻譯已停止。"
-          }
-        }
-      }
-    },
-    "What’s New" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novedades"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouveautés"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新内容"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日志"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日誌"
-          }
-        }
-      }
-    },
-    "What’s New in OhMyShot" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novedades de OhMyShot"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouveautés d’OhMyShot"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot の更新内容"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 更新日志"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OhMyShot 更新日誌"
           }
         }
       }

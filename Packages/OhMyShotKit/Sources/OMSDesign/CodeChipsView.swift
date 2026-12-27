@@ -1,8 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// Chips over the QR codes and barcodes found in a selection: one at each code (a QR code's top-right corner, a
-/// barcode's right side, never over its bars), or, past `mostChips`, one for them all, which lists them. A chip opens a
+/// Chips over the QR codes and barcodes found in a selection: one at each code (a QR code's top-right corner or
+/// beside a barcode, never over its bars), or, past `mostChips`, one for them all, which lists them. A chip opens a
 /// small card beside it with what its code says, to copy, or to open when it is a web address; the code it came from is
 /// outlined meanwhile.
 ///
@@ -11,7 +11,7 @@ import QuartzCore
 /// without it), and gives it the codes in its own points. While a card is open, a press anywhere else only closes it,
 /// so a press meant to close the card never starts a drag or finishes the capture. An open card has the keyboard:
 /// Return copies, Tab goes to its buttons, Escape closes it, and the host gets the keyboard back (`onCardClosed`).
-/// `openNextCard` is the keyboard's way to the chips.
+/// `openNextCard` reaches every code from the keyboard, including any with no room for a chip.
 ///
 /// Flipped: points from the top-left corner, as the overlay's selection views use.
 @MainActor
@@ -64,6 +64,14 @@ public final class CodeChipsView: NSView {
     public var onCardClosed: (() -> Void)?
     /// Whether a card is open now.
     public var isShowingCard: Bool { card != nil }
+    /// The host's toolbar and style controls sit above this view and take presses first.
+    package var avoiding: CGRect = .null {
+        didSet {
+            guard avoiding != oldValue, !groups.isEmpty else { return }
+            dismissCard()
+            rebuildChips()
+        }
+    }
 
     private let wording: Wording
     /// Codes with the same payload are one chip, its count beside the symbol.
@@ -164,39 +172,38 @@ public final class CodeChipsView: NSView {
         chips = []
         guard !groups.isEmpty else { return }
         let dark = effectiveAppearance.isDark
+        let corners = cornerZones
+        var occupied = corners
+        if !avoiding.isNull { occupied.append(avoiding) }
+        for group in groups {
+            for code in group.codes where !code.isMatrix {
+                occupied.append(code.box.insetBy(dx: -8, dy: 0))
+            }
+        }
         if groups.count > Self.mostChips {
             let chip = ChipButton(symbol: "qrcode", count: nil, title: wording.codes(groups.count), dark: dark)
             chip.target = self
             chip.action = #selector(listCodes(_:))
             chip.setAccessibilityLabel(wording.codes(groups.count))
-            chip.frame = CGRect(origin: inside(CGPoint(x: area.maxX - chip.fittingSize.width - 8, y: area.minY + 8), size: chip.fittingSize), size: chip.fittingSize)
+            let drawn = SelectionChromeView.drawnFrame(for: area, in: bounds)
+            let origin = CGPoint(x: drawn.maxX - chip.fittingSize.width - 16, y: drawn.minY + 8)
+            guard let frame = placement(of: chip.fittingSize, near: [origin], avoiding: occupied) else { return }
+            chip.frame = frame
             chips = [chip]
         } else {
-            var taken: [CGRect] = []
             for (index, group) in groups.enumerated() {
                 let first = group.codes[0]
                 let chip = ChipButton(symbol: first.isMatrix ? "qrcode" : "barcode", count: group.codes.count > 1 ? group.codes.count : nil, title: nil, dark: dark)
                 chip.tag = index
                 chip.target = self
                 chip.action = #selector(openCard(_:))
-                chip.toolTip = Self.shortened(group.payload, to: 80)
-                chip.setAccessibilityLabel("\(first.isMatrix ? wording.qrCode : wording.barcode): \(Self.shortened(group.payload, to: 80))")
-                var frame = CGRect(origin: anchor(for: first, size: chip.fittingSize), size: chip.fittingSize)
-                // Off the selection's corner handles, which a code drawn tight into a corner would put a chip on:
-                // then it stands just inside the code's own corner.
-                if cornerZones.contains(where: { $0.intersects(frame) }) {
-                    frame.origin = CGPoint(x: first.box.maxX - frame.width - 4, y: first.box.minY + 4)
-                    // Still on a handle (a code tight into a corner): below a top corner's, above a bottom one's.
-                    for zone in cornerZones where zone.intersects(frame) {
-                        frame.origin.y = zone.midY <= area.midY ? zone.maxY + 2 : zone.minY - 2 - frame.height
-                    }
-                }
-                // Chips that would overlap step down out of each other's way.
-                while taken.contains(where: { $0.insetBy(dx: -2, dy: -2).intersects(frame) }) {
-                    frame.origin.y += frame.height + 4
-                }
-                frame.origin = inside(frame.origin, size: frame.size)
-                taken.append(frame)
+                let help = Self.shortened(group.payload, to: 80)
+                chip.tagsTitle = group.codes.count > 1
+                chip.toolTip = help
+                chip.setAccessibilityLabel("\(first.isMatrix ? wording.qrCode : wording.barcode): \(help)")
+                let origins = anchors(for: first, size: chip.fittingSize, corners: corners)
+                guard let frame = placement(of: chip.fittingSize, near: origins, avoiding: occupied) else { continue }
+                occupied.append(frame.insetBy(dx: -2, dy: -2))
                 chip.frame = frame
                 chips.append(chip)
             }
@@ -213,19 +220,61 @@ public final class CodeChipsView: NSView {
         }
     }
 
-    /// Where a code's chip goes: half over a QR code's top-right corner, reaching outside it; beside a barcode's
-    /// right end, clear of its bars and the quiet zone a scanner needs.
-    private func anchor(for code: Code, size: CGSize) -> CGPoint {
-        code.isMatrix
-            ? CGPoint(x: code.box.maxX - size.width / 2, y: code.box.minY - size.height / 2)
-            : CGPoint(x: code.box.maxX + 8, y: code.box.midY - size.height / 2)
+    /// Half over a QR code's top-right corner, stepping inside it at a handle. Beside either end of a barcode.
+    private func anchors(for code: Code, size: CGSize, corners: [CGRect]) -> [CGPoint] {
+        if !code.isMatrix {
+            let y = code.box.midY - size.height / 2
+            return [CGPoint(x: code.box.maxX + 8, y: y), CGPoint(x: code.box.minX - size.width - 8, y: y)]
+        }
+        let corner = CGPoint(x: code.box.maxX - size.width / 2, y: code.box.minY - size.height / 2)
+        let frame = CGRect(origin: inside(corner, size: size), size: size)
+        if corners.contains(where: { $0.intersects(frame) }) {
+            return [CGPoint(x: code.box.maxX - size.width - 4, y: code.box.minY + 4)]
+        }
+        return [corner]
+    }
+
+    /// Check the actual on-screen rectangles. When neither side fits, step past obstructions in each direction.
+    private func placement(of size: CGSize, near origins: [CGPoint], avoiding obstacles: [CGRect]) -> CGRect? {
+        let room = bounds.insetBy(dx: 6, dy: 6)
+        guard size.width <= room.width, size.height <= room.height else { return nil }
+        let candidates = origins.map { CGRect(origin: inside($0, size: size), size: size) }
+        func obstruction(_ frame: CGRect) -> CGRect? {
+            obstacles.first { !$0.intersection(frame).isEmpty }
+        }
+        if let free = candidates.first(where: { obstruction($0) == nil }) { return free }
+        var nearest: CGRect?
+        var distance = CGFloat.infinity
+        for candidate in candidates {
+            for edge in [CGRectEdge.maxYEdge, .minYEdge, .maxXEdge, .minXEdge] {
+                var frame = candidate
+                while room.contains(frame) {
+                    let offset = abs(frame.minY - candidate.minY) + abs(frame.minX - candidate.minX)
+                    guard offset < distance else { break }
+                    guard let obstacle = obstruction(frame) else {
+                        nearest = frame
+                        distance = offset
+                        break
+                    }
+                    switch edge {
+                    case .maxYEdge: frame.origin.y = obstacle.maxY + 2
+                    case .minYEdge: frame.origin.y = obstacle.minY - size.height - 2
+                    case .maxXEdge: frame.origin.x = obstacle.maxX + 2
+                    case .minXEdge: frame.origin.x = obstacle.minX - size.width - 2
+                    @unknown default: return nearest
+                    }
+                }
+            }
+        }
+        return nearest
     }
 
     /// Where the selection's corner handles take presses, which a chip must leave free.
     private var cornerZones: [CGRect] {
         guard !area.isNull else { return [] }
         let reach: CGFloat = 14
-        return [CGPoint(x: area.minX, y: area.minY), CGPoint(x: area.maxX, y: area.minY), CGPoint(x: area.minX, y: area.maxY), CGPoint(x: area.maxX, y: area.maxY)]
+        let frame = SelectionChromeView.drawnFrame(for: area, in: bounds)
+        return [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)]
             .map { CGRect(x: $0.x - reach, y: $0.y - reach, width: reach * 2, height: reach * 2) }
     }
 
@@ -237,7 +286,7 @@ public final class CodeChipsView: NSView {
         )
     }
 
-    static func shortened(_ text: String, to length: Int) -> String {
+    package static func shortened(_ text: String, to length: Int) -> String {
         let flat = text.replacingOccurrences(of: "\n", with: " ")
         guard flat.count > length else { return flat }
         let head = flat.prefix(length * 2 / 3), tail = flat.suffix(length - head.count - 1)
@@ -254,9 +303,14 @@ public final class CodeChipsView: NSView {
     public func openNextCard() -> Bool {
         guard !groups.isEmpty, !isHidden else { return false }
         let next = cardGroup.map { ($0 + 1) % groups.count } ?? 0
-        let beside = chips.indices.contains(next) && groups.count <= Self.mostChips ? chips[next].frame : chips.first?.frame ?? .zero
-        showCard(for: next, beside: beside)
+        showCard(for: next, beside: chipFrame(for: next))
         return true
+    }
+
+    /// A code with no room for a chip is still reachable by keyboard, beside the code itself.
+    private func chipFrame(for index: Int) -> CGRect {
+        let chip = groups.count > Self.mostChips ? chips.first : chips.first { $0.tag == index }
+        return chip?.frame ?? groups[index].codes[0].box
     }
 
     /// The chip that stands for many codes lists them; the one chosen opens its card.
@@ -290,12 +344,17 @@ public final class CodeChipsView: NSView {
         let group = groups[index]
         let first = group.codes[0]
         let card = CodeCard(payload: group.payload, link: canOpenLinks() ? first.link : nil, wording: wording, dark: effectiveAppearance.isDark)
-        card.onOpen = { [weak self] url in self?.onOpen?(url) }
+        card.onOpen = { [weak self, weak card] url in
+            guard let self, let card, self.card === card else { return }
+            guard !isHiddenOrHasHiddenAncestor, canOpenLinks() else { return dismissCard() }
+            onOpen?(url)
+        }
         let size = card.fittingSize
         // Below the chip when there is room, else above it, on the view.
         var origin = CGPoint(x: chip.minX, y: chip.maxY + 6)
         if origin.y + size.height > bounds.maxY - 6 { origin.y = chip.minY - 6 - size.height }
-        card.frame = CGRect(origin: inside(origin, size: size), size: size)
+        card.frame = placement(of: size, near: [origin], avoiding: avoiding.isNull ? [] : [avoiding])
+            ?? CGRect(origin: inside(origin, size: size), size: size)
         addSubview(card)
         self.card = card
         cardGroup = index
@@ -347,7 +406,7 @@ public final class CodeChipsView: NSView {
     /// Opens the card of the code saying `payload`, as its chip would.
     public func debugOpenCard(for payload: String) {
         guard let index = groups.firstIndex(where: { $0.payload == payload }) else { return }
-        showCard(for: index, beside: chips.indices.contains(index) ? chips[index].frame : chips.first?.frame ?? .zero)
+        showCard(for: index, beside: chipFrame(for: index))
     }
 
     /// Whether the open card offers to open its code's web page.
@@ -377,7 +436,6 @@ private final class ChipButton: HoverTagButton {
         // The symbol in the accent color says the chip can be pressed: it is an action on the white capsule, which
         // otherwise all but disappears on a white page.
         contentTintColor = .controlAccentColor
-        hoverTagEdge = .minY
         hoverTagGap = 6
         applyAppearance(dark: dark, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         layer?.cornerRadius = CodeChipsView.chipHeight / 2
@@ -427,7 +485,6 @@ private final class CodeCard: NSView {
     /// Return presses it: copying is what a code's card is most often for, and it never ends the capture.
     let copyButton: NSButton
     var offersOpen: Bool { link != nil }
-    private let stack: NSStackView
 
     init(payload: String, link: URL?, wording: CodeChipsView.Wording, dark: Bool) {
         self.payload = payload
@@ -444,19 +501,14 @@ private final class CodeCard: NSView {
         copyButton.controlSize = .small
         copyButton.bezelStyle = .push
         copyButton.keyEquivalent = "\r"
-        var buttons: [NSView] = [copyButton]
-        if link != nil {
-            let open = NSButton(title: wording.openLink, target: nil, action: nil)
+        let buttons = NSStackView(views: [copyButton])
+        let stack = NSStackView(views: [label, buttons])
+        super.init(frame: .zero)
+        if offersOpen {
+            let open = NSButton(title: wording.openLink, target: self, action: #selector(openLink))
             open.controlSize = .small
             open.bezelStyle = .push
-            buttons.append(open)
-            stack = NSStackView(views: [label, NSStackView(views: buttons)])
-            super.init(frame: .zero)
-            open.target = self
-            open.action = #selector(openLink)
-        } else {
-            stack = NSStackView(views: [label, NSStackView(views: buttons)])
-            super.init(frame: .zero)
+            buttons.addArrangedSubview(open)
         }
         copyButton.target = self
         copyButton.action = #selector(copyPayload)

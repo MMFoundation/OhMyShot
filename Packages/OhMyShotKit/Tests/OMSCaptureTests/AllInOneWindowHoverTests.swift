@@ -1,5 +1,6 @@
 import AppKit
 import OMSCore
+import OMSDesign
 import Testing
 @testable import OMSCapture
 
@@ -111,19 +112,19 @@ struct AllInOneWindowHoverTests {
         view.reset(pointer: CGPoint(x: 150, y: 150), mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, allInOne: true)
         let hovered = try #require(OverlayController.hoveredWindow(at: CGPoint(x: 600, y: 400), in: Self.windows, on: Self.left))
         view.highlight(hovered)
-        #expect(view.debugSizeReading == "Safari  ·  1200 × 800")
+        #expect(view.sizePill.text == "Safari  ·  1200 × 800")
         #expect(view.accessibilityValue() as? String == "Safari  ·  1200 × 800")
 
         var selection = SelectionModel(bounds: Self.left.frame, pixelsPerPoint: Self.left.pixelsPerPoint)
         selection.begin(at: CGPoint(x: 600, y: 400))
         selection.drag(to: CGPoint(x: 601, y: 399))
         view.show(selection: selection, showsReading: true, isDragging: true)
-        #expect(view.debugSizeReading == "Safari  ·  1200 × 800")
+        #expect(view.sizePill.text == "Safari  ·  1200 × 800")
 
         selection.drag(to: CGPoint(x: 700, y: 350))
         view.highlight(nil)
         view.show(selection: selection, showsReading: true, isDragging: true)
-        #expect(view.debugSizeReading == "200 × 100")
+        #expect(view.sizePill.text == "200 × 100")
     }
 
     @Test func shiftSelectedWindowsInAreaModeShowCountAndIgnoreEdgeTouchingWindows() throws {
@@ -132,19 +133,19 @@ struct AllInOneWindowHoverTests {
         let touchingRight = WindowTarget(id: 50, frame: CGRect(x: 800, y: 100, width: 200, height: 150), ownerName: "Other", title: nil)
         let second = WindowTarget(id: 51, frame: CGRect(x: 150, y: 120, width: 300, height: 200), ownerName: "Mail", title: nil)
         view.setSelectedWindows([Self.front, touchingRight])
-        #expect(view.debugSizeReading == "2 windows  ·  600 × 400")
+        #expect(view.sizePill.text == "2 windows  ·  600 × 400")
 
         view.setSelectedWindows([Self.back])
-        #expect(view.debugSizeReading == "Safari  ·  1200 × 800")
+        #expect(view.sizePill.text == "Safari  ·  1200 × 800")
         #expect(view.accessibilityValue() as? String == "Safari  ·  1200 × 800")
 
         view.setSelectedWindows([second])
         let hovered = try #require(OverlayController.hoveredWindow(at: CGPoint(x: 150, y: 150), in: Self.windows, on: Self.left))
         view.highlight(hovered)
-        #expect(view.debugSizeReading == "2 windows  ·  700 × 440")
+        #expect(view.sizePill.text == "2 windows  ·  700 × 440")
 
         view.highlight(nil)
         view.setSelectedWindows([second, Self.front])
-        #expect(view.debugSizeReading == "2 windows  ·  700 × 440")
+        #expect(view.sizePill.text == "2 windows  ·  700 × 440")
     }
 }

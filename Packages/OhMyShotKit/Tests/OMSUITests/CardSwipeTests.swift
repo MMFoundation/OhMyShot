@@ -110,10 +110,11 @@ struct CardSwipeTests {
         let watchers = Watchers()
         let latch = CardSwipeLatch(watch: watchers.watch)
         let first = card(), second = card()
-        var closed: [CaptureCardView] = []
+        var closed: [ObjectIdentifier] = []
         for card in [first, second] {
             card.swipeLatch = latch
-            card.onCommand = { if $0 == .close { closed.append(card) } }
+            let id = ObjectIdentifier(card)
+            card.onCommand = { if $0 == .close { closed.append(id) } }
         }
         latch.card(first, received: SwipeStep(phase: .began, time: 10))
         #expect(latch.owner === first && latch.isWatching && watchers.started == 1)
@@ -121,7 +122,7 @@ struct CardSwipeTests {
         latch.card(second, received: SwipeStep(phase: .changed, travel: -40, time: 10.4))
         #expect(first.swipeTranslation == -80 && second.swipeTranslation == 0)
         latch.card(second, received: SwipeStep(phase: .ended, time: 10.5))
-        #expect(closed == [first])
+        #expect(closed == [ObjectIdentifier(first)])
         #expect(latch.owner == nil && !latch.isWatching && watchers.stopped == 1)
     }
 

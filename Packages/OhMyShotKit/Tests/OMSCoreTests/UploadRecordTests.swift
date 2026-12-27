@@ -23,26 +23,78 @@ struct UploadRecordTests {
         FileManager.default.temporaryDirectory.appending(path: "OMSRecords-\(UUID().uuidString)/Uploads.json")
     }
 
-    @Test func recordsSurviveARelaunchNewestFirst() {
+    @Test func recordsSurviveARelaunchNewestFirst() throws {
         let file = scratch()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let store = UploadRecordStore(fileURL: file)
         let first = record(date: .now.addingTimeInterval(-60))
         let second = record()
         store.add(first)
         store.add(second)
         let again = UploadRecordStore(fileURL: file)
-        #expect(again.records.map(\.id) == [second.id, first.id])
+        try #require(again.records.map(\.id) == [second.id, first.id])
         #expect(again.records[0].link == second.link)
         #expect(again.records[0].remoteKey == "a/b.png")
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
     @Test func aDamagedFileIsAnEmptyList() throws {
         let file = scratch()
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: file)
-        #expect(UploadRecordStore(fileURL: file).records.isEmpty)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let original = Data("not json".utf8)
+        try original.write(to: file)
+        let store = UploadRecordStore(fileURL: file)
+        #expect(store.records.isEmpty)
+        let added = record()
+        store.add(added)
+        #expect(UploadRecordStore(fileURL: file).records.map(\.id) == [added.id])
+        #expect(try backups(of: file) == [original])
+    }
+
+    private func backups(of file: URL) throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Uploads.recovery-") }
+            .map { try Data(contentsOf: $0) }
+    }
+
+    @Test func aBadEntryDoesNotHideNeighboringLinksOrLoseTheOriginalOnTheNextSave() throws {
+        let file = scratch()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = record(date: now), last = record(date: now.addingTimeInterval(-1))
+        var list = try #require(JSONSerialization.jsonObject(with: JSONEncoder.records.encode([first, last])) as? [[String: Any]])
+        try #require(list.count == 2)
+        var damaged = list[0]
+        damaged["id"] = "bad-id"
+        list.insert(damaged, at: 1)
+        let original = try JSONSerialization.data(withJSONObject: list)
+        try original.write(to: file)
+        let store = UploadRecordStore(fileURL: file)
+        #expect(store.records == [first, last])
+        #expect(try Data(contentsOf: file) == original)
+        let added = record(date: now.addingTimeInterval(1))
+        store.add(added)
+        let reopened = UploadRecordStore(fileURL: file)
+        #expect(reopened.records == [added, first, last])
+        reopened.forget(id: added.id)
+        #expect(try backups(of: file) == [original])
+    }
+
+    @Test func anUnreadableListIsRetriedBeforeReplacingIt() throws {
+        let file = scratch()
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = UploadRecordStore(fileURL: file)
+        let pending = record(), added = record(), old = record()
+        store.add(pending)
+        #expect(try file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        try FileManager.default.removeItem(at: file)
+        try JSONEncoder.records.encode([old]).write(to: file)
+        store.add(added)
+        let again = UploadRecordStore(fileURL: file)
+        #expect(Set(again.records.map(\.id)) == [old.id, pending.id, added.id])
+        #expect(try backups(of: file).isEmpty)
     }
 
     @Test(arguments: [false, true])
@@ -87,15 +139,16 @@ struct UploadRecordTests {
     @Test func aCaptureFindsItsNewestWorkingLink() {
         let store = UploadRecordStore(fileURL: nil)
         let capture = UUID()
-        let old = record(capture: capture, expires: nil)
-        let expired = record(capture: capture, expires: .now.addingTimeInterval(-10))
+        let expiry = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let old = record(capture: capture, date: expiry.addingTimeInterval(-120), link: "https://x.test/old.png")
+        let newer = record(capture: capture, date: expiry.addingTimeInterval(-60), expires: expiry, link: "https://x.test/new.png")
         store.add(old)
-        store.add(expired)
-        // The newest upload's link has expired, so the older one that still works is offered.
-        #expect(store.link(for: capture) == old.link)
-        #expect(store.link(for: UUID()) == nil)
-        #expect(expired.isExpired())
-        #expect(!old.isExpired())
+        store.add(newer)
+        #expect(store.link(for: capture, at: expiry.addingTimeInterval(-1)) == newer.link)
+        #expect(store.link(for: capture, at: expiry) == old.link)
+        #expect(store.link(for: UUID(), at: expiry) == nil)
+        #expect(newer.isExpired(at: expiry))
+        #expect(!old.isExpired(at: expiry))
     }
 
     @Test func aLinkThatHasExpiredIsNotOffered() {

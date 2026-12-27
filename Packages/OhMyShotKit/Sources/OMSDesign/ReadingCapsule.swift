@@ -76,12 +76,25 @@ public final class ReadingCapsule {
         didSet { if maximumTextWidth != oldValue { relayout() } }
     }
 
+    /// The selection rounds its frame outwards. Measure the unrounded single line afresh even if only its origin moved.
+    func measureCenteredReading(_ value: String) -> CGSize {
+        textLayer.alignmentMode = .center
+        if text == value { relayout() } else { text = value }
+        return layer.bounds.size
+    }
+
+    func updateShadowPath() {
+        let corner = layer.cornerRadius
+        layer.shadowPath = CGPath(roundedRect: layer.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    }
+
     private func relayout() {
         let lineHeight = ceil(font.ascender - font.descender)
         var textHeight = lineHeight
         var textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         // More than a line: as tall as its lines, as wide as the longest, with a one-line capsule's corners.
-        let isOneLine = !text.contains("\n") && textWidth <= maximumTextWidth
+        let centered = textLayer.alignmentMode == .center
+        let isOneLine = centered || (!text.contains("\n") && textWidth <= maximumTextWidth)
         if !isOneLine {
             let lines = (text as NSString).boundingRect(
                 with: CGSize(width: maximumTextWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], attributes: [.font: font]
@@ -95,8 +108,11 @@ public final class ReadingCapsule {
         let swatchWidth: CGFloat = showsSwatch && swatch != nil ? 16 : 0
         layer.bounds = CGRect(x: 0, y: 0, width: textWidth + 22 + swatchWidth, height: height)
         layer.cornerRadius = corner
-        layer.shadowPath = CGPath(roundedRect: layer.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        if !centered { updateShadowPath() }
         swatchLayer.frame = CGRect(x: 10, y: (height - 10) / 2, width: 10, height: 10)
-        textLayer.frame = CGRect(x: 11 + swatchWidth, y: (height - textHeight) / 2 - 0.5, width: textWidth + 2, height: textHeight)
+        textLayer.frame = CGRect(
+            x: centered ? 0 : 11 + swatchWidth, y: (height - textHeight) / 2 - 0.5,
+            width: centered ? layer.bounds.width : textWidth + 2, height: textHeight
+        )
     }
 }

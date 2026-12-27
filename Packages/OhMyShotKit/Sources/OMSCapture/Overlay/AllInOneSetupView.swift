@@ -79,6 +79,8 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     var onShapeKept: ((AspectRatio) -> Void)?
     /// Called when the initial window selection becomes an edited area.
     var onAreaAdjusted: ((CGRect) -> Void)?
+    /// Hide the window previews during a drag and bring them back if the drag is cancelled.
+    var onWindowAdjustmentChanged: (() -> Void)?
 
     private let offersUpload: Bool
     private let kind: Kind
@@ -89,16 +91,17 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     private var windowFrames: [CGRect]
     private var windowPixelSize: CGSize?
     private var windowSnapshotStatus: String?
-    private var windowOutputPixelSize: CGSize?
+    private var confirmedWindows: [WindowSnapshot] = []
 
     func setWindowSnapshotStatus(_ status: String?) {
         windowSnapshotStatus = status
+        guard !isAdjustingWindows else { return }
         placeBar()
         setAccessibilityValue(status ?? pixelReading)
     }
 
     @discardableResult
-    func updateConfirmedWindowGeometry(_ frames: [CGRect], outputPixelSize: CGSize? = nil) -> Bool {
+    func updateConfirmedWindowGeometry(_ frames: [CGRect], outputPixelSize: CGSize? = nil, snapshots: [WindowSnapshot] = []) -> Bool {
         guard !windowFrames.isEmpty else { return false }
         let visibleFrames = frames.compactMap { frame -> CGRect? in
             let clipped = frame.intersection(display.frame)
@@ -107,13 +110,31 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         guard let first = visibleFrames.first else { return false }
         windowFrames = frames
         windowPixelSize = outputPixelSize
-        area = visibleFrames.dropFirst().reduce(first) { $0.union($1) }
+        confirmedWindows = snapshots
+        selectedArea = visibleFrames.dropFirst().reduce(first) { $0.union($1) }
+        clearFit()
         update()
+        refreshCodes()
         return true
     }
 
-    /// The area in global points.
-    private(set) var area: CGRect
+    /// A window may be covered on the frozen desktop. Wait for its own pixels, even if its bounds stay put.
+    override func codeSource(in overlay: OverlayView) -> (image: CGImage, frame: CGRect, scale: CGFloat)? {
+        guard !windowFrames.isEmpty else { return super.codeSource(in: overlay) }
+        let layout = overlay.displayLayout
+        let visible = confirmedWindows.filter { $0.selectionPictureFrame(in: layout).intersects(area) }
+        guard let picture = WindowSnapshot.composite(visible, in: layout) else { return nil }
+        return (picture.image, WindowSnapshot.outputPictureFrame(visible, in: layout), WindowSnapshot.outputScale(visible))
+    }
+
+    /// Keep the window selection intact until mouse-up. Its confirmed geometry can arrive during
+    /// the drag, in which case cancellation should reveal that geometry and its exact pixels.
+    private var selectedArea: CGRect
+    private var proposedArea: CGRect?
+    var isAdjustingWindows: Bool { proposedArea != nil }
+    var displayedWindowFrames: [CGRect] { isAdjustingWindows ? [] : windowFrames }
+    private var displayedSnapshotStatus: String? { isAdjustingWindows ? nil : windowSnapshotStatus }
+    var area: CGRect { proposedArea ?? selectedArea }
     /// The shape kept while the area is resized or a size typed; nil for any shape.
     private(set) var ratio: AspectRatio?
 
@@ -130,10 +151,10 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         self.kind = kind
         self.annotates = annotates
         waysLeftOut = kind == .allInOne ? AllInOneToolbarItem.allCases.filter { item in
-            !toolbar.shows(item.rawValue, hiddenByDefault: item.isHiddenByDefault) && (item != .upload || offersUpload)
+            item != .capture && (item != .upload || offersUpload) && !toolbar.shows(item.rawValue, hiddenByDefault: item.isHiddenByDefault)
         } : []
         self.windowFrames = windowFrames
-        self.area = area
+        selectedArea = area
         self.ratio = ratio
         super.init(display: display, bar: AllInOneActionBar(
             offersUpload: offersUpload, showsCopy: showsCopy, sizingOnly: kind == .sizing, annotates: annotates,
@@ -186,10 +207,35 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     override var keptRatio: CGFloat? { ratio?.value }
 
     override func areaAdjusted(_ area: CGRect) {
-        self.area = area
+        guard adjustment != nil, !windowFrames.isEmpty else { return commitArea(area) }
+        let starting = !isAdjustingWindows
+        proposedArea = area
+        if starting { onWindowAdjustmentChanged?() }
+        update()
+    }
+
+    override func adjustmentRestoration() -> () -> Void {
+        guard !windowFrames.isEmpty else { return super.adjustmentRestoration() }
+        return { [weak self] in
+            guard let self, isAdjustingWindows else { return }
+            proposedArea = nil
+            onWindowAdjustmentChanged?()
+            update()
+        }
+    }
+
+    override func adjustmentEnded() {
+        if adjustment == nil, let proposedArea { commitArea(proposedArea) }
+    }
+
+    private func commitArea(_ area: CGRect) {
+        selectedArea = area
+        proposedArea = nil
         if !windowFrames.isEmpty {
             windowFrames = []
             windowPixelSize = nil
+            windowSnapshotStatus = nil
+            confirmedWindows = []
             onAreaAdjusted?(area)
         }
         update()
@@ -250,8 +296,8 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// The area's size in pixels.
     private var pixelSize: CGSize {
-        if let windowPixelSize { return windowPixelSize }
-        let bounds = windowFrames.reduce(CGRect.null) { $0.union($1) }
+        if !isAdjustingWindows, let windowPixelSize { return windowPixelSize }
+        let bounds = displayedWindowFrames.reduce(CGRect.null) { $0.union($1) }
         let size = bounds.isNull ? area.size : bounds.size
         let scale = display.pixelsPerPoint
         return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
@@ -259,7 +305,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     private func update() {
         chrome.selection = frameRect
-        let localWindowFrames = windowFrames.compactMap { frame -> CGRect? in
+        let localWindowFrames = displayedWindowFrames.compactMap { frame -> CGRect? in
             let clipped = frame.intersection(display.frame)
             guard !clipped.isNull, !clipped.isEmpty else { return nil }
             return AreaFrame.local(clipped, on: display)
@@ -271,14 +317,14 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         chrome.showsHandles = localWindowFrames.isEmpty
         bar.show(pixelSize: pixelSize, ratio: ratio)
         placeBar()
-        setAccessibilityValue(pixelReading)
+        setAccessibilityValue(displayedSnapshotStatus ?? pixelReading)
     }
 
     /// The size shows in the bar's fields; while the area is adjusted the bar steps aside and the size reading takes
     /// its place above the area's corner.
     override func placeBar() {
         super.placeBar()
-        chrome.reading = windowSnapshotStatus ?? (bar.isHidden ? pixelReading : "")
+        chrome.reading = displayedSnapshotStatus ?? (bar.isHidden ? pixelReading : "")
     }
 
     /// Keeps `ratio` (nil: any shape), reshaping the area to it at once around its middle.
@@ -305,19 +351,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     /// A width or a height typed in pixels: the other follows the shape kept, if any; the area keeps its top-left
     /// corner and stays on the display.
     private func type(width: Int?, height: Int?) {
-        let scale = display.pixelsPerPoint
-        var size = area.size
-        if let width { size.width = CGFloat(width) / scale }
-        if let height { size.height = CGFloat(height) / scale }
-        if let ratio {
-            if width != nil { size.height = size.width / ratio.value } else if height != nil { size.width = size.height * ratio.value }
-        }
-        size.width = max(size.width, minimumSide)
-        size.height = max(size.height, minimumSide)
-        var sized = AreaFrame.sized(AreaFrame.local(area, on: display), to: size, in: bounds)
-        // Cut to the display, a shape kept stays kept.
-        if let ratio, abs(sized.width / sized.height - ratio.value) > 0.001 { sized = AreaFrame.shaped(sized, to: ratio.value, in: bounds) }
-        setArea(sized)
+        setArea(typedArea(area, width: width, height: height, keeping: keptRatio))
         NSAccessibility.post(element: self, notification: .valueChanged)
     }
 
@@ -329,6 +363,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         }
         // A size being typed is set first: what is taken is what the fields say.
         endTyping()
+        if let proposedArea { commitArea(proposedArea) }
         onChoose?(choice, area ?? self.area, wholeDisplay)
     }
 
@@ -413,10 +448,8 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     /// D starts a self-timer, O reads text, T translates, C picks a color, S scrolls, and R records.
     static func choice(for character: String?) -> AllInOneChoice? {
         switch character {
-        case "e": .markUp
         case "p": .screenshot(.pin)
         case "u": .screenshot(.upload)
-        case "d": .selfTimer(nil)
         case "c": .color
         default: character.flatMap(AllInOneBar.Choice.init(key:))?.purpose
         }
@@ -430,7 +463,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     /// Presses a key in the frame as the keyboard would (`return`, `escape`, a letter, `cmd-c`, `left`…), or
     /// with nil only reads; for scripted checks. Returns the area and its reading.
-    func debugAct(_ action: String?) -> String {
+    func debugAct(_ action: String?, usesMainMenu: Bool = true) -> String {
         let summary = "area=\(NSStringFromRect(area)) reading=\(pixelReading) upload=\(offersUpload)"
         guard let action else { return summary + " ratio=\(ratio?.label ?? "free")" }
         if action.hasPrefix("size=") {
@@ -443,8 +476,10 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         if action == "fills" { bar.debugFillsAll = true; return summary }
         if action.hasPrefix("height=") { type(width: nil, height: Int(action.dropFirst(7))); return summary }
         if action.hasPrefix("ratio=") {
-            let parts = action.dropFirst(6).split(separator: ":").compactMap { Double($0) }
-            keep(parts.count == 2 ? AspectRatio(width: parts[0], height: parts[1]) : nil)
+            let label = String(action.dropFirst(6))
+            let ratio = AspectRatio(label: label)
+            guard ratio != nil || ["any", "free", ""].contains(label) else { return summary + " (invalid ratio)" }
+            keep(ratio)
             return summary
         }
         let keys: [String: (UInt16, String, NSEvent.ModifierFlags)] = [
@@ -455,6 +490,12 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
             "delete": (117, "\u{F728}", []), "space": (49, " ", []),
         ]
         let (code, characters, flags) = keys[action] ?? (0, action, [])
+        // A scripted capture shortcut belongs to the demo, even if the main menu would
+        // instead copy from a text field or send Save to an unrelated document.
+        if !usesMainMenu, flags.contains(.command), let choice = Self.commandChoice(for: characters) {
+            if kind == .allInOne, !(window?.firstResponder is NSText) { choose(choice) }
+            return summary
+        }
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window?.windowNumber ?? 0, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
@@ -462,7 +503,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         if flags.contains(.command) {
             // As AppKit does: the main menu's key equivalents first (Select All, Undo for a field being typed in),
             // then down the window's views, which reaches this view whatever has the keyboard.
-            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
+            if usesMainMenu, NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
                 let editor = window?.firstResponder as? NSTextView
                 return summary + " (menu) text=\(editor?.string ?? "-") allowsUndo=\(editor?.allowsUndo ?? false) canUndo=\(editor?.undoManager?.canUndo ?? false)"
             }
@@ -589,11 +630,6 @@ final class AllInOneActionBar: CapsuleBar {
     @objc private func timerClicked() {
         guard let timerChip else { return }
         let menu = NSMenu()
-        var delays = SelfTimerDelayBar.defaultDelays
-        if !delays.contains(defaultSelfTimerDelay) {
-            delays.append(defaultSelfTimerDelay)
-            delays.sort()
-        }
         let immediate = NSMenuItem(
             title: String(localized: "Start Timer (\(defaultSelfTimerDelay)s)", bundle: .module),
             action: #selector(timerChosen(_:)),
@@ -603,7 +639,7 @@ final class AllInOneActionBar: CapsuleBar {
         immediate.tag = defaultSelfTimerDelay
         menu.addItem(immediate)
         menu.addItem(.separator())
-        for seconds in delays {
+        for seconds in SelfTimerDelayBar.delays(including: defaultSelfTimerDelay) {
             let item = NSMenuItem(
                 title: String(localized: "\(seconds) seconds", bundle: .module),
                 action: #selector(timerChosen(_:)),
@@ -909,16 +945,13 @@ final class AreaSizeFields: NSView, NSTextFieldDelegate {
         // Marked text (an input method composing) is the input method's to finish.
         guard !textView.hasMarkedText() else { return false }
         switch selector {
-        case #selector(NSResponder.insertNewline(_:)):
-            commit(control)
-            onDone?()
-            return true
         case #selector(NSResponder.cancelOperation(_:)):
             show(shown, typedOver: true)
             onDone?()
             return true
         case #selector(NSResponder.insertTab(_:)) where control === height,
-             #selector(NSResponder.insertBacktab(_:)) where control === width:
+             #selector(NSResponder.insertBacktab(_:)) where control === width,
+             #selector(NSResponder.insertNewline(_:)):
             commit(control)
             onDone?()
             return true
@@ -1037,6 +1070,7 @@ public enum AllInOneRenders {
         if let screen = NSScreen.screens.first { window.setFrameOrigin(CGPoint(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2)) }
         let content = NSView(frame: CGRect(origin: .zero, size: size))
         content.wantsLayer = true
+        window.contentView = content
         if setup {
             // A page-like backdrop: a darker band on top, lighter blocks below, so the dimming and the frame read.
             let band = CALayer()
@@ -1057,7 +1091,6 @@ public enum AllInOneRenders {
             let setupView = AllInOneSetupView(display: display, area: CGRect(x: 240, y: 260, width: 520, height: 250), offersUpload: offersUpload, showsCopy: showsCopy)
             setupView.frame = content.bounds
             content.addSubview(setupView)
-            window.contentView = content
             content.layoutSubtreeIfNeeded()
             for action in actions { _ = setupView.debugAct(action) }
         } else {
@@ -1069,7 +1102,6 @@ public enum AllInOneRenders {
             bar.frame = CGRect(x: (size.width - fitting.width) / 2, y: (size.height - fitting.height) / 2, width: fitting.width, height: fitting.height)
             content.addSubview(bar)
         }
-        window.contentView = content
         window.orderFront(nil)
         return window
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The text read in each screenshot, kept beside it for searching the history (`HistoryText`, `HistoryTextReader`).
@@ -11,9 +12,7 @@ extension HistoryStore {
     /// The capture's file as it is now, to tell later whether text read from it still belongs to it; nil
     /// when the file is gone.
     public func stamp(of item: HistoryItem) -> HistoryText.Stamp? {
-        let values = try? fileURL(for: item).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        guard let size = values?.fileSize, let modified = values?.contentModificationDate else { return nil }
-        return HistoryText.Stamp(size: size, modified: modified.timeIntervalSinceReferenceDate)
+        RegularFileStamp(fileURL(for: item))
     }
 
     /// The text read in the capture as it is now; nil when none was read, or it was read from a picture
@@ -24,10 +23,25 @@ extension HistoryStore {
 
     /// The text kept beside the capture, if it was read from the picture as it is now.
     private func keptText(of item: HistoryItem) -> HistoryText? {
-        guard let data = try? Data(contentsOf: textURL(for: item)),
+        let url = textURL(for: item)
+        guard let data = try? Data(contentsOf: url),
               let kept = try? JSONDecoder().decode(HistoryText.self, from: data),
-              kept.version == HistoryText.version, kept.stamp == stamp(of: item)
+              let current = stamp(of: item)
         else { return nil }
+        if kept.version == HistoryText.version { return kept.stamp == current ? kept : nil }
+
+        // Older text has no file identity. Reuse it only if the picture still matches its original
+        // stamp and hasn't been touched since the text was written, even if an editor restored mtime.
+        var text = stat()
+        guard kept.version == 1, kept.stamp.size == current.size, let revision = current.revision,
+              lstat(url.path(percentEncoded: false), &text) == 0, (text.st_mode & S_IFMT) == S_IFREG,
+              (revision.changedSeconds, revision.changedNanos) <= (text.st_mtimespec.tv_sec, text.st_mtimespec.tv_nsec)
+        else { return nil }
+        if kept.stamp.modified != current.modified {
+            // Version 1 used Foundation's date conversion, which can round a fraction of a second differently.
+            let values = try? fileURL(for: item).resourceValues(forKeys: [.contentModificationDateKey])
+            guard kept.stamp.modified == values?.contentModificationDate?.timeIntervalSinceReferenceDate else { return nil }
+        }
         return kept
     }
 
@@ -36,7 +50,8 @@ extension HistoryStore {
     public func setText(_ text: String, of item: HistoryItem, readFrom stamp: HistoryText.Stamp, reading: String? = nil) throws {
         beginWrite()
         defer { endWrite() }
-        guard self.item(forFileAt: fileURL(for: item))?.id == item.id else { throw CocoaError(.fileNoSuchFile) }
+        let item = try currentItem(matching: item)
+        guard isCompanion(textURL(for: item)) else { throw CocoaError(.fileWriteFileExists) }
         let kept = HistoryText(version: HistoryText.version, stamp: stamp, text: text, reading: reading)
         try JSONEncoder().encode(kept).write(to: textURL(for: item), options: .atomic)
     }

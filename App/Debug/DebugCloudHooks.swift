@@ -60,11 +60,9 @@ nonisolated enum DebugCloudDemo {
                 try await Task.sleep(for: .milliseconds(400))
                 return CloudReading(text: "", model: model.model, isComplete: true, inputTokens: 1840, outputTokens: 1)
             }
-            var sent = 0
             for step in 1...5 {
                 try await Task.sleep(for: .milliseconds(200))
-                sent = demoText.count * step / 5
-                progress(sent)
+                progress(demoText.count * step / 5)
             }
             return CloudReading(
                 text: demoText, model: model.model, isComplete: behavior == .succeed,

@@ -15,18 +15,24 @@
         weights with another date and other identifiers, and the published files then stay as they were.
 
 Run with the Python environment of Tools/l2-spike (its README), from outside the models' folder.
+Use fetch.sh at the revisions below, including inference.yml in the recognizer ONNX folder. Keep ppocr.sources.json
+in OUT alongside the conversion until assembly. Use the range variant of run_coreml.py for the reference.
 """
 
+import hashlib
 import json
 import math
 import os
-import shutil
+from pathlib import Path
 import sys
 import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "l2-spike"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pack_support import PADDLEOCR_LICENSE, checked_source, digest, record_conversion, staged_pack, verified_conversion, versions  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "l2-spike"))
 
 # The upstream revisions the pack is made from (Hugging Face, PaddlePaddle organization, Apache-2.0).
 UPSTREAM = {
@@ -35,6 +41,10 @@ UPSTREAM = {
     "PP-OCRv6_small_det_onnx": "28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
     "PP-OCRv6_small_rec_onnx": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
 }
+
+ARTIFACTS = ("det.mlpackage", "rec.mlpackage", "head.bin", "characters.txt")
+# The CTC class order from ModelPackCatalog.ppocrV6Small, including the final newline.
+CHARACTERS_SHA256 = "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
 
 # Detection reads a region in bands BAND tall, each reaching OVERLAP into the next; a line belongs to the band
 # whose core (the band less half the overlap on each side it shares) holds its center, as PieceMerge does for L1.
@@ -63,7 +73,22 @@ CLASSES = 18710
 REC_STRIDE = 8
 
 
+def character_list(source):
+    import yaml
+
+    entries = yaml.safe_load((source / "inference.yml").read_text(encoding="utf-8"))["PostProcess"]["character_dict"]
+    # CTC: blank at zero, the dictionary in class order, then a space.
+    if not isinstance(entries, list) or len(entries) + 2 != CLASSES:
+        raise ValueError(f"Expected {CLASSES - 2} characters in the recognition dictionary")
+    text = "\n".join(map(str, entries)) + "\n"
+    if hashlib.sha256(text.encode()).hexdigest() != CHARACTERS_SHA256:
+        raise ValueError("Recognition dictionary does not match the pack's class order")
+    return text
+
+
 def convert(models, out):
+    sources = {repo: checked_source(models, repo, revision) for repo, revision in UPSTREAM.items()}
+    characters = character_list(sources["PP-OCRv6_small_rec_onnx"])
     import coremltools as ct
     import onnxruntime as ort
     import torch
@@ -73,14 +98,6 @@ def convert(models, out):
     torch.set_grad_enabled(False)
 
     class Det(torch.nn.Module):
-        def __init__(self, model):
-            super().__init__()
-            self.model = model
-
-        def forward(self, x):
-            return self.model(pixel_values=x).last_hidden_state
-
-    class Rec(torch.nn.Module):
         def __init__(self, model):
             super().__init__()
             self.model = model
@@ -98,16 +115,18 @@ def convert(models, out):
             features = self.model.model(pixel_values=x).last_hidden_state
             return self.model.head.encoder(features).last_hidden_state
 
-    det_model = PPOCRV6SmallDetForObjectDetection.from_pretrained(os.path.join(models, "PP-OCRv6_small_det_safetensors")).eval()
-    rec_model = PPOCRV6SmallRecForTextRecognition.from_pretrained(os.path.join(models, "PP-OCRv6_small_rec_safetensors")).eval()
+    det_model = PPOCRV6SmallDetForObjectDetection.from_pretrained(sources["PP-OCRv6_small_det_safetensors"], local_files_only=True).eval()
+    rec_model = PPOCRV6SmallRecForTextRecognition.from_pretrained(sources["PP-OCRv6_small_rec_safetensors"], local_files_only=True).eval()
 
     rng = np.random.default_rng(0)
     det_x = rng.standard_normal((1, 3, 640, 1280), dtype=np.float32)
     rec_x = rng.standard_normal((1, 3, REC_HEIGHT, 320), dtype=np.float32)
-    det_ref = ort.InferenceSession(os.path.join(models, "PP-OCRv6_small_det_onnx/inference.onnx"), providers=["CPUExecutionProvider"]).run(None, {"x": det_x})[0]
-    rec_ref = ort.InferenceSession(os.path.join(models, "PP-OCRv6_small_rec_onnx/inference.onnx"), providers=["CPUExecutionProvider"]).run(None, {"x": rec_x})[0]
+    det_ref = ort.InferenceSession(str(sources["PP-OCRv6_small_det_onnx"] / "inference.onnx"), providers=["CPUExecutionProvider"]).run(None, {"x": det_x})[0]
+    rec_ref = ort.InferenceSession(str(sources["PP-OCRv6_small_rec_onnx"] / "inference.onnx"), providers=["CPUExecutionProvider"]).run(None, {"x": rec_x})[0]
     det_torch = Det(det_model)(torch.from_numpy(det_x)).numpy()
-    rec_torch = Rec(rec_model)(torch.from_numpy(rec_x)).numpy()
+    rec_torch = rec_model(pixel_values=torch.from_numpy(rec_x)).last_hidden_state.numpy()
+    if rec_torch.shape[-1] != CLASSES or rec_ref.shape[-1] != CLASSES:
+        raise ValueError("Recognition output does not match the dictionary")
     det_diff, rec_diff = float(np.abs(det_torch - det_ref).max()), float(np.abs(rec_torch - rec_ref).max())
     print(f"parity with the ONNX exports: detection {det_diff:.2e}, recognition {rec_diff:.2e}")
     assert det_diff < 1e-3 and rec_diff < 1e-3, "the PyTorch weights don't match the ONNX exports"
@@ -126,23 +145,8 @@ def convert(models, out):
     half = half_head(weight, bias)
     assert (head_logits(features_torch[0], *half).argmax(-1) == rec_ref[0].argmax(-1)).all()
 
-    from coremltools.converters.mil.frontend.torch import ops as torch_ops
-    from coremltools.converters.mil.mil import Builder as mb
+    import ctfix  # noqa: F401  coremltools 9.0 with NumPy 2.5, shared with the formula converter
 
-    # coremltools 9.0 casts a folded one-element array with int(), which NumPy 2.5 no longer allows.
-    def _cast(context, node, dtype, dtype_name):
-        x = torch_ops._get_inputs(context, node, expected=1)[0]
-        if not (len(x.shape) == 0 or np.all([d == 1 for d in x.shape])):
-            raise ValueError("input to cast must be either a scalar or a length 1 tensor")
-        if x.can_be_folded_to_const():
-            res = x if isinstance(x.val, dtype) else mb.const(val=dtype(np.asarray(x.val).reshape(-1)[0]), name=node.name)
-        elif len(x.shape) > 0:
-            res = mb.cast(x=mb.squeeze(x=x, name=node.name + "_item"), dtype=dtype_name, name=node.name)
-        else:
-            res = mb.cast(x=x, dtype=dtype_name, name=node.name)
-        context.add(res, node.name)
-
-    torch_ops._cast = _cast
     common = dict(convert_to="mlprogram", compute_precision=ct.precision.FLOAT16, minimum_deployment_target=ct.target.macOS15)
     started = time.perf_counter()
     det = ct.convert(
@@ -165,14 +169,9 @@ def convert(models, out):
     with open(os.path.join(out, "head.bin"), "wb") as f:
         f.write(half[0].astype("<f2").tobytes() + half[1].astype("<f2").tobytes())
     assert os.path.getsize(os.path.join(out, "head.bin")) == (CLASSES * HEAD_INPUTS + CLASSES) * 2
-    import yaml
-    characters = [str(c) for c in yaml.safe_load(open(os.path.join(models, "PP-OCRv6_small_rec_safetensors", "inference.yml")))["PostProcess"]["character_dict"]]
-    classes = rec_torch.shape[-1]
-    # CTC: the blank at 0, then the dictionary, then a space.
-    assert classes == len(characters) + 2, f"{classes} classes for {len(characters)} characters"
-    with open(os.path.join(out, "characters.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join(characters) + "\n")
-    print(f"{len(characters)} characters, {classes} classes")
+    (Path(out) / "characters.txt").write_text(characters, encoding="utf-8")
+    print(f"{CLASSES - 2} characters, {CLASSES} classes")
+    record_conversion(out, "ppocr", UPSTREAM, ARTIFACTS)
 
 
 # ---------------------------------------------------------------- the head, as the reader applies it
@@ -289,13 +288,15 @@ def check(out, corpus, out_json, limit=SHORTEST_SIDE):
 
     import ppocr
 
-    reader = Reader(out)
     cases = sorted(n[:-4] for n in os.listdir(corpus) if n.endswith(".png"))
+    if not cases:
+        raise ValueError("OCR check needs at least one picture")
+    truths = {case: (Path(corpus) / (case + ".truth.txt")).read_text(encoding="utf-8") for case in cases}
+    reader = Reader(out)
     results, total = [], []
     for case in cases:
         image = cv2.imread(os.path.join(corpus, case + ".png"), cv2.IMREAD_COLOR)
-        truth_file = os.path.join(corpus, case + ".truth.txt")
-        truth = open(truth_file, encoding="utf-8").read() if os.path.exists(truth_file) else ""
+        truth = truths[case]
         started = time.perf_counter()
         lines = reader(image, limit=limit)
         seconds = time.perf_counter() - started
@@ -304,7 +305,8 @@ def check(out, corpus, out_json, limit=SHORTEST_SIDE):
         results.append({"case": case, "cer": cer, "ms": seconds * 1000, "lines": len(lines), "text": text})
         total.append(seconds)
         print(f"{case:28} {seconds * 1000:6.0f} ms  lines {len(lines):3}  CER {cer * 100:5.1f}%")
-    json.dump({"limit": limit, "shapes": DET_SHAPES, "widths": REC_WIDTHS, "widest_line": reader.widest_line, "cases": results}, open(out_json, "w"), ensure_ascii=False, indent=1)
+    report = {"limit": limit, "shapes": DET_SHAPES, "widths": REC_WIDTHS, "widest_line": reader.widest_line, "cases": results}
+    Path(out_json).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     times = sorted(total)
     print(f"{len(cases)} cases, p50 {times[len(times) // 2] * 1000:.0f} ms, p95 {times[int(len(times) * 0.95)] * 1000:.0f} ms, widest line {reader.widest_line} px at {REC_HEIGHT}")
 
@@ -322,10 +324,6 @@ def main():
         assemble(sys.argv[2], sys.argv[3], option("--license"), option("--checked"), option("--reference"), detection)
     else:
         raise SystemExit(__doc__)
-
-
-# Where the license text comes from: PaddleOCR's own LICENSE (Apache-2.0 with its copyright line; it has no NOTICE).
-PADDLEOCR_LICENSE = ("https://github.com/PaddlePaddle/PaddleOCR/blob/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/LICENSE", "dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf")
 
 
 def config():
@@ -362,43 +360,55 @@ def config():
     }
 
 
-def versions():
-    import coremltools
-    import torch
-    import transformers
-    return {"coremltools": coremltools.__version__, "torch": torch.__version__, "transformers": transformers.__version__}
+def comparison(checked, reference):
+    shipping = config()
+    detector = shipping["detection"]
+    if (checked.get("limit") != detector["shortestSide"] or checked.get("shapes") != detector["shapes"]
+            or checked.get("widths") != shipping["recognition"]["widths"]):
+        raise ValueError("Check the shipping detector limit, shapes and recognition widths before assembly")
+    if reference.get("variant") != "range":
+        raise ValueError("A flexible-size comparison requires a range reference")
 
+    def errors(report, key):
+        results = {}
+        for row in report["cases"]:
+            name = row.get("case") or row.get("id")
+            if not name or name in results or not math.isfinite(row[key]) or row[key] < 0:
+                raise ValueError(f"Invalid or duplicate OCR result {name}")
+            results[name] = row[key]
+        return results
 
-def mean_cer(path, key):
-    cases = json.load(open(path))["cases"]
-    scored = [c[key] for c in cases if (c.get("case") or c.get("id")) not in ("ko", "vertical-zh")]
-    return sum(scored) / len(scored) * 100, len(scored)
+    pack, baseline = errors(checked, "cer"), errors(reference, "cer_l2")
+    excluded = {"ko", "vertical-zh"}
+    scored = pack.keys() - excluded
+    if not scored or scored != baseline.keys() - excluded:
+        raise ValueError("OCR results and reference must cover the same nonempty set of scored cases")
+    return {"pack": sum(pack[k] for k in sorted(scored)) * 100 / len(scored),
+            "reference": sum(baseline[k] for k in sorted(scored)) * 100 / len(scored),
+            "count": len(scored), "total": len(pack), "real": sum(k.startswith("real-") for k in pack)}
 
 
 def assemble(out, pack, license_file, checked, reference, detection=None):
-    pack_cer, count = mean_cer(checked, "cer")
-    reference_cer, _ = mean_cer(reference, "cer_l2")
-    score = {"pack": pack_cer, "reference": reference_cer, "count": count}
-    os.makedirs(pack, exist_ok=True)
-    # A reader compiles the models into the folder it loads (Compiled/): never into the pack that is published.
-    assert not os.path.exists(os.path.join(pack, "Compiled")), f"{pack} was read from"
-    weights = "det.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+    score = comparison(json.loads(Path(checked).read_text()), json.loads(Path(reference).read_text()))
+    revisions = verified_conversion(out, "ppocr", UPSTREAM, ARTIFACTS)
+    inputs = {name: Path(out) / name for name in ARTIFACTS}
     if detection:
-        same = open(os.path.join(detection, weights), "rb").read() == open(os.path.join(out, weights), "rb").read()
-        assert same, f"{detection}'s detection weights aren't the ones converted"
-    for name, source in (("det.mlpackage", detection or out), ("rec.mlpackage", out)):
-        target = os.path.join(pack, name)
-        if os.path.exists(target):
-            shutil.rmtree(target)
-        shutil.copytree(os.path.join(source, name), target)
-    for name in ("head.bin", "characters.txt"):
-        shutil.copyfile(os.path.join(out, name), os.path.join(pack, name))
+        inputs["det.mlpackage"] = Path(detection) / "det.mlpackage"
+    with staged_pack(out, pack, inputs, [license_file, checked, reference, Path(out) / "det.mlpackage"]) as stage:
+        if detection:
+            weights = "det.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+            if digest(stage / weights) != digest(Path(out) / weights):
+                raise ValueError(f"{detection}'s detection weights aren't the ones converted")
+        write_pack(stage, license_file, revisions, score)
+
+
+def write_pack(pack, license_file, revisions, score):
     with open(os.path.join(pack, "config.json"), "w") as f:
         json.dump(config(), f, indent=2)
         f.write("\n")
     tools = versions()
     def listed(kind):
-        return "\n".join(f"    https://huggingface.co/PaddlePaddle/{repo}/tree/{revision}" for repo, revision in UPSTREAM.items() if repo.endswith(kind))
+        return "\n".join(f"    https://huggingface.co/PaddlePaddle/{repo}/tree/{revision}" for repo, revision in revisions.items() if repo.endswith(kind))
     sources, checks = listed("_safetensors"), listed("_onnx")
     notice = f"""PP-OCRv6 small, converted to Core ML for OhMyShot
 
@@ -421,13 +431,13 @@ rec.mlpackage: its weights and biases are in head.bin, as 16-bit floating point 
 softmax after it. The weights were not trained, tuned, or otherwise changed. characters.txt is the recognition model's
 character list from its inference.yml. config.json describes the reading the app does with them.
 
-The license text below is PaddleOCR's own ({PADDLEOCR_LICENSE[0]}).
+The license text below is PaddleOCR's own ({PADDLEOCR_LICENSE}).
 
 --------------------------------------------------------------------------------
 
 """
     with open(os.path.join(pack, "LICENSE.txt"), "w", encoding="utf-8") as f:
-        f.write(notice + open(license_file, encoding="utf-8").read())
+        f.write(notice + Path(license_file).read_text(encoding="utf-8"))
     readme = f"""---
 license: apache-2.0
 library_name: coreml
@@ -473,26 +483,13 @@ exports of the same models:
 {sources.replace("    ", "- ")}
 {checks.replace("    ", "- ")}
 
-Checked against the OhMyShot OCR benchmark (40 cases, 12 of them crops of real screenshots): every case read, mean
-content character error rate {score["pack"]:.2f}% over the {score["count"]} cases scored, against {score["reference"]:.2f}% for the
-same models at any input size with PaddlePaddle's own pre- and post-processing. Korean (not in the model) and
-vertical Chinese (read right, but scored in another order) are left out of both.
+Checked on {score["total"]} OhMyShot OCR benchmark cases, including {score["real"]} crops of real screenshots.
+The mean content character error rate across {score["count"]} scored cases was {score["pack"]:.2f}%, compared with
+{score["reference"]:.2f}% for the same cases in a flexible-size run with PaddlePaddle's pre- and post-processing.
+Both means exclude Korean and vertical Chinese.
 """
     with open(os.path.join(pack, "README.md"), "w", encoding="utf-8") as f:
         f.write(readme)
-    listing = []
-    for root, _, files in os.walk(pack):
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            relative = os.path.relpath(path, pack)
-            import hashlib
-            listing.append({"path": relative, "size": os.path.getsize(path), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()})
-    listing.sort(key=lambda f: f["path"])
-    with open(os.path.join(out, "files.json"), "w") as f:
-        json.dump(listing, f, indent=2)
-    for item in listing:
-        print(f"{item['size']:>10}  {item['sha256']}  {item['path']}")
-    print(f"{sum(i['size'] for i in listing)} bytes in {len(listing)} files")
 
 
 if __name__ == "__main__":

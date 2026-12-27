@@ -208,8 +208,12 @@ public final class SettingsStore {
         didSet { defaults.set(watermarkSize, forKey: Key.watermarkSize) }
     }
 
+    /// Only the latest reservation can return its number, even across a counter reset.
+    @ObservationIgnored var fileCounterGeneration = UUID()
+
     /// Resets `{counter}` back to 1.
     public func resetFileCounter() {
+        fileCounterGeneration = UUID()
         nextFileNumber = Default.nextFileNumber
     }
 
@@ -656,7 +660,18 @@ public final class SettingsStore {
     }
 
     /// Zoom presets offered in Settings and the recording bar (up to 10×).
-    public static let recordingZoomPresets: [Double] = [1.5, 2.0, 3.0, 5.0, 8.0, 10.0]
+    public static let recordingZoomPresets: [Double] = [1.5, 2.0, 2.5, 3.0, 5.0, 8.0, 10.0]
+
+    /// A saved scale can be between presets. Keep it selectable until the user chooses a new one.
+    package static func recordingZoomPresets(including current: Double) -> [Double] {
+        let scale = clampedRecordingZoom(current)
+        guard !recordingZoomPresets.contains(scale) else { return recordingZoomPresets }
+        return (recordingZoomPresets + [scale]).sorted()
+    }
+
+    package static func recordingZoomLabel(_ scale: Double) -> String {
+        scale.formatted(.number.precision(.fractionLength(0...16))) + "×"
+    }
 
     public nonisolated static func clampedRecordingZoom(_ value: Double) -> Double {
         guard value.isFinite else { return 2.5 }
@@ -1284,13 +1299,10 @@ public final class SettingsStore {
         hidesDesktopIconsWhileCapturing = defaults.bool(forKey: Key.hidesDesktopIconsWhileCapturing)
     }
 
-    /// Puts every choice back as a new install has it, as Settings › General › Reset does. What the app keeps rather
-    /// than chooses stays: the next `{counter}` number (a file saved under a number already taken would replace
-    /// it), whether the desktop icons are hidden (a cover window shows that, which the menu bar's toggle shows and
-    /// hides together with it), the apps allowed to send commands, which the Automation pane manages one by one, and
-    /// whether usage data is sent, so a reset never turns it back on for someone who turned it off. The area All-In-One
-    /// last took goes with remembering it, which a new install has off. Shortcuts, destinations, the cloud model, and the
-    /// language are kept elsewhere and stay too.
+    /// Settings › General › Reset preserves the file counter, desktop icon visibility, approved automation
+    /// callers, usage reporting choice and history retention policy. Turning off Remember Area clears the
+    /// last All-In-One area. Shortcuts, destinations, language and saved cloud models live elsewhere and
+    /// stay available. The choice of translation model resets.
     public func resetToDefaults() {
         let kept: Set<Key> = [.nextFileNumber, .allInOneArea, .hidesDesktopIcons, .approvedAutomationCallers, .sendsUsageData, .historyRetention]
         for key in Key.allCases where !kept.contains(key) {

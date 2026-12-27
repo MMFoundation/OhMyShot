@@ -27,9 +27,6 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     private var baseAppearance: PinAppearance
     private(set) var shadowOverride: Bool?
     private(set) var borderOverride: Bool?
-    private(set) var rotationSteps = 0
-    private(set) var flippedHorizontal = false
-    private(set) var flippedVertical = false
     private(set) var isTransformed = false
     private var tempDragFileURL: URL?
     private let pinView: PinView
@@ -195,10 +192,11 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     }
 
     /// Restores persisted per-pin appearance overrides and transform metadata from `PinArchive.Record`.
-    func restoreArchiveOverrides(shadow: Bool?, border: Bool?, isTransformed: Bool?) {
-        shadowOverride = shadow
-        borderOverride = border
-        self.isTransformed = isTransformed == true
+    func restoreArchiveOverrides(from record: PinArchive.Record) {
+        isTransformed = record.isTransformed == true
+        guard record.shadowOverride != nil || record.borderOverride != nil else { return }
+        shadowOverride = record.shadowOverride
+        borderOverride = record.borderOverride
         apply(baseAppearance)
     }
 
@@ -206,53 +204,28 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     func transformImage(_ change: PictureChange) {
         guard case .image(let image, let scale) = pin.content,
               let transformed = change.apply(to: image) else { return }
-        switch change {
-        case .rotateRight: rotationSteps = (rotationSteps + 1) % 4
-        case .rotateLeft: rotationSteps = (rotationSteps + 3) % 4
-        case .flipHorizontal: flippedHorizontal.toggle()
-        case .flipVertical: flippedVertical.toggle()
-        case .scaleToOneX: break
-        }
-        isTransformed = true
         // Transformed pixels diverge from any history capture file, so handovers use this pin's own pixels.
-        updateImage(transformed, scale: scale, options: .init(pinnedAt: .distantPast, resetTransform: false))
+        updateImage(transformed, scale: scale, options: .init(pinnedAt: .distantPast, isTransformed: true))
     }
 
     /// Captures all state needed to restore this pin if closed accidentally.
     func closedSnapshot() -> PinController.ClosedSnapshot? {
         guard let record else { return nil }
-        return PinController.ClosedSnapshot(
-            record: record,
-            onBackground: pin.onBackground,
-            rotationSteps: rotationSteps,
-            flippedHorizontal: flippedHorizontal,
-            flippedVertical: flippedVertical
-        )
-    }
-
-    /// Restores opacity, per-pin style overrides, and transform metadata without flashing readings.
-    func restoreState(from snapshot: PinController.ClosedSnapshot) {
-        opacity = PinGeometry.clamp(snapshot.record.opacity, to: PinGeometry.opacityRange)
-        pinView.setPictureOpacity(opacity)
-        shadowOverride = snapshot.record.shadowOverride
-        borderOverride = snapshot.record.borderOverride
-        rotationSteps = snapshot.rotationSteps
-        flippedHorizontal = snapshot.flippedHorizontal
-        flippedVertical = snapshot.flippedVertical
-        isTransformed = snapshot.record.isTransformed == true
-        apply(baseAppearance)
-        updateAccessibilityValue()
+        return PinController.ClosedSnapshot(record: record, onBackground: pin.onBackground)
     }
 
     // MARK: Zoom, opacity, place
 
     /// Zooms to `newZoom`, keeping `anchor` (global points; the pin's center when nil) where it is.
     func setZoom(_ newZoom: CGFloat, around anchor: CGPoint? = nil) {
-        let clamped = PinGeometry.clamp(newZoom, to: PinGeometry.zoomRange(from: zoom))
-        guard abs(clamped - zoom) > 0.0001 else { return }
+        applyZoom(PinGeometry.clamp(newZoom, to: PinGeometry.zoomRange(from: zoom)), around: anchor)
+    }
+
+    private func applyZoom(_ newZoom: CGFloat, around anchor: CGPoint?) {
+        guard abs(newZoom - zoom) > 0.0001 else { return }
         let point = anchor ?? CGPoint(x: frame.midX, y: frame.midY)
-        let next = PinGeometry.zoomed(frame, to: CGSize(width: baseSize.width * clamped, height: baseSize.height * clamped), around: point)
-        zoom = clamped
+        let next = PinGeometry.zoomed(frame, to: CGSize(width: baseSize.width * newZoom, height: baseSize.height * newZoom), around: point)
+        zoom = newZoom
         setFrame(next, display: true)
         updateLockBadgePanelFrame()
         invalidateShadow()
@@ -268,7 +241,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
         } else {
             let target = previousZoom ?? 2.0
             previousZoom = nil
-            setZoom(target, around: anchor)
+            // A long screenshot may have been fitted below the minimum for wheel and resize gestures.
+            applyZoom(target, around: anchor)
         }
     }
 
@@ -293,26 +267,19 @@ final class PinWindow: NSPanel, NSWindowDelegate {
 
     struct ImageUpdateOptions {
         var pinnedAt: Date = .now
-        var clearBackground = true
-        var resetTransform = true
+        var isTransformed = false
         var detachOrigin = false
     }
 
     /// Refreshes a picture pin in place with an updated image and scale.
     func updateImage(_ image: CGImage, scale: CGFloat, options: ImageUpdateOptions = .init()) {
         guard case .image = pin.content else { return }
-        if options.resetTransform {
-            rotationSteps = 0
-            flippedHorizontal = false
-            flippedVertical = false
-            isTransformed = false
-        }
+        isTransformed = options.isTransformed
+        let scale = PinGeometry.pictureScale(scale, for: image)
         let updatedContent = PinController.Content.image(image, scale: scale)
         pin = PinController.Pin(
             id: pin.id, content: updatedContent, origin: options.detachOrigin ? .clipboard : pin.origin, pinnedAt: options.pinnedAt,
-            onBackground: options.clearBackground ? nil : pin.onBackground,
-            requiresBackground: options.clearBackground ? false : pin.requiresBackground,
-            imageRevision: pin.imageRevision &+ 1,
+            imageRevision: PinController.Pin.newImageRevision(replacing: pin.imageRevision),
             output: pin.output,
             clipboardFormat: pin.clipboardFormat
         )

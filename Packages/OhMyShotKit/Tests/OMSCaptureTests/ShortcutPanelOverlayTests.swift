@@ -8,49 +8,9 @@ import Testing
 /// chosen, in a corner of the pointer's display clear of the pointer and of what is chosen.
 @MainActor
 struct ShortcutPanelOverlayTests {
-    /// What the overlay told its controller, by name.
-    private final class Recorder: OverlayViewDelegate {
-        var heard: [String] = []
+    private typealias Fixtures = OverlayPanelTestFixtures
 
-        func overlayView(_ view: OverlayView, didPressAt point: CGPoint) { heard.append("press") }
-        func overlayView(_ view: OverlayView, didAnchorKeyboardAt point: CGPoint) { heard.append("anchor") }
-        func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) { heard.append("drag") }
-        func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) { heard.append("release") }
-        func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) { heard.append("modifiers") }
-        func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint) { heard.append("move") }
-        func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) { heard.append("space") }
-        func overlayViewDidReleaseSpace(_ view: OverlayView) { heard.append("space up") }
-        func overlayView(_ view: OverlayView, didSelect rect: CGRect, modifiers: NSEvent.ModifierFlags) { heard.append("select") }
-        func overlayView(_ view: OverlayView, didSelectWindow target: WindowTarget, modifiers: NSEvent.ModifierFlags) { heard.append("window") }
-        func overlayView(_ view: OverlayView, didSwitchTo mode: OverlayView.Mode) { heard.append("switch") }
-        func overlayViewDidRequestWindowPicker(_ view: OverlayView) { heard.append("windowPicker") }
-        func overlayViewDidRequestLastArea(_ view: OverlayView) { heard.append("lastArea") }
-        func overlayViewDidCancel(_ view: OverlayView) { heard.append("cancel") }
-        func overlayView(_ view: OverlayView, didPickColorAt point: CGPoint, modifiers: NSEvent.ModifierFlags, keyboard: Bool) { heard.append("pick") }
-        func overlayView(_ view: OverlayView, didChangeColorFormat format: ColorFormat) { heard.append("colorFormat") }
-        func overlayView(_ view: OverlayView, didNudge pixels: CGVector) { heard.append("nudge") }
-        func overlayViewDidRequestSizing(_ view: OverlayView) { heard.append("size") }
-        func overlayView(_ view: OverlayView, didCopyMeasurement text: String, ending: Bool) { heard.append("copy") }
-        func overlayView(_ view: OverlayView, didCaptureMeasurement measurement: RulerMeasurement, of frame: CapturedFrame) { heard.append("capture") }
-        func overlayView(_ view: OverlayView, didChangeUnit unit: MeasureUnit) { heard.append("unit") }
-        func overlayView(_ view: OverlayView, didChangeTolerance tolerance: MeasureTolerance) { heard.append("tolerance") }
-        func overlayView(_ view: OverlayView, didChooseMode choice: AllInOneChoice) { heard.append("mode") }
-        func overlayViewDidRequestMeasure(_ view: OverlayView) { heard.append("measure") }
-    }
-
-    /// Takes the keys the overlay passes on, so none reaches the end of the chain and beeps.
-    private final class PassedOn: NSResponder {
-        var keys: [UInt16] = []
-
-        override func keyDown(with event: NSEvent) {
-            keys.append(event.keyCode)
-        }
-    }
-
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = Fixtures.retinaDisplay
     private static let middle = CGPoint(x: 400, y: 300)
     private static let purposes: [OverlayController.Purpose] = [.screenshot, .annotate, .text, .color, .measure, .record, .scroll]
 
@@ -58,28 +18,17 @@ struct ShortcutPanelOverlayTests {
     @MainActor
     private final class Session {
         let view = OverlayView(display: ShortcutPanelOverlayTests.display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         let passedOn = PassedOn()
 
-        init(_ purpose: OverlayController.Purpose, hints: ShortcutHints, mode: OverlayView.Mode, windows: [WindowTarget], pointer: CGPoint) {
+        init(
+            _ purpose: OverlayController.Purpose, hints: ShortcutHints = .always, mode: OverlayView.Mode = .area,
+            windows: [WindowTarget] = [], pointer: CGPoint = ShortcutPanelOverlayTests.middle
+        ) {
             view.delegate = recorder
             view.nextResponder = passedOn
             view.reset(pointer: pointer, mode: mode, windows: windows, showsToolbar: false, purpose: purpose, shortcutHints: hints)
         }
-    }
-
-    private func overlay(
-        _ purpose: OverlayController.Purpose, hints: ShortcutHints = .always, mode: OverlayView.Mode = .area,
-        windows: [WindowTarget] = [], pointer: CGPoint = middle
-    ) -> Session {
-        Session(purpose, hints: hints, mode: mode, windows: windows, pointer: pointer)
-    }
-
-    private func key(_ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
     }
 
     private func keys(_ view: OverlayView) -> [String] {
@@ -109,7 +58,7 @@ struct ShortcutPanelOverlayTests {
             .scroll: ["⇧", "Space", "L", "←↑↓→", "⇧↩", "?", "Esc"],
         ]
         for purpose in Self.purposes {
-            let session = overlay(purpose)
+            let session = Session(purpose)
             #expect(keys(session.view) == expected[purpose], "\(purpose)")
             #expect(session.view.showsShortcuts, "\(purpose)")
             #expect(session.view.debugShortcuts.allSatisfy { !$0.label.isEmpty && $0.label.count <= 30 }, "\(purpose)")
@@ -126,11 +75,11 @@ struct ShortcutPanelOverlayTests {
         ]
         for purpose in Self.purposes {
             for candidate in candidates {
-                let session = overlay(purpose)
+                let session = Session(purpose)
                 let shown = keys(session.view)
                 // Shift-Return is Return where nothing else answers it.
                 let listed = shown.contains(candidate.cap) || (candidate.cap == "⇧↩" && shown.contains("↩"))
-                session.view.keyDown(with: try key(candidate.code, candidate.characters, modifiers: candidate.modifiers))
+                session.view.keyDown(with: try Fixtures.key(candidate.code, candidate.characters, modifiers: candidate.modifiers))
                 #expect(session.passedOn.keys.isEmpty == listed, "\(purpose) \(candidate.cap) listed: \(listed)")
             }
         }
@@ -139,7 +88,7 @@ struct ShortcutPanelOverlayTests {
     /// Dragging out an area lists the drag's own keys, choosing a window the window's, and the keyboard's frame, once its
     /// first corner is set, the frame's.
     @Test func theKeysFollowWhatIsBeingDone() throws {
-        let dragging = overlay(.screenshot)
+        let dragging = Session(.screenshot)
         var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         selection.begin(at: CGPoint(x: 300, y: 250))
         selection.drag(to: CGPoint(x: 420, y: 340))
@@ -150,13 +99,13 @@ struct ShortcutPanelOverlayTests {
         #expect(keys(dragging.view).first == "⇧" && keys(dragging.view).contains("W"))
 
         let window = WindowTarget(id: 10, frame: CGRect(x: 100, y: 100, width: 300, height: 200), ownerName: "Notes", title: nil)
-        let windows = overlay(.screenshot, mode: .window, windows: [window])
+        let windows = Session(.screenshot, mode: .window, windows: [window])
         #expect(keys(windows.view) == ["Tab", "↩", "⇧", "Scroll", "Space", "W", "?", "Esc"])
-        let textWindows = overlay(.text, mode: .window, windows: [window])
+        let textWindows = Session(.text, mode: .window, windows: [window])
         #expect(keys(textWindows.view) == ["Tab", "↩", "⇧", "Space", "?", "Esc"])
 
-        let text = overlay(.text)
-        text.view.keyDown(with: try key(36, "\r", modifiers: .shift))
+        let text = Session(.text)
+        text.view.keyDown(with: try Fixtures.key(36, "\r", modifiers: .shift))
         #expect(text.recorder.heard == ["anchor"])
         var framed = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         framed.begin(at: CGPoint(x: 300, y: 250), usingKeyboard: true)
@@ -168,7 +117,7 @@ struct ShortcutPanelOverlayTests {
 
     @Test func tabAdjustsBeforeAndDuringADragAndReturnConfirmsOnlyAfterFraming() throws {
         for purpose: OverlayController.Purpose in [.screenshot, .annotate] {
-            let session = overlay(purpose)
+            let session = Session(purpose)
             let view = session.view
             let tab = try #require(view.debugShortcuts.first { $0.key == KeyCap.tab })
             #expect(tab.label == "Adjust selection, then ↩")
@@ -182,10 +131,10 @@ struct ShortcutPanelOverlayTests {
             #expect(!keys(view).contains(KeyCap.returnKey))
             #expect(view.keyHelp.contains(OverlayView.adjustAreaHelp))
             #expect(view.keyHelp.contains("Hold Space to move"))
-            view.keyDown(with: try key(44, "?", modifiers: .shift))
+            view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
             #expect(view.debugKeys.contains("Press Tab before or during a drag"))
             #expect(view.debugKeys.contains("Then press Return to confirm."))
-            view.keyDown(with: try key(48, "\t"))
+            view.keyDown(with: try Fixtures.key(48, "\t"))
             #expect(session.recorder.heard == ["size"])
             #expect(!view.showsKeys)
         }
@@ -196,7 +145,7 @@ struct ShortcutPanelOverlayTests {
         selection.begin(at: CGPoint(x: 300, y: 250))
         selection.drag(to: CGPoint(x: 420, y: 340))
         for purpose: OverlayController.Purpose in [.screenshot, .text, .scroll, .record] {
-            let session = overlay(purpose)
+            let session = Session(purpose)
             let view = session.view
             if purpose == .screenshot {
                 view.reset(pointer: Self.middle, mode: .area, windows: [], showsToolbar: true, purpose: .screenshot,
@@ -208,7 +157,7 @@ struct ShortcutPanelOverlayTests {
             #expect(!keys(view).contains(KeyCap.tab))
             #expect(!view.keyHelp.contains(OverlayView.adjustAreaHelp))
             #expect(!view.keyHelp.contains("Tab to cycle windows"))
-            view.keyDown(with: try key(48, "\t"))
+            view.keyDown(with: try Fixtures.key(48, "\t"))
             #expect(!session.recorder.heard.contains("size"))
             if purpose == .screenshot {
                 view.show(selection: SelectionModel(bounds: Self.display.frame, pixelsPerPoint: 2), showsReading: false, isDragging: false)
@@ -226,7 +175,7 @@ struct ShortcutPanelOverlayTests {
             pixelSize: CGSize(width: 640, height: 960), backingScale: 2, maximumPotentialEDR: 1
         )
         let view = OverlayView(display: display)
-        let recorder = Recorder()
+        let recorder = OverlayEventRecorder()
         view.delegate = recorder
         view.reset(pointer: CGPoint(x: 120, y: 400), mode: .area, windows: [], showsToolbar: false,
                    purpose: .screenshot, shortcutHints: .always)
@@ -237,7 +186,7 @@ struct ShortcutPanelOverlayTests {
         let panel = try #require(view.debugShortcutFrame)
         #expect(view.bounds.insetBy(dx: OverlayView.shortcutInset, dy: OverlayView.shortcutInset).contains(panel))
         #expect(view.debugShortcuts.contains { $0.key == KeyCap.tab && $0.label.contains("↩") })
-        view.keyDown(with: try key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         #expect(view.showsKeys && view.bounds.contains(view.keyList.layer.frame))
     }
 
@@ -245,9 +194,9 @@ struct ShortcutPanelOverlayTests {
     /// sentences in its place; when asked, once ? is pressed, ? again showing the sentences and any other key putting
     /// it away; or never, ? showing the sentences alone.
     @Test func settingsSayWhenThePanelShows() throws {
-        let question = try key(44, "?", modifiers: .shift)
+        let question = try Fixtures.key(44, "?", modifiers: .shift)
 
-        let alwaysSession = overlay(.screenshot, hints: .always)
+        let alwaysSession = Session(.screenshot, hints: .always)
         let always = alwaysSession.view
         #expect(always.showsShortcuts && !always.showsKeys)
         always.keyDown(with: question)
@@ -256,7 +205,7 @@ struct ShortcutPanelOverlayTests {
         #expect(!always.showsKeys && always.showsShortcuts)
         #expect(alwaysSession.recorder.heard.isEmpty)
 
-        let session = overlay(.screenshot, hints: .whenAsked)
+        let session = Session(.screenshot, hints: .whenAsked)
         let asked = session.view
         #expect(!asked.showsShortcuts)
         asked.keyDown(with: question)
@@ -266,17 +215,17 @@ struct ShortcutPanelOverlayTests {
         asked.keyDown(with: question)
         #expect(!asked.showsKeys && !asked.showsShortcuts)
         asked.keyDown(with: question)
-        asked.keyDown(with: try key(49, " "))
+        asked.keyDown(with: try Fixtures.key(49, " "))
         #expect(!asked.showsShortcuts && session.recorder.heard == ["space"])
         asked.keyDown(with: question)
-        asked.keyDown(with: try key(53, "\u{1b}"))
+        asked.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(!asked.showsShortcuts && session.recorder.heard == ["space"])
         // A new session starts without it.
         asked.keyDown(with: question)
         asked.reset(pointer: Self.middle, mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, shortcutHints: .whenAsked)
         #expect(!asked.showsShortcuts)
 
-        let offSession = overlay(.screenshot, hints: .off)
+        let offSession = Session(.screenshot, hints: .off)
         let off = offSession.view
         #expect(!off.showsShortcuts)
         off.keyDown(with: question)
@@ -288,26 +237,26 @@ struct ShortcutPanelOverlayTests {
     /// ⌘C, and T as well while it doesn't.
     @Test func measuresReadingLeavesTheKeysToThePanel() throws {
         let frame = try Self.frame()
-        let listed = overlay(.measure).view
+        let listed = Session(.measure).view
         listed.show(frame, frozen: true)
         #expect(listed.measure?.debugToleranceReading == "Tolerance: Medium")
 
-        let session = overlay(.measure, hints: .whenAsked)
+        let session = Session(.measure, hints: .whenAsked)
         let asked = session.view
         asked.show(frame, frozen: true)
         #expect(asked.measure?.debugToleranceReading == "Tab Unit · ⌘C Copy · T Tolerance: Medium")
-        asked.keyDown(with: try key(44, "?", modifiers: .shift))
+        asked.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         #expect(asked.showsShortcuts && asked.measure?.debugToleranceReading == "Tolerance: Medium")
         // Any other key puts the panel away, and does what it does.
-        asked.keyDown(with: try key(17, "t"))
+        asked.keyDown(with: try Fixtures.key(17, "t"))
         #expect(!asked.showsShortcuts && asked.measure?.debugToleranceReading == "Tab Unit · ⌘C Copy · T Tolerance: Medium")
-        #expect(session.recorder.heard == ["tolerance"])
+        #expect(session.recorder.heard == ["tolerance high"])
     }
 
     /// The panel takes a corner of the pointer's display, the bottom left first; it steps to another as the pointer comes
     /// near, stays there while that one is clear, and keeps off a selection where a corner allows.
     @Test func thePanelKeepsOutOfThePointersWay() throws {
-        let view = overlay(.screenshot).view
+        let view = Session(.screenshot).view
         let first = try #require(view.debugShortcutFrame)
         #expect(first.origin == CGPoint(x: 20, y: 20))
         #expect(view.bounds.contains(first))
@@ -323,7 +272,7 @@ struct ShortcutPanelOverlayTests {
         #expect(!view.showsShortcuts)
         view.movePointer(to: Self.middle)
         #expect(view.showsShortcuts)
-        #expect(!overlay(.screenshot, pointer: CGPoint(x: -400, y: 300)).view.showsShortcuts)
+        #expect(!Session(.screenshot, pointer: CGPoint(x: -400, y: 300)).view.showsShortcuts)
 
         let size = first.size
         let bounds = view.bounds
@@ -347,12 +296,12 @@ struct ShortcutPanelOverlayTests {
     /// In-place annotation names its own keys on its toolbar: the panel goes. A frame set up for what comes next lists
     /// its keys while it has the display, clear of the frame and its bar, and they go with it.
     @Test func aFrameSetUpListsItsOwnKeys() throws {
-        let annotating = overlay(.annotate).view
+        let annotating = Session(.annotate).view
         #expect(annotating.showsShortcuts)
         annotating.enterAnnotation()
         #expect(!annotating.showsShortcuts)
 
-        let view = overlay(.scroll).view
+        let view = Session(.scroll).view
         view.enterAnnotation()
         let setup = ScrollingSetupView(display: Self.display, area: CGRect(x: 100, y: 120, width: 300, height: 200))
         setup.frame = view.bounds
@@ -366,7 +315,7 @@ struct ShortcutPanelOverlayTests {
         setup.removeFromSuperview()
         #expect(!view.showsShortcuts)
 
-        let allInOne = overlay(.screenshot).view
+        let allInOne = Session(.screenshot).view
         allInOne.enterAnnotation()
         let frame = AllInOneSetupView(display: Self.display, area: CGRect(x: 100, y: 120, width: 300, height: 200), offersUpload: false)
         frame.frame = allInOne.bounds
@@ -395,18 +344,18 @@ struct ShortcutPanelOverlayTests {
     /// While Mark Up waits for the pictures of the windows it marks up, the overlay answers only Escape, which cancels:
     /// the panel goes then, as it does once marking up begins, rather than list keys that do nothing meanwhile.
     @Test func thePanelGoesWhileMarkUpWaitsForItsWindows() throws {
-        let session = overlay(.annotate)
+        let session = Session(.annotate)
         #expect(session.view.showsShortcuts)
         session.view.awaitAnnotation()
         #expect(keys(session.view).isEmpty && !session.view.showsShortcuts)
-        session.view.keyDown(with: try key(53, "\u{1b}"))
+        session.view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(session.recorder.heard.last == "cancel" && session.passedOn.keys.isEmpty)
     }
 
     /// While a size is typed, the field has Return, Tab, and Escape: the panel lists what they do there, and the frame's
     /// keys again as the field lets them go.
     @Test func aSizeBeingTypedListsTheFieldsKeys() throws {
-        let view = overlay(.screenshot).view
+        let view = Session(.screenshot).view
         let window = NSWindow(contentRect: Self.display.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -419,7 +368,7 @@ struct ShortcutPanelOverlayTests {
         let frameKeys = keys(view)
         #expect(frameKeys.first == "↩" && frameKeys.last == "Esc")
 
-        setup.keyDown(with: try key(48, "\t"))
+        setup.keyDown(with: try Fixtures.key(48, "\t"))
         #expect(keys(view) == ["↩", "Tab", "Esc"])
         let editor = try #require(window.firstResponder as? NSTextView)
         editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
@@ -427,14 +376,14 @@ struct ShortcutPanelOverlayTests {
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         #expect(keys(view) == frameKeys && !(window.firstResponder is NSText))
 
-        setup.keyDown(with: try key(48, "\t"))
+        setup.keyDown(with: try Fixtures.key(48, "\t"))
         try #require(window.firstResponder as? NSTextView).doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(keys(view) == frameKeys && !(window.firstResponder is NSText))
     }
 
     /// C takes a color only with the pointer on the display and its frame in: the panel lists it as the pointer arrives.
     @Test func thePointersArrivalListsTheColorKey() throws {
-        let view = overlay(.screenshot, pointer: CGPoint(x: -400, y: 300)).view
+        let view = Session(.screenshot, pointer: CGPoint(x: -400, y: 300)).view
         view.show(try Self.frame(), frozen: true)
         #expect(!keys(view).contains("C"))
         view.movePointer(to: Self.middle)
@@ -490,4 +439,123 @@ struct ShortcutPanelOverlayTests {
         controller.overlayViewDidToggleKeys(viewB)
         #expect(!viewA.showsKeys && !viewB.showsKeys && !viewB.showsShortcuts)
     }
+
+    @Test func returningFromAnnotationPreservesTheCustomTimerPreset() {
+        let view = OverlayView(display: Self.display)
+        defer { view.clear() }
+        view.reset(pointer: Self.middle, mode: .area, windows: [], showsToolbar: true, selfTimerDelay: 7)
+        view.setSelfTimerDelay(5)
+        view.enterAnnotation()
+        #expect(view.selfTimerBar.isHidden)
+        view.leaveAnnotation(mode: .area, windows: [], showsToolbar: true, pointer: Self.middle)
+        #expect(!view.selfTimerBar.isHidden && view.selfTimerBar.selectedDelay == 5)
+        #expect(view.selfTimerBar.availableDelays == [2, 3, 5, 7, 10, 15])
+        #expect(view.keyHelp.contains(String(localized: "Press D or 1–\(6) to change the Self-Timer delay for this capture.", bundle: .module)))
+    }
 }
+
+#if DEBUG
+extension ShortcutPanelOverlayTests: OverlayControllerTestSupport {
+    @Test(arguments: [false, true], [5, 7])
+    func timerHelpFollowsTheAvailableDigitsAndTheActionOfD(allInOne: Bool, delay: Int) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var changes: [Int] = []
+        controller.onSelfTimerDelayChange = { changes.append($0) }
+        controller.shortcutHints = .always
+        controller.begin(options: .init(
+            allInOne: allInOne ? .init(selfTimerDelay: delay) : nil, selfTimerDelay: allInOne ? nil : delay
+        )) { _ in }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let second = try #require(controller.overlayView(for: Self.displayB.id))
+        controller.overlayView(view, didMovePointerTo: view.global(Self.middle))
+        if allInOne { view.keyDown(with: try key("d", code: 2)) }
+        let count = delay == 7 ? 6 : 5
+        let standalone = String(localized: "Press D or 1–\(count) to change the Self-Timer delay for this capture.", bundle: .module)
+        let digits = String(localized: "Press 1–\(count) to change the Self-Timer delay for this capture.", bundle: .module)
+        let expected = allInOne ? digits : standalone
+        #expect(Sentences.split(view.keyHelp).last == expected && Sentences.split(second.keyHelp).last == expected)
+        #expect(keys(view).contains(allInOne ? "1–\(count)" : "D"))
+        view.keyDown(with: try key("?", code: 44, modifiers: .shift))
+        #expect(view.showsKeys && view.keyList.text.contains(expected))
+        view.keyDown(with: try key(String(count), code: count == 5 ? 23 : 22))
+        #expect(changes == [15] && view.selfTimerDelay == 15 && second.selfTimerDelay == 15)
+        view.keyDown(with: try key("d", code: 2))
+        if allInOne {
+            #expect(controller.allInOneMode == nil && view.selfTimerDelay == nil)
+            #expect(changes == [15] && !view.keyHelp.contains(expected))
+        } else {
+            #expect(changes == [15, 2] && view.selfTimerDelay == 2 && second.selfTimerDelay == 2)
+            #expect(view.keyHelp.contains(expected))
+        }
+    }
+
+    @Test(arguments: [AllInOneChoice.text, .record, .selfTimer(nil)])
+    func shiftOnlyAddsWindowsWhereTheHintOffersIt(choice: AllInOneChoice) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.shortcutHints = .always
+        var outcome: OverlayController.Outcome?
+        controller.begin(options: .init(allInOne: .init())) { outcome = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let mirror = try #require(controller.overlayView(for: Self.displayB.id))
+        let target = WindowTarget(id: 12, frame: Self.displayA.frame.insetBy(dx: 160, dy: 150), ownerName: "App", title: nil)
+        controller.injectHoverWindows([target])
+        let point = view.global(Self.middle)
+        func shiftClick() {
+            controller.overlayView(view, didMovePointerTo: point)
+            controller.overlayView(view, didPressAt: point)
+            controller.overlayView(view, didReleaseWith: .shift)
+        }
+        #expect(keys(view).contains(KeyCap.shift) && keys(mirror).contains(KeyCap.shift))
+        shiftClick()
+        #expect(view.selectedWindows == [target] && mirror.selectedWindows == [target])
+        controller.overlayView(view, didChooseMode: choice)
+        #expect(view.selectedWindows.isEmpty && !keys(view).contains(KeyCap.shift) && !keys(mirror).contains(KeyCap.shift))
+        controller.overlayView(view, didSwitchTo: .window)
+        #expect(keys(view).contains(KeyCap.shift))
+        view.mouseUp(with: try overlayMouseEvent(.leftMouseUp, at: Self.middle, modifiers: .shift))
+        #expect(view.selectedWindows == [target] && mirror.selectedWindows == [target])
+        controller.overlayView(view, didSwitchTo: .area)
+        #expect(!keys(view).contains(KeyCap.shift))
+        controller.overlayView(view, didChooseMode: choice)
+        #expect(keys(view).contains(KeyCap.shift))
+        controller.overlayView(view, didChooseMode: choice)
+        shiftClick()
+        if choice == .record {
+            #expect(controller.recordingSetup != nil && outcome == nil)
+        } else {
+            guard case .allInOneWindows(let action, let targets, _, _, _) = outcome else {
+                Issue.record("The selected tool should take the clicked window")
+                return
+            }
+            #expect(targets == [target] && action == (choice == .text ? .text : .selfTimer(5)))
+        }
+    }
+
+    @Test(arguments: [AllInOneChoice.record, .scroll, .text])
+    func snapHelpTracksTheActiveToolBeforeAndDuringADrag(choice: AllInOneChoice) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.shortcutHints = .always
+        controller.freezesScreen = true
+        controller.textBlocks = TextBlockFinder(isOn: { true }, find: { _ in [] })
+        controller.begin(options: .init(allInOne: .init())) { _ in }
+        try await waitUntil(200, interval: .milliseconds(5)) { controller.canSelectAutomaticWindow }
+        try #require(controller.canSelectAutomaticWindow)
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let mirror = try #require(controller.overlayView(for: Self.displayB.id))
+        let help = String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module)
+        #expect(view.keyHelp.contains(help))
+        for active in [true, false] {
+            controller.overlayView(view, didChooseMode: choice)
+            let snaps = !active || choice == .text
+            #expect(view.keyHelp.contains(help) == snaps && mirror.keyHelp.contains(help) == snaps)
+            controller.overlayView(view, didPressAt: view.global(CGPoint(x: 180, y: 200)))
+            controller.overlayView(view, didDragTo: view.global(Self.middle), modifiers: [])
+            #expect(view.keyHelp.contains(help) == snaps && keys(view).contains(KeyCap.command) == snaps)
+            controller.overlayViewDidResetDrag(view)
+        }
+    }
+}
+#endif

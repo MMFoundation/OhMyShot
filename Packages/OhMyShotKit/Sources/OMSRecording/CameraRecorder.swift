@@ -52,7 +52,6 @@ public final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffe
         connection.isVideoMirrored = false
     }
 
-    /// The frames written so far, for scripted checks.
     public var framesReceived: Int {
         lock.withLock { frames }
     }

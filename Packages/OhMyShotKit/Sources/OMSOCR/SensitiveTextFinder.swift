@@ -45,12 +45,13 @@ public enum SensitiveTextFinder {
     /// phone number).
     public static func matches(in line: String) -> [Match] {
         guard line.contains(where: { $0.isLetter || $0.isNumber }) else { return [] }
-        var found: [Match] = []
-        found += labeledValues(in: line)
+        let detected = detected(in: line)
+        var found = labeledValues(in: line, detected: detected)
+        found += detected.linkValues
         found += secrets(in: line)
         found += idNumbers(in: line)
         found += cards(in: line)
-        found += detected(in: line)
+        found += detected.matches
         found += chineseMobiles(in: line)
         found += ipAddresses(in: line)
         found += names(in: line)
@@ -68,13 +69,53 @@ public enum SensitiveTextFinder {
     private static let secretLabels = #"secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|client[ _-]?secret|密钥|令牌|秘钥"#
 
     /// The value after a password's or a key's label: "Password: hunter2", "API_KEY=…", "密码：…".
-    private static func labeledValues(in line: String) -> [Match] {
-        var found: [Match] = []
+    private static func labeledValues(in line: String, detected: Detections) -> [Match] {
+        var prefixes: [Match] = []
         for (labels, kind) in [(passwordLabels, SensitiveText.Kind.password), (secretLabels, .secret)] {
-            let pattern = #"(?i)(?<![A-Za-z])(?:"# + labels + #")\s*["']?\s*[:：=]\s*["']?([^\s"',;，；]+)"#
-            found += regexMatches(pattern, in: line, group: 1).map { Match(kind: kind, range: $0) }
+            let pattern = #"(?i)(?<![A-Za-z])(?:"# + labels + #")\s*(?:["']\s*)?[:：=]\s*"#
+            prefixes += regexMatches(pattern, in: line).map { Match(kind: kind, range: $0) }
+        }
+        // A label inside a passphrase is part of the passphrase. A value starting at the
+        // previous one's end (for example token=password="…") still needs its own box.
+        var found: [Match] = []
+        for prefix in prefixes.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            let start = prefix.range.upperBound
+            if let last = found.last, start < last.range.upperBound { continue }
+            let value: Substring
+            if let query = detected.queries.first(where: { $0.contains(prefix.range.lowerBound) }),
+               start < query.upperBound, closingQuotes[line[start]] == nil {
+                // Only a link gives & and # their delimiter meanings. A standalone password can contain both.
+                value = line[start..<query.upperBound].prefix { $0 != "&" && $0 != "#" }
+            } else {
+                value = labeledValue(line[start...])
+            }
+            // A complete URL credential takes precedence over a label inside it, as in ?auth=token=abc.
+            guard !value.isEmpty, !detected.linkValues.contains(where: {
+                $0.range.lowerBound <= prefix.range.lowerBound && value.endIndex <= $0.range.upperBound
+            }) else { continue }
+            found.append(Match(kind: prefix.kind, range: value.startIndex..<value.endIndex))
         }
         return found
+    }
+
+    private static let closingQuotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’"]
+
+    private static func isUnquotedValueCharacter(_ character: Character) -> Bool {
+        !character.isWhitespace && !"\"',;，；".contains(character)
+    }
+
+    private static func labeledValue(_ text: Substring) -> Substring {
+        guard let first = text.first, let close = closingQuotes[first] else {
+            return text.prefix(while: isUnquotedValueCharacter)
+        }
+        // A missed closing quote is safer covered to the end of the line. Keep original indices
+        // (including escaped quotes) for Vision's bounding box.
+        var escaped = false
+        return text.dropFirst().prefix { character in
+            guard !character.isNewline, escaped || character != close else { return false }
+            escaped = !escaped && character == "\\"
+            return true
+        }
     }
 
     // MARK: Keys and tokens
@@ -185,30 +226,42 @@ public enum SensitiveTextFinder {
 
     // MARK: The system's detectors
 
+    private struct Detections {
+        var matches: [Match] = []
+        var linkValues: [Match] = []
+        var queries: [Range<String.Index>] = []
+    }
+
     /// Email addresses, phone numbers, and postal addresses, as the system's data detectors read them; a
     /// web link only for what it should not carry: a password in it, or a key, token, or signature among
     /// its parameters.
-    private static func detected(in line: String) -> [Match] {
+    private static func detected(in line: String) -> Detections {
+        var found = Detections()
         let types: NSTextCheckingResult.CheckingType = [.link, .phoneNumber, .address]
-        guard let detector = try? NSDataDetector(types: types.rawValue) else { return [] }
+        guard let detector = try? NSDataDetector(types: types.rawValue) else { return found }
         let whole = NSRange(line.startIndex..., in: line)
-        var found: [Match] = []
         for result in detector.matches(in: line, range: whole) {
             guard let range = Range(result.range, in: line) else { continue }
             switch result.resultType {
             case .link:
                 guard let url = result.url else { continue }
                 if url.scheme?.lowercased() == "mailto" {
-                    found.append(Match(kind: .email, range: range))
+                    found.matches.append(Match(kind: .email, range: range))
                 } else {
-                    found += linkSecrets(in: line, range: range)
+                    // The detector can stop at punctuation inside a password, such as ')' or a final '!'.
+                    let tail = line[range.upperBound...].prefix(while: isUnquotedValueCharacter)
+                    let link = range.lowerBound..<tail.endIndex
+                    if let start = line[range].firstIndex(where: { $0 == "?" || $0 == "#" }) {
+                        found.queries.append(start..<link.upperBound)
+                    }
+                    found.linkValues += linkSecrets(in: line, range: link)
                 }
             case .phoneNumber:
                 if looksLikePhoneNumber(line[range]), !looksLikeDate(line[range]) {
-                    found.append(Match(kind: .phone, range: range))
+                    found.matches.append(Match(kind: .phone, range: range))
                 }
             case .address:
-                found.append(Match(kind: .address, range: range))
+                found.matches.append(Match(kind: .address, range: range))
             default:
                 continue
             }

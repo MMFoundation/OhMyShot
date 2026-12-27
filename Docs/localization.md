@@ -38,6 +38,8 @@ Scripts/l10n.py check              # every translation keeps the English's place
 
 Use the codes Apple uses, such as `de`, `it`, `ko`, `pt-BR`, or `zh-HK`. `Scripts/l10n.py status` shows how far
 each language has got. `export de --all` exports every string, translated ones included, so you can review them.
+Import skips a translation if the English source changed or its key disappeared after export.
+It reports those entries and returns a failure status. Export again to translate the current wording.
 
 **In Xcode**, open a catalog. To add a language, click + under the language list. Then fill in the column. Do this
 for each catalog in the table above.

@@ -87,13 +87,14 @@ nonisolated extension StudioProject {
 
     /// For direct handovers from History, including when Studio has edits waiting to be written.
     public static func canDeliverMovie(in folder: URL, liveProject: StudioProject? = nil) -> Bool {
+        guard !StudioFiles.hasPendingExport(in: folder) else { return false }
         guard liveProject != nil || FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return true }
         func read(_ file: String) -> Self? {
             guard let bytes = try? Data(contentsOf: folder.appending(path: file)) else { return nil }
             return try? JSONDecoder().decode(Self.self, from: bytes)
         }
         guard let current = liveProject ?? read(StudioFiles.project) else { return false }
-        return current.canDeliverMovie(exportedProject: read("exported.json"))
+        return current.canDeliverMovie(exportedProject: read(StudioFiles.exportedProject))
     }
 }
 

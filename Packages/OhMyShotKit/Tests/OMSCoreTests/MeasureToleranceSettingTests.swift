@@ -5,8 +5,7 @@ import Testing
 @MainActor
 struct MeasureToleranceSettingTests {
     @Test func snappingStartsEnabledAndAnOffChoiceSurvivesReopening() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = SettingsStore(defaults: defaults)
@@ -18,8 +17,7 @@ struct MeasureToleranceSettingTests {
     }
 
     @Test func toleranceSurvivesReopeningAndUnknownValuesUseMedium() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = SettingsStore(defaults: defaults)

@@ -8,6 +8,8 @@ import Testing
 /// Translating in the OCR panel with the cloud model Settings › Text › Cloud translation chose: the model's translation
 /// in place of this Mac's, and this Mac's with why when the model can't translate.
 struct OCRPanelCloudTranslationTests {
+    private let preferences = UITestPreferences()
+
     /// Translates each text as told: "雲：" before it, or an error.
     private nonisolated final class Service: @unchecked Sendable {
         private let lock = NSLock()
@@ -30,16 +32,6 @@ struct OCRPanelCloudTranslationTests {
         }
     }
 
-    private static func image() -> CGImage {
-        let context = CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        return context.makeImage()!
-    }
-
     /// Simplified Chinese, which this Mac makes Traditional character by character, without the Translation
     /// framework's models.
     private static let line = OCRLine(text: "简体中文第一段", box: CGRect(x: 10, y: 10, width: 160, height: 20), confidence: 1)
@@ -48,15 +40,9 @@ struct OCRPanelCloudTranslationTests {
         { _ in TextAnalysis(result: OCRResult(lines: [line], text: line.text, duration: .zero), tables: [], codes: []) }
     }
 
-    private static func settle(_ condition: () -> Bool) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     /// A panel translating into Traditional Chinese, with Claude set up and, when `chosen`, chosen to translate.
-    private static func panel(chosen: Bool = true) throws -> (TextRecognitionModel, SettingsStore, CloudModel, Service) {
-        let defaults = UserDefaults(suiteName: "OCRPanelCloudTranslationTests-\(UUID().uuidString)")!
+    private func panel(chosen: Bool = true) throws -> (TextRecognitionModel, SettingsStore, CloudModel, Service) {
+        let defaults = try preferences.make()
         let store = CloudModelStore(defaults: defaults, secrets: InMemorySecretStore())
         store.choose(.anthropic)
         try store.setKey("k")
@@ -70,17 +56,18 @@ struct OCRPanelCloudTranslationTests {
             read: { _, _, _ in throw CancellationError() },
             translate: { texts, _, target, model in try service.translate(texts, target, model) }
         )
-        return (TextRecognitionModel(settings: settings, translator: Translator(), cloud: cloud), settings, claude, service)
+        return (ocrPanelModel(settings: settings, cloud: cloud), settings, claude, service)
     }
 
     @Test func theChosenModelTranslatesWhatWasRead() async throws {
-        let (model, _, claude, service) = try Self.panel()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        let (model, _, claude, service) = try panel()
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
         #expect(model.translationCloudModel == claude)
 
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(service.asked.count == 1)
         #expect(service.asked.first?.texts == [0: "简体中文第一段"])
         #expect(service.asked.first?.target == "zh-Hant")
@@ -92,13 +79,14 @@ struct OCRPanelCloudTranslationTests {
     }
 
     @Test func whenTheModelCantThisMacTranslatesAndTheWindowSaysWhy() async throws {
-        let (model, _, claude, service) = try Self.panel()
+        let (model, _, claude, service) = try panel()
+        defer { model.unload() }
         service.failure = CloudReadingError.keyRejected("invalid x-api-key")
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
 
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.translation?.text == "簡體中文第一段")
         #expect(model.cloudTranslation == .failed(claude, message: CloudReadingError.keyRejected("invalid x-api-key").localizedDescription, canRetry: false))
         #expect(model.translationSummary?.contains("Claude") == false)
@@ -107,13 +95,13 @@ struct OCRPanelCloudTranslationTests {
         service.failure = CloudReadingError.overloaded(nil)
         model.translates = false
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(service.asked.count == 2)
         // Busy, it may answer next time: Try Again asks it again, and its translation takes this Mac's place.
         #expect(model.cloudTranslation == .failed(claude, message: CloudReadingError.overloaded(nil).localizedDescription, canRetry: true))
         service.failure = nil
         model.translate()
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(service.asked.count == 3)
         #expect(model.translation?.text == "雲：简体中文第一段")
         #expect(model.cloudTranslation == .translated(claude))
@@ -126,11 +114,12 @@ struct OCRPanelCloudTranslationTests {
     }
 
     @Test func nothingGoesToTheCloudUnlessChosenAndAllowed() async throws {
-        let (model, settings, claude, service) = try Self.panel(chosen: false)
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
-        await Self.settle { model.phase == .ready }
+        let (model, settings, claude, service) = try panel(chosen: false)
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.translation?.text == "簡體中文第一段")
         #expect(model.cloudTranslation == nil)
         #expect(service.asked.isEmpty)
@@ -139,17 +128,17 @@ struct OCRPanelCloudTranslationTests {
         settings.translationModel = CloudModel.Choice(claude)
         model.translates = false
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.translation?.text == "雲：简体中文第一段")
         #expect(service.asked.count == 1)
 
         // A window automation opened sends nothing.
         model.translates = false
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis(), allowsCloud: false)
-        await Self.settle { model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis(), allowsCloud: false)
+        try await requireEventually { model.phase == .ready }
         #expect(model.translationCloudModel == nil)
         model.translates = true
-        await Self.settle { model.translation != nil && !model.isTranslating }
+        try await requireEventually { model.translation != nil && !model.isTranslating }
         #expect(model.translation?.text == "簡體中文第一段")
         #expect(service.asked.count == 1)
     }

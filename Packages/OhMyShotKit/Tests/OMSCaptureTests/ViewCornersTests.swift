@@ -12,7 +12,6 @@ struct ViewCornersTests {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
-        // Taller than the picture by the radius: in its own coordinates (y up), only the bottom corners show rounded.
         context.addPath(CGPath(
             roundedRect: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height) + 2 * radius), cornerWidth: radius,
             cornerHeight: radius, transform: nil

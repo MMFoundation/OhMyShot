@@ -12,15 +12,7 @@ struct TransientWindowTests {
     ])
 
     private func window(id: CGWindowID, pid: pid_t, layer: Int, frame: CGRect) -> [String: Any] {
-        [
-            kCGWindowNumber as String: id,
-            kCGWindowOwnerPID as String: pid,
-            kCGWindowLayer as String: layer,
-            kCGWindowAlpha as String: CGFloat(1),
-            kCGWindowBounds as String: [
-                "X": frame.minX, "Y": frame.minY, "Width": frame.width, "Height": frame.height,
-            ] as [String: CGFloat],
-        ]
+        windowInfo(id: id, pid: pid, layer: layer, frame: frame)
     }
 
     @Test func transientCandidatesKeepPopupMenusAndTheExplicitLauncherButExcludeChromeAndPanels() {

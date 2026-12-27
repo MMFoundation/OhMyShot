@@ -113,6 +113,10 @@ struct ImagePrinterTests {
         context.setFillColor(CGColor(gray: 0.9, alpha: 1))
         context.fill(CGRect(origin: .zero, size: size))
         let image = try #require(context.makeImage())
+        return try printToPDF(image, on: paper) { _, url in try read(#require(CGPDFDocument(url as CFURL))) }
+    }
+
+    private func printToPDF<T>(_ image: CGImage, on paper: CGSize, _ inspect: (NSPrintOperation, URL) throws -> T) throws -> T {
         let url = FileManager.default.temporaryDirectory.appending(path: "ImagePrinterTests-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: url) }
         let info = NSPrintInfo()
@@ -122,8 +126,9 @@ struct ImagePrinterTests {
         let operation = ImagePrinter.operation(for: image, pixelsPerPoint: 1, title: "Test", info: info)
         operation.showsPrintPanel = false
         operation.showsProgressPanel = false
-        #expect(operation.run())
-        return try read(try #require(CGPDFDocument(url as CFURL)))
+        try #require(operation.printInfo.jobDisposition == .save)
+        try #require(operation.run())
+        return try inspect(operation, url)
     }
 
     @Test func aScreenshotPrintsOnOnePage() throws {
@@ -168,17 +173,9 @@ struct ImagePrinterTests {
     @Test func aLongCaptureBreaksBetweenLinesWhenPrinted() throws {
         let size = CGSize(width: 600, height: 4000)
         let image = try linedPicture(size, sidebar: 80)
-        let url = FileManager.default.temporaryDirectory.appending(path: "ImagePrinterTests-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let info = NSPrintInfo()
-        info.paperSize = CGSize(width: 612, height: 792)
-        info.jobDisposition = .save
-        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
-        let operation = ImagePrinter.operation(for: image, pixelsPerPoint: 1, title: "Test", info: info)
-        operation.showsPrintPanel = false
-        operation.showsProgressPanel = false
-        #expect(operation.run())
-        let picture = try #require(operation.view as? PrintedPicture)
+        let picture = try printToPDF(image, on: CGSize(width: 612, height: 792)) { operation, _ in
+            try #require(operation.view as? PrintedPicture)
+        }
         let breaks = picture.pageEnds.filter { $0 < size.height - 1 }
         #expect(breaks.count >= 3, "\(picture.pageEnds)")
         for end in breaks { #expect((3...5).contains(Int(end) % 20), "page ends at \(end), inside a line") }

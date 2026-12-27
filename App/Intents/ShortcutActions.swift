@@ -96,7 +96,7 @@ final class ShortcutActions {
     /// Runs a capture command, calling `hold` with its capture's ID as soon as it is kept; the capture's record once it is
     /// kept, or nil when it was cancelled or failed.
     private func kept(_ command: AutomationCommand, holding hold: @escaping (UUID) -> Void) async -> HistoryItem? {
-        let request = InteractiveRequest<HistoryItem>(cancel: captures.cancelInteractiveCapture(requestID:))
+        let request = InteractiveRequest<HistoryItem>(cancel: captures.cancelRequest(_:))
         return await request.wait { id, finish in
             runCapture(command, id, { hold($0.id) }, finish)
         }
@@ -114,13 +114,17 @@ final class ShortcutActions {
         }
     }
 
+    private func imageSource(for data: Data) throws(ShortcutFailure) -> CGImageSource {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+        else { throw .unreadableImage }
+        return source
+    }
+
     /// The text in a picture a shortcut hands over, read as Capture Text reads it; nothing is copied or shown.
     func text(inImage data: Data, keepsLineBreaks: Bool) async throws -> String? {
         used(keepsLineBreaks ? "captureText" : "captureTextJoined")
-        // A picture, without decoding it here.
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
-            throw ShortcutFailure.unreadableImage
-        }
+        _ = try imageSource(for: data)
         // Without the text reader in the app, read it here from memory, as nothing then needs it in a file; decoded off
         // the main thread, as a large photo takes a while.
         guard packs.helper != nil else {
@@ -132,12 +136,17 @@ final class ShortcutActions {
         return try await textCapture.text(ofPictureAt: file, joinLines: !keepsLineBreaks, ownsTemporaryInput: true)
     }
 
+    private var formulaPackFailure: ShortcutFailure {
+        let pack = ModelPackCatalog.ppFormulaNetPlusL
+        return .needsFormulaPack(.unavailable(enabled: packs.isPackEnabled(pack.id), needsRepair: packs.center.needsRepair(pack)))
+    }
+
     /// Returns raw LaTeX to Shortcuts; the clipboard follows the user's formula delimiter setting.
     func captureFormula() async throws(ShortcutFailure) -> String? {
         guard !Task.isCancelled else { return nil }
         used("captureFormula")
         try requireScreenRecording()
-        guard packs.formula != nil else { throw .needsFormulaPack }
+        guard packs.helper != nil, packs.formula != nil else { throw formulaPackFailure }
         let request = InteractiveRequest<String>(cancel: textCapture.cancelInteractiveCapture(requestID:))
         return await request.wait { id, finish in
             captures.cancelSelfTimer()
@@ -149,10 +158,8 @@ final class ShortcutActions {
     /// copied or shown. Nil when the pack read no whole formula.
     func formula(inImage data: Data) async throws -> String? {
         used("captureFormula")
-        guard let helper = packs.helper, let pack = packs.formula else { throw ShortcutFailure.needsFormulaPack }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
-            throw ShortcutFailure.unreadableImage
-        }
+        guard let helper = packs.helper, let pack = packs.formula else { throw formulaPackFailure }
+        _ = try imageSource(for: data)
         let file = FileManager.default.temporaryDirectory.appending(path: "OhMyShot Shortcut \(UUID().uuidString)")
         try data.write(to: file, options: .atomic)
         do {
@@ -163,7 +170,7 @@ final class ShortcutActions {
             Log.capture.error("Reading a shortcut's formula failed: \(String(describing: failure), privacy: .private)")
             if case .invalidPack(let folder) = failure {
                 packs.invalidateInstalledPack(at: folder)
-                throw ShortcutFailure.needsFormulaPack
+                throw ShortcutFailure.needsFormulaPack(.repair)
             }
             throw failure
         }
@@ -190,11 +197,7 @@ final class ShortcutActions {
         guard let destination = uploads.destinations.defaultDestination else {
             throw ShortcutFailure.noUploadDestination
         }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
-        else {
-            throw ShortcutFailure.unreadableImage
-        }
+        let source = try imageSource(for: data)
         let imageType = CGImageSourceGetType(source).flatMap { UTType($0 as String) } ?? type ?? .png
         let ext = imageType.preferredFilenameExtension ?? "png"
         let trimmedName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,7 +229,9 @@ final class ShortcutActions {
 
     /// Runs a URL API command for a shortcut.
     func perform(_ command: AutomationCommand) throws(ShortcutFailure) {
-        if command.readsScreen { try requireScreenRecording(for: command) }
+        if command.requiresScreenRecording(replayArmed: captures.settings.replayEnabled) {
+            try requireScreenRecording(for: command)
+        }
         run(command, nil, nil)
     }
 

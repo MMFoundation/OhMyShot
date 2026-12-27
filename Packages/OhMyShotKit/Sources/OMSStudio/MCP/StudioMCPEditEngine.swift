@@ -52,7 +52,30 @@ public nonisolated struct StudioMCPProjectSummary: Equatable, Sendable {
 public protocol StudioMCPHost: AnyObject, Sendable {
     func listProjects() -> [StudioMCPProjectSummary]
     func activeDocument(projectID: String?) -> (id: String, document: StudioDocument)?
+    func openProjectID(at folder: URL) -> String?
+    func managesHistoryFile(at url: URL) -> Bool
     func openInStudio(projectID: String?, filePath: String?) async throws -> (id: String, document: StudioDocument)
+}
+
+public extension StudioMCPHost {
+    func openProjectID(at folder: URL) -> String? {
+        let resolved = folder.resolvingSymlinksInPath()
+        for item in listProjects() where item.isOpenInStudio {
+            if let live = activeDocument(projectID: item.id),
+               AtomicFileCopy.isSameFile(live.document.folder.resolvingSymlinksInPath(), resolved) {
+                return live.id
+            }
+        }
+        return nil
+    }
+
+    func managesHistoryFile(at url: URL) -> Bool {
+        listProjects().contains { item in
+            guard let path = item.filePath else { return false }
+            let movie = URL(filePath: path).resolvingSymlinksInPath()
+            return movie.path == url.path || AtomicFileCopy.isSameFile(movie, url)
+        }
+    }
 }
 
 /// Executes MCP protocol requests and structured Studio timeline edits against either a live
@@ -81,7 +104,7 @@ public enum StudioMCPEditEngine {
         ),
         MCPToolDefinition(
             name: "get_project_state",
-            description: "Read the complete timeline state (zooms up to 10x, follow-mouse, cuts, speeds, multi-clip segments, transitions, titles, freeze frames, redactions, audio, framing, color) of the active Studio project or a standalone .omsstudio package.",
+            description: "Read the timeline state (zooms up to 10x, follow-mouse, cuts, speeds, multi-clip segments, transitions, titles, freeze frames, redaction review status, audio, framing, color) of the active Studio project or a standalone .omsstudio package.",
             inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
@@ -92,7 +115,7 @@ public enum StudioMCPEditEngine {
         ),
         MCPToolDefinition(
             name: "get_telemetry",
-            description: "Inspect recorded pointer clicks, typing bursts, cursor summary, and detected silent pauses to guide automated zooms, cuts, and titles.",
+            description: "Inspect recorded pointer clicks, key event count, cursor summary, and detected silent pauses to guide automated zooms, cuts, and titles.",
             inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
@@ -105,7 +128,7 @@ public enum StudioMCPEditEngine {
         ),
         MCPToolDefinition(
             name: "render_frame",
-            description: "Render a frame of the current Studio timeline at a given timestamp (seconds) and return it as a PNG image so you can visually inspect zooms, framing, titles, and transitions.",
+            description: "Render a PNG at movie time in seconds. Returns the actual frame time and zoom scale (1 for imported media). A crossfade reports both scales, with the incoming scale at the top level.",
             inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
@@ -119,7 +142,7 @@ public enum StudioMCPEditEngine {
         ),
         MCPToolDefinition(
             name: "apply_edits",
-            description: "Apply a batch of timeline edits (zooms up to 10x, follow-mouse, sharp text zoom, cuts, trims, speeds, split/reorder/duplicate/delete clips, crossfade/fade-to-black transitions, titles, freeze frames, background, frame, audio, color) in a single undoable action.",
+            description: "Apply timeline edits to zooms, cuts, speed, clips, transitions, titles, freeze frames, background, framing, audio and color. An open window records one Undo step. Editing a package by path writes directly to disk without Undo.",
             inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
@@ -128,7 +151,7 @@ public enum StudioMCPEditEngine {
                     "project_path": .object(["type": .string("string")]),
                     "operations": .object([
                         "type": .string("array"),
-                        "description": .string("Ordered list of edit operations. Each object requires 'op': add_zoom, update_zoom, remove_zoom, clear_zooms, add_cut, restore_cut, trim_start, trim_end, add_speed, remove_speed, split_clip, move_clip, duplicate_clip, delete_clip, update_clip, add_title, update_title, remove_title, add_freeze_frame, remove_freeze_frame, set_camera_options, set_frame, set_audio, set_color."),
+                        "description": .string("Only operations that change the project count as applied. Split and trim use source seconds for a single recording and movie seconds on a clip timeline. Zoom times always use primary recording seconds. Each object requires 'op': add_zoom, update_zoom, remove_zoom, clear_zooms, add_cut, restore_cut, trim_start, trim_end, add_speed, remove_speed, split_clip, move_clip, duplicate_clip, delete_clip, update_clip, add_title, update_title, remove_title, add_freeze_frame, remove_freeze_frame, set_camera_options, set_frame, set_audio, set_color."),
                         "items": .object(["type": .string("object")]),
                     ]),
                 ]),
@@ -137,7 +160,7 @@ public enum StudioMCPEditEngine {
         ),
         MCPToolDefinition(
             name: "remove_pauses",
-            description: "Automatically detect and cut long silent pauses from the project's audio track in a single undoable step.",
+            description: "Cut silent pauses in a single recording before splitting or adding clips. An open window supports Undo. Package edits write directly to disk without Undo.",
             inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
@@ -189,9 +212,9 @@ public enum StudioMCPEditEngine {
         _ request: MCPRequest,
         host: (any StudioMCPHost)? = nil
     ) async -> MCPResponse? {
-        // Notifications have no `id` and expect no reply per JSON-RPC 2.0.
-        guard let id = request.id else {
-            return nil
+        guard let id = request.id else { return nil }
+        guard request.jsonrpc == "2.0", id != .null, !request.method.isEmpty else {
+            return MCPResponse(id: id, error: .invalidRequest("Expected JSON-RPC 2.0, a method and a string or integer request ID."))
         }
         switch request.method {
         case "initialize":
@@ -212,8 +235,11 @@ public enum StudioMCPEditEngine {
                 "tools": .array(tools.map(\.jsonValue)),
             ]))
         case "tools/call":
-            guard let name = request.params?["name"]?.stringValue else {
+            guard let name = request.params?["name"]?.stringValue, !name.isEmpty else {
                 return MCPResponse(id: id, error: .invalidParams("Missing tool name"))
+            }
+            if let arguments = request.params?["arguments"], arguments.objectValue == nil {
+                return MCPResponse(id: id, error: .invalidParams("Tool arguments must be an object."))
             }
             let args = request.params?["arguments"]?.objectValue ?? [:]
             let result = await callTool(name: name, arguments: args, host: host)
@@ -230,6 +256,18 @@ public enum StudioMCPEditEngine {
         arguments: [String: MCPJSONValue],
         host: (any StudioMCPHost)?
     ) async -> MCPToolResult {
+        // A malformed selector must never redirect an edit to the active project.
+        let selectors = ["project_id", "project_path", "file_path"].filter { arguments[$0] != nil }
+        if let key = selectors.first {
+            guard selectors.count == 1, let value = arguments[key]?.stringValue,
+                  !value.contains("\0"), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .text("Provide a single nonempty project selector.", isError: true)
+            }
+            if (key == "file_path" && name != "open_in_studio") ||
+                (key == "project_path" && ["undo", "redo", "open_in_studio"].contains(name)) {
+                return .text("\(name) does not support '\(key)'.", isError: true)
+            }
+        }
         switch name {
         case "list_projects":
             guard let host else {
@@ -258,12 +296,12 @@ public enum StudioMCPEditEngine {
             }
 
         case "get_project_state":
-            return await withDocument(arguments: arguments, host: host, mutating: false) { doc, resolvedID in
+            return await withDocument(arguments: arguments, host: host, access: .inspect) { doc, resolvedID, _ in
                 .json(projectStateJSON(document: doc, projectID: resolvedID))
             }
 
         case "get_telemetry":
-            return await withDocument(arguments: arguments, host: host, mutating: false) { doc, resolvedID in
+            return await withDocument(arguments: arguments, host: host, access: .inspect) { doc, resolvedID, _ in
                 let detectPauses = arguments["detect_pauses"]?.boolValue ?? true
                 let minPause = arguments["min_pause_duration"]?.doubleValue ?? 0.8
                 let pauses: [ClosedRange<Double>] = detectPauses
@@ -276,9 +314,12 @@ public enum StudioMCPEditEngine {
             guard let time = arguments["time"]?.doubleValue, time.isFinite else {
                 return .text("render_frame requires a numeric 'time' parameter (seconds).", isError: true)
             }
-            let maxSide = min(max(arguments["max_side"]?.intValue ?? 960, 128), 1920)
-            return await withDocument(arguments: arguments, host: host, mutating: false) { doc, _ in
-                await renderFrame(document: doc, at: time, maxSide: maxSide)
+            guard let requestedSide = (arguments["max_side"] ?? .int(960)).intValue else {
+                return .text("max_side must be an integer.", isError: true)
+            }
+            let maxSide = min(max(requestedSide, 128), 1920)
+            return await withDocument(arguments: arguments, host: host, access: .render) { doc, _, snapshot in
+                await renderFrame(document: doc, at: time, maxSide: maxSide, host: host, snapshot: snapshot)
             }
 
         case "apply_edits":
@@ -286,7 +327,7 @@ public enum StudioMCPEditEngine {
                 return .text("apply_edits requires an 'operations' array.", isError: true)
             }
             let label = arguments["label"]?.stringValue ?? "AI Edit"
-            return await withDocument(arguments: arguments, host: host, mutating: true) { doc, resolvedID in
+            return await withDocument(arguments: arguments, host: host, access: .edit) { doc, resolvedID, _ in
                 let report = applyOperations(operations, label: label, to: doc)
                 return .json(.object([
                     "applied": .int(report.applied),
@@ -300,14 +341,16 @@ public enum StudioMCPEditEngine {
             let minDuration = arguments["min_duration"]?.doubleValue ?? 0.8
             let thresholdDB = arguments["threshold_db"]?.doubleValue ?? -40
             let padding = arguments["padding"]?.doubleValue ?? 0.12
-            return await withDocument(arguments: arguments, host: host, mutating: true) { doc, resolvedID in
+            return await withDocument(arguments: arguments, host: host, access: .edit) { doc, resolvedID, _ in
                 let removed = await doc.removePauses(
                     thresholdDB: thresholdDB, minimumDuration: minDuration, padding: padding
                 )
+                let unsupported = doc.isMultiClip
                 return .json(.object([
                     "removed_pauses": .int(removed),
+                    "warnings": .array(unsupported ? [.string("remove_pauses is unavailable on a clip timeline.")] : []),
                     "state": projectStateJSON(document: doc, projectID: resolvedID),
-                ]))
+                ]), isError: unsupported)
             }
 
         case "undo":
@@ -333,11 +376,12 @@ public enum StudioMCPEditEngine {
             ]))
 
         case "export_video":
-            guard let outputPath = arguments["output_path"]?.stringValue, !outputPath.isEmpty else {
-                return .text("export_video requires 'output_path'.", isError: true)
+            guard let outputPath = arguments["output_path"]?.stringValue, outputPath.hasPrefix("/"),
+                  !outputPath.contains("\0"), URL(filePath: outputPath).pathExtension.lowercased() == "mp4" else {
+                return .text("export_video requires an absolute 'output_path' ending in .mp4.", isError: true)
             }
-            return await withDocument(arguments: arguments, host: host, mutating: false) { doc, _ in
-                await exportVideo(document: doc, to: URL(filePath: outputPath))
+            return await withDocument(arguments: arguments, host: host, access: .render) { doc, _, snapshot in
+                await exportVideo(document: doc, to: URL(filePath: outputPath), host: host, snapshot: snapshot)
             }
 
         default:
@@ -347,14 +391,21 @@ public enum StudioMCPEditEngine {
 
     // MARK: Document Resolution (Live + Headless)
 
+    private typealias DocumentAction = (StudioDocument, String, StudioMCPProjectFile?) async -> MCPToolResult
+
     private static func withDocument(
         arguments: [String: MCPJSONValue],
         host: (any StudioMCPHost)?,
-        mutating: Bool,
-        body: (StudioDocument, String) async -> MCPToolResult
+        access: StudioMCPProjectFile.Access,
+        body: DocumentAction
     ) async -> MCPToolResult {
         if let projectPath = arguments["project_path"]?.stringValue, !projectPath.isEmpty {
-            return await withHeadlessDocument(at: URL(filePath: projectPath), mutating: mutating, body: body)
+            let folder = URL(filePath: projectPath)
+            // The editor may have a redaction that has not reached project.json yet.
+            if access != .inspect, let id = host?.openProjectID(at: folder) {
+                return .text("This project is open in Studio. Use project_id \(id).", isError: true)
+            }
+            return await withHeadlessDocument(at: folder, access: access, host: host, body: body)
         }
         guard let host else {
             return .text("No live OhMyShot connection. Enable Settings › Automation › Local MCP Server, or pass 'project_path' to a .omsstudio package.", isError: true)
@@ -362,16 +413,26 @@ public enum StudioMCPEditEngine {
         guard let active = host.activeDocument(projectID: arguments["project_id"]?.stringValue) else {
             return .text("No open Studio project found. Call list_projects and open_in_studio first.", isError: true)
         }
-        return await body(active.document, active.id)
+        return await body(active.document, active.id, nil)
     }
 
     private static func withHeadlessDocument(
         at url: URL,
-        mutating: Bool,
-        body: (StudioDocument, String) async -> MCPToolResult
+        access: StudioMCPProjectFile.Access,
+        host: (any StudioMCPHost)?,
+        body: DocumentAction
     ) async -> MCPToolResult {
+        let snapshot: StudioMCPProjectFile?
+        do {
+            snapshot = access == .inspect ? nil : try StudioMCPProjectFile(at: url, access: access)
+        } catch {
+            return .text("Cannot open project: \(error.localizedDescription)", isError: true)
+        }
         let fm = FileManager.default
-        let isPackage = url.pathExtension.lowercased() == StudioPackage.fileExtension
+        // A link to a package need not have the package extension. Its source.mp4 may be
+        // a separate clip, while the primary recording in a package is always movie.mp4.
+        let resolved = url.resolvingSymlinksInPath()
+        let isPackage = resolved.pathExtension.lowercased() == StudioPackage.fileExtension
         let folder: URL
         let sourceURL: URL
         let tempRoot: URL?
@@ -381,7 +442,7 @@ public enum StudioMCPEditEngine {
             let movie = staging.appending(path: "movie.mp4")
             let studio = staging.appending(path: "studio", directoryHint: .isDirectory)
             do {
-                _ = try StudioPackage.importPackage(at: url, toMovieURL: movie, studioFolder: studio)
+                _ = try StudioPackage.unpack(at: resolved, toMovieURL: movie, studioFolder: studio, forHistory: false)
             } catch {
                 try? fm.removeItem(at: staging)
                 return .text("Could not open .omsstudio package: \(error.localizedDescription)", isError: true)
@@ -390,9 +451,9 @@ public enum StudioMCPEditEngine {
             sourceURL = movie
             tempRoot = staging
         } else {
-            folder = url
-            let candidateSource = url.appending(path: "source.mp4")
-            let candidateMovie = url.appending(path: StudioPackage.movieFileName)
+            folder = resolved
+            let candidateSource = folder.appending(path: StudioPackage.historySource)
+            let candidateMovie = folder.appending(path: StudioPackage.movieFileName)
             if fm.fileExists(atPath: candidateSource.path(percentEncoded: false)) {
                 sourceURL = candidateSource
             } else if fm.fileExists(atPath: candidateMovie.path(percentEncoded: false)) {
@@ -414,7 +475,7 @@ public enum StudioMCPEditEngine {
         let asset = AVURLAsset(url: sourceURL)
         guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0,
               let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let size = try? await track.load(.naturalSize) else {
+              let size = try? await StudioVideoGeometry.displaySize(of: track) else {
             return .text("Could not read movie duration or dimensions at \(sourceURL.path(percentEncoded: false)).", isError: true)
         }
         let projectFile = folder.appending(path: StudioFiles.project)
@@ -432,20 +493,19 @@ public enum StudioMCPEditEngine {
         let document = StudioDocument(
             source: sourceURL, telemetry: telemetry, project: savedProject,
             duration: duration, recordingSize: size, folder: folder,
-            hasBeenExported: false, background: { _, _ in nil }
+            hasBeenExported: false, managesProjectFiles: false,
+            background: { name, size in
+                MediaBackdropGradient(rawValue: name)?.image(width: Int(size.width), height: Int(size.height))
+            }
         )
-        let result = await body(document, url.path(percentEncoded: false))
-
-        if mutating {
+        let before = document.project
+        let result = await body(document, url.path(percentEncoded: false), snapshot)
+        if access == .edit, let snapshot, !result.isError, document.project != before {
             do {
-                try await document.flushSave()
-                if isPackage {
-                    let projectFile = url.appending(path: StudioFiles.project)
-                    let data = try JSONEncoder().encode(document.project)
-                    try data.write(to: projectFile, options: .atomic)
-                }
+                guard host?.openProjectID(at: url) == nil else { throw StudioMCPProjectFile.Conflict.busy }
+                try snapshot.save(document.project)
             } catch {
-                return .text("Edits applied in memory, but failed to persist to disk: \(error.localizedDescription)", isError: true)
+                return .text("Could not save edits: \(error.localizedDescription)", isError: true)
             }
         }
         return result
@@ -513,11 +573,26 @@ public enum StudioMCPEditEngine {
             ])
         }
 
+        var frame: [String: MCPJSONValue] = [
+            "aspect": .string(project.aspect.rawValue),
+            "padding": .double(project.padding),
+            "corner_radius": .double(project.cornerRadius),
+            "shadow": .double(project.shadow),
+            "fps": .int(project.resolvedFramesPerSecond),
+        ]
+        switch project.background {
+        case .gradient(let name): frame["background_gradient"] = .string(name)
+        case .color(let r, let g, let b):
+            frame["background_color"] = .object(["r": .double(r), "g": .double(g), "b": .double(b)])
+        case .picture: frame["background_picture"] = .bool(true)
+        case .blur: frame["background_blur"] = .bool(true)
+        }
+
         return .object([
             "project_id": .string(projectID),
             "recording_duration": .double(document.duration),
             "timeline_duration": .double(document.timelineDuration),
-            "movie_duration": .double(document.composition?.duration ?? document.movieTime(document.duration)),
+            "movie_duration": .double(document.movieDuration),
             "is_multi_clip": .bool(document.isMultiClip),
             "canvas": .object([
                 "width": .int(Int(layout.canvas.width)),
@@ -534,12 +609,15 @@ public enum StudioMCPEditEngine {
                 "shows_cursor": .bool(project.showsCursor),
                 "shows_clicks": .bool(project.cursor.showsClicks),
             ]),
-            "frame": .object([
-                "aspect": .string(project.aspect.rawValue),
-                "padding": .double(project.padding),
-                "corner_radius": .double(project.cornerRadius),
-                "shadow": .double(project.shadow),
-                "fps": .int(project.resolvedFramesPerSecond),
+            "frame": .object(frame),
+            "color": .object([
+                "enabled": .bool(project.colorAdjustments.isColorEnabled),
+                "brightness": .double(project.colorAdjustments.brightness),
+                "contrast": .double(project.colorAdjustments.contrast),
+                "saturation": .double(project.colorAdjustments.saturation),
+                "hue_shift": .double(project.colorAdjustments.hueShift),
+                "filter": .string(project.colorAdjustments.filter.rawValue),
+                "filter_strength": .double(project.colorAdjustments.filterStrength),
             ]),
             "audio": .object([
                 "master_muted": .bool(project.audio.master.isMuted),
@@ -606,13 +684,26 @@ public enum StudioMCPEditEngine {
 
     private static func applyOperations(_ operations: [MCPJSONValue], label: String, to document: StudioDocument) -> BatchReport {
         var report = BatchReport()
+        let selection = document.selection
         document.performBatchEdit(named: label) {
             for (index, raw) in operations.enumerated() {
                 guard let op = raw["op"]?.stringValue else {
                     report.warnings.append("Operation #\(index) missing 'op'")
                     continue
                 }
+                let before = document.project
+                let warnings = report.warnings.count
                 applySingleOperation(op: op, raw: raw, to: document, report: &report)
+                if document.project != before {
+                    report.applied += 1
+                } else if report.warnings.count == warnings {
+                    report.warnings.append("Operation #\(index) (\(op)) made no change. Check the arguments and current values.")
+                }
+            }
+            // Interactive commands select the new item. Automation leaves the user's selection alone when it still exists.
+            if document.selection != selection {
+                document.selection = selection
+                if document.selectionIsGone { document.selection = .none }
             }
         }
         return report
@@ -624,21 +715,32 @@ public enum StudioMCPEditEngine {
         to document: StudioDocument,
         report: inout BatchReport
     ) {
+        if document.isMultiClip, ["add_cut", "restore_cut", "add_speed", "remove_speed", "add_freeze_frame", "remove_freeze_frame"].contains(op) {
+            report.warnings.append("\(op) is unavailable on a clip timeline.")
+            return
+        }
+        if raw.objectValue?.values.contains(where: { $0.doubleValue?.isFinite == false }) == true {
+            report.warnings.append("\(op) requires finite numbers.")
+            return
+        }
         switch op {
         case "add_zoom":
-            let start = raw["start"]?.doubleValue ?? document.time
+            guard let start = raw["start"]?.doubleValue ?? document.shownPrimaryTime else {
+                report.warnings.append("add_zoom requires a primary recording time on an imported clip.")
+                return
+            }
             let end = raw["end"]?.doubleValue ?? min(document.duration, start + 2.5)
             let scale = StudioProject.clampedZoomScale(raw["scale"]?.doubleValue ?? 2.5)
             let easing = raw["easing"]?.stringValue.flatMap(StudioProject.Zoom.Easing.init(rawValue:)) ?? .smooth
             let target: StudioProject.Zoom.Spot?
-            if let tx = raw["target"]?["x"]?.doubleValue, let ty = raw["target"]?["y"]?.doubleValue {
-                target = StudioProject.Zoom.Spot(x: tx, y: ty)
+            if let tx = raw["target"]?["x"]?.doubleValue, let ty = raw["target"]?["y"]?.doubleValue, tx.isFinite, ty.isFinite {
+                target = StudioProject.Zoom.Spot(x: tx, y: ty).clamped
             } else {
                 target = nil
             }
             let clampedStart = min(max(0, start), max(0, document.duration - StudioProject.shortestZoom))
             let clampedEnd = min(document.duration, max(clampedStart + StudioProject.shortestZoom, end))
-            guard clampedEnd - clampedStart >= StudioProject.shortestZoom else {
+            guard document.duration >= StudioProject.shortestZoom else {
                 report.warnings.append("add_zoom range too short")
                 return
             }
@@ -648,7 +750,6 @@ public enum StudioMCPEditEngine {
             )
             document.project.zooms = (document.project.zooms + [zoom]).sorted { $0.start < $1.start }
             report.createdIDs.append(zoom.id.uuidString)
-            report.applied += 1
 
         case "update_zoom":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString),
@@ -657,84 +758,67 @@ public enum StudioMCPEditEngine {
                 return
             }
             var zoom = document.project.zooms[idx]
-            if let start = raw["start"]?.doubleValue { zoom.start = max(0, min(start, document.duration)) }
-            if let end = raw["end"]?.doubleValue { zoom.end = max(zoom.start + StudioProject.shortestZoom, min(end, document.duration)) }
+            if let start = raw["start"]?.doubleValue { zoom.start = start }
+            if let end = raw["end"]?.doubleValue { zoom.end = end }
             if let scale = raw["scale"]?.doubleValue { zoom.scale = StudioProject.clampedZoomScale(scale) }
             if let easing = raw["easing"]?.stringValue.flatMap(StudioProject.Zoom.Easing.init(rawValue:)) { zoom.easing = easing }
-            if let tx = raw["target"]?["x"]?.doubleValue, let ty = raw["target"]?["y"]?.doubleValue {
-                zoom.target = StudioProject.Zoom.Spot(x: tx, y: ty)
+            if let tx = raw["target"]?["x"]?.doubleValue, let ty = raw["target"]?["y"]?.doubleValue, tx.isFinite, ty.isFinite {
+                zoom.target = StudioProject.Zoom.Spot(x: tx, y: ty).clamped
             } else if raw["target"] == .null {
                 zoom.target = nil
             }
-            zoom.isAutomatic = false
-            document.project.zooms[idx] = zoom
+            guard zoom != document.project.zooms[idx] else { return }
+            document.updateZoom(uuid) { $0 = zoom }
             document.project.zooms.sort { $0.start < $1.start }
-            report.applied += 1
 
         case "remove_zoom":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString) else {
                 report.warnings.append("remove_zoom: invalid id")
                 return
             }
-            let before = document.project.zooms.count
             document.project.zooms.removeAll { $0.id == uuid }
-            if document.project.zooms.count < before { report.applied += 1 }
 
         case "clear_zooms":
-            document.project.zooms = []
-            document.project.automaticZooms = false
-            report.applied += 1
+            if document.project.automaticZooms || !document.project.zooms.isEmpty { document.clearAllZooms() }
 
         case "add_cut":
             guard let start = raw["start"]?.doubleValue, let end = raw["end"]?.doubleValue, end > start else {
                 report.warnings.append("add_cut requires start < end")
                 return
             }
-            let merged = StudioProject.normalizedCuts(document.project.cuts + [start...end], duration: document.duration)
-            let kept = document.duration - merged.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
-            if kept >= StudioProject.minimumKeptDuration {
-                document.project.cuts = merged
-                report.applied += 1
-            } else {
+            guard !document.cutWouldEmptyMovie(start...end) else {
                 report.warnings.append("add_cut rejected: would leave nothing of the movie")
+                return
             }
+            document.cut(start...end)
 
         case "restore_cut":
             guard let start = raw["start"]?.doubleValue else {
                 report.warnings.append("restore_cut requires start")
                 return
             }
-            let before = document.project.cuts.count
-            document.project.cuts.removeAll { abs($0.lowerBound - start) < 0.05 }
-            if document.project.cuts.count < before { report.applied += 1 }
-
-        case "trim_start":
-            guard let time = raw["time"]?.doubleValue else {
-                report.warnings.append("trim_start requires time")
-                return
-            }
-            if time > 0.01 {
-                let merged = StudioProject.normalizedCuts(document.project.cuts + [0...time], duration: document.duration)
-                let kept = document.duration - merged.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
-                if kept >= StudioProject.minimumKeptDuration {
-                    document.project.cuts = merged
-                    report.applied += 1
-                }
+            if let match = document.project.cuts.min(by: { abs($0.lowerBound - start) < abs($1.lowerBound - start) }),
+               abs(match.lowerBound - start) < 0.05 {
+                document.restoreCut(at: match.lowerBound)
             }
 
-        case "trim_end":
-            guard let time = raw["time"]?.doubleValue else {
-                report.warnings.append("trim_end requires time")
+        case "trim_start", "trim_end":
+            guard let time = raw["time"]?.doubleValue, (0...document.timelineDuration).contains(time) else {
+                report.warnings.append("\(op) requires a time within the timeline")
                 return
             }
-            if time < document.duration - 0.01 {
-                let merged = StudioProject.normalizedCuts(document.project.cuts + [time...document.duration], duration: document.duration)
-                let kept = document.duration - merged.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
-                if kept >= StudioProject.minimumKeptDuration {
-                    document.project.cuts = merged
-                    report.applied += 1
+            let start = op == "trim_start"
+            if let clip = start ? document.project.clips.first : document.project.clips.last {
+                let removed = (start ? time : document.timelineDuration - time) * clip.speed
+                guard StudioProject.TimelineClip.hasMinimumDuration(from: removed, to: clip.sourceDuration) else {
+                    report.warnings.append("\(op) would remove the entire edge clip. Delete the clip first.")
+                    return
                 }
+            } else if document.cutWouldEmptyMovie(start ? 0...time : time...document.duration) {
+                report.warnings.append("\(op) rejected: would leave nothing of the movie")
+                return
             }
+            if start { document.trimStart(to: time) } else { document.trimEnd(to: time) }
 
         case "add_speed":
             guard let start = raw["start"]?.doubleValue, let end = raw["end"]?.doubleValue,
@@ -744,74 +828,41 @@ public enum StudioMCPEditEngine {
             }
             let speed = StudioProject.Speed(start: start, end: end, rate: rate)
             document.project.speeds = StudioProject.normalizedSpeeds(document.project.speeds + [speed], duration: document.duration)
-            report.applied += 1
 
         case "remove_speed":
             guard let start = raw["start"]?.doubleValue else { return }
-            let before = document.project.speeds.count
-            document.project.speeds.removeAll { abs($0.start - start) < 0.05 }
-            if document.project.speeds.count < before { report.applied += 1 }
+            if let match = document.project.speeds.min(by: { abs($0.start - start) < abs($1.start - start) }),
+               abs(match.start - start) < 0.05 {
+                document.removeSpeed(at: match.start)
+            }
 
         case "split_clip":
             guard let at = raw["time"]?.doubleValue else {
                 report.warnings.append("split_clip requires time")
                 return
             }
-            let existing = document.project.clips.isEmpty
-                ? [StudioProject.TimelineClip(sourceStart: 0, sourceEnd: document.duration)]
-                : document.project.clips
-            let segments = StudioComposition.clipSegments(clips: existing, primaryDuration: document.duration)
-            for (index, segment) in segments.enumerated() where index < existing.count {
-                let segEnd = segment.movieStart + segment.duration
-                guard at > segment.movieStart + StudioProject.TimelineClip.minimumDuration,
-                      at < segEnd - StudioProject.TimelineClip.minimumDuration else { continue }
-                let clip = existing[index]
-                let splitSource = clip.sourceStart + (at - segment.movieStart) * clip.speed
-                var left = clip
-                left.sourceEnd = splitSource
-                let right = StudioProject.TimelineClip(
-                    mediaAsset: clip.mediaAsset, sourceStart: splitSource, sourceEnd: clip.sourceEnd,
-                    speed: clip.speed, isMuted: clip.isMuted, volume: clip.volume,
-                    transitionIn: .none, transitionDuration: clip.transitionDuration
-                )
-                var updated = existing
-                updated.replaceSubrange(index...index, with: [left, right])
-                document.project.clips = updated
-                report.createdIDs.append(right.id.uuidString)
-                report.applied += 1
+            guard let right = document.splitAt(at) else {
+                let issue = document.clipConversionIssue ?? "timestamp \(at) is too close to a clip edge"
+                report.warnings.append("split_clip: \(issue)")
                 return
             }
-            report.warnings.append("split_clip: timestamp \(at) is too close to clip edge")
+            report.createdIDs.append(right.uuidString)
 
         case "move_clip":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString),
-                  let delta = raw["delta"]?.intValue,
-                  let index = document.project.clips.firstIndex(where: { $0.id == uuid }) else {
+                  let delta = raw["delta"]?.intValue, document.project.clips.contains(where: { $0.id == uuid }) else {
                 report.warnings.append("move_clip requires valid id and delta")
                 return
             }
-            let dest = min(max(index + delta, 0), document.project.clips.count - 1)
-            if dest != index {
-                let item = document.project.clips.remove(at: index)
-                document.project.clips.insert(item, at: dest)
-                report.applied += 1
-            }
+            document.moveClip(uuid, by: delta)
 
         case "duplicate_clip":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString),
-                  let index = document.project.clips.firstIndex(where: { $0.id == uuid }) else {
+                  let copy = document.duplicateClip(uuid) else {
                 report.warnings.append("duplicate_clip: clip id not found")
                 return
             }
-            let src = document.project.clips[index]
-            let copy = StudioProject.TimelineClip(
-                mediaAsset: src.mediaAsset, sourceStart: src.sourceStart, sourceEnd: src.sourceEnd,
-                speed: src.speed, isMuted: src.isMuted, volume: src.volume,
-                transitionIn: .none, transitionDuration: src.transitionDuration
-            )
-            document.project.clips.insert(copy, at: index + 1)
-            report.createdIDs.append(copy.id.uuidString)
-            report.applied += 1
+            report.createdIDs.append(copy.uuidString)
 
         case "delete_clip":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString),
@@ -819,9 +870,7 @@ public enum StudioMCPEditEngine {
                 report.warnings.append("delete_clip requires valid id and more than 1 clip")
                 return
             }
-            let before = document.project.clips.count
-            document.project.clips.removeAll { $0.id == uuid }
-            if document.project.clips.count < before { report.applied += 1 }
+            document.deleteClip(uuid)
 
         case "update_clip":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString),
@@ -839,9 +888,8 @@ public enum StudioMCPEditEngine {
                 clip.transitionIn = trans
             }
             if let dur = raw["transition_duration"]?.doubleValue { clip.transitionDuration = dur }
-            if let normalized = clip.normalized(primaryDuration: document.duration) {
-                document.project.clips[index] = normalized
-                report.applied += 1
+            if clip != document.project.clips[index], let normalized = clip.normalized(primaryDuration: document.duration) {
+                document.updateClip(uuid) { $0 = normalized }
             }
 
         case "add_title":
@@ -863,7 +911,6 @@ public enum StudioMCPEditEngine {
             if let normalized = overlay.normalized(duration: document.timelineDuration) {
                 document.project.textOverlays = (document.project.textOverlays + [normalized]).sorted { $0.start < $1.start }
                 report.createdIDs.append(normalized.id.uuidString)
-                report.applied += 1
             }
 
         case "update_title":
@@ -881,16 +928,11 @@ public enum StudioMCPEditEngine {
             if let f = raw["font_size"]?.doubleValue { overlay.fontSize = f }
             if let st = raw["style"]?.stringValue.flatMap(StudioProject.TextOverlay.Style.init(rawValue:)) { overlay.style = st }
             if let fade = raw["fade_duration"]?.doubleValue { overlay.fadeDuration = fade }
-            if let normalized = overlay.normalized(duration: document.timelineDuration) {
-                document.project.textOverlays[idx] = normalized
-                report.applied += 1
-            }
+            document.updateTextOverlay(overlay)
 
         case "remove_title":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString) else { return }
-            let before = document.project.textOverlays.count
-            document.project.textOverlays.removeAll { $0.id == uuid }
-            if document.project.textOverlays.count < before { report.applied += 1 }
+            document.removeTextOverlay(uuid)
 
         case "add_freeze_frame":
             let at = raw["at"]?.doubleValue ?? document.time
@@ -899,60 +941,72 @@ public enum StudioMCPEditEngine {
             if let normalized = freeze.normalized(recordingDuration: document.duration) {
                 document.project.freezeFrames = (document.project.freezeFrames + [normalized]).sorted { $0.at < $1.at }
                 report.createdIDs.append(normalized.id.uuidString)
-                report.applied += 1
             }
 
         case "remove_freeze_frame":
             guard let idString = raw["id"]?.stringValue, let uuid = UUID(uuidString: idString) else { return }
-            let before = document.project.freezeFrames.count
-            document.project.freezeFrames.removeAll { $0.id == uuid }
-            if document.project.freezeFrames.count < before { report.applied += 1 }
+            document.removeFreezeFrame(uuid)
 
         case "set_camera_options":
-            if let v = raw["automatic_zooms"]?.boolValue { document.project.automaticZooms = v }
-            if let v = raw["click_zoom_scale"]?.doubleValue { document.project.clickZoomScale = StudioProject.clampedZoomScale(v) }
-            if let v = raw["zooms_on_single_click"]?.boolValue { document.project.zoomsOnSingleClick = v }
-            if let v = raw["follow_mouse"]?.boolValue { document.project.followMouse = v }
-            if let v = raw["follow_zoom_scale"]?.doubleValue { document.project.followZoomScale = StudioProject.clampedZoomScale(v) }
-            if let v = raw["sharp_text_zoom"]?.boolValue { document.project.sharpTextZoom = v }
-            if let v = raw["motion_blur"]?.boolValue { document.project.motionBlur = v }
-            if let v = raw["shows_cursor"]?.boolValue { document.project.showsCursor = v }
-            if let v = raw["shows_clicks"]?.boolValue { document.project.cursor.showsClicks = v }
-            report.applied += 1
+            var changed = document.project
+            if let v = raw["automatic_zooms"]?.boolValue { changed.automaticZooms = v }
+            if let v = raw["click_zoom_scale"]?.doubleValue { changed.clickZoomScale = StudioProject.clampedZoomScale(v) }
+            if let v = raw["zooms_on_single_click"]?.boolValue { changed.zoomsOnSingleClick = v }
+            if let v = raw["follow_mouse"]?.boolValue { changed.followMouse = v }
+            if let v = raw["follow_zoom_scale"]?.doubleValue { changed.followZoomScale = StudioProject.clampedZoomScale(v) }
+            if let v = raw["sharp_text_zoom"]?.boolValue { changed.sharpTextZoom = v }
+            if let v = raw["motion_blur"]?.boolValue { changed.motionBlur = v }
+            if let v = raw["shows_cursor"]?.boolValue { changed.showsCursor = v }
+            if let v = raw["shows_clicks"]?.boolValue { changed.cursor.showsClicks = v }
+            if changed.automaticZooms != document.project.automaticZooms || changed.autoZoomOptions != document.project.autoZoomOptions
+                || (raw["automatic_zooms"]?.boolValue == false && changed.zooms.contains(where: \.isAutomatic)) {
+                document.refreshAutomaticZooms(in: &changed)
+            }
+            document.project = changed
 
         case "set_frame":
+            if let fps = raw["fps"], fps.intValue == nil {
+                report.warnings.append("set_frame requires integer fps")
+                return
+            }
+            var changed = document.project
             if let rawAspect = raw["aspect"]?.stringValue, let aspect = StudioProject.Aspect(rawValue: rawAspect) {
-                document.project.aspect = aspect
+                changed.aspect = aspect
             }
-            if let padding = raw["padding"]?.doubleValue { document.project.padding = min(max(padding, 0), 0.25) }
-            if let radius = raw["corner_radius"]?.doubleValue { document.project.cornerRadius = min(max(radius, 0), 40) }
-            if let shadow = raw["shadow"]?.doubleValue { document.project.shadow = min(max(shadow, 0), 1) }
-            if let fps = raw["fps"]?.intValue { document.project.framesPerSecond = fps }
-            if let bg = raw["background_gradient"]?.stringValue { document.project.background = .gradient(bg) }
+            if let padding = raw["padding"]?.doubleValue { changed.padding = min(max(padding, 0), 0.25) }
+            if let radius = raw["corner_radius"]?.doubleValue { changed.cornerRadius = min(max(radius, 0), 40) }
+            if let shadow = raw["shadow"]?.doubleValue { changed.shadow = min(max(shadow, 0), 1) }
+            if let fps = raw["fps"]?.intValue { changed.framesPerSecond = fps }
+            if let bg = raw["background_gradient"]?.stringValue, MediaBackdropGradient(rawValue: bg) != nil {
+                changed.background = .gradient(bg)
+            }
             if let rgb = raw["background_color"]?.objectValue,
-               let r = rgb["r"]?.doubleValue, let g = rgb["g"]?.doubleValue, let b = rgb["b"]?.doubleValue {
-                document.project.background = .color(red: r, green: g, blue: b)
+               let r = rgb["r"]?.doubleValue, let g = rgb["g"]?.doubleValue, let b = rgb["b"]?.doubleValue,
+               r.isFinite, g.isFinite, b.isFinite {
+                changed.background = .color(red: min(max(r, 0), 1), green: min(max(g, 0), 1), blue: min(max(b, 0), 1))
             }
-            report.applied += 1
+            document.project = changed
 
         case "set_audio":
-            if let muted = raw["master_muted"]?.boolValue { document.project.audio.master.isMuted = muted }
-            if let vol = raw["master_volume"]?.doubleValue { document.project.audio.master.volume = min(max(vol, 0), 1) }
-            if let fadeIn = raw["fade_in"]?.doubleValue { document.project.audio.fadeIn = min(max(fadeIn, 0), 3) }
-            if let fadeOut = raw["fade_out"]?.doubleValue { document.project.audio.fadeOut = min(max(fadeOut, 0), 3) }
-            report.applied += 1
+            var audio = document.project.audio
+            if let muted = raw["master_muted"]?.boolValue { audio.master.isMuted = muted }
+            if let vol = raw["master_volume"]?.doubleValue { audio.master.volume = min(max(vol, 0), 1) }
+            if let fadeIn = raw["fade_in"]?.doubleValue { audio.fadeIn = StudioProject.Audio.clampedFade(fadeIn) }
+            if let fadeOut = raw["fade_out"]?.doubleValue { audio.fadeOut = StudioProject.Audio.clampedFade(fadeOut) }
+            document.project.audio = audio
 
         case "set_color":
-            var color = document.project.colorAdjustments
-            if let v = raw["enabled"]?.boolValue { color.isColorEnabled = v }
-            if let v = raw["brightness"]?.doubleValue { color.brightness = v; color.isColorEnabled = true }
-            if let v = raw["contrast"]?.doubleValue { color.contrast = v; color.isColorEnabled = true }
-            if let v = raw["saturation"]?.doubleValue { color.saturation = v; color.isColorEnabled = true }
-            if let v = raw["hue_shift"]?.doubleValue { color.hueShift = v; color.isColorEnabled = true }
-            if let f = raw["filter"]?.stringValue.flatMap(MediaImageFilter.init(rawValue:)) { color.filter = f }
-            if let s = raw["filter_strength"]?.doubleValue { color.filterStrength = s }
-            document.project.colorAdjustments = color
-            report.applied += 1
+            let color = document.project.colorAdjustments
+            let changesSlider = ["brightness", "contrast", "saturation", "hue_shift"].contains { raw[$0]?.doubleValue != nil }
+            document.project.colorAdjustments = MediaColorAdjustments(
+                isColorEnabled: raw["enabled"]?.boolValue ?? (changesSlider || color.isColorEnabled),
+                brightness: raw["brightness"]?.doubleValue ?? color.brightness,
+                contrast: raw["contrast"]?.doubleValue ?? color.contrast,
+                saturation: raw["saturation"]?.doubleValue ?? color.saturation,
+                hueShift: raw["hue_shift"]?.doubleValue ?? color.hueShift,
+                filter: raw["filter"]?.stringValue.flatMap(MediaImageFilter.init(rawValue:)) ?? color.filter,
+                filterStrength: raw["filter_strength"]?.doubleValue ?? color.filterStrength
+            )
 
         default:
             report.warnings.append("Unsupported operation '\(op)'")
@@ -961,7 +1015,9 @@ public enum StudioMCPEditEngine {
 
     // MARK: Frame Rendering & Video Export
 
-    private static func renderFrame(document: StudioDocument, at time: Double, maxSide: Int) async -> MCPToolResult {
+    private static func renderFrame(
+        document: StudioDocument, at time: Double, maxSide: Int, host: (any StudioMCPHost)?, snapshot: StudioMCPProjectFile?
+    ) async -> MCPToolResult {
         guard !document.project.requiresRedactionReview else { return .text(StudioProject.redactionDeliveryMessage, isError: true) }
         do {
             let composition = try await document.makeExportComposition()
@@ -972,19 +1028,38 @@ public enum StudioMCPEditEngine {
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.02, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.02, preferredTimescale: 600)
             generator.maximumSize = CGSize(width: maxSide, height: maxSide)
-            let cgImage = try await generator.image(at: CMTime(seconds: clamped, preferredTimescale: 600)).image
-            guard document.project.canDeliverMovie(exportedProject: composition.renderer.project) else {
-                throw StudioRedactionReviewRequired()
-            }
+            let (cgImage, actualTime) = try await generator.image(at: CMTime(seconds: clamped, preferredTimescale: 600))
+            try document.validateMCPDelivery(of: composition.renderer.project, host: host, snapshot: snapshot)
             guard let pngData = encodePNG(cgImage) else {
                 return .text("Failed to encode rendered frame as PNG.", isError: true)
             }
-            let summary = MCPJSONValue.object([
-                "time": .double(clamped),
+            let movieTime = actualTime.seconds.isFinite ? actualTime.seconds : clamped
+            guard let owner = StudioComposition.segment(at: movieTime, in: composition.segments) else {
+                return .text("No source segment found for the rendered frame.", isError: true)
+            }
+            func scale(_ segment: StudioComposition.Segment) -> Double {
+                guard segment.isPrimarySource else { return 1 }
+                return composition.renderer.track.frame(at: segment.sourceTime(at: movieTime)).zoom
+            }
+            var summary: [String: MCPJSONValue] = [
+                "time": .double(movieTime),
                 "width": .int(cgImage.width),
                 "height": .int(cgImage.height),
-                "zoom_scale": .double(composition.renderer.track.frame(at: clamped).zoom),
-            ])
+                "source_time": .double(owner.sourceTime(at: movieTime)),
+                "is_primary_source": .bool(owner.isPrimarySource),
+                "zoom_scale": .double(scale(owner)),
+            ]
+            // The incoming clip owns the playhead. A dissolve also shows the outgoing frame.
+            if let previous = composition.segments.last(where: {
+                $0.movieStart < owner.movieStart && movieTime < $0.movieStart + $0.duration
+            }) {
+                summary["crossfade"] = .object([
+                    "outgoing_zoom_scale": .double(scale(previous)),
+                    "incoming_zoom_scale": .double(scale(owner)),
+                    "outgoing_source_time": .double(previous.sourceTime(at: movieTime)),
+                    "outgoing_is_primary_source": .bool(previous.isPrimarySource),
+                ])
+            }
             let summaryText = (try? JSONEncoder().encode(summary)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return MCPToolResult(content: [
                 .image(base64: pngData.base64EncodedString(), mimeType: "image/png"),
@@ -995,20 +1070,17 @@ public enum StudioMCPEditEngine {
         }
     }
 
-    private static func exportVideo(document: StudioDocument, to destination: URL) async -> MCPToolResult {
+    private static func exportVideo(
+        document: StudioDocument, to destination: URL, host: (any StudioMCPHost)?, snapshot: StudioMCPProjectFile?
+    ) async -> MCPToolResult {
         guard !document.project.requiresRedactionReview else { return .text(StudioProject.redactionDeliveryMessage, isError: true) }
         do {
+            let output = try StudioMCPExportDestination(destination, document: document, host: host, snapshot: snapshot)
             let composition = try await document.makeExportComposition()
-            // A live project can be edited or undone during the render. Keep the prior destination
-            // intact until the final review check and never overwrite the editable source.
-            try AtomicFileCopy.refuseSaving(over: document.source, at: destination)
             let temporary = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: temporary) }
             let movie = try await StudioExporter.export(composition, to: temporary)
-            guard document.project.canDeliverMovie(exportedProject: composition.renderer.project) else {
-                throw StudioRedactionReviewRequired()
-            }
-            try await AtomicFileCopy.copy(from: temporary, to: destination)
+            try await output.publish(temporary, renderedProject: composition.renderer.project)
             return .json(.object([
                 "output_path": .string(destination.path(percentEncoded: false)),
                 "pixel_width": .int(movie.pixelWidth),

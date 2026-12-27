@@ -14,26 +14,11 @@ extension QuickAccessWindowTests {
 
 extension QuickAccessWindowTests.QuickAccessResizeMoveTests {
     private func item() throws -> QuickAccessItem {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        return QuickAccessItem(
-            id: UUID(), fileURL: URL(filePath: "/tmp/resize-move.png"), thumbnail: try #require(context.makeImage()),
-            pixelWidth: 800, pixelHeight: 600, displayID: 0
-        )
-    }
-
-    private func actions() -> QuickAccessController.Actions {
-        QuickAccessController.Actions(
-            copy: { _ in true }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-            open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-            pin: { _ in true }, moveToTrash: { _ in }, closed: { _ in }
-        )
+        try QuickAccessWindowTests.inMemoryItem(fileURL: URL(filePath: "/tmp/resize-move.png"), width: 800, height: 600)
     }
 
     private func cards(of controller: QuickAccessController) -> [CaptureCardView] {
-        controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView } ?? []
+        controller.stack?.subviews.compactMap { $0 as? CaptureCardView } ?? []
     }
 
     @Test func onlyTheInnerEdgeResizesAndOnlyWhenTheStackOffersIt() throws {
@@ -54,18 +39,19 @@ extension QuickAccessWindowTests.QuickAccessResizeMoveTests {
     func draggingAnEdgeResizesEveryCardAndSettingsKeepTheWidth(corner: QuickAccessCorner) throws {
         var prefs = QuickAccessPreferences(corner: corner, size: .medium)
         var kept: [QuickAccessSize] = []
-        var actions = actions()
+        var actions = QuickAccessWindowTests.inertActions(succeeds: true)
         actions.preferences = { prefs }
         actions.resizeCards = { size in
             kept.append(size)
             prefs.size = size
         }
         let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
         defer { controller.dismissAll() }
         controller.add(try item())
         controller.add(try item())
         #expect(cards(of: controller).allSatisfy { $0.onResize != nil })
-        let panel = try #require(controller.debugPanel)
+        let panel = try #require(controller.stack?.window)
 
         // Away from the screen's edge: rightward from a left corner, leftward from a right one.
         let outward: CGFloat = corner.slidesFromLeft ? 80 : -80
@@ -83,9 +69,10 @@ extension QuickAccessWindowTests.QuickAccessResizeMoveTests {
 
     @Test func anEdgeLetGoWhereItStartedKeepsNothing() throws {
         var kept: [QuickAccessSize] = []
-        var actions = actions()
+        var actions = QuickAccessWindowTests.inertActions(succeeds: true)
         actions.resizeCards = { kept.append($0) }
         let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
         defer { controller.dismissAll() }
         controller.add(try item())
         controller.resizeCards(.began(CGPoint(x: 500, y: 300)))
@@ -97,7 +84,7 @@ extension QuickAccessWindowTests.QuickAccessResizeMoveTests {
     @Test func optionDraggingMovesTheStackAndSettingsKeepWhereItWasPut() throws {
         var prefs = QuickAccessPreferences(corner: .bottomLeft, size: .medium)
         var placed: [(QuickAccessCorner, CGSize)] = []
-        var actions = actions()
+        var actions = QuickAccessWindowTests.inertActions(succeeds: true)
         actions.preferences = { prefs }
         actions.placeCards = { corner, offset in
             placed.append((corner, offset))
@@ -105,23 +92,47 @@ extension QuickAccessWindowTests.QuickAccessResizeMoveTests {
             prefs.offset = offset
         }
         let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
         defer { controller.dismissAll() }
-        controller.add(try item())
-        let panel = try #require(controller.debugPanel)
+        let first = try item(), arriving = try item()
+        controller.add(first)
+        let panel = try #require(controller.stack?.window)
+        let screen = try #require(panel.screen)
+        let visible = screen.visibleFrame
         let start = panel.frame
+        let margin = CardStackView.margin
+        // Stay in the lower-left quadrant even on a short display. A neighboring display
+        // below can push the original panel up to keep its shadow on this screen.
+        let dx = min(200, (visible.midX - start.midX - 1).rounded(.down))
+        let dy = min(120, (visible.midY - start.midY - 1).rounded(.down))
+        let moved = start.offsetBy(dx: dx, dy: dy)
+        let pointer = CGPoint(x: start.midX, y: start.midY)
+        let drop = CGPoint(x: pointer.x + dx, y: pointer.y + dy)
 
-        controller.moveStack(.began(CGPoint(x: 400, y: 300)))
-        controller.moveStack(.changed(CGPoint(x: 600, y: 420)))
-        #expect(panel.frame.origin == CGPoint(x: start.minX + 200, y: start.minY + 120))
+        controller.moveStack(.began(pointer))
+        controller.moveStack(.changed(drop))
+        #expect(panel.frame == moved)
         // A capture arriving meanwhile waits for the stack to be put down.
-        controller.add(try item())
-        #expect(panel.frame.origin == CGPoint(x: start.minX + 200, y: start.minY + 120))
-        controller.moveStack(.ended(CGPoint(x: 600, y: 420)))
+        controller.add(arriving)
+        #expect(panel.frame == moved)
+        #expect(cards(of: controller).count == 1)
+        controller.moveStack(.ended(drop))
         #expect(placed.count == 1)
         #expect(placed.first?.0 == .bottomLeft)
-        #expect(placed.first?.1 == CGSize(width: 200, height: 120))
-        // Laid out again in the place it was put, the stack's bottom left stays where it was let go.
-        #expect(panel.frame.minX == start.minX + 200 && panel.frame.minY == start.minY + 120)
+        func distanceFromEdge(_ distance: CGFloat) -> CGFloat {
+            let offset = (distance - QuickAccessPlacement.edge).rounded()
+            return offset < QuickAccessPlacement.snap ? 0 : offset
+        }
+        let offset = CGSize(width: distanceFromEdge(moved.minX + margin - visible.minX),
+                            height: distanceFromEdge(moved.minY + margin - visible.minY))
+        #expect(placed.first?.1 == offset)
+        // The enlarged stack can run out of space above the drop point.
+        let frame = QuickAccessPlacement.panelFrame(
+            corner: .bottomLeft, visible: visible, panelWidth: moved.width,
+            panelHeight: CardStackView.height(for: [first, arriving], size: prefs.size), margin: margin, offset: offset
+        )
+        let neighbors = NSScreen.screens.filter { $0.frame != screen.frame }.map(\.frame)
+        #expect(panel.frame == QuickAccessPlacement.keepingPanelOnDisplay(frame, display: screen.frame, neighboringDisplays: neighbors))
         #expect(cards(of: controller).count == 2)
     }
 }

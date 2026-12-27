@@ -145,9 +145,7 @@ public struct LiveTranslationCache: Sendable {
     }
 }
 
-/// Renders Live Translate overlays onto a transparent bitmap so the live desktop remains visible underneath.
-/// Supports replacing original text (including vertical manga speech bubbles) or placing floating callouts beside
-/// each original text block without covering the original text.
+/// Renders a transparent bitmap with replacements (including vertical speech bubbles) or nearby callouts.
 public enum LiveTranslationOverlayRenderer {
     public enum Placement: Sendable, Equatable {
         case replace
@@ -175,9 +173,12 @@ public enum LiveTranslationOverlayRenderer {
               ) else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
-        let activeUnits = units.indices.filter { index in
-            guard let translated = translations[index], !units[index].lines.isEmpty else { return false }
-            return translated.trimmingCharacters(in: .whitespacesAndNewlines) != units[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeUnits = units.indices.compactMap { index -> (TranslationUnit, String)? in
+            let unit = units[index]
+            guard let translated = translations[index], !unit.lines.isEmpty,
+                  translated.trimmingCharacters(in: .whitespacesAndNewlines) != unit.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            else { return nil }
+            return (unit, unit.drawnText(translated))
         }
         guard !activeUnits.isEmpty else { return context.makeImage() }
 
@@ -186,15 +187,13 @@ public enum LiveTranslationOverlayRenderer {
             Pixels.reading(source) { pixels in
                 drawReplace(
                     in: context, pixels: pixels, width: width, height: height,
-                    lines: lines, units: units, activeUnits: activeUnits,
-                    translations: translations, language: language, scale: scale
+                    lines: lines, activeUnits: activeUnits, language: language, scale: scale
                 )
             }
         case .beside:
             drawBeside(
                 in: context, width: width, height: height,
-                lines: lines, units: units, activeUnits: activeUnits,
-                translations: translations, language: language, scale: scale
+                units: units, activeUnits: activeUnits, language: language, scale: scale
             )
         }
         return context.makeImage()
@@ -208,9 +207,7 @@ public enum LiveTranslationOverlayRenderer {
         width: Int,
         height: Int,
         lines: [OCRLine],
-        units: [TranslationUnit],
-        activeUnits: [Int],
-        translations: [Int: String],
+        activeUnits: [(TranslationUnit, String)],
         language: Locale.Language,
         scale: CGFloat
     ) {
@@ -224,21 +221,16 @@ public enum LiveTranslationOverlayRenderer {
         let rightToLeft = language.characterDirection == .rightToLeft
         let widens = !TranslationOverlay.isCJK(language)
         let floor = TranslationOverlay.readableFloor(for: language, scale: scale, sizes: sizes)
-        let erasedLines = Set(activeUnits.flatMap { units[$0].lines })
+        let erasedLines = Set(activeUnits.flatMap { unit, _ in unit.lines })
         let keptBoxes = lines.indices.filter { !erasedLines.contains($0) }.map { lines[$0].box }
         let words = lines.indices.filter { lines[$0].math == nil }
-        let bodySize = median((words.count < 3 ? Array(lines.indices) : words).map { sizes[$0] }) ?? (14 * scale)
+        let bodySize = TranslationOverlay.median((words.count < 3 ? Array(lines.indices) : words).map { sizes[$0] }) ?? (14 * scale)
 
         func flipped(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minX, y: CGFloat(height) - rect.maxY, width: rect.width, height: rect.height)
         }
 
-        for index in activeUnits {
-            let unit = units[index]
-            guard var text = translations[index] else { continue }
-            if unit.hasMath { text = MathText.readable(in: text) }
-            if unit.bulleted { text = Bullets.drawnMark + text }
-
+        for (unit, text) in activeUnits {
             if unit.isVertical {
                 drawVerticalReplacement(
                     unit: unit, text: text, in: context, pixels: pixels,
@@ -274,22 +266,11 @@ public enum LiveTranslationOverlayRenderer {
         in context: CGContext,
         flipped: (CGRect) -> CGRect
     ) {
-        let colors = unit.lines.map { LineColors(pixels: pixels, box: lines[$0].box) }
+        let (colors, alignment, room, below) = TranslationOverlay.measure(
+            unit, lines: lines, alignments: aligns, rightToLeft: rightToLeft, widens: widens, in: pixels
+        )
         let members = unit.lines.map { lines[$0] }
-        let memberSet = Set(unit.lines)
-        let others = lines.indices.filter { !memberSet.contains($0) }.map { lines[$0].box }
-        let alignment: TranslationOverlay.Alignment = rightToLeft ? .right
-            : unit.lines.allSatisfy({ aligns[$0] == .center }) ? .center : aligns[unit.lines[0]]
-        var room = unit.box.width
-        if alignment == .left, unit.lines.count == 1 || widens {
-            room = TranslationOverlay.clear(
-                TranslationOverlay.room(for: unit.box, beside: others, imageWidth: bounds.width),
-                beside: unit.box, of: colors[0].paper, in: pixels
-            )
-        }
-        let lastLine = lines[unit.lines[unit.lines.count - 1]].box.height
-        let below = widens ? TranslationOverlay.blankBelow(unit.box, lineHeight: lastLine, width: room, beside: others, of: colors[colors.count - 1].paper, in: pixels) : 0
-        let size = median(unit.lines.map { sizes[$0] }) ?? unit.box.height
+        let size = TranslationOverlay.median(unit.lines.map { sizes[$0] }) ?? unit.box.height
         let isHeading = unit.lines.count <= 2 && size >= bodySize * 1.3
         let minScale = floor.map { max(TranslationOverlay.minimumScale, min(1, $0 / max(size, 1))) } ?? TranslationOverlay.minimumScale
 
@@ -304,15 +285,7 @@ public enum LiveTranslationOverlayRenderer {
             context.fillPath()
         }
 
-        var box = unit.box
-        let inked = colors.compactMap(\.inkRows)
-        if let top = inked.map(\.lowerBound).min(), let bottom = inked.map(\.upperBound).max(), bottom > top {
-            box = CGRect(x: box.minX, y: top, width: box.width, height: bottom - top)
-        }
-        if alignment == .left {
-            let left = lefts[unit.lines[0]]
-            box = CGRect(x: left, y: box.minY, width: box.maxX - left, height: box.height)
-        }
+        let box = TranslationOverlay.inkBox(of: unit, colors: colors, alignment: alignment, lefts: lefts)
         let layout = TranslationOverlay.layout(
             text, box: box, room: room, members: members, size: size, bold: isHeading,
             language: language, color: colors[0].ink, minimumScale: minScale, widens: widens, below: below
@@ -321,7 +294,8 @@ public enum LiveTranslationOverlayRenderer {
         if room > unit.box.width || below > 0 {
             let expanded = CGRect(x: box.minX - 2, y: box.minY - 2, width: max(box.width, min(room, bounds.width - box.minX)) + 4, height: box.height + below + 4).intersection(bounds)
             if expanded.width > unit.box.width + 6 || expanded.height > unit.box.height + 6 {
-                let textSpan = measuredBounds(of: layout.lines, origins: layout.origins, box: box, alignment: alignment).insetBy(dx: -3, dy: -2).intersection(bounds)
+                let measured = measuredBounds(of: layout.lines, origins: layout.origins, box: box, alignment: alignment)
+                let textSpan = TranslationOverlay.erasure(of: measured, keeping: keptBoxes, padding: CGSize(width: 3, height: 2)).intersection(bounds)
                 if !textSpan.isEmpty {
                     let radius = min(4, textSpan.height * 0.25)
                     context.setFillColor(colors[0].background)
@@ -330,7 +304,7 @@ public enum LiveTranslationOverlayRenderer {
                 }
             }
         }
-        drawLines(layout.lines, origins: layout.origins, box: box, alignment: alignment, height: height, in: context)
+        TranslationOverlay.drawLines(layout.lines, origins: layout.origins, box: box, alignment: alignment, height: height, in: context)
     }
 
     private static func drawVerticalReplacement(
@@ -376,12 +350,12 @@ public enum LiveTranslationOverlayRenderer {
         let inner = patch.insetBy(dx: 5 * max(scale, 1), dy: 4 * max(scale, 1))
         guard inner.width > 4, inner.height > 4 else { return }
         let fitted = fitCenteredBlock(text, in: inner, language: language, color: colors.ink, scale: scale)
-        drawLines(fitted.lines, origins: fitted.origins, box: inner, alignment: .center, height: Int(bounds.height), in: context)
+        TranslationOverlay.drawLines(fitted.lines, origins: fitted.origins, box: inner, alignment: .center, height: Int(bounds.height), in: context)
     }
 
     // MARK: Beside Mode
 
-    /// Computes a non-overlapping adjacent callout rectangle for `source` avoiding `obstacles` (source text and prior callouts).
+    /// Tries the four sides of `source`, choosing the least overlap with source text and prior callouts if crowded.
     public static func placeCallout(
         size: CGSize,
         beside source: CGRect,
@@ -419,38 +393,39 @@ public enum LiveTranslationOverlayRenderer {
         in context: CGContext,
         width: Int,
         height: Int,
-        lines: [OCRLine],
         units: [TranslationUnit],
-        activeUnits: [Int],
-        translations: [Int: String],
+        activeUnits: [(TranslationUnit, String)],
         language: Locale.Language,
         scale: CGFloat
     ) {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let s = max(scale, 1)
-        let padX = 10 * s
-        let padY = 7 * s
         let gap = 8 * s
         let fontSize = (TranslationOverlay.isCJK(language) ? 13.5 : 13.0) * s
         let font = TranslationOverlay.font(size: fontSize, bold: false, language: language)
+        let pitch = linePitch(for: font)
+        // Leave a margin around the card. Tight subtitle strips can spare less padding, but need a full line.
+        let cardWidth = bounds.width - 8 * s, cardHeight = bounds.height - 8 * s
+        guard cardWidth >= fontSize + 2 * s, cardHeight >= ceil(pitch) + 2 * s else { return }
+        let padX = min(10 * s, (cardWidth - fontSize) / 2)
+        let padY = min(7 * s, (cardHeight - ceil(pitch)) / 2)
+        let fitting = Int((cardHeight - padY * 2) / pitch)
         let ink = CGColor(gray: 0.98, alpha: 1)
         let fill = CGColor(srgbRed: 0.09, green: 0.09, blue: 0.11, alpha: 0.88)
         let stroke = CGColor(gray: 1, alpha: 0.18)
 
         var obstacles = units.map(\.box)
 
-        for index in activeUnits {
-            let unit = units[index]
-            guard var text = translations[index] else { continue }
-            if unit.hasMath { text = MathText.readable(in: text) }
-            if unit.bulleted { text = Bullets.drawnMark + text }
-
-            let maxTextWidth = min(max(unit.box.width * 1.35, 220 * s), max(160 * s, bounds.width * 0.42))
-            let (ctLines, textSize, pitch) = typesetBlock(text, font: font, maxWidth: maxTextWidth, color: ink)
+        for (unit, text) in activeUnits {
+            let preferred = min(max(unit.box.width * 1.35, 220 * s), max(160 * s, bounds.width * 0.42))
+            let maxWidth = min(cardWidth - padX * 2, preferred)
+            let lines = TranslationOverlay.typeset(text, font: font, width: maxWidth, color: ink)
+            let ctLines = TranslationOverlay.fittingLines(lines, count: fitting, text: text, font: font, width: maxWidth, color: ink)
             guard !ctLines.isEmpty else { continue }
+            let measured = ctLines.reduce(CGFloat.zero) { max($0, CGFloat(CTLineGetTypographicBounds($1, nil, nil, nil))) }
             let cardSize = CGSize(
-                width: min(bounds.width - 8 * s, ceil(textSize.width) + padX * 2),
-                height: min(bounds.height - 8 * s, ceil(textSize.height) + padY * 2)
+                width: min(cardWidth, ceil(min(measured, maxWidth)) + padX * 2),
+                height: ceil(CGFloat(ctLines.count) * pitch) + padY * 2
             )
             let rect = placeCallout(size: cardSize, beside: unit.box, avoiding: obstacles, in: bounds, gap: gap)
             obstacles.append(rect)
@@ -474,9 +449,14 @@ public enum LiveTranslationOverlayRenderer {
             context.restoreGState()
 
             let inner = rect.insetBy(dx: padX, dy: padY)
-            let origins = baselineOrigins(for: ctLines, in: inner, pitch: pitch)
+            let origins = TranslationOverlay.baselineOrigins(for: ctLines, in: inner, pitch: pitch)
             let alignment: TranslationOverlay.Alignment = language.characterDirection == .rightToLeft ? .right : .left
-            drawLines(ctLines, origins: origins, box: inner, alignment: alignment, height: height, in: context)
+            // A fallback font can have glyphs wider than their typographic advance.
+            context.saveGState()
+            context.addPath(path)
+            context.clip()
+            TranslationOverlay.drawLines(ctLines, origins: origins, box: inner, alignment: alignment, height: height, in: context)
+            context.restoreGState()
         }
     }
 
@@ -486,95 +466,24 @@ public enum LiveTranslationOverlayRenderer {
         _ text: String, in rect: CGRect, language: Locale.Language, color: CGColor, scale: CGFloat
     ) -> (lines: [CTLine], origins: [CGPoint]) {
         let s = max(scale, 1)
-        let maxSize = min(max(rect.width * 0.22, 13 * s), 20 * s)
+        var size = min(max(rect.width * 0.22, 13 * s), 20 * s)
         let minSize = (TranslationOverlay.isCJK(language) ? 10.5 : 10.0) * s
-        var chosenSize = maxSize
-        var chosenLines: [CTLine] = []
-        var chosenPitch: CGFloat = maxSize * 1.25
-
-        while chosenSize >= minSize {
-            let font = TranslationOverlay.font(size: chosenSize, bold: false, language: language)
-            let (lines, measured, pitch) = typesetBlock(text, font: font, maxWidth: rect.width, color: color)
-            chosenLines = lines
-            chosenPitch = pitch
-            if measured.height <= rect.height + 1 {
-                break
+        while true {
+            let font = TranslationOverlay.font(size: size, bold: false, language: language)
+            let lines = TranslationOverlay.typeset(text, font: font, width: rect.width, color: color)
+            let pitch = linePitch(for: font)
+            let fitting = Int(rect.height / pitch)
+            if lines.count <= fitting || size <= minSize {
+                let visible = TranslationOverlay.fittingLines(lines, count: max(1, fitting), text: text, font: font, width: rect.width, color: color)
+                return (visible, TranslationOverlay.baselineOrigins(for: visible, in: rect, pitch: pitch))
             }
-            chosenSize -= 1 * s
+            size = max(minSize, size - s)
         }
-
-        let maxVisible = max(1, Int(floor(rect.height / max(chosenPitch, 1))))
-        if chosenLines.count > maxVisible {
-            let font = TranslationOverlay.font(size: max(chosenSize, minSize), bold: false, language: language)
-            let range = CTLineGetStringRange(chosenLines[maxVisible - 1])
-            let rest = (text as NSString).substring(from: range.location)
-            let full = CTLineCreateWithAttributedString(attributed(rest, font: font, color: color))
-            let ellipsis = CTLineCreateWithAttributedString(attributed("…", font: font, color: color))
-            chosenLines = Array(chosenLines.prefix(maxVisible - 1))
-                + [CTLineCreateTruncatedLine(full, Double(rect.width), .end, ellipsis) ?? full]
-        }
-        let origins = baselineOrigins(for: chosenLines, in: rect, pitch: chosenPitch)
-        return (chosenLines, origins)
     }
 
-    private static func typesetBlock(
-        _ text: String, font: CTFont, maxWidth: CGFloat, color: CGColor
-    ) -> (lines: [CTLine], size: CGSize, pitch: CGFloat) {
-        let attr = attributed(text, font: font, color: color)
-        let framesetter = CTFramesetterCreateWithAttributedString(attr)
-        let width = max(maxWidth, CTFontGetSize(font))
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
-        let lines = (CTFrameGetLines(frame) as? [CTLine]) ?? []
+    private static func linePitch(for font: CTFont) -> CGFloat {
         let lineHeight = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
-        let pitch = max(lineHeight * 1.18, CTFontGetSize(font) * 1.2)
-        var maxLineWidth: CGFloat = 0
-        for line in lines {
-            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            if w > maxLineWidth { maxLineWidth = w }
-        }
-        let totalHeight = CGFloat(lines.count) * pitch
-        return (lines, CGSize(width: min(maxLineWidth, width), height: totalHeight), pitch)
-    }
-
-    private static func baselineOrigins(for lines: [CTLine], in box: CGRect, pitch: CGFloat) -> [CGPoint] {
-        let totalHeight = CGFloat(lines.count) * pitch
-        let top = box.midY - totalHeight / 2
-        return lines.indices.map { index in
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            CTLineGetTypographicBounds(lines[index], &ascent, &descent, &leading)
-            let slotMiddle = top + pitch * (CGFloat(index) + 0.5)
-            return CGPoint(x: box.minX, y: slotMiddle + (ascent - descent) / 2)
-        }
-    }
-
-    private static func drawLines(
-        _ lines: [CTLine],
-        origins: [CGPoint],
-        box: CGRect,
-        alignment: TranslationOverlay.Alignment,
-        height: Int,
-        in context: CGContext
-    ) {
-        context.saveGState()
-        context.textMatrix = .identity
-        for (line, origin) in zip(lines, origins) {
-            let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-            let x: CGFloat = if ink.isNull || ink.isEmpty {
-                origin.x
-            } else {
-                switch alignment {
-                case .left: box.minX - ink.minX
-                case .center: box.midX - ink.midX
-                case .right: box.maxX - ink.maxX
-                }
-            }
-            context.textPosition = CGPoint(x: x, y: CGFloat(height) - origin.y)
-            CTLineDraw(line, context)
-        }
-        context.restoreGState()
+        return max(lineHeight * 1.18, CTFontGetSize(font) * 1.2)
     }
 
     private static func measuredBounds(
@@ -596,13 +505,6 @@ public enum LiveTranslationOverlayRenderer {
         return result.isNull ? .zero : result
     }
 
-    private static func attributed(_ text: String, font: CTFont, color: CGColor) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
-        ])
-    }
-
     private static func clamped(_ rect: CGRect, inside bounds: CGRect, margin: CGFloat) -> CGRect {
         let minX = bounds.minX + margin
         let maxX = max(minX, bounds.maxX - margin - rect.width)
@@ -622,10 +524,5 @@ public enum LiveTranslationOverlayRenderer {
             guard !intersection.isNull, !intersection.isEmpty else { return total }
             return total + intersection.width * intersection.height
         }
-    }
-
-    private static func median(_ values: [CGFloat]) -> CGFloat? {
-        guard !values.isEmpty else { return nil }
-        return values.sorted()[values.count / 2]
     }
 }

@@ -110,7 +110,7 @@ nonisolated public struct StudioTrack: Sendable {
         var lastMove = -Double.infinity
         var lastRaw: (x: Double, y: Double)?
         var activityPosition: (x: Double, y: Double)?
-        var cursor = Self.pointer(at: 0, in: samples, index: &index)
+        var cursor = (x: 0.0, y: 0.0)
         var cursorVelocity = (x: 0.0, y: 0.0)
         var pointerVelocity = (x: 0.0, y: 0.0)
         var opacity = 1.0
@@ -152,10 +152,9 @@ nonisolated public struct StudioTrack: Sendable {
                 Self.spring(&cursor.x, &cursorVelocity.x, toward: raw.x, omega: omega, step: step)
                 Self.spring(&cursor.y, &cursorVelocity.y, toward: raw.y, omega: omega, step: step)
             } else {
-                cursor = (raw.x, raw.y, raw.cursor)
+                cursor = (raw.x, raw.y)
                 cursorVelocity = clicked ? rawVelocity : (0, 0)
             }
-            cursor.cursor = raw.cursor
             // Into the next click, the cursor drawn closes on the pointer.
             var drawn = (x: cursor.x, y: cursor.y)
             if smoothed, clickIndex < clicks.count, clicks[clickIndex].time - time < Self.clickApproach {
@@ -195,7 +194,7 @@ nonisolated public struct StudioTrack: Sendable {
             steady.append(project.followMouse ? (activeZooms.isEmpty || zoomSteady) : zoomSteady)
             frames.append(Frame(
                 zoom: zoomLevel, centerX: width / 2, centerY: height / 2, cursorX: drawn.x, cursorY: drawn.y,
-                cursor: cursor.cursor, cursorOpacity: opacity
+                cursor: raw.cursor, cursorOpacity: opacity
             ))
         }
         try StudioFraming.place(
@@ -211,12 +210,9 @@ nonisolated public struct StudioTrack: Sendable {
     /// point it zooms about stays put between samples too, where the shutter's exposures fall, and what it shows
     /// stays inside the recording.
     public func frame(at time: Double) -> Frame {
-        guard let last = frames.last else {
-            return Frame(zoom: 1, centerX: width / 2, centerY: height / 2, cursorX: 0, cursorY: 0, cursor: 0, cursorOpacity: 0)
-        }
         let position = min(max(time * rate, 0), Double(frames.count - 1))
         let lower = Int(position.rounded(.down))
-        guard lower < frames.count - 1 else { return last }
+        guard lower < frames.count - 1 else { return frames[lower] }
         let a = frames[lower], b = frames[lower + 1]
         let t = position - Double(lower)
         func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * t }
@@ -230,14 +226,20 @@ nonisolated public struct StudioTrack: Sendable {
 
     // MARK: Private
 
+    /// Index after the last timestamp at or before `time`.
+    static func upperBound<T>(_ values: [T], at time: Double, by timestamp: (T) -> Double) -> Int {
+        var low = 0, high = values.count
+        while low < high {
+            let middle = (low + high) / 2
+            if timestamp(values[middle]) <= time { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
     /// Split the interpolation interval at actual click times. This keeps arbitrary seeks continuous on
     /// both sides of every anchor, without changing the fixed-rate storage used by the camera.
     private func anchoredCursor(at time: Double, lower: Int, a: Frame, b: Frame) -> (x: Double, y: Double) {
-        var low = 0, high = clickAnchors.count
-        while low < high {
-            let middle = (low + high) / 2
-            if clickAnchors[middle].time <= time { low = middle + 1 } else { high = middle }
-        }
+        let low = Self.upperBound(clickAnchors, at: time, by: { $0.time })
         var left = (time: Double(lower) / rate, x: a.cursorX, y: a.cursorY)
         var right = (time: Double(lower + 1) / rate, x: b.cursorX, y: b.cursorY)
         if low > 0, clickAnchors[low - 1].time >= left.time {

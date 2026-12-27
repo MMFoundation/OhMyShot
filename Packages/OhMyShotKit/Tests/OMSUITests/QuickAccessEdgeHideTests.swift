@@ -14,22 +14,11 @@ extension QuickAccessWindowTests {
 
 extension QuickAccessWindowTests.QuickAccessEdgeHideTests {
     private func item() throws -> QuickAccessItem {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        return QuickAccessItem(
-            id: UUID(), fileURL: URL(filePath: "/tmp/edge-hide.png"), thumbnail: try #require(context.makeImage()),
-            pixelWidth: 800, pixelHeight: 600, displayID: 0
-        )
+        try QuickAccessWindowTests.inMemoryItem(fileURL: URL(filePath: "/tmp/edge-hide.png"), width: 800, height: 600)
     }
 
     private func actions(preferences: @escaping () -> QuickAccessPreferences) -> QuickAccessController.Actions {
-        var actions = QuickAccessController.Actions(
-            copy: { _ in true }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-            open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-            pin: { _ in true }, moveToTrash: { _ in }, closed: { _ in }
-        )
+        var actions = QuickAccessWindowTests.inertActions(succeeds: true)
         actions.preferences = preferences
         return actions
     }
@@ -102,7 +91,7 @@ extension QuickAccessWindowTests.QuickAccessEdgeHideTests {
         defer { controller.dismissAll() }
 
         controller.add(try item())
-        let panel = try #require(controller.debugPanel)
+        let panel = try #require(controller.stack?.window)
         let fullWidth = panel.frame.width
         #expect(!controller.isTuckedAtEdge)
 

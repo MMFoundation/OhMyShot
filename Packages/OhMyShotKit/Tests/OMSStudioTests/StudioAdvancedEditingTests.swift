@@ -1,11 +1,8 @@
 import AVFoundation
 import CoreGraphics
 import CoreImage
-import CoreMedia
 import Foundation
-import ImageIO
 import Testing
-import UniformTypeIdentifiers
 @_spi(StudioUI) @testable import OMSStudio
 @testable import OMSStudioUI
 
@@ -32,8 +29,8 @@ struct StudioAdvancedEditingTests {
             tracks: track, segments: speedOnly, duration: speedDuration, audio: StudioProject.Audio(master: .init(volume: 0.8))
         ))
         let scaledParams = try #require(scaledMix.inputParameters.first)
-        #expect(abs((Self.volumeAt(2.0, in: scaledParams) ?? -1) - 0.8) < 0.01)
-        #expect(abs((Self.volumeAt(3.0, in: scaledParams) ?? -1) - 0.8) < 0.01)
+        #expect(abs((StudioProductivityTests.volumeAt(2.0, in: scaledParams) ?? -1) - 0.8) < 0.01)
+        #expect(abs((StudioProductivityTests.volumeAt(3.0, in: scaledParams) ?? -1) - 0.8) < 0.01)
 
         // Mix of a cut (2...3) and a speed stretch (3...5 at 2×): cut seam at movie 2.0 dips to 0, speed seam at 3.0 stays 1.0.
         let mixed = StudioComposition.keptSegments(duration: 6.0, cuts: [2.0...3.0], speeds: [.init(start: 3.0, end: 5.0, rate: 2.0)])
@@ -42,81 +39,68 @@ struct StudioAdvancedEditingTests {
             tracks: track, segments: mixed, duration: mixedDuration, audio: StudioProject.Audio()
         ))
         let mixedParams = try #require(mixedAudio.inputParameters.first)
-        #expect(abs((Self.volumeAt(2.0, in: mixedParams) ?? -1) - 0.0) < 0.02)
-        #expect(abs((Self.volumeAt(3.0, in: mixedParams) ?? -1) - 1.0) < 0.01)
+        #expect(abs((StudioProductivityTests.volumeAt(2.0, in: mixedParams) ?? -1) - 0.0) < 0.02)
+        #expect(abs((StudioProductivityTests.volumeAt(3.0, in: mixedParams) ?? -1) - 1.0) < 0.01)
     }
 
-    @Test func documentSpeedEditingMoveResizeUndoNavigationAndTimelineLaneHit() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioSpeedDoc-\(UUID())")
+    private func speedDocument(in folder: URL, byteCount: Int) throws -> (StudioDocument, UndoManager) {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appending(path: "source.mp4")
-        try Data(count: 10_000_000).write(to: source)
+        try Data(count: byteCount).write(to: source)
         let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
         let document = StudioDocument(
             source: source, telemetry: telemetry, project: StudioProject(), duration: 10,
             recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
         )
+        return (document, document.installUndoManager())
+    }
+
+    @Test func documentSpeedEditingMoveResizeUndoNavigationAndTimelineLaneHit() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioSpeedDoc-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (document, undo) = try speedDocument(in: folder, byteCount: 10_000_000)
         defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
 
         let baselineBytes = try #require(document.estimatedMovieByteCount)
 
         // Add Speed at playhead 2.0 -> 2.0...4.0 at 2×.
         document.time = 2.0
         #expect(document.canAddSpeed)
-        undo.beginUndoGrouping()
-        document.addSpeed(rate: 2.0)
-        undo.endUndoGrouping()
+        undo.step { document.addSpeed(rate: 2.0) }
         #expect(document.selectedSpeed == 2.0)
-        #expect(document.project.speeds.count == 1)
-        #expect(document.project.speeds[0] == .init(start: 2.0, end: 4.0, rate: 2.0))
+        #expect(document.project.speeds == [.init(start: 2.0, end: 4.0, rate: 2.0)])
         #expect(undo.undoActionName == "Add Speed")
         // Shorter movie duration reduces estimated bytes.
         #expect(try #require(document.estimatedMovieByteCount) < baselineBytes)
 
         // Change rate to 0.5× -> longer movie duration increases estimated bytes.
-        undo.beginUndoGrouping()
-        document.setSpeed(0.5)
-        undo.endUndoGrouping()
-        #expect(document.project.speeds[0].rate == 0.5)
+        undo.step { document.setSpeed(0.5) }
+        #expect(document.project.speeds.first?.rate == 0.5)
         #expect(undo.undoActionName == "Change Speed")
         #expect(try #require(document.estimatedMovieByteCount) > baselineBytes)
 
         // Add second stretch inside first -> placed right after it (4.0...6.0), non-overlapping.
         document.time = 2.5
-        undo.beginUndoGrouping()
-        document.addSpeed(rate: 4.0)
-        undo.endUndoGrouping()
+        undo.step { document.addSpeed(rate: 4.0) }
         #expect(document.selectedSpeed == 4.0)
         #expect(document.project.speeds.count == 2)
         #expect(document.limits(ofSpeedAt: 4.0) == 4.0...10.0)
 
         // Move second speed rightward to 6.0...8.0 and verify selection tracks its new start + named undo.
-        undo.beginUndoGrouping()
-        let moved = try #require(document.moveSpeed(at: 4.0, to: 6.0))
-        undo.endUndoGrouping()
+        let moved = try #require(undo.step { document.moveSpeed(at: 4.0, to: 6.0) })
         #expect(moved == 6.0...8.0)
         #expect(document.selectedSpeed == 6.0)
         #expect(undo.undoActionName == "Move Speed")
 
         // Moving left stops at neighbor 4.0.
-        undo.beginUndoGrouping()
-        let clampedMove = try #require(document.moveSpeed(at: 6.0, to: 1.0))
-        undo.endUndoGrouping()
+        let clampedMove = try #require(undo.step { document.moveSpeed(at: 6.0, to: 1.0) })
         #expect(clampedMove == 4.0...6.0)
         #expect(document.selectedSpeed == 4.0)
 
         // Edge resize stops at neighbor and enforces shortestSpeed.
-        undo.beginUndoGrouping()
-        let clampedStart = try #require(document.setSpeedEdge(at: 4.0, start: true, to: 1.0))
-        undo.endUndoGrouping()
+        let clampedStart = try #require(undo.step { document.setSpeedEdge(at: 4.0, start: true, to: 1.0) })
         #expect(clampedStart.lowerBound == 4.0)
-        undo.beginUndoGrouping()
-        let minWidth = try #require(document.setSpeedEdge(at: 4.0, start: true, to: 8.0))
-        undo.endUndoGrouping()
+        let minWidth = try #require(undo.step { document.setSpeedEdge(at: 4.0, start: true, to: 8.0) })
         #expect(abs(minWidth.upperBound - minWidth.lowerBound - StudioProject.shortestSpeed) < 1e-9)
         #expect(undo.undoActionName == "Resize Speed")
 
@@ -140,9 +124,7 @@ struct StudioAdvancedEditingTests {
 
         // Delete removes selected speed stretch and Undo brings it back.
         document.selection = .speed(minWidth.lowerBound)
-        undo.beginUndoGrouping()
-        document.deleteSelection()
-        undo.endUndoGrouping()
+        undo.step { document.deleteSelection() }
         #expect(document.project.speeds.count == 1 && document.selectedSpeed == nil)
         #expect(undo.undoActionName == "Remove Speed")
         undo.undo()
@@ -154,35 +136,20 @@ struct StudioAdvancedEditingTests {
     /// known beforehand, so Cut can be dimmed and say so; a redaction removed leaves nothing chosen.
     @Test func addSpeedTakesTheChosenStretchAndCutKnowsWhenItWouldEmptyTheMovie() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioChosenStretch-\(UUID())")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = folder.appending(path: "source.mp4")
-        try Data(count: 1_000).write(to: source)
-        let telemetry = StudioTelemetry(width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)])
-        let document = StudioDocument(
-            source: source, telemetry: telemetry, project: StudioProject(), duration: 10,
-            recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
-        )
+        let (document, undo) = try speedDocument(in: folder, byteCount: 1_000)
         defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
-        func step(_ change: () -> Void) {
-            undo.beginUndoGrouping()
-            change()
-            undo.endUndoGrouping()
-        }
 
         // The playhead is where the drag ended; the stretch chosen is the one that speeds up.
         document.time = 6
         document.selection = .range(3...6)
         #expect(document.canAddSpeed)
-        step { document.addSpeed() }
+        undo.step { document.addSpeed() }
         #expect(document.project.speeds == [.init(start: 3, end: 6, rate: 2)])
         #expect(document.selectedSpeed == 3)
 
         // With speeds from the playhead to the end there is no room for one of Add Speed's own, yet a chosen stretch still takes it.
-        step { document.selection = .range(6...10); document.setSpeed(4) }
+        undo.step { document.selection = .range(6...10); document.setSpeed(4) }
         document.selection = .none
         document.time = 7
         #expect(!document.canAddSpeed)
@@ -192,19 +159,17 @@ struct StudioAdvancedEditingTests {
         // Cutting all that is left would leave no movie.
         #expect(document.canCutChosenRange)
         #expect(!document.cutWouldEmptyMovie(0...4) && document.cutWouldEmptyMovie(0...10))
-        step { document.cut(0...6) }
+        undo.step { document.cut(0...6) }
         #expect(document.cutWouldEmptyMovie(6...10) && !document.cutWouldEmptyMovie(6...9))
         document.selection = .range(6...10)
         #expect(!document.canCutChosenRange)
-        step { document.deleteSelection() }
+        undo.step { document.deleteSelection() }
         #expect(document.project.cuts == [0...6])
 
         // A redaction removed is no longer what is chosen, and Undo names it as its button does.
-        var id: UUID?
-        step { id = document.addRedaction(at: 8) }
-        let redaction = try #require(id)
+        let redaction = try #require(undo.step { document.addRedaction(at: 8) })
         document.selection = .redaction(redaction)
-        step { document.deleteRedaction(redaction) }
+        undo.step { document.deleteRedaction(redaction) }
         #expect(document.selection == .none)
         #expect(undo.undoActionName == "Remove Redaction")
     }
@@ -305,7 +270,7 @@ struct StudioAdvancedEditingTests {
         let rendered = try #require(ciContext.createCGImage(renderer.image(source: quadrants, at: 1.0), from: CGRect(origin: .zero, size: renderer.layout.canvas)))
         #expect(rendered.width == 160 && rendered.height == 100)
         for (px, py) in [(10, 10), (80, 50), (150, 90)] {
-            let rgb = try Self.color(of: rendered, x: px, y: py)
+            let rgb = try studioRGB(of: rendered, x: px, y: py)
             #expect(rgb[0] < 10 && rgb[1] > 245 && rgb[2] < 10, "expected green at (\(px),\(py)), got \(rgb)")
         }
 
@@ -315,7 +280,7 @@ struct StudioAdvancedEditingTests {
         blurredProject.padding = 0.25
         let blurredRenderer = StudioRenderer(telemetry: telemetry, project: blurredProject, duration: 2.0, recordingSize: CGSize(width: 320, height: 200), background: nil)
         let blurredImage = try #require(ciContext.createCGImage(blurredRenderer.image(source: quadrants, at: 1.0), from: CGRect(origin: .zero, size: blurredRenderer.layout.canvas)))
-        let marginRGB = try Self.color(of: blurredImage, x: 4, y: blurredImage.height / 2)
+        let marginRGB = try studioRGB(of: blurredImage, x: 4, y: blurredImage.height / 2)
         #expect(marginRGB[0] < 15 && marginRGB[1] > 240 && marginRGB[2] < 15, "expected green blurred margin, got \(marginRGB)")
 
         // StudioDocument crop changes invalidate motion cache and support named Undo/Redo.
@@ -326,24 +291,18 @@ struct StudioAdvancedEditingTests {
             recordingSize: CGSize(width: 320, height: 200), folder: folder, hasBeenExported: false, background: { _, _ in nil }
         )
         defer { document.releasePreview() }
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        document.undoManagerProvider = { undo }
+        let undo = document.installUndoManager()
 
         _ = try await document.preparedMotion(for: document.project)
         #expect(document.motionBuildCount == 1)
 
-        undo.beginUndoGrouping()
-        document.setCrop(crop)
-        undo.endUndoGrouping()
+        undo.step { document.setCrop(crop) }
         #expect(document.project.crop == crop)
         #expect(undo.undoActionName == "Crop Video")
         _ = try await document.preparedMotion(for: document.project)
         #expect(document.motionBuildCount == 2)
 
-        undo.beginUndoGrouping()
-        document.resetCrop()
-        undo.endUndoGrouping()
+        undo.step { document.resetCrop() }
         #expect(document.project.crop == nil)
         #expect(undo.undoActionName == "Reset Crop")
         undo.undo()
@@ -352,7 +311,7 @@ struct StudioAdvancedEditingTests {
 
     // MARK: 3. Standalone `.omsstudio` Project Package
 
-    @Test func studioPackageExportAndImportRoundTripAndReplacesExisting() throws {
+    @Test func studioPackageExportAndImportRoundTripAndReplacesExisting() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "OMSStudioPkg-\(UUID())")
         let sourceFolder = root.appending(path: "source-studio")
         let sourceMovie = root.appending(path: "source.mp4")
@@ -362,7 +321,9 @@ struct StudioAdvancedEditingTests {
         try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let movieBytes = Data("synthetic-movie-payload".utf8)
+        let movie = try await StudioSoundTests.movie(seconds: 4, sounds: [])
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let movieBytes = try Data(contentsOf: movie)
         let cameraBytes = Data("synthetic-camera-payload".utf8)
         let systemBytes = Data("synthetic-system-audio".utf8)
         let micBytes = Data("synthetic-mic-audio".utf8)
@@ -372,8 +333,8 @@ struct StudioAdvancedEditingTests {
         try cameraBytes.write(to: sourceFolder.appending(path: StudioFiles.camera))
         try systemBytes.write(to: sourceFolder.appending(path: StudioFiles.systemAudio))
         try micBytes.write(to: sourceFolder.appending(path: StudioFiles.microphone))
-        try Self.writeBandPNG(to: sourceFolder.appending(path: bgName), width: 16, height: 16)
-        let bgBytes = try Data(contentsOf: sourceFolder.appending(path: bgName))
+        let background = try StudioBackgroundTests.picture(width: 16, height: 16, at: sourceFolder.appending(path: bgName))
+        let bgBytes = try Data(contentsOf: background)
 
         let telemetry = StudioTelemetry(
             width: 1440, height: 900, pixelsPerPoint: 2,
@@ -447,14 +408,12 @@ struct StudioAdvancedEditingTests {
             _ = try StudioPackage.importPackage(at: plainFile, toMovieURL: outMovie, studioFolder: outFolder)
         }
 
-        // Empty directory -> missingMovie.
         let missingMoviePkg = root.appending(path: "no-movie.omsstudio")
         try FileManager.default.createDirectory(at: missingMoviePkg, withIntermediateDirectories: true)
         #expect(throws: StudioPackage.PackageError.missingMovie) {
             _ = try StudioPackage.importPackage(at: missingMoviePkg, toMovieURL: outMovie, studioFolder: outFolder)
         }
 
-        // Has movie.mp4, missing telemetry.json -> missingTelemetry.
         let missingTelemetryPkg = root.appending(path: "no-telemetry.omsstudio")
         try FileManager.default.createDirectory(at: missingTelemetryPkg, withIntermediateDirectories: true)
         try Data("movie".utf8).write(to: missingTelemetryPkg.appending(path: StudioPackage.movieFileName))
@@ -462,7 +421,6 @@ struct StudioAdvancedEditingTests {
             _ = try StudioPackage.importPackage(at: missingTelemetryPkg, toMovieURL: outMovie, studioFolder: outFolder)
         }
 
-        // Corrupted telemetry.json -> invalidPackage.
         let corruptTelemetryPkg = root.appending(path: "corrupt-telemetry.omsstudio")
         try FileManager.default.createDirectory(at: corruptTelemetryPkg, withIntermediateDirectories: true)
         try Data("movie".utf8).write(to: corruptTelemetryPkg.appending(path: StudioPackage.movieFileName))
@@ -492,7 +450,6 @@ struct StudioAdvancedEditingTests {
             )
         }
 
-        // Reserved package filenames (project.json, video.mov) in `.picture` background are refused.
         for reserved in [StudioFiles.project, StudioPackage.movieFileName] {
             let reservedProject = StudioProject(background: .picture(reserved))
             let pkg = root.appending(path: "reserved-\(reserved).omsstudio")
@@ -517,31 +474,52 @@ struct StudioAdvancedEditingTests {
         }
     }
 
-    // MARK: Helpers
-
-    private static func volumeAt(_ seconds: Double, in parameters: AVAudioMixInputParameters) -> Float? {
-        var start: Float = 0, end: Float = 0
-        var range = CMTimeRange()
-        let t = StudioComposition.time(seconds)
-        guard parameters.getVolumeRamp(for: t, startVolume: &start, endVolume: &end, timeRange: &range) else {
-            return nil
-        }
-        let duration = range.duration.seconds
-        guard duration.isFinite, duration > 0 else { return start }
-        let fraction = min(max((t.seconds - range.start.seconds) / duration, 0), 1)
-        return start + (end - start) * Float(fraction)
-    }
-
-    private static func color(of image: CGImage, x: Int, y: Int) throws -> [Double] {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    @Test func olderTitlesUseTheSameBoundsAndKeepIndependentFallbacks() throws {
+        let id = UUID()
+        let data = Data("""
+        {"id":"\(id)","start":1,"end":3,"x":-3,"y":4,"fontSize":500,"fadeDuration":-1,
+         "style":"future","textColor":false,"backgroundColor":{"red":1,"green":0,"blue":0,"alpha":0.5}}
+        """.utf8)
+        let title = try JSONDecoder().decode(StudioProject.TextOverlay.self, from: data)
+        #expect(title == StudioProject.TextOverlay(
+            id: id, start: 1, end: 3, text: "", x: 0.05, y: 0.95, fontSize: 120,
+            backgroundColor: .init(red: 1, green: 0, blue: 0, alpha: 0.5), fadeDuration: 0
         ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<3).map { Double(bytes[$0]) }
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(StudioProject.TextOverlay.self, from: Data(#"{"start":1,"end":3}"#.utf8))
+        }
     }
+
+    @Test func malformedEditArraysCannotSilentlyEraseTheirValidNeighbors() throws {
+        let old = try JSONDecoder().decode(StudioProject.self, from: Data("{}".utf8))
+        #expect(old.textOverlays.isEmpty && old.freezeFrames.isEmpty)
+        let project = StudioProject(textOverlays: [.init(start: 0, end: 1)], freezeFrames: [.init(at: 1)])
+        let raw = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(project)) as? [String: Any])
+        for key in ["textOverlays", "freezeFrames"] {
+            var corrupt = raw
+            let entries = try #require(raw[key] as? [[String: Any]])
+            corrupt[key] = entries + [entries[0].filter { $0.key != "id" }]
+            let data = try JSONSerialization.data(withJSONObject: corrupt)
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(StudioProject.self, from: data) }
+        }
+    }
+
+    @Test func mutatedFreezeFramesAreCheckedWhenOpened() {
+        var frame = StudioProject.FreezeFrame(at: 1)
+        frame.at = -1
+        frame.duration = 0
+        #expect(frame.normalized(recordingDuration: 3) == .init(id: frame.id, at: 0, duration: 0.25))
+        frame.at = 8
+        frame.duration = 20
+        #expect(frame.normalized(recordingDuration: 3) == .init(id: frame.id, at: 3, duration: 10))
+        frame.at = .nan
+        #expect(frame.normalized(recordingDuration: 3) == nil)
+        frame.at = 2
+        frame.duration = .infinity
+        #expect(frame.normalized(recordingDuration: 3) == nil)
+    }
+
+    // MARK: Helpers
 
     /// 4-quadrant image (top-left Red, top-right Green, bottom-left Blue, bottom-right Yellow) in Core Image y-up space.
     private static func makeFourQuadrantCIImage(width: Int, height: Int) throws -> CIImage {
@@ -561,23 +539,5 @@ struct StudioAdvancedEditingTests {
         context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)) // top-right Green
         context.fill(CGRect(x: halfW, y: halfH, width: width - halfW, height: height - halfH))
         return CIImage(cgImage: try #require(context.makeImage()))
-    }
-
-    /// Writes a PNG with a centered square of pure Red and pure Blue left/right margins.
-    private static func writeBandPNG(to url: URL, width: Int, height: Int) throws {
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let centerSide = min(width, height)
-        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        context.fill(CGRect(x: (width - centerSide) / 2, y: (height - centerSide) / 2, width: centerSide, height: centerSide))
-        let image = try #require(context.makeImage())
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, image, nil)
-        #expect(CGImageDestinationFinalize(destination))
     }
 }

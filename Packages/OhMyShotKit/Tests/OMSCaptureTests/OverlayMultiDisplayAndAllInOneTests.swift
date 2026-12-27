@@ -4,15 +4,8 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
-#if DEBUG
 @MainActor
-protocol OverlayControllerTestSupport {
-    static var displayA: DisplayInfo { get }
-    static var displayB: DisplayInfo { get }
-    static var layout: DisplayLayout { get }
-    static func solidFrame(on display: DisplayInfo, red: CGFloat, green: CGFloat, blue: CGFloat) throws -> CapturedFrame
-    func makeController() throws -> OverlayController
-}
+protocol OverlayControllerTestSupport {}
 
 @MainActor
 extension OverlayControllerTestSupport {
@@ -35,29 +28,27 @@ extension OverlayControllerTestSupport {
     static var layout: DisplayLayout { DisplayLayout(displays: [displayA, displayB]) }
 
     static func solidFrame(on display: DisplayInfo, red: CGFloat, green: CGFloat, blue: CGFloat) throws -> CapturedFrame {
-        let width = Int(display.pixelSize.width)
-        let height = Int(display.pixelSize.height)
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
+        let color = CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        return try OverlayPanelTestFixtures.solidFrame(on: display, color: color)
     }
 
-    func makeController() throws -> OverlayController {
-        try makeController(spaceNotifications: NotificationCenter())
-    }
-
-    func makeController(spaceNotifications: NotificationCenter) throws -> OverlayController {
+    #if DEBUG
+    func makeController(spaceNotifications: NotificationCenter = NotificationCenter()) throws -> OverlayController {
         let controller = OverlayController(layoutProvider: { Self.layout }, capturer: ScreenCapturer(content: ShareableContentCache()), spaceNotifications: spaceNotifications)
         controller.presentsPanels = false
+        // Keep startup and window selection on the fixture catalog before a test supplies its targets.
+        controller.injectHoverWindows([])
         controller.injectedFrames = [
             Self.displayA.id: try Self.solidFrame(on: Self.displayA, red: 1, green: 0, blue: 0),
             Self.displayB.id: try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1),
         ]
         return controller
+    }
+
+    func click(_ view: OverlayView, on controller: OverlayController, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) {
+        controller.overlayView(view, didMovePointerTo: point)
+        controller.overlayView(view, didPressAt: point)
+        controller.overlayView(view, didReleaseWith: modifiers)
     }
 
     func key(
@@ -75,6 +66,7 @@ extension OverlayControllerTestSupport {
             try await Task.sleep(for: interval)
         }
     }
+    #endif
 }
 
 @MainActor
@@ -90,7 +82,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
 
         let snapshots = OverlayController.transientCaptureSnapshots(for: windows, capturedFrames: [frame])
 
-        #expect(snapshots.count == 2)
+        try #require(snapshots.count == 2)
         #expect(snapshots.map(\.windowID) == [42, 43])
         #expect(snapshots.map(\.regions) == [[firstRegion], [secondRegion]])
         #expect(!snapshots[0].needsRestoration(visibleBefore: [42], visibleAfter: [42]))
@@ -121,6 +113,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         #expect(OverlayController.mergingTransientCaptureSnapshots([partial], with: [popup]).count == 2)
     }
 
+    #if DEBUG
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
@@ -225,6 +218,7 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         )
         defer { controller.cancel() }
         controller.presentsPanels = false
+        controller.injectHoverWindows([])
         controller.freezesScreen = true
         controller.disablesStartupWatchdogForTesting = true
         controller.injectedPreFocusDisplays = [Self.displayA.id]
@@ -304,9 +298,10 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
         _ = setup.debugAct("return")
         #expect(outcome?.takenArea?.size == CGSize(width: 8, height: 8.5))
     }
-
+    #endif
 }
 
+#if DEBUG
 @MainActor
 private final class StartupSnapshotGate {
     let pixels: CapturedFrame
@@ -331,6 +326,7 @@ private final class StartupSnapshotGate {
         )
     }
 }
+#endif
 
 private enum CatalogRefreshError: Error {
     case unavailable
@@ -415,6 +411,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         ) == [covered, front, underPointer])
     }
 
+    #if DEBUG
     /// A real level-zero window like Settings. Nothing goes to the clipboard or disk.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_TEST_OWN_WINDOW"] == "1"))
     func liveTitledWindowStaysFrozenInAuto() async throws {
@@ -494,6 +491,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         )
         #expect(selected.frame.image === before.image, "Settings must not be read again after losing focus")
     }
+    #endif
 
     @Test func pregrabPrioritizesFocusSensitiveCandidatesNearThePointer() {
         let point = CGPoint(x: 100_200, y: 200)
@@ -517,8 +515,11 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
     /// A window grabbed before the overlay takes the keyboard (Finder's Quick Look, a menu-bar popover) is taken as every
     /// window capture takes it, bound to its display, so Liquid Glass keeps the color it shows there rather than the
     /// flat gray of a window taken on its own.
-    @Test func windowsGrabbedBeforeTheOverlayTakesFocusAreBoundToTheirDisplay() throws {
-        let controller = try makeController()
+    @Test func windowsGrabbedBeforeTheOverlayTakesFocusAreBoundToTheirDisplay() {
+        let controller = OverlayController(
+            layoutProvider: { Self.layout }, capturer: ScreenCapturer(content: ShareableContentCache()),
+            spaceNotifications: NotificationCenter()
+        )
         #expect(controller.transientWindowSnapshotSource(layout: Self.layout, shadow: true).usesDisplayBoundWindowFilter)
     }
 
@@ -531,6 +532,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(captureCompleted)
     }
 
+    #if DEBUG
     @Test func livePointerDisplayFailureStillPresentsAPrioritizedFrame() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
@@ -546,13 +548,12 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             return secondFrame
         }
         controller.begin(options: .init(allInOne: .init())) { _ in }
-        for _ in 0..<100 where controller.overlayView(for: Self.displayB.id)?.frame() == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil(100, interval: .milliseconds(10)) { controller.overlayView(for: Self.displayB.id)?.frame() != nil }
         #expect(controller.isActive)
         #expect(controller.overlayView(for: Self.displayB.id)?.frame() != nil)
         #expect(capturedDisplays == [Self.displayA.id, Self.displayB.id])
     }
+    #endif
 
     @Test func theFocusDeadlineReleasesInputWhileAMenuRequestIsStillPending() async {
         let (release, signal) = AsyncStream<Void>.makeStream()
@@ -567,6 +568,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(await iterator.next() == true)
     }
 
+    #if DEBUG
     @Test func confirmingAWindowReusesTheStartupRequestAlreadyInFlight() async throws {
         let controller = try makeController()
         defer { controller.cancel() }
@@ -644,7 +646,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         controller.injectHoverWindows([front, back])
         controller.startWindowPrefetch([front], on: Self.displayA, near: point)
-        for _ in 0..<100 where cleanRequests.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        try await waitUntil(100, interval: .milliseconds(2)) { !cleanRequests.isEmpty }
         #expect(cleanRequests == [front.id])
         #expect(cursorRequests.isEmpty)
 
@@ -652,7 +654,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         controller.overlayView(view, didSelectWindows: [front, back], modifiers: [])
         let setup = try #require(controller.allInOneSetup)
         _ = setup.debugAct("return")
-        for _ in 0..<100 where outcome == nil { try await Task.sleep(for: .milliseconds(2)) }
+        try await waitUntil(100, interval: .milliseconds(2)) { outcome != nil }
         guard case .allInOneWindowSnapshots(let captures, _, _, _, let attribution, _) = outcome else {
             Issue.record("Expected native window snapshots")
             return
@@ -701,17 +703,13 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         // Known before the window's own pixels arrive; the part covered here lies on the other display.
         #expect(view.debugWindowPreviewOcclusion[target.id] == [front.frame.intersection(frame)])
         #expect(view.occludedWindowOutline.path == nil)
-        for _ in 0..<120 where !view.debugWindowPreviewUses(original.image) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil(120, interval: .milliseconds(5)) { view.debugWindowPreviewUses(original.image) }
         #expect(view.debugWindowPreviewUses(original.image))
         #expect(view.debugWindowPreviewOcclusion[target.id] == [front.frame.intersection(frame.insetBy(dx: -24, dy: -24))])
         controller.overlayView(view, didPressAt: point)
         controller.overlayView(view, didReleaseWith: [])
         let setup = try #require(controller.allInOneSetup)
-        for _ in 0..<100 where !view.debugWindowPreviewUses(original.image) {
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        try await waitUntil(100, interval: .milliseconds(2)) { view.debugWindowPreviewUses(original.image) }
         #expect(view.debugWindowPreviewUses(original.image))
         #expect(view.debugWindowPreviewIsAboveDimming)
         #expect(view.debugWindowPreviewOcclusion.isEmpty)
@@ -719,7 +717,7 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(setup.area == frame.intersection(Self.displayA.frame))
         #expect(setup.barSummary.contains("1600") && setup.barSummary.contains("1200"))
         _ = setup.debugAct(action)
-        for _ in 0..<100 where outcome == nil { try await Task.sleep(for: .milliseconds(2)) }
+        try await waitUntil(100, interval: .milliseconds(2)) { outcome != nil }
 
         if action == "o" {
             guard case .allInOneWindows(.text, let targets, let area, _, let frozen) = outcome else {
@@ -768,16 +766,16 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
             )
         }
         controller.injectHoverWindows([target])
-        for _ in 0..<100 where !controller.hasFrames { try await Task.sleep(for: .milliseconds(2)) }
+        try await waitUntil(100, interval: .milliseconds(2)) { controller.hasFrames }
+        try #require(controller.hasFrames)
         controller.overlayView(view, didMovePointerTo: point)
         #expect(view.highlightedWindow?.area == frame)
-        for _ in 0..<120 where !view.debugWindowPreviewUses(pixels.image) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil(120, interval: .milliseconds(5)) { view.debugWindowPreviewUses(pixels.image) }
         #expect(view.debugWindowPreviewUses(pixels.image))
         #expect(view.debugWindowPreviewFrames == [CGRect(origin: .zero, size: display.frame.size)])
         #expect(view.highlightedWindow?.area == frame)
     }
+    #endif
 
     @Test func fullscreenPreviewKeepsTheCatalogTopEdgeWithoutChangingTheSnapshot() throws {
         let display = Self.displayA
@@ -803,7 +801,4 @@ struct OverlayStartupTests: OverlayControllerTestSupport {
         #expect(compositionBounds == screen.union(otherFrame))
         #expect(WindowSnapshot.capturePixelSize([other, snapshot], in: layout) == CGSize(width: 1800, height: 1200))
     }
-
 }
-
-#endif

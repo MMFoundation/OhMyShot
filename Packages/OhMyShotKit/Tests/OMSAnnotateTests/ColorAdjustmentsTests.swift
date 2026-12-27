@@ -34,19 +34,25 @@ struct ColorAdjustmentsTests {
 
     @Test func sessionAdjustmentsUndoCoalesceAndRevert() throws {
         let image = try Self.solidRed()
-        let session = AnnotationSession(image: image, scale: 1)
+        let scratch = ScratchDefaults()
+        let session = AnnotationSession(image: image, scale: 1, defaults: scratch.make())
         #expect(session.picture === image)
+        var histories = 0
+        session.observe { event in if event == .history { histories += 1 } }
 
         session.beginLiveChange()
         session.changeAdjustments("Brightness") {
             $0.isColorEnabled = true
             $0.brightness = 65
         }
+        #expect(histories == 0)
         session.changeAdjustments("Brightness") {
             $0.isColorEnabled = true
             $0.brightness = 80
         }
+        #expect(histories == 0)
         session.endLiveChange(actionName: "Brightness")
+        #expect(histories == 1)
 
         #expect(session.document.adjustments?.brightness == 80)
         #expect(session.picture !== image)
@@ -71,14 +77,10 @@ struct ColorAdjustmentsTests {
         doc.adjustments = MediaColorAdjustments(filter: .mono, filterStrength: 100)
         let flattened = try #require(AnnotationRenderer.flatten(doc, base: image))
 
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let ctx = try #require(CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        ctx.draw(flattened, in: CGRect(x: -20, y: -15, width: 40, height: 30))
-        #expect(abs(Int(pixel[0]) - Int(pixel[1])) <= 3)
-        #expect(abs(Int(pixel[1]) - Int(pixel[2])) <= 3)
+        try #require(flattened.width == 40 && flattened.height == 30)
+        let pixel = Pixels(flattened)[20, 14]
+        #expect(pixel.a == 255 && (32...223).contains(pixel.r))
+        #expect(abs(pixel.r - pixel.g) <= 3)
+        #expect(abs(pixel.g - pixel.b) <= 3)
     }
 }

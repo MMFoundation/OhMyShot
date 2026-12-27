@@ -48,7 +48,6 @@ struct TextSnapTests {
     }
 
     @Test func aMarginNeverRunsOverANeighbor() {
-        // Six points apart: a full margin would stand inside the second block.
         let first = CGRect(x: 100, y: 500, width: 100, height: 40)
         let second = CGRect(x: 206, y: 500, width: 100, height: 40)
         let result = snap([first, second], CGRect(x: 90, y: 490, width: 113, height: 60))

@@ -52,14 +52,16 @@ public enum WallpaperCrop {
         guard let line = image.cropping(to: strip) else { return nil }
         let count = line.width * line.height
         var pixels = [UInt8](repeating: 0, count: count * 4)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
-            data: &pixels, width: line.width, height: line.height, bitsPerComponent: 8, bytesPerRow: line.width * 4,
-            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        // The context's first row is the strip's top.
-        context.draw(line, in: CGRect(x: 0, y: 0, width: line.width, height: line.height))
-        let opaque = { (index: Int) in pixels[index * 4 + 3] >= 250 }
-        guard let first = (0..<count).first(where: opaque), let last = (0..<count).last(where: opaque) else { return nil }
-        return first...last
+        return pixels.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+                data: buffer.baseAddress, width: line.width, height: line.height, bitsPerComponent: 8, bytesPerRow: line.width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            // The context's first row is the strip's top.
+            context.draw(line, in: CGRect(x: 0, y: 0, width: line.width, height: line.height))
+            let opaque = { (index: Int) in buffer[index * 4 + 3] >= 250 }
+            guard let first = (0..<count).first(where: opaque), let last = (0..<count).last(where: opaque) else { return nil }
+            return first...last
+        }
     }
 }

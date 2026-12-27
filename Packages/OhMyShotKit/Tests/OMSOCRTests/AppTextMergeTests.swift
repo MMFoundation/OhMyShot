@@ -31,6 +31,9 @@ struct AppTextMergeTests {
     }
 
     @Test func shortLinesMustReadTheSame() {
+        #expect(AppTextMerge.match("", in: ["OK"]) == nil)
+        #expect(AppTextMerge.match(" \n ", in: ["OK"]) == nil)
+        #expect(AppTextMerge.match("OK", in: ["", " \t "]) == nil)
         #expect(AppTextMerge.match("0K", in: ["OK"]) == nil)
         #expect(AppTextMerge.match("OK", in: ["OK"]) == "OK")
         // Four to seven characters: one edit.
@@ -55,6 +58,10 @@ struct AppTextMergeTests {
     @Test func numbersThatMovedOnKeepVisionsReading() {
         // A clock or a price that changed since the picture: the picture's number stays.
         #expect(AppTextMerge.match("10:30", in: ["10:31"]) == nil)
+        #expect(AppTextMerge.match("١٠:٣٠", in: ["١٠:٣١"]) == nil)
+        #expect(AppTextMerge.match("١٠:٣٠", in: ["١٠:٣٠"]) == "١٠:٣٠")
+        #expect(AppTextMerge.match("Total १२३ items", in: ["Total १२३४ items"]) == nil)
+        #expect(AppTextMerge.match("１０:３０", in: ["10:30"]) == "10:30")
         #expect(AppTextMerge.match("价格 ¥128.00", in: ["价格 ¥129.00"]) == nil)
         #expect(AppTextMerge.match("Total 128 items", in: ["Total 1280 items"]) == nil)
         #expect(AppTextMerge.match("Total 1280 items", in: ["Total 128 items"]) == nil)
@@ -125,6 +132,20 @@ struct AppTextMergeTests {
         #expect(AppTextMerge.merged(lines, with: read).source == "Notes")
         let mostlyVision = [Self.line("Plan", y: 0), Self.line("A much longer line Vision read alone", y: 30)]
         #expect(AppTextMerge.merged(mostlyVision, with: [AppTextLine(box: mostlyVision[0].box, pieces: ["Plan"], app: "Notes")]).source == nil)
+    }
+
+    @Test func theNamedAppMustSupplyHalfTheCharactersItself() {
+        let notes = Self.line(String(repeating: "a", count: 30))
+        let mail = Self.line(String(repeating: "b", count: 25), y: 30)
+        let read = [
+            AppTextLine(box: notes.box, pieces: [notes.text], app: "Notes"),
+            AppTextLine(box: mail.box, pieces: [mail.text], app: "Mail"),
+        ]
+        let mixed = AppTextMerge.merged([notes, mail, Self.line(String(repeating: "c", count: 45), y: 60)], with: read)
+        #expect(mixed.taken == [0, 1])
+        #expect(mixed.source == nil)
+        let half = AppTextMerge.merged([notes, mail, Self.line("c c c c c", y: 60)], with: read)
+        #expect(half.source == "Notes")
     }
 
     @Test func theAnalysisIsAssembledAgain() {

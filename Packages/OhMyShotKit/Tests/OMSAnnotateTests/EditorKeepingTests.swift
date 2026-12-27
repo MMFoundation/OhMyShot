@@ -5,25 +5,20 @@ import OMSCore
 import Testing
 @testable import OMSAnnotate
 
+@MainActor
+func makeEditor(suite: String = "Keeping", actions: AnnotationEditorWindowController.Actions? = nil) -> AnnotationEditorWindowController {
+    let file = URL.temporaryDirectory.appending(path: "OhMyShot \(suite) Test \(UUID().uuidString).png")
+    let controller = AnnotationEditorWindowController(
+        image: makeBase(), scale: 2, document: nil, title: "\(suite) test", fileURL: file,
+        actions: actions ?? .init(keep: { _, _, _ in nil }, save: { _ in nil })
+    )
+    controller.session.undoManager.groupsByEvent = false
+    return controller
+}
+
 /// What the editor keeps in the capture when it copies, and when keeping fails.
 @MainActor
 struct EditorKeepingTests {
-    private func makeEditor(actions: AnnotationEditorWindowController.Actions? = nil) -> AnnotationEditorWindowController {
-        let file = URL.temporaryDirectory.appending(path: "OhMyShot Keeping Test \(UUID().uuidString).png")
-        let controller = AnnotationEditorWindowController(
-            image: makeBase(), scale: 2, document: nil, title: "Keeping test", fileURL: file,
-            actions: actions ?? .init(keep: { _, _, _ in nil }, save: { _ in nil })
-        )
-        controller.session.undoManager.groupsByEvent = false
-        return controller
-    }
-
-    private func step(_ session: AnnotationSession, _ change: () -> Void) {
-        session.undoManager.beginUndoGrouping()
-        change()
-        session.undoManager.endUndoGrouping()
-    }
-
     @Test func thumbnailWorkIsSharedByDocumentAndHistoryNotificationsOfOneRevision() async throws {
         let controller = makeEditor()
         defer { controller.window?.delegate = nil; controller.close() }
@@ -93,6 +88,64 @@ struct EditorKeepingTests {
         #expect(controller.session.document == document)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+    func closeAndQuitWaitForTheSavedCopyAfterHistoryIsCurrent(saveAs: Bool, succeeds: Bool) async throws {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        defer { signal.finish(); release.finish() }
+        var finished = false
+        var closed = false
+        let write: (URL) async -> URL? = { file in
+            signal.yield(())
+            var waiting = gate.makeAsyncIterator()
+            _ = await waiting.next()
+            #expect(!closed)
+            finished = true
+            return succeeds ? file : nil
+        }
+        var actions = AnnotationEditorWindowController.Actions(
+            keep: { _, _, _ in URL.temporaryDirectory.appending(path: "kept.png") },
+            save: write
+        )
+        actions.saveAs = write
+        let controller = makeEditor(actions: actions)
+        let window = try #require(controller.window)
+        defer { window.delegate = nil; controller.close() }
+        controller.onClose = { closed = true }
+        step(controller.session) { controller.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
+        if saveAs { controller.saveAs() } else { controller.save() }
+        var writes = started.makeAsyncIterator()
+        try #require(await writes.next() != nil)
+        try #require(!controller.session.hasUnkeptChanges)
+
+        #expect(!controller.windowShouldClose(window))
+        Task { await Task.yield(); release.finish() }
+        #expect(await controller.closeBeforeQuitting() == succeeds)
+        #expect(finished && closed == succeeds)
+        // Cancelling an export only vetoes the close requested during that export.
+        if !succeeds { #expect(await controller.closeBeforeQuitting()) }
+    }
+
+    @Test func closingInTheSameTurnAsSaveAlsoSeesASecondFailedExport() async throws {
+        var saved = false
+        var cancelled = false
+        var actions = AnnotationEditorWindowController.Actions(keep: { _, _, _ in nil }, save: { file in
+            await Task.yield()
+            saved = true
+            return file
+        })
+        actions.saveAs = { _ in cancelled = true; return nil }
+        let controller = makeEditor(actions: actions)
+        let window = try #require(controller.window)
+        defer { window.delegate = nil; controller.close() }
+        controller.save()
+        #expect(!controller.windowShouldClose(window))
+        controller.saveAs()
+        #expect(await !controller.closeBeforeQuitting())
+        #expect(saved && cancelled && !controller.didClose)
+        #expect(await controller.closeBeforeQuitting())
+    }
+
     /// A mark made while the copy renders and goes to the clipboard is not kept as the copied picture's marks: the
     /// capture keeps the marks its picture shows, and the new mark waits to be kept.
     @Test func aMarkMadeDuringACopyIsNotKeptWithTheCopiedPicture() async throws {
@@ -112,7 +165,7 @@ struct EditorKeepingTests {
             copiedImage = image
             copiedPNG = png
             guard let session = editor?.session else { return false }
-            self.step(session) {
+            step(session) {
                 var document = session.document
                 document.items.append(Annotation(shape: .redaction(Redaction(rect: CGRect(x: 50, y: 40, width: 30, height: 15), method: .solid)), style: Style()))
                 session.commit(document, actionName: "Redact")
@@ -142,34 +195,47 @@ struct EditorKeepingTests {
         #expect(keptDocument?.items.isEmpty == true)
     }
 
-    @Test func overlappingKeepsPersistTheirSnapshotsInRequestOrder() async {
-        let (entered, signal) = AsyncStream<Void>.makeStream()
-        var release: CheckedContinuation<Void, Never>?
+    @Test func overlappingKeepsPersistTheirSnapshotsInRequestOrder() async throws {
+        enum Event { case copying, copyFinished, pinFinished }
+        let (events, signal) = AsyncStream<Event>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
         var writes: [AnnotationDocument] = []
+        var pinKept: Bool?
         var actions = AnnotationEditorWindowController.Actions(keep: { document, _, _ in
             writes.append(document)
             return URL.temporaryDirectory.appending(path: "kept.png")
         }, save: { _ in nil })
         actions.copy = { _, _, _ in
-            await withCheckedContinuation { release = $0; signal.yield(()) }
-            return true
+            signal.yield(.copying)
+            var waiting = gate.makeAsyncIterator()
+            return await waiting.next() != nil
         }
-        actions.pin = { _, _, kept in #expect(kept) }
+        actions.pin = { _, _, kept in pinKept = kept }
         let controller = makeEditor(actions: actions)
         defer { controller.window?.delegate = nil; controller.close() }
         let session = controller.session
         step(session) { session.crop(to: CGRect(x: 5, y: 5, width: 140, height: 80)) }
         let a = session.document
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            signal.finish()
+        }
+        defer { timeout.cancel(); signal.finish(); release.finish() }
         let copy = controller.copy(thenClose: false)
-        var started = entered.makeAsyncIterator()
-        _ = await started.next()
+        Task { await copy.value; signal.yield(.copyFinished) }
+        var progress = events.makeAsyncIterator()
+        // An early render failure finishes Copy without ever entering its callback.
+        try #require(await progress.next() == .copying, "Copy did not reach the handoff")
         step(session) { session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
         let b = session.document
         let pin = controller.pin()
+        Task { await pin.value; signal.yield(.pinFinished) }
         session.undo()
-        release?.resume()
-        await copy.value
-        await pin.value
+        release.yield(())
+        let first = try #require(await progress.next(), "Timed out waiting for Copy and Pin")
+        let second = try #require(await progress.next(), "Timed out waiting for the other handoff")
+        #expect(Set([first, second]) == [.copyFinished, .pinFinished])
+        #expect(pinKept == true)
         #expect(writes == [a, b])
         #expect(session.document == a && session.hasUnkeptChanges)
     }
@@ -184,7 +250,7 @@ struct EditorKeepingTests {
         }, save: { _ in nil })
         actions.copy = { _, _, _ in
             guard let editor else { return false }
-            self.step(editor.session) { editor.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
+            step(editor.session) { editor.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
             #expect(editor.fileForDragging() == file)
             return true
         }

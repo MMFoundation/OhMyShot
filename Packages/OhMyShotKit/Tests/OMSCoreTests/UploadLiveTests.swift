@@ -8,15 +8,22 @@ import Testing
 /// custom uploaders. Off unless OMS_UPLOAD_LIVE names the folder the servers were started from; the normal
 /// suite never needs them. Ports: S3 19000 (ACCESSKEY / SECRETKEY123, bucket `bk`), WebDAV 19001
 /// (alice / wonderland), receiver 19002 (token tok123).
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OMS_UPLOAD_LIVE"] != nil))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OMS_UPLOAD_LIVE"]?.isEmpty == false))
 struct UploadLiveTests {
-    private let lab = URL(fileURLWithPath: ProcessInfo.processInfo.environment["OMS_UPLOAD_LIVE"] ?? "/nonexistent")
+    private let lab: URL
+
+    init() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["OMS_UPLOAD_LIVE"])
+        try #require(!path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        lab = URL(fileURLWithPath: path, isDirectory: true)
+        _ = try FileManager.default.contentsOfDirectory(at: lab, includingPropertiesForKeys: nil)
+    }
 
     private func makeFile(name: String, megabytes: Int) throws -> URL {
         let dir = lab.appending(path: "files")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: name)
-        guard FileManager.default.createFile(atPath: url.path(), contents: nil) else { throw UploadError.fileUnreadable }
+        guard FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else { throw UploadError.fileUnreadable }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         var generator = SystemRandomNumberGenerator()
@@ -51,14 +58,32 @@ struct UploadLiveTests {
     private func stored(_ result: UploadResult, under root: String, prefix: String, name: String) throws -> URL {
         let key = try #require(result.remoteKey)
         let directory = try #require(key.split(separator: "/").dropLast().last)
-        #expect(UUID(uuidString: String(directory)) != nil)
-        #expect(key == "\(prefix)/\(directory)/\(name)")
+        try #require(UUID(uuidString: String(directory)) != nil)
+        try #require(key == "\(prefix)/\(directory)/\(name)")
         return lab.appending(path: root).appending(path: key)
     }
 
-    private func containsFile(_ name: String, under folder: String) -> Bool {
-        let contents = FileManager.default.enumerator(atPath: lab.appending(path: folder).path(percentEncoded: false))
-        return contents?.contains { ($0 as? NSString)?.lastPathComponent == name } ?? false
+    /// A missing prefix is normal after cancellation. An unreadable bucket or subtree is a failed check.
+    private func completedObjects(named name: String, prefix: String) throws -> Set<URL> {
+        let bucket = lab.appending(path: "s3root/bk")
+        let children = try FileManager.default.contentsOfDirectory(at: bucket, includingPropertiesForKeys: nil)
+        guard let folder = children.first(where: { $0.lastPathComponent == prefix }) else { return [] }
+        try #require(try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        let contents = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) { _, error in
+            Issue.record(error)
+            return false
+        })
+        return Set(contents.compactMap { item -> URL? in
+            guard let file = item as? URL, file.lastPathComponent == name else { return nil }
+            return file.standardizedFileURL
+        })
+    }
+
+    private func expectAuthRejection(_ action: () async throws -> Void, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        do {
+            try await action()
+            Issue.record("A wrong secret was accepted", sourceLocation: sourceLocation)
+        } catch UploadError.authRejected {}
     }
 
     // MARK: S3
@@ -69,18 +94,13 @@ struct UploadLiveTests {
         let content = try Data(contentsOf: file)
         let up = try uploader(secrets)
 
-        let bad = try s3Destination(secrets, secret: "WRONGSECRET")
-        do {
-            _ = try await up.upload(fileAt: file, to: bad, originalName: "x.png")
-            Issue.record("a wrong secret was accepted")
-        } catch let error as UploadError {
-            print("LIVE s3 wrong secret ->", error)
-            #expect(error == .authRejected(detail: nil) || { if case .authRejected = error { true } else { false } }())
-        }
-
-        let good = try s3Destination(secrets)
+        let destination = try s3Destination(secrets, secret: "WRONGSECRET")
         let name = "CleanShot 2026-10-16 at 14.02.11 微信+a#b.png"
-        let result = try await up.upload(fileAt: file, to: good, originalName: name)
+        try await expectAuthRejection {
+            _ = try await up.upload(fileAt: file, to: destination, originalName: name)
+        }
+        try secrets.setSecret("SECRETKEY123", field: SecretField.s3SecretAccessKey, of: destination.id)
+        let result = try await up.upload(fileAt: file, to: destination, originalName: name)
         print("LIVE s3 link ->", result.link.absoluteString)
         let stored = try stored(result, under: "s3root/bk", prefix: "shots", name: name)
         #expect(try Data(contentsOf: stored) == content)
@@ -116,32 +136,35 @@ struct UploadLiveTests {
         let basic = "Basic " + Data("alice:wonderland".utf8).base64EncodedString()
         #expect(try await fetch(result.link, headers: ["Authorization": basic]) == content)
 
-        let wrong = UploadDestination(name: "w", configuration: .webDAV(settings))
-        try secrets.setSecret("nope", field: SecretField.webDAVPassword, of: wrong.id)
-        await #expect(throws: UploadError.authRejected(detail: nil)) { try await uploader(secrets).upload(fileAt: file, to: wrong) }
+        try secrets.setSecret("nope", field: SecretField.webDAVPassword, of: destination.id)
+        try await expectAuthRejection {
+            _ = try await uploader(secrets).upload(fileAt: file, to: destination, originalName: "微 x+y#z.png")
+        }
     }
 
     // MARK: Custom HTTP
+
+    private func importedDestination(_ json: String, secrets: InMemorySecretStore) throws -> UploadDestination {
+        let imported = try ShareXImporter.importUploader(from: Data(json.utf8))
+        for (field, value) in imported.secrets { try secrets.setSecret(value, field: field, of: imported.destination.id) }
+        var destination = imported.destination
+        destination.fileNaming = .original
+        return destination
+    }
 
     @Test func customHTTPMultipartAndBinaryThroughSxcuFiles() async throws {
         let secrets = InMemorySecretStore()
         let file = try makeFile(name: "http-small.png", megabytes: 1)
         let content = try Data(contentsOf: file)
         let multipart = #"{"Version":"16.1.0","Name":"recv","RequestURL":"http://127.0.0.1:19002/upload","Headers":{"Authorization":"Bearer tok123"},"Body":"MultipartFormData","FileFormName":"image","Arguments":{"album":"live"},"URL":"{json:data.link}"}"#
-        let a = try ShareXImporter.importUploader(from: Data(multipart.utf8))
-        for (field, value) in a.secrets { try secrets.setSecret(value, field: field, of: a.destination.id) }
-        var destination = a.destination
-        destination.fileNaming = .original
+        let destination = try importedDestination(multipart, secrets: secrets)
         let first = try await uploader(secrets).upload(fileAt: file, to: destination, originalName: "mp 微 x+y#z.png")
         print("LIVE http multipart link ->", first.link.absoluteString)
         #expect(try Data(contentsOf: lab.appending(path: "recv/mp 微 x+y#z.png")) == content)
         #expect(try await fetch(first.link) == content)
 
         let binary = #"{"Version":"16.1.0","RequestMethod":"PUT","RequestURL":"http://127.0.0.1:19002/put/{filename}","Headers":{"X-Token":"tok123"},"Body":"Binary","URL":"{json:data.link}"}"#
-        let b = try ShareXImporter.importUploader(from: Data(binary.utf8))
-        for (field, value) in b.secrets { try secrets.setSecret(value, field: field, of: b.destination.id) }
-        var second = b.destination
-        second.fileNaming = .original
+        let second = try importedDestination(binary, secrets: secrets)
         let result = try await uploader(secrets).upload(fileAt: file, to: second, originalName: "bin 微 x+y#z.png")
         print("LIVE http binary link ->", result.link.absoluteString)
         #expect(try Data(contentsOf: lab.appending(path: "recv/bin 微 x+y#z.png")) == content)
@@ -149,56 +172,70 @@ struct UploadLiveTests {
 
         // A wrong token is the server's error, shown as such.
         try secrets.setSecret("Bearer wrong", field: SecretField.header("Authorization"), of: destination.id)
-        do { _ = try await uploader(secrets).upload(fileAt: file, to: destination); Issue.record("accepted") }
-        catch let error as UploadError { print("LIVE http wrong token ->", error); #expect(error == .authRejected(detail: nil)) }
+        try await expectAuthRejection {
+            _ = try await uploader(secrets).upload(fileAt: file, to: destination, originalName: "mp 微 x+y#z.png")
+        }
     }
 
     // MARK: Large files
 
-    /// The memory the process holds that is its own (Activity Monitor's "Memory"): file pages that the
-    /// system merely keeps mapped count in `resident_size` but not here.
-    private static func footprintBytes() -> UInt64 {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        return result == KERN_SUCCESS ? UInt64(info.phys_footprint) : 0
-    }
+    /// Read footprint and resident memory from the same task_info snapshot, in MiB.
+    private struct Reading: Sendable {
+        var footprint: Double
+        var resident: Double
 
-    private static func residentBytes() -> UInt64 {
-        var info = mach_task_basic_info()
-        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
-        }
-        return result == KERN_SUCCESS ? UInt64(info.resident_size) : 0
-    }
-
-    struct Memory: Sendable {
-        var footprintBaseline = 0.0, footprintPeak = 0.0, residentBaseline = 0.0, residentPeak = 0.0
-        var footprintGrowth: Double { footprintPeak - footprintBaseline }
-        var summary: String {
-            String(format: "footprint %.0f -> peak %.0f MB, resident %.0f -> peak %.0f MB", footprintBaseline, footprintPeak, residentBaseline, residentPeak)
-        }
-    }
-
-    /// Memory sampled every 20 ms while `body` runs.
-    private func sampled<T: Sendable>(_ body: () async throws -> T) async rethrows -> (T, Memory) {
-        let mb = 1_048_576.0
-        let peaks = Mutex<(UInt64, UInt64)>((0, 0))
-        let start = (Self.footprintBytes(), Self.residentBytes())
-        let sampler = Task.detached {
-            while !Task.isCancelled {
-                let now = (Self.footprintBytes(), Self.residentBytes())
-                peaks.withLock { $0 = (max($0.0, now.0), max($0.1, now.1)) }
-                try? await Task.sleep(for: .milliseconds(20))
+        static func current() -> Self? {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
             }
+            guard result == KERN_SUCCESS, info.phys_footprint > 0, info.resident_size > 0 else { return nil }
+            return Self(footprint: Double(info.phys_footprint) / 1_048_576, resident: Double(info.resident_size) / 1_048_576)
         }
-        defer { sampler.cancel() }
-        let value = try await body()
-        let peak = peaks.withLock { $0 }
-        return (value, Memory(footprintBaseline: Double(start.0) / mb, footprintPeak: Double(peak.0) / mb, residentBaseline: Double(start.1) / mb, residentPeak: Double(peak.1) / mb))
+    }
+
+    private struct Memory: Sendable {
+        let baseline: Reading
+        var peak: Reading
+        var samples = 0
+        var footprintGrowth: Double { peak.footprint - baseline.footprint }
+        var summary: String {
+            String(format: "footprint %.0f -> peak %.0f MB, resident %.0f -> peak %.0f MB", baseline.footprint, peak.footprint, baseline.resident, peak.resident)
+        }
+
+        mutating func include(_ reading: Reading) {
+            samples += 1
+            peak.footprint = max(peak.footprint, reading.footprint)
+            peak.resident = max(peak.resident, reading.resident)
+        }
+    }
+
+    /// Require a valid sample during the transfer in addition to the two endpoint readings.
+    private func sampled<T: Sendable>(_ body: () async throws -> T) async throws -> (T, Memory) {
+        let baseline = try #require(Reading.current())
+        let sampler = Task.detached {
+            var memory = Memory(baseline: baseline, peak: baseline)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(20)) }
+                catch { break }
+                if let reading = Reading.current(), !Task.isCancelled { memory.include(reading) }
+            }
+            return memory
+        }
+        let value: T
+        do { value = try await body() }
+        catch {
+            sampler.cancel()
+            _ = await sampler.value
+            throw error
+        }
+        sampler.cancel()
+        let final = Reading.current()
+        var memory = await sampler.value
+        try #require(memory.samples > 0)
+        memory.include(try #require(final))
+        return (value, memory)
     }
 
     @Test func aLargeFileUploadsToS3WithFlatMemory() async throws {
@@ -210,7 +247,7 @@ struct UploadLiveTests {
         let (result, memory) = try await sampled { try await up.upload(fileAt: file, to: destination, originalName: "big.bin") }
         print(String(format: "LIVE big s3 (230 MB): %.1fs, ", Date().timeIntervalSince(started)) + memory.summary)
         let stored = try stored(result, under: "s3root/bk", prefix: "big", name: "big.bin")
-        #expect(try FileManager.default.attributesOfItem(atPath: stored.path())[.size] as? Int == (230 << 20) + 3)
+        #expect(try FileManager.default.attributesOfItem(atPath: stored.path(percentEncoded: false))[.size] as? Int == (230 << 20) + 3)
         #expect(memory.footprintGrowth < 60, "footprint grew by \(memory.footprintGrowth) MB")
     }
 
@@ -218,32 +255,28 @@ struct UploadLiveTests {
         let secrets = InMemorySecretStore()
         let file = try makeFile(name: "big2.bin", megabytes: 230)
         let json = #"{"Version":"16.1.0","RequestURL":"http://127.0.0.1:19002/upload","Headers":{"Authorization":"Bearer tok123"},"Body":"MultipartFormData","FileFormName":"f","URL":"{json:data.link}"}"#
-        let imported = try ShareXImporter.importUploader(from: Data(json.utf8))
-        for (field, value) in imported.secrets { try secrets.setSecret(value, field: field, of: imported.destination.id) }
-        var destination = imported.destination
-        destination.fileNaming = .original
+        let destination = try importedDestination(json, secrets: secrets)
         let up = try uploader(secrets)
         let temp = lab.appending(path: "tmp")
 
         let started = Date()
-        let (result, memory) = try await sampled { try await up.upload(fileAt: file, to: destination, originalName: "big2.bin") }
+        let (_, memory) = try await sampled { try await up.upload(fileAt: file, to: destination, originalName: "big2.bin") }
         print(String(format: "LIVE big multipart (230 MB): %.1fs, ", Date().timeIntervalSince(started)) + memory.summary)
-        _ = result
         #expect(memory.footprintGrowth < 60, "footprint grew by \(memory.footprintGrowth) MB")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.path()).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.path(percentEncoded: false)).isEmpty)
 
         let huge = try makeFile(name: "huge.bin", megabytes: 900)
         try await cancelMidway(up, file: huge, to: destination, temp: temp, label: "multipart, 900 MB")
     }
 
-    @Test func cancellingMidwayStopsAnS3UploadAndLeavesNothingBehind() async throws {
+    @Test func cancellingMidwayStopsAnS3UploadWithoutPublishingAnObject() async throws {
         let secrets = InMemorySecretStore()
         let file = try makeFile(name: "huge.bin", megabytes: 900)
         let up = try uploader(secrets)
-        try await cancelMidway(up, file: file, to: try s3Destination(secrets, prefix: "cancel"), temp: lab.appending(path: "tmp"), label: "s3, 900 MB")
-        // The multipart upload was aborted: no object appeared, and the server holds no parts of it.
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(!containsFile("cancelled.bin", under: "s3root/bk/cancel"))
+        let prefix = "cancel-\(UUID().uuidString.lowercased())"
+        try await cancelMidway(up, file: file, to: try s3Destination(secrets, prefix: prefix), temp: lab.appending(path: "tmp"), label: "s3, 900 MB")
+        // The backing folder shows completed objects only. The stub tests verify the abort request.
+        #expect(try completedObjects(named: "cancelled.bin", prefix: prefix).isEmpty)
     }
 
     // MARK: Multipart and delete
@@ -252,20 +285,34 @@ struct UploadLiveTests {
         let secrets = InMemorySecretStore()
         let file = try makeFile(name: "mp-identical.bin", megabytes: 135)
         let up = try uploader(secrets)
-        let destination = try s3Destination(secrets, prefix: "mp")
+        let destination = try s3Destination(secrets, style: .presigned, prefix: "mp")
         let progress = Mutex<[Double]>([])
         let result = try await up.upload(fileAt: file, to: destination, originalName: "mp-identical.bin") { fraction in progress.withLock { $0.append(fraction) } }
         let stored = try stored(result, under: "s3root/bk", prefix: "mp", name: "mp-identical.bin")
         let mine = try await SigV4Signer.sha256(ofFileAt: file)
         let theirs = try await SigV4Signer.sha256(ofFileAt: stored)
         #expect(mine == theirs)
-        print("LIVE multipart 135 MB: stored hash matches \(mine == theirs), \(progress.withLock { $0.count }) progress reports, last \(progress.withLock { $0.last ?? 0 })")
-        #expect(progress.withLock { $0.count } <= 101)
-        // A wrong secret is refused at the first request, with nothing left on the server.
-        let bad = try s3Destination(secrets, secret: "WRONGSECRET", prefix: "mp-bad")
-        await #expect(throws: UploadError.self) { try await up.upload(fileAt: file, to: bad, originalName: "mp-bad.bin") }
-        #expect(!containsFile("mp-bad.bin", under: "s3root/bk/mp-bad"))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: lab.appending(path: "tmp").path()).isEmpty)
+        let link = result.link
+        try #require(link.scheme == "http" && link.host() == "127.0.0.1" && link.port == 19000)
+        let (download, response) = try await URLSession.shared.download(from: link)
+        defer { try? FileManager.default.removeItem(at: download) }
+        try #require((response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(try await SigV4Signer.sha256(ofFileAt: download) == mine)
+
+        let fractions = progress.withLock { $0 }
+        try #require(!fractions.isEmpty)
+        #expect(fractions.count <= 101)
+        #expect(fractions == fractions.sorted())
+        #expect(fractions.last == 1 && fractions.filter { $0 == 1 }.count == 1)
+
+        let before = try completedObjects(named: "mp-identical.bin", prefix: "mp")
+        try #require(before.contains(stored.standardizedFileURL))
+        try secrets.setSecret("WRONGSECRET", field: SecretField.s3SecretAccessKey, of: destination.id)
+        try await expectAuthRejection {
+            _ = try await up.upload(fileAt: file, to: destination, originalName: "mp-identical.bin")
+        }
+        #expect(try completedObjects(named: "mp-identical.bin", prefix: "mp") == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: lab.appending(path: "tmp").path(percentEncoded: false)).isEmpty)
     }
 
     @Test func deletingFromS3RemovesTheObjectAndAGoneObjectIsFine() async throws {
@@ -281,11 +328,8 @@ struct UploadLiveTests {
         #expect(!FileManager.default.fileExists(atPath: stored.path(percentEncoded: false)))
         print("LIVE s3 delete: object removed")
         try await up.delete(record, from: destination)
-        let wrong = try s3Destination(secrets, secret: "WRONGSECRET")
-        var other = wrong
-        other.id = destination.id
         try secrets.setSecret("WRONGSECRET", field: SecretField.s3SecretAccessKey, of: destination.id)
-        await #expect(throws: UploadError.self) { try await up.delete(record, from: other) }
+        try await expectAuthRejection { try await up.delete(record, from: destination) }
     }
 
     @Test func deletingFromWebDAVRemovesTheFile() async throws {
@@ -309,15 +353,21 @@ struct UploadLiveTests {
     private func cancelMidway(_ up: Uploader, file: URL, to destination: UploadDestination, temp: URL, label: String) async throws {
         let fraction = Mutex<Double>(0)
         let task = Task { try await up.upload(fileAt: file, to: destination, originalName: "cancelled.bin") { value in fraction.withLock { $0 = value } } }
-        let deadline = Date().addingTimeInterval(120)
-        while fraction.withLock({ $0 }) < 0.05, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let deadline = ContinuousClock.now + .seconds(120)
+        do {
+            while fraction.withLock({ $0 }) < 0.05, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        } catch {
+            task.cancel()
+            _ = await task.result
+            throw error
+        }
         let sent = fraction.withLock { $0 }
         #expect(up.resources.snapshot[.upload] == 1)
         let cancelledAt = Date()
         task.cancel()
         do { _ = try await task.value; Issue.record("the upload was not cancelled") }
         catch is CancellationError { print(String(format: "LIVE cancel %@: at %.0f%%, stopped in %.0f ms", label, sent * 100, Date().timeIntervalSince(cancelledAt) * 1000)) }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.path()).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.path(percentEncoded: false)).isEmpty)
         #expect(up.resources.isIdle)
         #expect(sent >= 0.05 && sent < 1)
     }

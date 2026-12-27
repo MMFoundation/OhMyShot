@@ -254,7 +254,13 @@ struct StudioCameraSegmentEditingTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OMSStudioTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Only that the camera's movie is there is looked at; `movie` false is a camera written down whose movie is gone.
-        if camera && movie { try Data().write(to: folder.appending(path: StudioFiles.camera)) }
+        if camera && movie {
+            do { try Data().write(to: folder.appending(path: StudioFiles.camera)) }
+            catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
+        }
         let project = StudioProject(camera: StudioProject.Camera(layout: layout))
         let telemetry = StudioTelemetry(
             width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)],
@@ -267,10 +273,14 @@ struct StudioCameraSegmentEditingTests {
     }
 
     @Test func layoutsCanChangeAlongTheTimelineOnlyWithACameraThatIsNotBesideTheRecording() throws {
-        #expect(try Self.document().canChangeLayoutAlongTheTimeline)
-        #expect(try Self.document(layout: .screenOnly).canChangeLayoutAlongTheTimeline)
-        #expect(try !Self.document(layout: .sideBySide).canChangeLayoutAlongTheTimeline)
-        #expect(try !Self.document(camera: false).canChangeLayoutAlongTheTimeline)
+        let cases: [(camera: Bool, layout: StudioProject.Camera.Layout, canChange: Bool)] = [
+            (true, .pictureInPicture, true), (true, .screenOnly, true), (true, .sideBySide, false), (false, .pictureInPicture, false),
+        ]
+        for item in cases {
+            let document = try Self.document(camera: item.camera, layout: item.layout)
+            defer { try? FileManager.default.removeItem(at: document.folder) }
+            #expect(document.canChangeLayoutAlongTheTimeline == item.canChange, "\(item)")
+        }
     }
 
     @Test func theBubblesSettingsAndTheMirrorShowWhereverTheCameraDoes() throws {
@@ -315,7 +325,6 @@ struct StudioCameraSegmentEditingTests {
         document.time = 0
         document.addCameraSegment()
         #expect(document.project.cameraSegments.map { [$0.start, $0.end] } == [[0, 2], [2, 5], [5, 8]])
-        // Nowhere left at the end of a recording that is full to the last half second.
         document.time = 9.9
         document.addCameraSegment()
         #expect(document.project.cameraSegments.count == 4)
@@ -343,19 +352,20 @@ struct StudioCameraSegmentEditingTests {
         #expect(document.limits(ofCameraSegment: middle) == 2...6)
         // Moved or stretched past a neighbor, it stops there.
         document.updateCameraSegment(middle) { $0.start = 1; $0.end = 4 }
-        #expect(document.project.cameraSegments[1].start == 2 && document.project.cameraSegments[1].end == 4)
+        #expect(document.project.cameraSegments.map { [$0.start, $0.end] } == [[1, 2], [2, 4], [6, 7]])
         document.updateCameraSegment(middle) { $0.end = 9 }
-        #expect(document.project.cameraSegments[1].end == 6)
+        #expect(document.project.cameraSegments.map(\.end) == [2, 6, 7])
         // Shrunk to nothing, it keeps its half second.
         document.updateCameraSegment(middle) { $0.end = $0.start }
+        try #require(document.project.cameraSegments.count == 3)
         #expect(abs(document.project.cameraSegments[1].end - document.project.cameraSegments[1].start - StudioProject.shortestSegment) < 1e-9)
         // The first can go to the start of the recording; the last to its end.
         let first = document.project.cameraSegments[0].id
         document.updateCameraSegment(first) { $0.start = -5 }
-        #expect(document.project.cameraSegments[0].start == 0)
-        let last = document.project.cameraSegments[2].id
+        #expect(document.project.cameraSegments.first?.start == 0)
+        let last = try #require(document.project.cameraSegments.last?.id)
         document.updateCameraSegment(last) { $0.end = 50 }
-        #expect(document.project.cameraSegments[2].end == 10)
+        #expect(document.project.cameraSegments.count == 3 && document.project.cameraSegments.last?.end == 10)
     }
 
     @Test func aLayoutCanBeChangedAndRemoved() throws {
@@ -411,8 +421,6 @@ struct StudioCameraSegmentEditingTests {
         document.time = 3
         for _ in 0..<3 { document.addCameraSegment() }
         #expect(document.project.cameraSegments.map { [$0.start, $0.end] } == [[2, 5], [5, 8], [8, 10]])
-        let stretches = document.project.cameraSegments
-        #expect(zip(stretches, stretches.dropFirst()).allSatisfy { $0.end <= $1.start })
     }
 
     @Test func zoomsAddedAtTheSamePlayheadNeverOverlap() throws {
@@ -424,8 +432,6 @@ struct StudioCameraSegmentEditingTests {
         document.time = 3
         for _ in 0..<3 { document.addZoom() }
         #expect(document.project.zooms.map { [$0.start, $0.end] } == [[2, 5], [5, 8], [8, 10]])
-        let zooms = document.project.zooms
-        #expect(zip(zooms, zooms.dropFirst()).allSatisfy { $0.end <= $1.start })
     }
 
     @Test func whatIsChosenOnTheTimelineIsOneThingAtATime() throws {

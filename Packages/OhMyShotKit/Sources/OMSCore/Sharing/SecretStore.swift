@@ -12,6 +12,8 @@ public protocol SecretStore: Sendable {
     /// Stores a secret, replacing the one there. Throws only when the store itself refuses.
     func setSecret(_ value: String, field: String, of destinationID: UUID) throws
     func removeSecret(_ field: String, of destinationID: UUID)
+    /// True if the item was removed or was already absent. A refusal must leave the caller able to retry.
+    func removeSecretIfPresent(_ field: String, of destinationID: UUID) -> Bool
 }
 
 struct StoredWebDAVPassword: Codable {
@@ -32,9 +34,66 @@ struct StoredWebDAVPassword: Codable {
 }
 
 public extension SecretStore {
+    /// Older stores have no deletion status. Check their result before forgetting the account.
+    func removeSecretIfPresent(_ field: String, of destinationID: UUID) -> Bool {
+        removeSecret(field, of: destinationID)
+        return secret(field, of: destinationID) == nil
+    }
+
     /// Removes every secret named, for a destination that is deleted or whose fields changed.
-    func removeSecrets(_ fields: [String], of destinationID: UUID) {
-        for field in fields { removeSecret(field, of: destinationID) }
+    @discardableResult
+    func removeSecrets(_ fields: [String], of destinationID: UUID) -> Bool {
+        var complete = true
+        for field in fields {
+            if !removeSecretIfPresent(field, of: destinationID) { complete = false }
+        }
+        return complete
+    }
+}
+
+struct SecretRollbackError: LocalizedError {
+    var errorDescription: String? {
+        String(localized: "Couldn’t restore all the saved secrets. Enter them again before uploading.", bundle: .module)
+    }
+}
+
+extension SecretStore {
+    /// A locked or unreadable Keychain item is different from a missing one.
+    func checkedSecret(_ field: String, of id: UUID) throws -> String? {
+        if let keychain = self as? KeychainSecretStore { return try keychain.readSecret(field, of: id) }
+        return secret(field, of: id)
+    }
+
+    /// A destination can have several Keychain accounts. Capture their old values before changing any.
+    func replaceSecrets(_ values: [String: String], of id: UUID) throws {
+        guard values.count > 1 else {
+            if let (field, value) = values.first { try setSecret(value, field: field, of: id) }
+            return
+        }
+        let changes = try values.map { (field: $0.key, value: $0.value, old: try checkedSecret($0.key, of: id)) }
+        var written = 0
+        do {
+            for change in changes {
+                try setSecret(change.value, field: change.field, of: id)
+                written += 1
+            }
+        } catch {
+            var restored = true
+            for change in changes.prefix(written).reversed() {
+                do {
+                    if let old = change.old {
+                        try setSecret(old, field: change.field, of: id)
+                    } else {
+                        removeSecret(change.field, of: id)
+                        if try checkedSecret(change.field, of: id) != nil { restored = false }
+                    }
+                } catch {
+                    restored = false
+                }
+            }
+            guard restored else { throw SecretRollbackError() }
+            throw error
+        }
     }
 }
 
@@ -69,14 +128,21 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func secret(_ field: String, of destinationID: UUID) -> String? {
+        try? readSecret(field, of: destinationID)
+    }
+
+    fileprivate func readSecret(_ field: String, of destinationID: UUID) throws -> String? {
         var request = query(field, of: destinationID)
         request[kSecReturnData] = true
         request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess, let data = item as? Data else {
-            return nil
+        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw SecretStoreError(status: status) }
+        guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw SecretStoreError(status: errSecDecode)
         }
-        return String(data: data, encoding: .utf8)
+        return value
     }
 
     public func setSecret(_ value: String, field: String, of destinationID: UUID) throws {
@@ -92,7 +158,12 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func removeSecret(_ field: String, of destinationID: UUID) {
-        SecItemDelete(query(field, of: destinationID) as CFDictionary)
+        _ = removeSecretIfPresent(field, of: destinationID)
+    }
+
+    public func removeSecretIfPresent(_ field: String, of destinationID: UUID) -> Bool {
+        let status = SecItemDelete(query(field, of: destinationID) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }
 

@@ -45,24 +45,36 @@ public enum ImageLoader {
         guard
             CGImageSourceGetCount(source) > 0,
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = properties[kCGImagePropertyPixelWidth] as? Int,
-            let height = properties[kCGImagePropertyPixelHeight] as? Int,
-            width > 0, height > 0
+            let (width, height, _) = dimensions(in: properties)
         else { return nil }
         let longest = max(width, height)
         let pixels = Double(width) * Double(height)
         let reduction = pixels > Double(maximumPixels) ? (Double(maximumPixels) / pixels).squareRoot() : 1
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(longest) * reduction)),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = thumbnail(from: source, limit: max(1, Int(Double(longest) * reduction))) else { return nil }
         let stated = pixelsPerPoint(in: properties)
         let scale = stated ?? Double(fallbackScale)
         let decoded = Double(max(image.width, image.height)) / Double(longest)
         return Loaded(image: image, scale: max(1, scale * decoded), usesFallbackScale: stated == nil)
+    }
+
+    private static func dimensions(in properties: [CFString: Any]) -> (width: Int, height: Int, orientation: UInt32)? {
+        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { return nil }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value
+            ?? ((properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFOrientation] as? NSNumber)?.uint32Value
+            ?? CGImagePropertyOrientation.up.rawValue
+        return (width, height, orientation)
+    }
+
+    private static func thumbnail(from source: CGImageSource, limit: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     /// The scale a picture's properties state in its resolution: 144 dpi is 2 pixels per point. Nil when they state
@@ -81,38 +93,19 @@ public enum ImageLoader {
     /// Decodes the first image in `source` upright, applying EXIF orientation only when metadata specifies
     /// a transform other than `.up` (1), so normal screenshots incur no extra transform overhead.
     public static func orientedImage(from source: CGImageSource) -> CGImage? {
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let rawOrientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value
-            ?? ((properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFOrientation] as? NSNumber)?.uint32Value
-            ?? CGImagePropertyOrientation.up.rawValue
-        if rawOrientation == CGImagePropertyOrientation.up.rawValue {
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let (width, height, orientation) = dimensions(in: properties),
+           orientation != CGImagePropertyOrientation.up.rawValue,
+           let image = thumbnail(from: source, limit: max(width, height)) {
+            return image
         }
-        guard let width = properties?[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties?[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0
-        else {
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            ?? CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     /// Upright pixel dimensions from image properties, swapping width and height for 90°/270° EXIF orientations (5–8).
     public static func orientedPixelSize(in properties: [CFString: Any]) -> (width: Int, height: Int)? {
-        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0 else { return nil }
-        let rawOrientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value
-            ?? ((properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFOrientation] as? NSNumber)?.uint32Value
-            ?? CGImagePropertyOrientation.up.rawValue
-        if rawOrientation >= 5, rawOrientation <= 8 {
+        guard let (width, height, orientation) = dimensions(in: properties) else { return nil }
+        if (5...8).contains(orientation) {
             return (width: height, height: width)
         }
         return (width: width, height: height)

@@ -11,12 +11,12 @@ public enum AtomicFileCopy {
         })
     }
 
-    /// Throws when `destination` is `source`'s own file, however the folders on its way are written; a link to it is a
-    /// file of its own, which the copy replaces, leaving `source` as it is. A capture's file in Capture
-    /// History is no copy of it: taken for one, its card would close as saved, and with History off the capture would
-    /// then go, taking the only file with it.
+    /// Protect both the source path and the file it reads through a symbolic link. A separate destination
+    /// symlink can be replaced safely because the final rename replaces that link itself.
     public static func refuseSaving(over source: URL?, at destination: URL) throws {
-        guard let source, isSameFile(source, destination) else { return }
+        guard let source else { return }
+        let resolved = source.resolvingSymlinksInPath()
+        guard isSameFile(source, destination) || (resolved != source && isSameFile(resolved, destination)) else { return }
         throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: destination.path])
     }
 
@@ -53,9 +53,11 @@ public enum AtomicFileCopy {
         try commit(staging, to: destination)
     }
 
-    /// A producer such as on-device OCR may suspend between pages. Only publish the fully validated file.
+    /// Validate and publish on the caller's actor without suspending between them. A producer may
+    /// suspend for a large copy or for on-device OCR between pages.
     public static func stageAsync(
-        at destination: URL, validate: @Sendable () throws -> Void, write: @Sendable (URL) async throws -> Void
+        at destination: URL, isolation: isolated (any Actor)? = #isolation,
+        validate: () throws -> Void, write: @Sendable (URL) async throws -> Void
     ) async throws {
         guard destination.isFileURL else { throw CocoaError(.fileWriteUnsupportedScheme) }
         try Task.checkCancellation()

@@ -247,30 +247,10 @@ struct MagnifierTests {
     // MARK: On the canvas
 
     @MainActor
-    private func makeCanvas(base: CGImage, tool: AnnotationTool? = nil) throws -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
+    private func makeCanvas(base: CGImage, tool: AnnotationTool? = nil) -> (AnnotationCanvasView, AnnotationSession, NSWindow) {
         let session = AnnotationSession(image: base, scale: 1, tool: tool, defaults: scratch.make())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: base.width, height: base.height), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = try #require(window.contentView).bounds
-        window.contentView?.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
+        let (canvas, window) = mountCanvas(session)
         return (canvas, session, window)
-    }
-
-    /// A press, a drag when `end` differs, and a release, at points in the capture's pixels.
-    @MainActor
-    private func press(_ canvas: AnnotationCanvasView, in window: NSWindow, from start: CGPoint, to end: CGPoint? = nil) throws {
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
-        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
-        if let end { canvas.mouseDragged(with: try event(.leftMouseDragged, at: end)) }
-        canvas.mouseUp(with: try event(.leftMouseUp, at: end ?? start))
     }
 
     /// A document opened with magnifiers in it, as one reopened from History is, shows what is under them at once.
@@ -286,7 +266,7 @@ struct MagnifierTests {
     /// Dragged on its own, a magnifier moves its lens alone; dragged with other marks, it moves whole.
     @MainActor
     @Test func movedWithOtherMarksAMagnifierMovesWhole() throws {
-        let (canvas, session, window) = try makeCanvas(base: noise(), tool: .select)
+        let (canvas, session, window) = makeCanvas(base: noise(), tool: .select)
         defer { window.close() }
         let magnifier = Annotation(shape: .magnifier(Magnifier(source: CGPoint(x: 40, y: 40), center: CGPoint(x: 140, y: 60), radius: 30)), style: Style())
         let box = Annotation(shape: .rectangle(Box(rect: CGRect(x: 10, y: 90, width: 30, height: 20))), style: Style())
@@ -353,7 +333,7 @@ struct MagnifierTests {
     }
 
     @Test func clickingOrDraggingWithTheToolMakesALens() throws {
-        let (canvas, session, window) = try makeCanvas(base: noise(width: 400, height: 200), tool: .magnifier)
+        let (canvas, session, window) = makeCanvas(base: noise(width: 400, height: 200), tool: .magnifier)
         defer { window.close() }
         try press(canvas, in: window, from: CGPoint(x: 100, y: 100))
         guard case .magnifier(let clicked) = session.document.items.last?.shape else { Issue.record("No magnifier made by a click"); return }
@@ -376,7 +356,7 @@ struct MagnifierTests {
     /// spot at its smallest rather than move off it.
     @MainActor
     @Test func onACanvasThatCannotGrowALensFitsInsideWithItsHandles() throws {
-        let (canvas, session, window) = try makeCanvas(base: noise(width: 400, height: 200), tool: .magnifier)
+        let (canvas, session, window) = makeCanvas(base: noise(width: 400, height: 200), tool: .magnifier)
         defer { window.close() }
         session.keepsCanvasFixed = true
         var document = session.document
@@ -405,7 +385,7 @@ struct MagnifierTests {
     @Test(arguments: Redaction.Method.allCases)
     func aLensOnTheCanvasNeverShowsWhatARedactionHides(method: Redaction.Method) throws {
         let base = noise(secret: true)
-        let (canvas, session, window) = try makeCanvas(base: base, tool: .select)
+        let (canvas, session, window) = makeCanvas(base: base, tool: .select)
         defer { window.close() }
         let lens = Magnifier(source: CGPoint(x: 55, y: 60), center: CGPoint(x: 150, y: 60), radius: 40, zoom: .two)
         let magnifier = Annotation(shape: .magnifier(lens), style: Style())

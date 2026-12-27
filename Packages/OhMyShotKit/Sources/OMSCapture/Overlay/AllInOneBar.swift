@@ -106,19 +106,11 @@ final class AllInOneBar: NSView {
     private var purpose: Choice?
     private var hovered: Choice?
     private static let inset: CGFloat = 6
-    private static let buttonHeight: CGFloat = 30
 
     init() {
         container = GlassSurface.makeContainer()
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-        addSubview(container)
+        CapsuleBar.installShell(on: self, container: container)
 
         stack.orientation = .horizontal
         stack.spacing = 2
@@ -175,13 +167,7 @@ final class AllInOneBar: NSView {
 
     override func layout() {
         super.layout()
-        // A full capsule; the buttons inside are capsules too, so the corners stay concentric.
-        let radius = bounds.height / 2
-        container.frame = bounds
-        GlassSurface.layout(container: container, backing: backing, cornerRadius: radius)
-        stack.place(in: GlassSurface.contentBounds(of: container, backing: backing))
-        layer?.cornerRadius = radius
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        CapsuleBar.layoutShell(on: self, container: container, backing: backing, stack: stack)
     }
 
     /// What the session does with what is chosen, which Area's, Window's, and Screen's help say: Capture Area takes
@@ -307,11 +293,6 @@ final class AllInOneBar: NSView {
         Set(buttons.filter { $0.value.state == .on }.map(\.key))
     }
 
-    /// The chips showing, in their order on the bar, for tests.
-    var shownChoices: [Choice] {
-        stack.arrangedSubviews.filter { !$0.isHidden }.compactMap { view in buttons.first { $0.value === view }?.key }
-    }
-
     /// The chips showing, in runs between the dividers showing, for tests.
     var shownRuns: [[Choice]] {
         var runs: [[Choice]] = [[]]
@@ -350,16 +331,8 @@ final class AllInOneBar: NSView {
     /// it changes.
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            GlassSurface.setBackgroundColor(NSColor.windowBackgroundColor.cgColor, container: container, backing: backing)
-            // The hairline keeps the capsule's edge on white pages, where the glass alone fades out; Increase Contrast
-            // firms it up and doubles the chip fills, as the other capsule bars do.
             let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            let dark = effectiveAppearance.isDark
-            layer?.borderWidth = contrast ? 1 : 0.5
-            layer?.borderColor = contrast
-                ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
-                : NSColor.separatorColor.cgColor
-            let (highlight, hover) = CapsuleBar.chipFills(dark: dark, increasedContrast: contrast)
+            let (highlight, hover) = CapsuleBar.paintShell(on: self, container: container, backing: backing, contrast: contrast)
             for (candidate, button) in buttons {
                 button.layer?.backgroundColor = (selected.contains(candidate) || candidate == purpose) && candidate != .cancel ? highlight
                     : candidate == hovered ? hover
@@ -373,7 +346,7 @@ final class AllInOneBar: NSView {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
         let button = BarButton(title: title, image: image ?? NSImage(), target: self, action: #selector(clicked(_:)))
-        button.onHover = { [weak self] inside in
+        button.configureChip { [weak self] _, inside in
             guard let self else { return }
             if inside {
                 hovered = choice
@@ -382,24 +355,18 @@ final class AllInOneBar: NSView {
             }
             applyAppearance()
         }
-        button.isBordered = false
         button.imagePosition = choice.isIconOnly ? .imageOnly : .imageLeading
         button.imageHugsTitle = true
         button.font = Theme.Typeface.label(size: 12)
-        button.contentTintColor = .labelColor
-        button.wantsLayer = true
-        button.layer?.cornerRadius = Self.buttonHeight / 2
         button.setButtonType(choice == .cancel ? .momentaryPushIn : .onOff)
         button.toolTip = help
         button.setAccessibilityLabel(title)
         button.setAccessibilityHelp(help)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: Self.buttonHeight).isActive = true
         switch choice {
         case .cancel:
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
         case .markUp, .text, .translate, .scroll, .record, .selfTimer, .color, .measure:
-            button.widthAnchor.constraint(equalToConstant: Self.buttonHeight).isActive = true
+            button.widthAnchor.constraint(equalToConstant: CapsuleBar.chip).isActive = true
         case .auto, .area, .window, .fullscreen:
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
         }
@@ -445,7 +412,7 @@ final class AllInOneBar: NSView {
 /// comes in a hover tag whether it is a symbol alone or titled: the bars stand over the capture overlay, where the
 /// system's tooltip never shows, so a titled chip's shortcut would never be seen.
 final class BarButton: HoverTagButton {
-    var onHover: ((Bool) -> Void)?
+    private var onHover: ((BarButton, Bool) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -478,19 +445,23 @@ final class BarButton: HoverTagButton {
         return size
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    func configureChip(onHover: @escaping (BarButton, Bool) -> Void) {
+        isBordered = false
+        wantsLayer = true
+        layer?.cornerRadius = CapsuleBar.chip / 2
+        contentTintColor = .labelColor
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: CapsuleBar.chip).isActive = true
+        self.onHover = onHover
     }
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        onHover?(true)
+        onHover?(self, true)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        onHover?(false)
+        onHover?(self, false)
     }
 }

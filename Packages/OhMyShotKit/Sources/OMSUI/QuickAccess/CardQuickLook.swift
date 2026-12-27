@@ -20,7 +20,6 @@ struct QuickLookPresentationLifecycle {
     private(set) var hasBeenVisible = false
     private(set) var isPresenting = true
     private(set) var ownsPanel: Bool
-    private(set) var isFinished = false
 
     init(id: UUID, ownsPanel: Bool) {
         self.id = id
@@ -32,18 +31,13 @@ struct QuickLookPresentationLifecycle {
     }
 
     mutating func finishPresentation(isVisible: Bool) {
-        guard !isFinished else { return }
         isPresenting = false
         hasBeenVisible = hasBeenVisible || isVisible
     }
 
     mutating func receive(_ event: Event, hasExternalOwner: Bool) -> Outcome {
-        guard !isFinished, ownsPanel else { return .ignored }
-
-        if hasExternalOwner {
-            isFinished = true
-            return .ownershipLost
-        }
+        guard ownsPanel else { return .ignored }
+        if hasExternalOwner { return .ownershipLost }
 
         switch event {
         case .controllerChanged:
@@ -53,7 +47,6 @@ struct QuickLookPresentationLifecycle {
             return .ignored
         case .becameHidden, .willClose:
             guard hasBeenVisible, !isPresenting else { return .ignored }
-            isFinished = true
             return .closed
         }
     }
@@ -87,16 +80,13 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     }
 
     var hasExternalOwner: Bool {
-        guard QLPreviewPanel.sharedPreviewPanelExists() else { return false }
-        let panel: QLPreviewPanel = QLPreviewPanel.shared()
-        guard panel.isVisible, let owner = panel.dataSource as AnyObject? else { return false }
-        return owner !== self
+        hasExternalDataSource(requiringVisibility: true)
     }
 
-    private var hasExternalDataSource: Bool {
+    private func hasExternalDataSource(requiringVisibility: Bool) -> Bool {
         guard QLPreviewPanel.sharedPreviewPanelExists() else { return false }
         let panel: QLPreviewPanel = QLPreviewPanel.shared()
-        guard let owner = panel.dataSource as AnyObject? else { return false }
+        guard !requiringVisibility || panel.isVisible, let owner = panel.dataSource as AnyObject? else { return false }
         return owner !== self
     }
 
@@ -176,11 +166,10 @@ final class CardQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         hasExternalOwner: Bool? = nil
     ) {
         guard var lifecycle = presentationLifecycle, lifecycle.id == sessionID else { return }
-        let outcome = lifecycle.receive(event, hasExternalOwner: hasExternalOwner ?? self.hasExternalDataSource)
+        let outcome = lifecycle.receive(event, hasExternalOwner: hasExternalOwner ?? hasExternalDataSource(requiringVisibility: false))
         presentationLifecycle = lifecycle
         guard outcome != .ignored else { return }
 
-        url = nil
         detach()
         switch outcome {
         case .ignored:

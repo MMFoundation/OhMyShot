@@ -72,16 +72,40 @@ struct CollageLayoutTests {
         #expect(fill == CGRect(x: 0, y: -50, width: 200, height: 200))
     }
 
-    @Test func theRendererDrawsEachPictureInItsCellOnTheBackground() throws {
-        func solid(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) throws -> CGImage {
-            let context = try #require(CGContext(
-                data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
-            return try #require(context.makeImage())
+    private func solid(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, space: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!) throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let color = try #require(CGColor(colorSpace: space, components: [red, green, blue, 1]))
+        context.setFillColor(color)
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        return try #require(context.makeImage())
+    }
+
+    @Test func aMissingBackingFileNeverFallsBackToItsThumbnail() throws {
+        let image = try solid(1, 0, 0)
+        let size = CGSize(width: 40, height: 20)
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let layout = CollageLayout.layout([size], options: .init(arrangement: .featured, width: 200))
+        func render(_ picture: CollageRenderer.Picture, scale: CGFloat = 1) -> CGImage? {
+            CollageRenderer.render([picture], layout: layout, fitting: .fit, cornerRadius: 0, background: nil, scale: scale)
         }
+        let preview = CollageRenderer.Picture(image: image, size: size)
+        let backed = CollageRenderer.Picture(preview: image, size: size, fileURL: file)
+        #expect(render(preview) != nil)
+        #expect(render(preview, scale: .infinity) == nil)
+        #expect(render(preview, scale: 1e12) == nil)
+        try ImageExporter.encoded(image, as: .png).write(to: file)
+        #expect(render(backed) != nil)
+        try Data([0]).write(to: file)
+        #expect(render(backed) == nil)
+        try FileManager.default.removeItem(at: file)
+        #expect(render(backed) == nil)
+    }
+
+    @Test func theRendererDrawsEachPictureInItsCellOnTheBackground() throws {
         let pictures = [
             CollageRenderer.Picture(image: try solid(1, 0, 0), size: CGSize(width: 40, height: 20)),
             CollageRenderer.Picture(image: try solid(0, 0, 1), size: CGSize(width: 40, height: 20)),
@@ -143,17 +167,6 @@ struct CollageLayoutTests {
     @Test func theRendererPreservesDisplayP3AndCustomBackgroundColors() throws {
         let srgbSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let p3Space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
-        func solid(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, space: CGColorSpace) throws -> CGImage {
-            let context = try #require(CGContext(
-                data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            let color = try #require(CGColor(colorSpace: space, components: [red, green, blue, 1]))
-            context.setFillColor(color)
-            context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
-            return try #require(context.makeImage())
-        }
-
         let mixed = [
             CollageRenderer.Picture(image: try solid(0.2, 0.4, 0.6, space: srgbSpace), size: CGSize(width: 40, height: 20)),
             CollageRenderer.Picture(image: try solid(1, 0, 0, space: p3Space), size: CGSize(width: 40, height: 20)),

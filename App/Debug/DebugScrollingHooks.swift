@@ -1,24 +1,32 @@
 #if DEBUG
-import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
-import ImageIO
-import OMSAnnotate
 import OMSCapture
 import OMSCore
-import OMSOCR
-import OMSRecording
-import OMSStudio
-import OMSUI
 import OSLog
-import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 /// Endpoints for scrolling capture.
 extension DebugHooks {
+    static func scrollingOptions(in url: URL) -> DebugScrollingDemo.Options? {
+        if hasParameter("step", in: url), intParameter("step", in: url) == nil { return nil }
+        var options = DebugScrollingDemo.Options()
+        options.horizontal = parameter("axis", in: url) == "horizontal"
+        if let step = intParameter("step", in: url) { options.step = CGFloat(step) }
+        if let interval = intParameter("interval", in: url) { options.interval = interval }
+        if let header = intParameter("header", in: url) { options.header = CGFloat(header) }
+        if let footer = intParameter("footer", in: url) { options.footer = CGFloat(footer) }
+        if let width = intParameter("w", in: url) { options.size.width = CGFloat(width) }
+        if let height = intParameter("h", in: url) { options.size.height = CGFloat(height) }
+        options.back = intParameter("back", in: url) == 1
+        options.jump = intParameter("jump", in: url) == 1
+        options.scrollBars = intParameter("scrollbars", in: url) == 1
+        options.sidebar = intParameter("sidebar", in: url) == 1
+        options.wantsForum = intParameter("forum", in: url) == 1
+        if let timeline = intParameter("timeline", in: url) { options.timeline = CGFloat(timeline) / 100 }
+        return options.isValid ? options : nil
+    }
+
     /// Returns true when `hook` was one of these.
     func handleScrollingHook(_ hook: String, _ url: URL) -> Bool {
         switch hook {
@@ -37,55 +45,54 @@ extension DebugHooks {
             // of the page, timeline=<percent> of the view's height, its handle creeping).
             // Writes scroll-demo.png and scroll-demo-reference.png to the snapshot folder and logs how they compare
             // and how the stitching went.
-            var options = DebugScrollingDemo.Options()
-            options.horizontal = Self.parameter("axis", in: url) == "horizontal"
-            if let step = Self.intParameter("step", in: url) { options.step = CGFloat(step) }
-            if let interval = Self.intParameter("interval", in: url) { options.interval = interval }
-            if let header = Self.intParameter("header", in: url) { options.header = CGFloat(header) }
-            if let footer = Self.intParameter("footer", in: url) { options.footer = CGFloat(footer) }
-            if let width = Self.intParameter("w", in: url) { options.size.width = CGFloat(width) }
-            if let height = Self.intParameter("h", in: url) { options.size.height = CGFloat(height) }
-            options.back = Self.intParameter("back", in: url) == 1
-            options.jump = Self.intParameter("jump", in: url) == 1
-            options.scrollBars = Self.intParameter("scrollbars", in: url) == 1
-            options.sidebar = Self.intParameter("sidebar", in: url) == 1
-            options.forum = Self.intParameter("forum", in: url) == 1
-            if let timeline = Self.intParameter("timeline", in: url) { options.timeline = CGFloat(timeline) / 100 }
+            guard let options = Self.scrollingOptions(in: url) else {
+                Log.app.error("debug.scroll-demo invalid step or dimensions")
+                return true
+            }
             Task { await DebugScrollingDemo.run(options) }
         case "scroll-x-check":
             Task { await DebugScrollingDemo.runXCheck() }
-        case "scroll-e2e-flow":
+        case "scroll-e2e-flow", "scroll-e2e":
+            let processID = Self.intParameter("pid", in: url).flatMap(pid_t.init(exactly:))
+            let title = Self.parameter("title", in: url) ?? "OMS E2E"
+            let label = Self.parameter("label", in: url) ?? "run"
+            let top = CGFloat(Self.intParameter("top", in: url) ?? 0)
+            let seconds = Double(Self.parameter("seconds", in: url) ?? "") ?? (hook == "scroll-e2e-flow" ? 30 : 8)
+            guard !Self.hasParameter("pid", in: url) || (processID ?? 0) > 0, !title.isEmpty, top >= 0,
+                  seconds.isFinite, seconds > 0, seconds < Double(Int.max) else {
+                Log.app.error("debug.scroll-e2e invalid target or duration")
+                return true
+            }
+            let layout = displays.layout
             // The scrolling capture's own flow (coordinator, panel behind the desktop picture, Auto-scroll addressed to
             // the window) on a browser window a check opened itself, found by title= and pid=, the area below top=
             // points: left to stop by itself (seconds= at most), then Done. Writes scroll-flow.png and steps.txt (dumps=1:
             // every view as PNG too) to scroll-e2e-flow-<label>/ in the snapshot folder; nothing goes to the history or the
             // clipboard.
-            let title = Self.parameter("title", in: url) ?? "OMS E2E"
-            let layout = displays.layout
-            Task {
-                await DebugScrollingDemo.runFlowEndToEnd(
-                    title: title, processID: Self.intParameter("pid", in: url).map { pid_t($0) }, label: Self.parameter("label", in: url) ?? "run",
-                    seconds: Double(Self.parameter("seconds", in: url) ?? "") ?? 30, top: CGFloat(Self.intParameter("top", in: url) ?? 0),
-                    dumps: Self.parameter("dumps", in: url) == "1", coordinator: scrolling, layout: layout
-                )
+            if hook == "scroll-e2e-flow" {
+                Task {
+                    await DebugScrollingDemo.runFlowEndToEnd(
+                        title: title, processID: processID, label: label, seconds: seconds, top: top,
+                        dumps: Self.parameter("dumps", in: url) == "1", coordinator: scrolling, layout: layout
+                    )
+                }
+                return true
             }
-        case "scroll-e2e":
             // End to end on a browser window a check opened itself, found by title= and pid= (never the user's own windows):
             // the real stream over the window below top= points (window=1: the window alone), driven by driver=auto
             // (the real AutoScroller), debug (addressed to the window), or none (scrolled from outside), for seconds=
             // at speed=; stop=1 stops driving after two lost views as the coordinator does; dump=0 skips writing the
             // views. Writes every view the stitcher took (PNG), its steps, previews, and the picture to
             // scroll-e2e-<label>/ in the snapshot folder; nothing goes to the history or the clipboard.
-            let title = Self.parameter("title", in: url) ?? "OMS E2E"
-            let label = Self.parameter("label", in: url) ?? "run"
-            let seconds = Double(Self.parameter("seconds", in: url) ?? "") ?? 8
             let speed = Double(Self.parameter("speed", in: url) ?? "") ?? 1
-            let top = CGFloat(Self.intParameter("top", in: url) ?? 0)
             let driver = Self.parameter("driver", in: url) ?? "auto"
-            let layout = displays.layout
+            guard ["auto", "debug", "none"].contains(driver), speed.isFinite, speed > 0 else {
+                Log.app.error("debug.scroll-e2e invalid driver or speed")
+                return true
+            }
             Task {
                 await DebugScrollingDemo.runEndToEnd(
-                    title: title, processID: Self.intParameter("pid", in: url).map { pid_t($0) }, label: label, seconds: seconds, speed: speed, window: Self.intParameter("window", in: url) == 1, top: top,
+                    title: title, processID: processID, label: label, seconds: seconds, speed: speed, window: Self.intParameter("window", in: url) == 1, top: top,
                     driver: driver, stopsWhenLost: Self.intParameter("stop", in: url) == 1, dumps: Self.intParameter("dump", in: url) != 0,
                     capturer: capturer, layout: layout
                 )
@@ -96,7 +103,11 @@ extension DebugHooks {
             // and the card's thumbnail; logs the time and the app's highest footprint for each. Nothing is kept.
             let width = Self.intParameter("w", in: url) ?? 3346, height = Self.intParameter("h", in: url) ?? 2404
             let length = Self.intParameter("length", in: url) ?? 50_000, megabytes = Self.intParameter("mb", in: url) ?? 256
-            Task { await DebugScrollingDemo.runLong(width: width, height: height, length: length, maxMB: megabytes) }
+            guard let page = DebugScrollingDemo.LongPage(width: width, height: height, length: length, maxMB: megabytes) else {
+                Log.app.error("debug.scroll-long invalid dimensions or memory limit")
+                return true
+            }
+            Task { await DebugScrollingDemo.runLong(page) }
         case "scroll-flow":
             // The scrolling capture's own flow (coordinator, panel, stitching) on the same window, every part of it
             // behind the desktop picture: renders the panel midway as scroll-panel.png (mode=dark for dark) and
@@ -114,8 +125,8 @@ extension DebugHooks {
             let panel = ScrollingPanel()
             let horizontal = Self.parameter("axis", in: url) == "horizontal"
             panel.debugWindow.appearance = NSAppearance(named: Self.parameter("mode", in: url) == "dark" ? .darkAqua : .aqua)
-            panel.show(beside: CGRect(x: 300, y: 200, width: horizontal ? 700 : 400, height: horizontal ? 260 : 500), displayFrame: displays.layout.primary?.frame ?? .zero, doneKeys: "⌃⌥⌘=")
             panel.debugHide()
+            panel.show(beside: CGRect(x: 300, y: 200, width: horizontal ? 700 : 400, height: horizontal ? 260 : 500), displayFrame: displays.layout.primary?.frame ?? .zero, doneKeys: "⌃⌥⌘=")
             let across = 312, along = horizontal ? 900 : 700
             let context = CGContext(
                 data: nil, width: horizontal ? along : across, height: horizontal ? across : along, bitsPerComponent: 8, bytesPerRow: 0,

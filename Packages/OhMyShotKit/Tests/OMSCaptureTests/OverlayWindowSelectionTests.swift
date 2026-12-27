@@ -62,13 +62,22 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         #expect(display.id == Self.displayA.id)
     }
 
-    @Test func toolbarDoesNotBlockKeyboardWindowSelection() throws {
+    private func beginAllInOne() throws -> (OverlayController, OverlayView) {
         let controller = try makeController()
-        defer { controller.cancel() }
         controller.freezesScreen = false
         controller.begin(options: .init(allInOne: .init())) { _ in }
+        do {
+            return (controller, try #require(controller.overlayView(for: Self.displayA.id)))
+        } catch {
+            controller.cancel()
+            throw error
+        }
+    }
+
+    @Test func toolbarDoesNotBlockKeyboardWindowSelection() throws {
+        let (controller, view) = try beginAllInOne()
+        defer { controller.cancel() }
         let display = Self.displayA
-        let view = try #require(controller.overlayView(for: display.id))
         let toolbar = view.debugToolbarFrame
         let point = CGPoint(x: display.frame.minX + toolbar.midX, y: display.frame.minY + toolbar.midY)
         try #require(view.wantsSystemCursor(at: point))
@@ -117,11 +126,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func autoAndAreaOnlyStayInSyncAcrossDisplays() throws {
-        let controller = try makeController()
+        let (controller, left) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let left = try #require(controller.overlayView(for: Self.displayA.id))
         let right = try #require(controller.overlayView(for: Self.displayB.id))
         let point = CGPoint(x: 100_200, y: 300)
         let window = WindowTarget(id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "App", title: nil)
@@ -155,11 +161,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func automaticWindowIntentLocksToAreaAndNeverReturnsWithinTheSameDrag() throws {
-        let controller = try makeController()
+        let (controller, left) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let left = try #require(controller.overlayView(for: Self.displayA.id))
         let right = try #require(controller.overlayView(for: Self.displayB.id))
         let point = CGPoint(x: 100_200, y: 300)
         let window = WindowTarget(id: 71, frame: CGRect(x: 100_150, y: 220, width: 250, height: 180), ownerName: "App", title: nil)
@@ -180,11 +183,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func areaShortcutClearsPurposeAndAutoButtonRestoresAutomaticSelection() throws {
-        let controller = try makeController()
+        let (controller, view) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.injectHoverWindows([])
         let a = try key("a", code: 0)
         view.keyDown(with: a)
@@ -241,11 +241,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func holdingSpaceMovesAnAllInOneDragAndReleasingSpaceResumesResizing() throws {
-        let controller = try makeController()
+        let (controller, view) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
         controller.injectHoverWindows([])
         controller.overlayView(view, didPressAt: CGPoint(x: 100_200, y: 200))
         controller.overlayView(view, didDragTo: CGPoint(x: 100_300, y: 280), modifiers: [])
@@ -261,11 +258,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
 
     @Test(arguments: [false, true])
     func windowShortcutAndChipOpenTheRecordingChooser(clicksChip: Bool) throws {
-        let controller = try makeController()
+        let (controller, view) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
         view.keyDown(with: try key("r", code: 15))
         #expect(view.debugToolbarChoices.contains(.record))
         if clicksChip {
@@ -282,11 +276,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
 
     @Test(arguments: [false, true])
     func leavingWindowPickerRestoresTheLockedAreaPolicy(selectsOnScreen: Bool) throws {
-        let controller = try makeController()
+        let (controller, left) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let left = try #require(controller.overlayView(for: Self.displayA.id))
         controller.overlayView(left, didChooseMode: .screenshot(nil))
         controller.overlayViewDidRequestWindowPicker(left)
         let picker = try #require(controller.activeWindowPicker)
@@ -306,11 +297,8 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func anOffPointerKeyboardHighlightCanBeConfirmedByReturnButNotAnEmptyClick() throws {
-        let controller = try makeController()
+        let (controller, view) = try beginAllInOne()
         defer { controller.cancel() }
-        controller.freezesScreen = false
-        controller.begin(options: .init(allInOne: .init())) { _ in }
-        let view = try #require(controller.overlayView(for: Self.displayA.id))
         let empty = CGPoint(x: 100_500, y: 450)
         let frame = CGRect(x: 100_150, y: 220, width: 250, height: 180)
         controller.injectHoverWindows([WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)])
@@ -320,11 +308,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         controller.overlayView(view, didReleaseWith: [])
         #expect(controller.allInOneSetup == nil)
         #expect(controller.overlayView(view, cycleAutomaticWindowBackward: false))
-        let enter = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
-        view.keyDown(with: enter)
+        view.keyDown(with: try key("\r", code: 36))
         #expect(controller.allInOneSetup?.area == frame)
     }
 

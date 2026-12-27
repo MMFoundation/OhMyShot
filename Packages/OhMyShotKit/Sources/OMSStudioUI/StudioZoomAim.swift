@@ -27,17 +27,25 @@ struct StudioZoomAim: View {
     static let ringDiameter = 22.0
 
     /// The chosen zoom and the renderer of the movie the preview shows, while the zoom can be aimed.
-    private var chosen: (zoom: StudioProject.Zoom, renderer: StudioRenderer)? {
+    private var chosen: (zoom: StudioProject.Zoom, renderer: StudioRenderer, sourceTime: Double)? {
         guard let id = document.selectedZoom, let zoom = document.project.zooms.first(where: { $0.id == id }),
-              let renderer = document.composition?.renderer, !document.compositionFailed else { return nil }
-        return (zoom, renderer)
+              let renderer = document.composition?.renderer, !document.compositionFailed,
+              let sourceTime = Self.sourceTime(in: document, rendering: renderer.project) else { return nil }
+        return (zoom, renderer, sourceTime)
+    }
+
+    /// While a changed timeline or crop is waiting for a new preview, its coordinates are stale.
+    static func sourceTime(in document: StudioDocument, rendering project: StudioProject) -> Double? {
+        guard project.clips == document.project.clips, project.effectiveCrop == document.project.effectiveCrop else { return nil }
+        return document.shownPrimaryTime
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            if let chosen {
+        let active = chosen
+        return GeometryReader { proxy in
+            if let chosen = active {
                 let movie = Self.movieRect(canvas: chosen.renderer.layout.canvas, in: proxy.size)
-                let view = aiming ?? chosen.renderer.view(at: document.shownTime)
+                let view = aiming ?? chosen.renderer.view(at: chosen.sourceTime)
                 ZStack {
                     if !document.isPlaying, let target = chosen.zoom.target {
                         marks(target: target, zoom: chosen.zoom, renderer: chosen.renderer, view: view, movie: movie)
@@ -52,11 +60,11 @@ struct StudioZoomAim: View {
                 )
             }
         }
-        .focusable(chosen != nil)
+        .focusable(active != nil)
         .focused($focused)
-        .onDeleteCommand { if focused { document.deleteSelection() } }
+        .onDeleteCommand { if focused, chosen != nil { document.deleteSelection() } }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            guard let id = document.selectedZoom else { return .ignored }
+            guard let id = chosen?.zoom.id else { return .ignored }
             let step = press.modifiers.contains(.shift) ? Self.longStep : Self.step
             switch press.key {
             case .leftArrow: nudge(id, x: -step)
@@ -66,17 +74,19 @@ struct StudioZoomAim: View {
             }
             return .handled
         }
-        .onChange(of: document.selectedZoom) { _, chosen in
-            if chosen == nil { focused = false }
+        .onChange(of: active?.zoom.id) { _, id in
+            dragEnded()
+            if id == nil { focused = false }
         }
         .onChange(of: focused) { _, isFocused in
             onFocusChange?(isFocused)
         }
         .onDisappear {
+            dragEnded()
             onFocusChange?(false)
         }
-        .allowsHitTesting(chosen != nil)
-        .modifier(AimAccessibility(document: document, isActive: chosen != nil) { id, x, y in nudge(id, x: x, y: y) })
+        .allowsHitTesting(active != nil)
+        .modifier(AimAccessibility(document: document, isActive: active != nil) { id, x, y in nudge(id, x: x, y: y) })
     }
 
     /// The ring on the spot, and the part of the recording the zoom shows while the picture shown isn't the zoom's.
@@ -86,11 +96,7 @@ struct StudioZoomAim: View {
         let line = contrast == .increased ? 2.0 : 1.5
         let outline = contrast == .increased ? 4.0 : 3.0
         let edge = Color.white.opacity(contrast == .increased ? 1 : 0.9)
-        let crop = renderer.project.effectiveCrop
-        let displayed = StudioProject.Zoom.Spot(
-            x: min(max(target.x, Double(crop.minX)), Double(crop.maxX)),
-            y: min(max(target.y, Double(crop.minY)), Double(crop.maxY))
-        )
+        let displayed = Self.effectiveSpot(target, crop: renderer.project.effectiveCrop)
         let center = Self.viewPoint(renderer.moviePoint(of: displayed, in: view), canvas: canvas, movie: movie)
         // Outside the zoom, still coming in, or under a stronger one, the picture isn't what the zoom shows.
         if !document.isFullyIn(zoom) {
@@ -115,25 +121,21 @@ struct StudioZoomAim: View {
     }
 
     private func dragChanged(_ value: DragGesture.Value, zoom: StudioProject.Zoom, renderer: StudioRenderer, movie: CGRect) {
+        guard let chosen, chosen.zoom.id == zoom.id else { dragEnded(); return }
         focused = true
         if !dragging {
             dragging = true
             let start = Self.moviePoint(value.startLocation, canvas: renderer.layout.canvas, movie: movie)
             // Begun off the recording (on the background, the camera's picture beside it, or the camera filling the
             // movie), it aims nothing.
-            guard renderer.showsRecording(atMovie: start, at: document.shownTime) else { return }
-            aiming = renderer.view(at: document.shownTime)
+            guard renderer.showsRecording(atMovie: start, at: chosen.sourceTime) else { return }
+            aiming = renderer.view(at: chosen.sourceTime)
             document.beginContinuousChange()
         }
         guard let aiming else { return }
         let point = Self.moviePoint(value.location, canvas: renderer.layout.canvas, movie: movie)
         let raw = renderer.spot(atMovie: point, in: aiming)
-        let crop = renderer.project.effectiveCrop
-        let clamped = StudioProject.Zoom.Spot(
-            x: min(max(raw.x, Double(crop.minX)), Double(crop.maxX)),
-            y: min(max(raw.y, Double(crop.minY)), Double(crop.maxY))
-        )
-        document.setZoomTarget(zoom.id, clamped)
+        document.setZoomTarget(zoom.id, Self.effectiveSpot(raw, crop: renderer.project.effectiveCrop))
     }
 
     private func dragEnded() {
@@ -144,13 +146,23 @@ struct StudioZoomAim: View {
 
     /// Moves the chosen zoom's spot; one that follows the pointer is held where it looks now, and moved from there.
     private func nudge(_ id: UUID, x: Double = 0, y: Double = 0) {
-        let crop = document.project.effectiveCrop
-        let spot = document.aim(of: id)
-        let moved = StudioProject.Zoom.Spot(
-            x: min(max(spot.x + x * Double(crop.width), Double(crop.minX)), Double(crop.maxX)),
-            y: min(max(spot.y + y * Double(crop.height), Double(crop.minY)), Double(crop.maxY))
-        )
+        guard chosen?.zoom.id == id else { return }
+        let moved = Self.effectiveSpot(document.aim(of: id), crop: document.project.effectiveCrop, x: x, y: y)
         document.setZoomTarget(id, moved)
+    }
+
+    /// Use the ring's visible location as the origin of every nudge, preserving the stored spot until an edit.
+    static func effectiveSpot(
+        _ spot: StudioProject.Zoom.Spot, crop: CGRect, x: Double = 0, y: Double = 0
+    ) -> StudioProject.Zoom.Spot {
+        func clamped(_ coordinate: Double, to limits: ClosedRange<Double>, shift: Double) -> Double {
+            let origin = min(max(coordinate, limits.lowerBound), limits.upperBound)
+            return min(max(origin + shift, limits.lowerBound), limits.upperBound)
+        }
+        return StudioProject.Zoom.Spot(
+            x: clamped(spot.x, to: crop.minX...crop.maxX, shift: x * crop.width),
+            y: clamped(spot.y, to: crop.minY...crop.maxY, shift: y * crop.height)
+        )
     }
 
     // MARK: Geometry
@@ -212,8 +224,9 @@ private struct AimAccessibility: ViewModifier {
         guard let target = document.project.zooms.first(where: { $0.id == id })?.target else {
             return Text("Following the pointer", bundle: .module)
         }
-        let across = target.x.formatted(.percent.precision(.fractionLength(0)))
-        let down = target.y.formatted(.percent.precision(.fractionLength(0)))
+        let displayed = StudioZoomAim.effectiveSpot(target, crop: document.project.effectiveCrop)
+        let across = displayed.x.formatted(.percent.precision(.fractionLength(0)))
+        let down = displayed.y.formatted(.percent.precision(.fractionLength(0)))
         return Text("\(across) across, \(down) down", bundle: .module)
     }
 }

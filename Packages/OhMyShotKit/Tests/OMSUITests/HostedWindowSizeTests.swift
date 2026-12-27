@@ -14,7 +14,7 @@ struct HostedWindowSizeTests {
         let window = try #require(controller.window)
         defer { controller.close() }
         let content = try #require(window.contentViewController as? NSHostingController<DonationInviteView>)
-        try await Self.expectKeepsItsSize(window, content: content) { controller.showBehindWallpaper() }
+        try await Self.expectKeepsItsSize(window, content: content)
     }
 
     /// The community invitation is made the same way, and keeps its size the same way.
@@ -23,7 +23,7 @@ struct HostedWindowSizeTests {
         let window = try #require(controller.window)
         defer { controller.close() }
         let content = try #require(window.contentViewController as? NSHostingController<CommunityInviteView>)
-        try await Self.expectKeepsItsSize(window, content: content) { controller.showBehindWallpaper() }
+        try await Self.expectKeepsItsSize(window, content: content)
     }
 
     /// What's New keeps its size and its 540 × 540 minimum once shown, and a size it is resized to, the notes filling
@@ -36,7 +36,7 @@ struct HostedWindowSizeTests {
         let window = try #require(controller.window)
         defer { controller.close() }
         let given = window.frame.size
-        controller.showBehindWallpaper()
+        Self.showBehindWallpaper(window)
         try await Self.layOut(window)
         #expect(window.minSize == CGSize(width: 540, height: 540))
         #expect(window.frame.size == given)
@@ -51,14 +51,20 @@ struct HostedWindowSizeTests {
         #expect(window.minSize == CGSize(width: 540, height: 540))
     }
 
-    /// `window`, shown by `show`, is as large as `content` asks for, and a layout keeps it the size it was given then
+    private static func showBehindWallpaper(_ window: NSWindow) {
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.center()
+        window.orderFront(nil)
+    }
+
+    /// `window` is as large as `content` asks for, and a layout keeps it the size it was given then
     /// and the size it is given later.
     private static func expectKeepsItsSize<Content: View>(
-        _ window: NSWindow, content: NSHostingController<Content>, show: () -> Void
+        _ window: NSWindow, content: NSHostingController<Content>
     ) async throws {
         let given = window.frame.size
         #expect(given.width > 0 && given.height > 0)
-        show()
+        showBehindWallpaper(window)
         try await layOut(window)
         #expect(window.frame.size == given)
         // As large as SwiftUI asks for, the title bar's safe area included, as when SwiftUI sized the window: nothing

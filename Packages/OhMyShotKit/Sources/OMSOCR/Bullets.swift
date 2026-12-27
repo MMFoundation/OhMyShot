@@ -22,7 +22,11 @@ enum Bullets {
         let rest = trimmed.dropFirst()
         guard let next = rest.first, next == " " || next == "\u{3000}" || Script.isCJK(next) || next.isLetter else { return nil }
         let words = rest.drop { $0 == " " || $0 == "\u{3000}" }
-        return words.isEmpty ? nil : String(words)
+        return hasBody(words) ? String(words) : nil
+    }
+
+    private static func hasBody(_ text: some StringProtocol) -> Bool {
+        text.contains { !$0.isWhitespace && !marks.contains($0) }
     }
 
     /// Where a bullet drawn just left of `box` lies, in image pixels, or nil when there is none. Looked for from two
@@ -91,7 +95,9 @@ enum Bullets {
     /// their box (nil: text alone).
     static func items(_ lines: [OCRLine], in pixels: Pixels? = nil) -> [Bool] {
         lines.map { line in
-            strippingMark(from: line.text) != nil || pixels.map { pixelBullet(leftOf: line.box, in: $0) != nil } ?? false
+            if strippingMark(from: line.text) != nil { return true }
+            guard let pixels, hasBody(line.text) else { return false }
+            return pixelBullet(leftOf: line.box, in: pixels) != nil
         }
     }
 }

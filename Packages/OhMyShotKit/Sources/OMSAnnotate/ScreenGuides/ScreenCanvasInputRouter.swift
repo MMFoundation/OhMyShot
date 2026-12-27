@@ -20,12 +20,11 @@ public struct ScreenCanvasInputRouter {
     public mutating func route(guidesActive: Bool, drawingActive: Bool, selecting requested: Tool? = nil) -> Route {
         updateSelection(guidesActive: guidesActive, drawingActive: drawingActive, selecting: requested)
 
-        let isCoexisting = guidesActive && drawingActive
         return Route(
             selectedTool: selectedTool,
-            isCoexisting: isCoexisting,
-            guidesCanReceiveInput: guidesActive && (!isCoexisting || selectedTool == .guides),
-            drawingCanReceiveInput: drawingActive && (!isCoexisting || selectedTool == .drawing)
+            isCoexisting: guidesActive && drawingActive,
+            guidesCanReceiveInput: selectedTool == .guides,
+            drawingCanReceiveInput: selectedTool == .drawing
         )
     }
 

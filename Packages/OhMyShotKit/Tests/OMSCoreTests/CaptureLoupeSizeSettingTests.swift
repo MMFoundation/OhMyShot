@@ -5,8 +5,7 @@ import Testing
 @MainActor
 struct CaptureLoupeSizeSettingTests {
     @Test func aNewOrUnknownSizeUsesTheCompactDefault() throws {
-        let suite = "CaptureLoupeSizeTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(SettingsStore(defaults: defaults).captureLoupeSize == .small)
         defaults.set("unknown-size", forKey: "captureLoupeSize")
@@ -14,8 +13,7 @@ struct CaptureLoupeSizeSettingTests {
     }
 
     @Test func theMagnifiedLensIsTheDefaultAndActualSizeIsKept() throws {
-        let suite = "CaptureLoupeSizeTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(SettingsStore(defaults: defaults).captureLoupeStyle == .magnified)
         defaults.set("unknown-style", forKey: "captureLoupeStyle")
@@ -25,8 +23,7 @@ struct CaptureLoupeSizeSettingTests {
     }
 
     @Test func theChosenSizeSurvivesReopeningSettings() throws {
-        let suite = "CaptureLoupeSizeTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         for size in CaptureLoupeSize.allCases {

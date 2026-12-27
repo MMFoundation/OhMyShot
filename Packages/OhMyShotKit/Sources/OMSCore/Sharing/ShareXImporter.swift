@@ -8,6 +8,8 @@ public enum ShareXImportError: Error, LocalizedError, Equatable {
     case missingFileFormName
     case notAFileUploader
     case deprecatedResponseType
+    case duplicateQueryParameter
+    case duplicateRow(field: String)
     case template(field: String, error: ShareXTemplateError)
 
     public var errorDescription: String? {
@@ -26,6 +28,10 @@ public enum ShareXImportError: Error, LocalizedError, Equatable {
             String(localized: "This uploader is for text or for shortening links, not for images or files.", bundle: .module)
         case .deprecatedResponseType:
             String(localized: "The uploader uses ShareX’s old “Headers” response type, which ShareX itself doesn’t support any more. Use {header:name} in its URL instead.", bundle: .module)
+        case .duplicateQueryParameter:
+            CustomHTTPSettings.duplicateParameterIssue
+        case .duplicateRow(let field):
+            String(localized: "\(field): \(CustomHTTPSettings.duplicateNameIssue)", bundle: .module)
         case .template(let field, let error):
             String(localized: "\(field): \(error.localizedDescription)", bundle: .module)
         }
@@ -35,8 +41,7 @@ public enum ShareXImportError: Error, LocalizedError, Equatable {
 /// What an imported `.sxcu` file turns into.
 public struct ImportedUploader: Sendable {
     public var destination: UploadDestination
-    /// The values of the query parameters, headers and form fields, to be kept in a `SecretStore` under the
-    /// destination's id: `store.add(destination, secrets: secrets)`.
+    /// `try store.add(imported)` keeps these query, header and form values separately in the secret store.
     public var secrets: [String: String]
     /// Things the person should know about, such as a file written for an older ShareX being converted.
     public var notes: [String]
@@ -54,8 +59,7 @@ public enum ShareXImporter {
             throw ShareXImportError.notAShareXFile
         }
         func string(_ key: String) -> String {
-            guard let value = root[key] else { return "" }
-            return (value as? String) ?? ""
+            root[key] as? String ?? ""
         }
         func table(_ key: String) -> [String: String] {
             guard let object = root[key] as? [String: Any] else { return [:] }
@@ -66,7 +70,7 @@ public enum ShareXImporter {
             }
         }
 
-        var version = string("Version")
+        let version = string("Version")
         var method = string("RequestMethod")
         if method.isEmpty { method = string("RequestType") }
         if method.isEmpty { method = "POST" }
@@ -81,42 +85,29 @@ public enum ShareXImporter {
         var errorText = string("ErrorMessage")
         var notes: [String] = []
 
-        // A query string in the address belongs with the parameters, in every version.
-        let query = UploadAddress.splitQuery(requestURL)
-        parameters.merge(query.parameters) { explicit, _ in explicit }
-        requestURL = query.address
-
-        if version.isEmpty || compare(version, "12.3.1") <= 0 {
-            if bodyName.isEmpty {
-                if method.uppercased() == "POST" {
-                    bodyName = "MultipartFormData"
-                } else {
-                    bodyName = "None"
-                    for (name, value) in arguments where parameters[name] == nil { parameters[name] = value }
-                    arguments = [:]
-                }
-            }
-            switch string("ResponseType") {
-            case "RedirectionURL":
-                if urlText.isEmpty { urlText = "$responseurl$" }
-                urlText = urlText.replacingOccurrences(of: "$response$", with: "$responseurl$")
-                thumbnailText = thumbnailText.replacingOccurrences(of: "$response$", with: "$responseurl$")
-                deletionText = deletionText.replacingOccurrences(of: "$response$", with: "$responseurl$")
-            case "LocationHeader":
-                if urlText.isEmpty { urlText = "$header:Location$" }
-                urlText = urlText.replacingOccurrences(of: "$response$", with: "$header:Location$")
-                thumbnailText = thumbnailText.replacingOccurrences(of: "$response$", with: "$header:Location$")
-                deletionText = deletionText.replacingOccurrences(of: "$response$", with: "$header:Location$")
+        if compare(version, "12.3.1") <= 0 {
+            if bodyName.isEmpty, method.uppercased() == "POST" { bodyName = "MultipartFormData" }
+            let responseType = string("ResponseType")
+            switch responseType {
+            case "RedirectionURL", "LocationHeader":
+                let token = responseType == "RedirectionURL" ? "$responseurl$" : "$header:Location$"
+                if urlText.isEmpty { urlText = token }
+                urlText = urlText.replacingOccurrences(of: "$response$", with: token)
+                thumbnailText = thumbnailText.replacingOccurrences(of: "$response$", with: token)
+                deletionText = deletionText.replacingOccurrences(of: "$response$", with: token)
             case "Headers":
                 throw ShareXImportError.deprecatedResponseType
             default:
                 break
             }
-            version = "13.7.1"
-            notes.append(String(localized: "Converted from a file written for an older ShareX.", bundle: .module))
         }
+
+        let query = UploadAddress.splitQuery(requestURL, excluding: Set(parameters.keys))
+        guard !query.hasDuplicates else { throw ShareXImportError.duplicateQueryParameter }
+        parameters.merge(query.parameters) { explicit, _ in explicit }
+        requestURL = query.address
         if compare(version, "13.7.1") <= 0 {
-            if notes.isEmpty { notes.append(String(localized: "Converted from a file written for an older ShareX.", bundle: .module)) }
+            notes.append(String(localized: "Converted from a file written for an older ShareX.", bundle: .module))
             requestURL = migrateOldSyntax(requestURL)
             parameters = parameters.mapValues(migrateOldSyntax)
             arguments = arguments.mapValues(migrateOldSyntax)
@@ -166,29 +157,25 @@ public enum ShareXImporter {
         }
         if bodyType == .multipartFormData, fileFormName.isEmpty { throw ShareXImportError.missingFileFormName }
 
-        func request(_ field: String, _ text: String) throws {
-            do { _ = try ShareXTemplate(text, scope: .request) } catch let e as ShareXTemplateError {
-                throw ShareXImportError.template(field: field, error: e)
-            }
-        }
-        func response(_ field: String, _ text: String) throws {
-            do { _ = try ShareXTemplate(text, scope: .response) } catch let e as ShareXTemplateError {
+        func validate(_ field: String, _ text: String, scope: ShareXTemplate.Scope) throws {
+            do { _ = try ShareXTemplate(text, scope: scope) } catch let e as ShareXTemplateError {
                 throw ShareXImportError.template(field: field, error: e)
             }
         }
         var normalizedURL = requestURL.trimmingCharacters(in: .whitespaces)
         if !normalizedURL.contains("://") { normalizedURL = "https://" + normalizedURL }
-        try request("RequestURL", normalizedURL)
+        try validate("RequestURL", normalizedURL, scope: .request)
         guard UploadAddress.http(normalizedURL) != nil else { throw ShareXImportError.missingRequestURL }
-        for (key, value) in parameters { try request("Parameters.\(key)", value) }
-        for (key, value) in headers { try request("Headers.\(key)", value) }
+        guard !CustomHTTPSettings.hasDuplicateHeaders(headers.keys) else { throw ShareXImportError.duplicateRow(field: "Headers") }
+        for (key, value) in parameters { try validate("Parameters.\(key)", value, scope: .request) }
+        for (key, value) in headers { try validate("Headers.\(key)", value, scope: .request) }
         if bodyType == .multipartFormData {
-            for (key, value) in arguments { try request("Arguments.\(key)", value) }
+            for (key, value) in arguments { try validate("Arguments.\(key)", value, scope: .request) }
         }
-        try response("URL", url)
-        try response("ThumbnailURL", thumbnail)
-        try response("DeletionURL", deletion)
-        try response("ErrorMessage", error)
+        try validate("URL", url, scope: .response)
+        try validate("ThumbnailURL", thumbnail, scope: .response)
+        try validate("DeletionURL", deletion, scope: .response)
+        try validate("ErrorMessage", error, scope: .response)
 
         let settings = CustomHTTPSettings(
             method: httpMethod,

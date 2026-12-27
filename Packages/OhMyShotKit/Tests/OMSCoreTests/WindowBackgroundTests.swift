@@ -17,8 +17,10 @@ struct WindowBackgroundTests {
         #expect(WindowBackground.desktopWallpaper.resolved(automaticPreset: false, optionHeld: true) == .none)
     }
 
-    @MainActor @Test func settingsDefaultToTheShadowAndScreenshotsBackground() {
-        let defaults = UserDefaults(suiteName: "WindowBackgroundTests-\(UUID().uuidString)")!
+    @MainActor @Test func settingsDefaultToTheShadowAndScreenshotsBackground() throws {
+        let suite = "WindowBackgroundTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.windowShadow)
         #expect(settings.windowBackground == .asScreenshots)

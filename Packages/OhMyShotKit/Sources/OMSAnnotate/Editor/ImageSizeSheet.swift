@@ -25,97 +25,102 @@ final class ImageSizeModel {
         scaleText = ImageSizing.formatPercent(initial.percent)
     }
 
-    /// Whether the capture is Retina (2× or higher), where 50% scales down to 1×.
-    var isRetina: Bool { document.scale >= 2 }
+    /// Only a 2× capture can label the 50% preset as 1×.
+    var isRetina: Bool { abs(document.scale - 2) < 0.001 }
 
     /// The size can be asked for: it is a valid change, and a picture can have it.
     var canResize: Bool { sizing.changesSize && allowed && hasValidInput }
 
+    // On small images several presets may round to the same pixels. Only mark an explicit choice in a tie.
+    private var requestedPercent: Double?
+    var selectedPreset: Double? {
+        guard hasValidInput, allowed else { return nil }
+        let matches = ImageSizing.presetPercents.filter { percent in
+            var preset = sizing
+            preset.setPercent(percent)
+            return preset.size == sizing.size && fitsSideLimits(at: percent)
+        }
+        if let requestedPercent, matches.contains(requestedPercent) { return requestedPercent }
+        return sizing.changesSize && matches.count == 1 ? matches.first : nil
+    }
+
     func setWidth(_ value: Int) {
-        sizing.setWidth(value)
-        hasValidInput = true
-        refresh()
-        syncAllText()
+        updateWidthText("\(value)")
     }
 
     func setHeight(_ value: Int) {
-        sizing.setHeight(value)
-        hasValidInput = true
-        refresh()
-        syncAllText()
+        updateHeightText("\(value)")
     }
 
-    func setPercent(_ value: Double) {
+    func setPercent(_ value: Double, updatingScaleText: Bool = true) {
+        requestedPercent = value
         sizing.setPercent(value)
         hasValidInput = true
-        let factor = value / 100
-        let rawWidth = (Double(sizing.current.width) * factor).rounded()
-        let rawHeight = (Double(sizing.current.height) * factor).rounded()
-        allowed = rawWidth.isFinite && rawHeight.isFinite
-            && rawWidth <= Double(AnnotationDocument.maxPictureSide)
-            && rawHeight <= Double(AnnotationDocument.maxPictureSide)
-            && document.allowsCanvas(of: sizing.size)
-        syncAllText()
+        allowed = fitsSideLimits(at: value) && document.allowsCanvas(of: sizing.size)
+        widthText = "\(sizing.width)"
+        heightText = "\(sizing.height)"
+        if updatingScaleText { scaleText = ImageSizing.formatPercent(sizing.percent) }
+    }
+
+    // Check before ImageSizing clamps a side to the largest displayable value.
+    private func fitsSideLimits(at percent: Double) -> Bool {
+        let factor = percent / 100
+        let limit = Double(AnnotationDocument.maxPictureSide)
+        return percent.isFinite && percent > 0
+            && (Double(sizing.current.width) * factor).rounded() <= limit
+            && (Double(sizing.current.height) * factor).rounded() <= limit
     }
 
     func setKeepsProportions(_ value: Bool) {
         sizing.keepsProportions = value
-        // Turned on, the height follows the width it is set against.
         if value {
-            let rawHeight = (Double(sizing.width) * Double(sizing.current.height) / Double(sizing.current.width)).rounded()
-            sizing.setWidth(sizing.width)
-            hasValidInput = true
-            allowed = rawHeight <= Double(AnnotationDocument.maxPictureSide) && document.allowsCanvas(of: sizing.size)
+            setWidth(sizing.width)
         } else {
             hasValidInput = true
-            refresh()
+            allowed = document.allowsCanvas(of: sizing.size)
+            widthText = "\(sizing.width)"
+            heightText = "\(sizing.height)"
+            scaleText = ImageSizing.formatPercent(sizing.percent)
         }
-        syncAllText()
     }
 
-    /// Parses Width as the user types, updating Height, Scale, and `canResize` live.
     func updateWidthText(_ text: String) {
         widthText = text
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(trimmed), value > 0 else {
-            hasValidInput = false
-            allowed = true
-            return
-        }
-        sizing.setWidth(value)
-        hasValidInput = true
-        let rawHeight = sizing.keepsProportions
-            ? (Double(value) * Double(sizing.current.height) / Double(sizing.current.width)).rounded()
-            : Double(sizing.height)
-        allowed = value <= AnnotationDocument.maxPictureSide
-            && rawHeight <= Double(AnnotationDocument.maxPictureSide)
-            && document.allowsCanvas(of: sizing.size)
-        heightText = "\(sizing.height)"
-        scaleText = ImageSizing.formatPercent(sizing.percent)
+        updateDimension(text, axis: .horizontal)
     }
 
-    /// Parses Height as the user types, updating Width, Scale, and `canResize` live.
     func updateHeightText(_ text: String) {
         heightText = text
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(trimmed), value > 0 else {
+        updateDimension(text, axis: .vertical)
+    }
+
+    /// Only refresh the opposite field so the user can finish typing in the active one.
+    private func updateDimension(_ text: String, axis: Axis) {
+        requestedPercent = nil
+        guard let value = Int(text.trimmingCharacters(in: .whitespaces)), value > 0 else {
             hasValidInput = false
             allowed = true
             return
         }
-        sizing.setHeight(value)
+        let current = sizing.current
+        let opposite: Double
+        switch axis {
+        case .horizontal:
+            sizing.setWidth(value)
+            opposite = sizing.keepsProportions ? (Double(value) * current.height / current.width).rounded() : Double(sizing.height)
+            heightText = "\(sizing.height)"
+        case .vertical:
+            sizing.setHeight(value)
+            opposite = sizing.keepsProportions ? (Double(value) * current.width / current.height).rounded() : Double(sizing.width)
+            widthText = "\(sizing.width)"
+        }
         hasValidInput = true
-        let rawWidth = sizing.keepsProportions
-            ? (Double(value) * Double(sizing.current.width) / Double(sizing.current.height)).rounded()
-            : Double(sizing.width)
         allowed = value <= AnnotationDocument.maxPictureSide
-            && rawWidth <= Double(AnnotationDocument.maxPictureSide)
+            && opposite <= Double(AnnotationDocument.maxPictureSide)
             && document.allowsCanvas(of: sizing.size)
-        widthText = "\(sizing.width)"
         scaleText = ImageSizing.formatPercent(sizing.percent)
     }
 
-    /// Parses Scale percentage as the user types, updating Width, Height, and `canResize` live.
     func updateScaleText(_ text: String) {
         scaleText = text
         guard let value = Self.parsePositiveDecimal(text) else {
@@ -123,27 +128,7 @@ final class ImageSizeModel {
             allowed = true
             return
         }
-        sizing.setPercent(value)
-        hasValidInput = true
-        let factor = value / 100
-        let rawWidth = (Double(sizing.current.width) * factor).rounded()
-        let rawHeight = (Double(sizing.current.height) * factor).rounded()
-        allowed = rawWidth.isFinite && rawHeight.isFinite
-            && rawWidth <= Double(AnnotationDocument.maxPictureSide)
-            && rawHeight <= Double(AnnotationDocument.maxPictureSide)
-            && document.allowsCanvas(of: sizing.size)
-        widthText = "\(sizing.width)"
-        heightText = "\(sizing.height)"
-    }
-
-    private func syncAllText() {
-        widthText = "\(sizing.width)"
-        heightText = "\(sizing.height)"
-        scaleText = ImageSizing.formatPercent(sizing.percent)
-    }
-
-    private func refresh() {
-        allowed = document.allowsCanvas(of: sizing.size)
+        setPercent(value, updatingScaleText: false)
     }
 
     private static func parsePositiveDecimal(_ text: String) -> Double? {
@@ -237,7 +222,7 @@ struct ImageSizeView: View {
     }
 
     private func presetChip(_ title: String, percent: Double) -> some View {
-        let selected = model.hasValidInput && abs(model.sizing.percent - percent) < 0.01
+        let selected = model.selectedPreset == percent
         return ImageSizePresetChip(title: title, isSelected: selected) {
             model.setPercent(percent)
         }

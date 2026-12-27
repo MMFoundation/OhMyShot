@@ -4,13 +4,17 @@ that takes an NCHW float32 array and returns the model's output array, so the sa
 ONNX Runtime (CPU or its Core ML provider) and on a converted Core ML model."""
 
 import math
+import sys
 import time
-import unicodedata
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pyclipper
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ocr_metrics import CONTENT_METRIC, content, content_cer, edit as edit_distance  # noqa: E402, F401
 
 
 # ---------------------------------------------------------------- detection
@@ -28,8 +32,7 @@ def det_resize(image, limit_side_len=64, max_side_limit=4000):
         rh, rw = rh * scale, rw * scale
     rh = max(int(round(rh / 32) * 32), 32)
     rw = max(int(round(rw / 32) * 32), 32)
-    resized = cv2.resize(image, (rw, rh))
-    return resized, (rh / h, rw / w)
+    return cv2.resize(image, (rw, rh))
 
 
 def det_normalize(image):
@@ -149,7 +152,7 @@ def rec_normalize(crops, height=48, base_width=320):
 
 class Decoder:
     def __init__(self, yml_path):
-        post = yaml.safe_load(open(yml_path))["PostProcess"]
+        post = yaml.safe_load(Path(yml_path).read_text(encoding="utf-8"))["PostProcess"]
         characters = [str(c) for c in post["character_dict"]]
         # CTC: the blank first; a space after the dictionary.
         self.characters = ["blank"] + characters + [" "]
@@ -180,7 +183,7 @@ class Pipeline:
     def __call__(self, image_bgr, timings=None):
         started = time.perf_counter()
         import os
-        resized, _ = det_resize(image_bgr, limit_side_len=int(os.environ.get("DET_LIMIT", "64")))
+        resized = det_resize(image_bgr, limit_side_len=int(os.environ.get("DET_LIMIT", "64")))
         x = det_normalize(resized)
         t0 = time.perf_counter()
         pred = self.det(x)[0, 0]
@@ -208,53 +211,3 @@ class Pipeline:
 def assemble(lines):
     """One line of text per detected line, in reading order (the boxes come sorted)."""
     return "\n".join(text for text, _, _ in lines if text.strip())
-
-
-# ---------------------------------------------------------------- the benchmark's content error rate
-
-PUNCTUATION = {
-    "，": ",", "、": ",", "。": ".", "：": ":", "；": ";", "！": "!", "？": "?",
-    "（": "(", "）": ")", "【": "[", "】": "]", "「": '"', "」": '"', "『": '"', "』": '"',
-    "“": '"', "”": '"', "‘": "'", "’": "'", "～": "~", "—": "-", "–": "-", "−": "-", "…": "...",
-}
-
-
-def is_emoji(ch):
-    v = ord(ch)
-    return v >= 0x1F000 or 0x2600 <= v <= 0x27BF or 0x2B00 <= v <= 0x2BFF or v in (0xFE0F, 0x200D) or 0x2300 < v <= 0x23FF and v > 0x238C
-
-
-def content(text):
-    out = []
-    for ch in unicodedata.normalize("NFC", text):
-        if ch.isspace() or is_emoji(ch):
-            continue
-        if ch in PUNCTUATION:
-            out.extend(PUNCTUATION[ch])
-        elif 0xFF01 <= ord(ch) <= 0xFF5E:
-            out.append(chr(ord(ch) - 0xFEE0))
-        else:
-            out.append(ch)
-    return out
-
-
-def edit_distance(a, b):
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    previous = list(range(len(b) + 1))
-    for i in range(1, len(a) + 1):
-        current = [i] + [0] * len(b)
-        for j in range(1, len(b) + 1):
-            current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] != b[j - 1]))
-        previous = current
-    return previous[-1]
-
-
-def content_cer(output, truth):
-    t = content(truth)
-    o = content(output)
-    if not t:
-        return 0.0 if not o else 1.0
-    return edit_distance(o, t) / len(t)

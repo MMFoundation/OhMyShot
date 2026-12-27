@@ -72,16 +72,20 @@ public struct SensitiveTextScanner: Sendable {
         var found: [SensitiveText] = []
         for observation in observations {
             guard let candidate = observation.topCandidates(1).first else { continue }
-            let line = candidate.string
-            for match in SensitiveTextFinder.matches(in: line) {
+            found += Self.suggestions(in: candidate.string, image: image) { range in
                 // The whole line's box when Vision cannot place the match within it: covering too much is
                 // the safe side.
-                let box = candidate.boundingBox(for: match.range).map { $0.boundingBox.toImageCoordinates(size, origin: .upperLeft) }
+                candidate.boundingBox(for: range).map { $0.boundingBox.toImageCoordinates(size, origin: .upperLeft) }
                     ?? observation.boundingBox.toImageCoordinates(size, origin: .upperLeft)
-                found.append(SensitiveText(kind: match.kind, box: Self.fitted(box, in: image), text: String(line[match.range])))
             }
         }
         return found
+    }
+
+    static func suggestions(in line: String, image: CGImage, box: (Range<String.Index>) -> CGRect) -> [SensitiveText] {
+        SensitiveTextFinder.matches(in: line).map { match in
+            SensitiveText(kind: match.kind, box: fitted(box(match.range), in: image), text: String(line[match.range]))
+        }
     }
 
     /// Vision's box for part of a line is loose by a few pixels at either end, reaching into the gap before
@@ -104,6 +108,7 @@ public struct SensitiveTextScanner: Sendable {
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let data = context.data else { return box }
+        defer { withExtendedLifetime(context) {} }
         let pixels = data.assumingMemoryBound(to: UInt8.self), stride = context.bytesPerRow
         // The line's middle, clear of the lines above and below.
         let top = height * 15 / 100
@@ -134,20 +139,12 @@ public struct SensitiveTextScanner: Sendable {
     static func merged(_ found: [SensitiveText]) -> [SensitiveText] {
         var kept: [SensitiveText] = []
         for item in found {
-            if let index = kept.firstIndex(where: { overlap($0.box, item.box) > 0.5 }) {
+            if let index = kept.firstIndex(where: { PieceMerge.overlap($0.box, item.box) > 0.5 }) {
                 kept[index].box = kept[index].box.union(item.box)
             } else {
                 kept.append(item)
             }
         }
         return kept
-    }
-
-    /// How much of the smaller rectangle the two share.
-    static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
-        let shared = a.intersection(b)
-        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return 0 }
-        let smaller = min(a.width * a.height, b.width * b.height)
-        return smaller > 0 ? shared.width * shared.height / smaller : 0
     }
 }

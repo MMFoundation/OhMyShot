@@ -329,6 +329,20 @@ nonisolated public enum ScreenGuidesGeometry {
         return result
     }
 
+    /// Keeps the bracket and its label clear of the Dock and menu bar in flipped display coordinates.
+    static func spacingCenter(for gap: Gap, crossingAt cross: CGFloat, capsule: CGSize, in safeArea: CGRect) -> CGPoint? {
+        let insetX = capsule.width / 2 + 2
+        let insetY = capsule.height / 2 + 2
+        guard safeArea.width >= 2 * insetX, safeArea.height >= 2 * insetY else { return nil }
+        let horizontal = gap.axis == .vertical
+        let x = horizontal ? gap.midpoint : cross
+        let y = horizontal ? cross : gap.midpoint
+        return CGPoint(
+            x: min(max(x, safeArea.minX + insetX), safeArea.maxX - insetX),
+            y: min(max(y, safeArea.minY + insetY), safeArea.maxY - insetY)
+        )
+    }
+
     /// Computes the layout container rect inside `bounds` (flipped top-left origin) respecting `safeArea` and `maxContainerWidth`.
     public static func containerRect(in bounds: CGRect, safeArea: CGRect, config: LayoutOverlayConfig) -> CGRect {
         let clamped = config.clamped
@@ -385,29 +399,21 @@ nonisolated public enum ScreenGuidesGeometry {
         }
         let step = clamped.gridSpacing
         let sub = clamped.gridSubdivisions
-        var horizontal: [(CGFloat, Bool)] = []
-        var vertical: [(CGFloat, Bool)] = []
-
-        var rowIndex = 0
-        var y = container.minY
-        while y <= container.maxY + 0.001 {
-            let major = sub > 0 && rowIndex > 0 && rowIndex % sub == 0
-            horizontal.append((y, major))
-            rowIndex += 1
-            y = container.minY + CGFloat(rowIndex) * step
-        }
-
-        if clamped.kind != .baseline {
-            var colIndex = 0
-            var x = container.minX
-            while x <= container.maxX + 0.001 {
-                let major = sub > 0 && colIndex > 0 && colIndex % sub == 0
-                vertical.append((x, major))
-                colIndex += 1
-                x = container.minX + CGFloat(colIndex) * step
+        func positions(from start: CGFloat, through end: CGFloat) -> [(CGFloat, Bool)] {
+            var result: [(CGFloat, Bool)] = []
+            var index = 0
+            var position = start
+            while position <= end + 0.001 {
+                result.append((position, sub > 0 && index > 0 && index % sub == 0))
+                index += 1
+                position = start + CGFloat(index) * step
             }
+            return result
         }
-        return (horizontal, vertical)
+        return (
+            positions(from: container.minY, through: container.maxY),
+            clamped.kind == .baseline ? [] : positions(from: container.minX, through: container.maxX)
+        )
     }
 
     /// Formats a point measurement in the chosen `MeasureUnit` using OhMyShot's consistent reading format.

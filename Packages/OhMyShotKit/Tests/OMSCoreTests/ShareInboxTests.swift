@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 @testable import OMSCore
 import Testing
 import UniformTypeIdentifiers
@@ -69,17 +68,8 @@ struct ShareInboxTests {
     }
 
     private func pictureData(_ type: UTType = .png) throws -> Data {
-        let context = try #require(CGContext(
-            data: nil, width: 20, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 20, height: 10))
-        let data = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
-        #expect(CGImageDestinationFinalize(destination))
-        return data as Data
+        let color = CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1)
+        return try encodedTestImage(width: 20, height: 10, color: color, type: type.identifier).data
     }
 
     // MARK: Inside the inbox

@@ -164,6 +164,29 @@ struct FormulaTests {
         #expect(other.problem != nil)
     }
 
+    @Test func decoderTokenIDsMustFitCoreMLAndTheVocabulary() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OMSFormulaTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var pack = try Self.shippedConfiguration()
+        pack.tokens.special = 2
+        try "<s>\n</s>\nx\n".write(to: folder.appending(path: pack.tokens.file), atomically: true, encoding: .utf8)
+        pack.decoder.start = 0
+        pack.decoder.end = 2
+        #expect(pack.problem == nil)
+        #expect(try FormulaTokens.load(from: folder, pack).tokens.count == 3)
+        for id in [-1, 3, Int(Int32.max) + 1] {
+            for field in [\FormulaConfiguration.Decoder.start, \.end] {
+                var invalid = pack
+                invalid.decoder[keyPath: field] = id
+                if id != 3 { #expect(invalid.problem != nil) }
+                #expect(throws: FormulaError.self) { try FormulaTokens.load(from: folder, invalid) }
+            }
+        }
+        pack.decoder.cache = Int.max
+        #expect(pack.problem != nil)
+    }
+
     // MARK: End to end, with a pack
 
     @Test(.enabled(if: environment["OMS_FORMULA_PACK"] != nil))
@@ -203,8 +226,8 @@ struct FormulaTests {
         let corpus = URL(filePath: Self.environment["OMS_FORMULA_CORPUS"]!, directoryHint: .isDirectory)
         let dumps = URL(filePath: Self.environment["OMS_FORMULA_PIXELS"]!, directoryHint: .isDirectory)
         let picture = try Self.shippedConfiguration().picture
-        let names = try FileManager.default.contentsOfDirectory(atPath: dumps.path()).filter { $0.hasSuffix(".f32") }.sorted()
-        #expect(!names.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dumps.path(percentEncoded: false)).filter { $0.hasSuffix(".f32") }.sorted()
+        try #require(!names.isEmpty, "No formula pixel dumps found")
         var worst: Float = 0, differing = 0, total = 0
         for name in names {
             let stem = String(name.dropLast(4))
@@ -227,9 +250,10 @@ struct FormulaTests {
     @Test(.enabled(if: environment["OMS_FORMULA_CORPUS"] != nil && environment["OMS_FORMULA_PACK"] != nil))
     func theCorpusReadsEndToEnd() async throws {
         let corpus = URL(filePath: Self.environment["OMS_FORMULA_CORPUS"]!, directoryHint: .isDirectory)
+        let names = try FileManager.default.contentsOfDirectory(atPath: corpus.path(percentEncoded: false))
+            .filter { $0.wholeMatch(of: /f\d\d_[a-z]\d\.png/) != nil }.sorted()
+        try #require(!names.isEmpty, "No matching formula PNGs found")
         let reader = try await FormulaReader.load(from: URL(filePath: Self.environment["OMS_FORMULA_PACK"]!, directoryHint: .isDirectory))
-        let names = try FileManager.default.contentsOfDirectory(atPath: corpus.path()).filter { $0.wholeMatch(of: /f\d\d_[a-z]\d\.png/) != nil }.sorted()
-        #expect(!names.isEmpty)
         var readings: [String: String] = [:], times: [Duration] = []
         for name in names {
             let started = ContinuousClock.now

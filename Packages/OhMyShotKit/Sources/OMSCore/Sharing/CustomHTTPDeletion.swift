@@ -78,6 +78,7 @@ extension UploadDestination {
             throw UploadError.storageChanged
         }
         guard let key = credential.key else { throw UploadError.deletionCredentialMissing }
+        try settings.validateNames(forDeletion: true)
         return try request.address(for: key)
     }
 }

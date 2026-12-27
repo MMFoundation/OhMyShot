@@ -19,13 +19,8 @@ extension QuickAccessWindowTests.QuickAccessKeyboardTests {
     }
 
     private func item(width: Int, height: Int) throws -> QuickAccessItem {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        return QuickAccessItem(
-            id: UUID(), fileURL: URL(filePath: "/tmp/none.png"), thumbnail: try #require(context.makeImage()),
-            pixelWidth: width, pixelHeight: height, displayID: 0
+        try QuickAccessWindowTests.inMemoryItem(
+            fileURL: URL(filePath: "/tmp/none.png"), width: width, height: height, space: try #require(CGColorSpace(name: CGColorSpace.sRGB))
         )
     }
 
@@ -88,18 +83,14 @@ extension QuickAccessWindowTests.QuickAccessKeyboardTests {
 
     @Test func escapeReleasesKeyboardWithoutClosingCardWhileCommandWClosesIt() throws {
         var closed: [UUID] = []
-        let actions = QuickAccessController.Actions(
-            copy: { _ in true }, save: { _, _ in .cancelled }, saveAs: { _ in .cancelled },
-            open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
-            pin: { _ in true }, moveToTrash: { _ in }, closed: { closed.append($0.id) }
-        )
+        let actions = QuickAccessWindowTests.inertActions(succeeds: true) { closed.append($0.id) }
         let controller = QuickAccessController(actions: actions)
         defer { controller.dismissAll() }
         let capture = try item(width: 800, height: 600)
         controller.add(capture)
         controller.focusLatest()
-        let panel = try #require(controller.debugPanel as? QuickAccessPanel)
-        let card = try #require(panel.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let panel = try #require(controller.stack?.window as? QuickAccessPanel)
+        let card = try card(in: controller)
         #expect(panel.allowsKey)
         #expect(card.isSelected)
 
@@ -161,10 +152,7 @@ extension QuickAccessWindowTests.QuickAccessKeyboardTests {
         var undone = 0
         card.onCommand = { if $0 == .undoTrash { undone += 1 } }
         card.isTrashing = true
-        let event = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        ))
+        let event = try rightClick()
         #expect(card.menu(for: event) == nil)
         card.setHovering(true)
         #expect(card.subviews.compactMap { $0 as? CardButton }.filter { !$0.isHidden }.map(\.title) == [String(localized: "Undo", bundle: .module)])

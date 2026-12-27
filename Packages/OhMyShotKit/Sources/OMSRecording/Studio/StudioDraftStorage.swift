@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import OMSCore
+import OMSMedia
 import OMSStudio
 import OSLog
 
@@ -72,7 +73,7 @@ nonisolated public struct StudioDraftTelemetry: Codable, Equatable, Sendable {
 
     /// Resolves this draft telemetry onto the finished movie's timeline (`0...movieDuration`).
     public func resolvedTelemetry(movieDuration: Double, hasCameraFile: Bool) -> StudioTelemetry {
-        if isRetimed {
+        if isRetimed, !hasCameraFile || telemetry.camera != nil {
             var resolved = telemetry.retimed(start: 0, pauses: [], movieDuration: movieDuration)
             if resolved.camera != nil, !hasCameraFile {
                 resolved.camera = nil
@@ -80,8 +81,12 @@ nonisolated public struct StudioDraftTelemetry: Codable, Equatable, Sendable {
             }
             return resolved
         }
-        var raw = TelemetryRecorder.ordered(telemetry)
-        let start = movieStart ?? Self.earliestHostTime(in: raw) ?? 0
+        // A camera writer can fail to finalize yet leave readable fragments. Its checkpoint
+        // still has host-clock timing, even when the pointer was already retimed.
+        var raw = isRetimed
+            ? StudioTelemetry(width: telemetry.width, height: telemetry.height, pixelsPerPoint: telemetry.pixelsPerPoint)
+            : TelemetryRecorder.ordered(telemetry)
+        let start = movieStart ?? Self.earliestHostTime(in: raw) ?? cameraStart ?? 0
         var ranges: [ClosedRange<Double>] = pauses.compactMap { pause in
             guard let end = pause.end, end > pause.start else { return nil }
             return pause.start...end
@@ -93,29 +98,82 @@ nonisolated public struct StudioDraftTelemetry: Codable, Equatable, Sendable {
         }
         let endHost = openPauseStart ?? (start + max(0, movieDuration) + completedPaused)
         if hasCameraFile {
-            var fills: [ClosedRange<Double>] = []
-            var since: Double?
-            for change in cameraFills {
-                if change.fills, since == nil { since = change.time }
-                if !change.fills, let began = since {
-                    if change.time > began { fills.append(began...change.time) }
-                    since = nil
-                }
-            }
-            if let began = since, endHost > began { fills.append(began...endHost) }
+            raw.cameraFailed = nil
             raw.camera = StudioTelemetry.Camera(
-                start: cameraStart ?? start, fills: fills, bubble: cameraBubble ?? StudioProject.Camera()
+                start: cameraStart ?? start, fills: Self.cameraFillIntervals(cameraFills, endingAt: endHost),
+                bubble: cameraBubble ?? StudioProject.Camera()
             )
         } else if cameraWanted {
             raw.cameraFailed = true
         }
-        return raw.retimed(start: start, pauses: ranges, movieDuration: movieDuration)
+        let moved = raw.retimed(start: start, pauses: ranges, movieDuration: movieDuration)
+        guard isRetimed else { return moved }
+        var resolved = telemetry.retimed(start: 0, pauses: [], movieDuration: movieDuration)
+        resolved.camera = moved.camera
+        resolved.cameraFailed = nil
+        return resolved
+    }
+
+    /// Closes an unfinished camera fill at the recording's last host-clock timestamp.
+    public static func cameraFillIntervals(_ changes: [CameraFillChange], endingAt end: Double) -> [ClosedRange<Double>] {
+        var fills: [ClosedRange<Double>] = []
+        var since: Double?
+        for change in changes {
+            if change.fills, since == nil { since = change.time }
+            if !change.fills, let began = since {
+                if change.time > began { fills.append(began...change.time) }
+                since = nil
+            }
+        }
+        if let began = since, end > began { fills.append(began...end) }
+        return fills
     }
 
     private static func earliestHostTime(in telemetry: StudioTelemetry) -> Double? {
         [telemetry.samples.first?.time, telemetry.clicks.first?.time, telemetry.keys.first?.time]
             .compactMap(\.self)
             .min()
+    }
+}
+
+extension RecordingDrafts.Draft {
+    /// Recover an unlinked recording before handing its movie to History. A missing checkpoint
+    /// can be rebuilt for a camera recording. An unreadable one may still contain the only
+    /// copy of its timing, so leave the draft intact for a later retry.
+    @concurrent public func recoveredTelemetry(
+        for output: RecordingOutput, pixelWidth: Int, pixelHeight: Int, duration: Double, live: StudioTelemetry? = nil
+    ) async throws -> (telemetry: StudioTelemetry, checkpoint: StudioDraftTelemetry)? {
+        guard output == .studio || output == .video else { return nil }
+        let camera = try cameraSnapshot
+        let checkpoint: StudioDraftTelemetry
+        if let camera {
+            guard output == .studio, await RecordingDrafts.hasReadableVideo(at: cameraURL),
+                  try RecordingDrafts.FileSnapshot(at: cameraURL) == camera else { throw CocoaError(.fileReadUnknown) }
+            try Task.checkCancellation()
+            if try RecordingDrafts.FileSnapshot(at: telemetryURL) != nil {
+                checkpoint = try JSONDecoder().decode(StudioDraftTelemetry.self, from: Data(contentsOf: telemetryURL))
+            } else {
+                // With no surviving timing record, align the two beginnings. Don't invent cursor,
+                // click or keyboard activity. Keep this checkpoint for a partial History save.
+                let scale = info?.pixelsPerPoint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1
+                let bubble = try info?.intendedProject()?.camera ?? StudioProject.Camera()
+                var telemetry = live ?? StudioTelemetry(
+                    width: Double(pixelWidth) / scale, height: Double(pixelHeight) / scale, pixelsPerPoint: scale
+                )
+                telemetry.camera = .init(start: 0, bubble: bubble)
+                telemetry.cameraFailed = nil
+                checkpoint = StudioDraftTelemetry(
+                    telemetry: telemetry, isRetimed: true, cameraWanted: true, showsClicks: false,
+                    showsKeystrokes: false, showsCursor: false
+                )
+                try JSONEncoder().encode(checkpoint).write(to: telemetryURL, options: .atomic)
+            }
+        } else {
+            guard let data = try? Data(contentsOf: telemetryURL),
+                  let saved = try? JSONDecoder().decode(StudioDraftTelemetry.self, from: data) else { return nil }
+            checkpoint = saved
+        }
+        return (checkpoint.resolvedTelemetry(movieDuration: duration, hasCameraFile: camera != nil), checkpoint)
     }
 }
 
@@ -155,8 +213,7 @@ public actor StudioDraftCheckpointer {
     /// `minimumInterval`, and fifty times as long as the last write took, keeping a long recording's
     /// checkpoints to a small share of a core.
     public init(minimumInterval: Duration = .seconds(10)) {
-        self.minimumInterval = minimumInterval
-        self.now = { ContinuousClock.now }
+        self.init(minimumInterval: minimumInterval, now: { ContinuousClock.now })
     }
 
     init(minimumInterval: Duration = .seconds(10), now: @escaping @Sendable () -> ContinuousClock.Instant) {
@@ -188,12 +245,8 @@ public actor StudioDraftCheckpointer {
         let current = now()
         if let lastVersion, version.hasTimeline(of: lastVersion), let nextWrite, current < nextWrite { return }
         let began = ContinuousClock.now
-        var normalized = draft
-        if !normalized.isRetimed {
-            normalized.telemetry = TelemetryRecorder.ordered(normalized.telemetry)
-        }
         do {
-            try JSONEncoder().encode(normalized).write(to: url, options: .atomic)
+            try write(draft, to: url)
             lastVersion = version
             let elapsed = began.duration(to: ContinuousClock.now)
             nextWrite = now() + max(minimumInterval, elapsed * 50)
@@ -205,6 +258,10 @@ public actor StudioDraftCheckpointer {
     /// Writes the finalized draft telemetry and suppresses any further periodic checkpoints.
     public func saveFinal(_ draft: StudioDraftTelemetry, to url: URL) throws {
         isStopped = true
+        try write(draft, to: url)
+    }
+
+    private func write(_ draft: StudioDraftTelemetry, to url: URL) throws {
         var normalized = draft
         if !normalized.isRetimed {
             normalized.telemetry = TelemetryRecorder.ordered(normalized.telemetry)
@@ -302,6 +359,11 @@ nonisolated public enum StudioProjectStorage {
         try manager.moveItem(at: folder, to: destination)
     }
 
+    @usableFromInline
+    static func copyCamera(_ source: URL, _ destination: URL) throws {
+        try AtomicFileCopy.perform(from: source, to: destination, copy: FileManager.default.copyItem(at:to:))
+    }
+
     public static func save(
         telemetry: StudioTelemetry,
         project: StudioProject,
@@ -309,15 +371,8 @@ nonisolated public enum StudioProjectStorage {
         to folder: URL,
         preservingExisting: Bool = false,
         existingCameraReady: Bool? = nil,
-        copyCamera: (URL, URL) throws -> Void = { source, destination in
-            if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.copyItem(at: source, to: destination)
-        },
-        writeData: (Data, URL) throws -> Void = { data, destination in
-            try data.write(to: destination, options: .atomic)
-        }
+        copyCamera: (URL, URL) throws -> Void = StudioProjectStorage.copyCamera,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) -> StudioProjectSaveResult {
         let cameraDestination = folder.appending(path: StudioFiles.camera)
         let cameraAlreadyPresent: Bool = {
@@ -326,7 +381,7 @@ nonisolated public enum StudioProjectStorage {
             let size = (try? cameraDestination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return size > 0
         }()
-        let expectsCamera = telemetry.camera != nil && (cameraURL != nil || cameraAlreadyPresent)
+        let expectsCamera = telemetry.camera != nil
         var result = StudioProjectSaveResult(
             savedTelemetry: false, savedProject: false, expectedCamera: expectsCamera, savedCamera: false
         )
@@ -342,8 +397,9 @@ nonisolated public enum StudioProjectStorage {
         if expectsCamera {
             if cameraAlreadyPresent {
                 result.savedCamera = true
-            } else if let cameraURL {
+            } else {
                 do {
+                    guard let cameraURL else { throw CocoaError(.fileNoSuchFile) }
                     try copyCamera(cameraURL, cameraDestination)
                     result.savedCamera = true
                     result.wroteCamera = true
@@ -355,49 +411,33 @@ nonisolated public enum StudioProjectStorage {
             }
         }
 
-        let telemetryDestination = folder.appending(path: StudioFiles.telemetry)
-        let existingTelemetryReady: Bool = {
-            guard preservingExisting,
-                  let data = try? Data(contentsOf: telemetryDestination),
-                  let existing = try? JSONDecoder().decode(StudioTelemetry.self, from: data)
-            else { return false }
-            if expectsCamera && result.savedCamera && existing.camera == nil {
-                return false
-            }
-            return true
-        }()
-        if existingTelemetryReady {
-            result.savedTelemetry = true
-        } else {
+        func persist<Value: Codable>(
+            _ value: Value, as name: String, repairCorrupt: Bool, reuse: (Value) -> Bool
+        ) -> (saved: Bool, written: Bool) {
+            let destination = folder.appending(path: name)
             do {
-                let data = try JSONEncoder().encode(writtenTelemetry)
-                try writeData(data, telemetryDestination)
-                result.savedTelemetry = true
-                result.wroteTelemetry = true
+                if preservingExisting, try RecordingDrafts.FileSnapshot(at: destination) != nil {
+                    let data = try Data(contentsOf: destination)
+                    do {
+                        let existing = try JSONDecoder().decode(Value.self, from: data)
+                        if reuse(existing) { return (true, false) }
+                    } catch is DecodingError where repairCorrupt {
+                        // Telemetry can be rebuilt from the checkpoint. A project may contain user edits.
+                    }
+                }
+                try writeData(JSONEncoder().encode(value), destination)
+                return (true, true)
             } catch {
                 errors.append(error.localizedDescription)
+                return (false, false)
             }
         }
 
-        let projectDestination = folder.appending(path: StudioFiles.project)
-        let existingProjectReady: Bool = {
-            guard preservingExisting,
-                  let data = try? Data(contentsOf: projectDestination),
-                  (try? JSONDecoder().decode(StudioProject.self, from: data)) != nil
-            else { return false }
-            return true
-        }()
-        if existingProjectReady {
-            result.savedProject = true
-        } else {
-            do {
-                let data = try JSONEncoder().encode(project)
-                try writeData(data, projectDestination)
-                result.savedProject = true
-            } catch {
-                errors.append(error.localizedDescription)
-            }
+        let needsCamera = expectsCamera && result.savedCamera
+        (result.savedTelemetry, result.wroteTelemetry) = persist(writtenTelemetry, as: StudioFiles.telemetry, repairCorrupt: true) {
+            !needsCamera || $0.camera != nil
         }
+        result.savedProject = persist(project, as: StudioFiles.project, repairCorrupt: false) { _ in true }.saved
 
         if !errors.isEmpty {
             result.errorDescription = errors.joined(separator: "; ")
@@ -405,8 +445,53 @@ nonisolated public enum StudioProjectStorage {
         return result
     }
 
-    /// Retries only the missing Studio sidecar assets for an existing history entry without creating a new
-    /// history item or overwriting valid assets that already saved.
+    private struct RecoveryFiles: Equatable {
+        let movie: RecordingDrafts.FileSnapshot
+        let source: RecordingDrafts.FileSnapshot?
+        let export: RecordingDrafts.FileSnapshot?
+        let original: RecordingDrafts.FileSnapshot?
+        let camera: RecordingDrafts.FileSnapshot?
+
+        init(_ item: HistoryItem, in history: HistoryStore) throws {
+            guard item.kind == .recording, let movie = try RecordingDrafts.FileSnapshot(at: history.fileURL(for: item)) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            self.movie = movie
+            source = try RecordingDrafts.FileSnapshot(at: history.studioSourceURL(for: item))
+            export = try RecordingDrafts.FileSnapshot(at: history.studioMovieMarkerURL(for: item))
+            original = try RecordingDrafts.FileSnapshot(at: history.originalURL(for: item))
+            guard original == nil || history.hasOriginal(item) else { throw CocoaError(.fileReadUnknown) }
+            camera = try RecordingDrafts.FileSnapshot(at: history.studioURL(for: item).appending(path: StudioFiles.camera))
+        }
+
+        func wasReplaced(byteCount: Int64?, modifiedAt: TimeInterval?) -> Bool {
+            if original != nil || (export != nil && source == nil) { return true }
+            let kept = (source ?? movie).fingerprint
+            if let byteCount, kept.byteCount != byteCount { return true }
+            if let modifiedAt, abs(kept.modifiedAt - modifiedAt) > 0.001 { return true }
+            return false
+        }
+
+        /// An incomplete folder left by a trim may have just the initial project and camera. Never
+        /// remove an unreadable or edited project, sound tracks, or other assets with it.
+        func removeAbandonedFolder(_ folder: URL, draftInfo: RecordingDrafts.Info?) throws {
+            guard source == nil, export == nil else { return }
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return
+            }
+            guard names.allSatisfy({ $0 == StudioFiles.camera || $0 == StudioFiles.project }) else { return }
+            if names.contains(StudioFiles.project) {
+                let project = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
+                guard project.canDeliverMovie(exportedProject: nil), project == (try draftInfo?.intendedProject() ?? StudioProject()) else { return }
+            }
+            try FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Retries only missing Studio assets. A read failure is inconclusive and keeps the link for a retry.
     public static func recoverMissingAssets(
         forHistoryID historyID: UUID,
         telemetryURL: URL,
@@ -414,113 +499,116 @@ nonisolated public enum StudioProjectStorage {
         in history: HistoryStore,
         expectedMovieByteCount: Int64? = nil,
         expectedMovieModifiedAt: TimeInterval? = nil,
+        draftInfo: RecordingDrafts.Info? = nil,
         hasReadableVideo: (URL) async -> Bool,
-        copyCamera: (URL, URL) throws -> Void = { source, destination in
-            if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.copyItem(at: source, to: destination)
-        },
-        writeData: (Data, URL) throws -> Void = { data, destination in
-            try data.write(to: destination, options: .atomic)
-        }
+        copyCamera: (URL, URL) throws -> Void = StudioProjectStorage.copyCamera,
+        writeData: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) async -> StudioRecoveryOutcome {
-        guard let entry = history.item(id: historyID) else { return .discarded }
-        let folder = history.studioURL(for: entry)
-        let studioSource = history.studioSourceURL(for: entry)
-        let hasStudioSource = FileManager.default.fileExists(atPath: studioSource.path(percentEncoded: false))
-
-        func cleanupIncompleteStudioFolderIfSafe() {
-            guard !hasStudioSource, !history.hasStudioMovie(entry),
-                  !FileManager.default.fileExists(atPath: folder.appending(path: StudioFiles.telemetry).path(percentEncoded: false))
-            else { return }
-            try? FileManager.default.removeItem(at: folder)
-        }
-
-        if history.hasOriginal(entry) {
-            cleanupIncompleteStudioFolderIfSafe()
-            return .movieReplaced
-        }
-        if history.hasStudioMovie(entry), !hasStudioSource {
-            return .movieReplaced
-        }
-        let sourceMovieURL = hasStudioSource ? studioSource : history.fileURL(for: entry)
-        if expectedMovieByteCount != nil || expectedMovieModifiedAt != nil {
-            guard let values = try? sourceMovieURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-                  let size = values.fileSize,
-                  let modified = values.contentModificationDate
-            else {
-                cleanupIncompleteStudioFolderIfSafe()
-                return .movieReplaced
-            }
-            if let expectedMovieByteCount, Int64(size) != expectedMovieByteCount {
-                cleanupIncompleteStudioFolderIfSafe()
-                return .movieReplaced
-            }
-            if let expectedMovieModifiedAt, abs(modified.timeIntervalSince1970 - expectedMovieModifiedAt) > 0.001 {
-                cleanupIncompleteStudioFolderIfSafe()
-                return .movieReplaced
-            }
-        }
-
-        let existingCameraURL = folder.appending(path: StudioFiles.camera)
-        let hasExistingCamera = await hasReadableVideo(existingCameraURL)
-        let draftCameraExists = FileManager.default.fileExists(atPath: cameraURL.path(percentEncoded: false))
-
-        let savedDraft: StudioDraftTelemetry
+        var failure = StudioProjectSaveResult(savedTelemetry: false, savedProject: false, expectedCamera: false, savedCamera: false)
         do {
-            let data = try Data(contentsOf: telemetryURL)
-            savedDraft = try JSONDecoder().decode(StudioDraftTelemetry.self, from: data)
+            if let linked = draftInfo?.keptHistoryID, linked != historyID { throw CocoaError(.fileReadCorruptFile) }
+            let initial = try history.withRecoveryItem(id: historyID) { item -> (HistoryItem, RecoveryFiles)? in
+                guard let item else { return nil }
+                let files = try RecoveryFiles(item, in: history)
+                if files.wasReplaced(
+                    byteCount: expectedMovieByteCount ?? draftInfo?.keptMovie?.byteCount,
+                    modifiedAt: expectedMovieModifiedAt ?? draftInfo?.keptMovie?.modifiedAt
+                ) {
+                    try files.removeAbandonedFolder(history.studioURL(for: item), draftInfo: draftInfo)
+                    throw MovieReplaced()
+                }
+                return (item, files)
+            }
+            guard let (entry, files) = initial else { return .discarded }
+            let folder = history.studioURL(for: entry)
+            let draftCamera = try RecordingDrafts.FileSnapshot(at: cameraURL)
+            failure.expectedCamera = draftCamera != nil || files.camera != nil
+            let savedDraft = try JSONDecoder().decode(StudioDraftTelemetry.self, from: Data(contentsOf: telemetryURL))
+            let hasExistingCamera = await hasReadableVideo(folder.appending(path: StudioFiles.camera))
+            failure.savedCamera = hasExistingCamera
+            let hasDraftCamera = draftCamera != nil && !hasExistingCamera ? await hasReadableVideo(cameraURL) : false
+            let hasCamera = hasExistingCamera || hasDraftCamera
+            if !hasCamera, failure.expectedCamera || savedDraft.telemetry.camera != nil {
+                failure.expectedCamera = true
+                throw CocoaError(.fileReadUnknown)
+            }
+
+            let duration: Double
+            if let recorded = draftInfo?.originalDuration {
+                duration = recorded
+            } else if files.source != nil {
+                // After a Studio export, entry.duration belongs to the edited timeline.
+                duration = try await AVURLAsset(url: history.studioSourceURL(for: entry)).load(.duration).seconds
+            } else if let recorded = entry.duration {
+                duration = recorded
+            } else {
+                duration = try await AVURLAsset(url: history.fileURL(for: entry)).load(.duration).seconds
+            }
+            guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let telemetry = savedDraft.resolvedTelemetry(movieDuration: duration, hasCameraFile: hasCamera)
+
+            // A trim, deletion, or filename reuse can race any of the media probes above. Validate
+            // ownership and publish together under History's mutation lock without suspending.
+            return try history.withRecoveryItem(id: historyID) { current in
+                try Task.checkCancellation()
+                guard let current else { return .discarded }
+                guard current.fileName == entry.fileName, current.effectiveContentRevision == entry.effectiveContentRevision,
+                      try RecoveryFiles(current, in: history) == files,
+                      try RecordingDrafts.FileSnapshot(at: cameraURL) == draftCamera
+                else { throw CocoaError(.fileReadUnknown) }
+                let project = try prepareRecoveryProject(
+                    for: entry, in: history, files: files, draft: savedDraft, info: draftInfo, telemetry: telemetry, duration: duration,
+                    writeData: writeData
+                )
+                let result = save(
+                    telemetry: telemetry, project: project, cameraURL: hasDraftCamera ? cameraURL : nil,
+                    to: folder, preservingExisting: true, existingCameraReady: hasExistingCamera,
+                    copyCamera: copyCamera, writeData: writeData
+                )
+                if result.addedMedia { history.invalidateStudioMovieExport(of: entry) }
+                return result.isComplete ? .completed(result) : .incomplete(result)
+            }
+        } catch is MovieReplaced {
+            return .movieReplaced
         } catch {
-            let hasExistingProject = FileManager.default.fileExists(atPath: folder.appending(path: StudioFiles.project).path(percentEncoded: false))
-            let result = StudioProjectSaveResult(
-                savedTelemetry: false,
-                savedProject: hasExistingProject,
-                expectedCamera: hasExistingCamera || draftCameraExists,
-                savedCamera: hasExistingCamera,
-                errorDescription: error.localizedDescription
+            failure.errorDescription = error.localizedDescription
+            return .incomplete(failure)
+        }
+    }
+
+    private struct MovieReplaced: Error {}
+
+    private static func prepareRecoveryProject(
+        for entry: HistoryItem, in history: HistoryStore, files: RecoveryFiles, draft: StudioDraftTelemetry,
+        info: RecordingDrafts.Info?, telemetry: StudioTelemetry, duration: Double, writeData: (Data, URL) throws -> Void
+    ) throws -> StudioProject {
+        let destination = history.studioURL(for: entry).appending(path: StudioFiles.project)
+        if try RecordingDrafts.FileSnapshot(at: destination) != nil {
+            // Check for unreadable edits before changing any media or invalidating an export.
+            return try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: destination))
+        }
+        if files.export != nil {
+            let data = try Data(contentsOf: history.studioMovieMarkerURL(for: entry))
+            let project = try JSONDecoder().decode(StudioProject.self, from: data)
+            // Adding media invalidates the marker. First preserve the only surviving copy of these edits.
+            try writeData(data, destination)
+            return project
+        }
+        if let intended = try info?.intendedProject() { return intended }
+        if info?.output == .video {
+            // Older plain video drafts lack zoom settings. Keep the original full-bleed framing.
+            var project = StudioProject(
+                background: .color(red: 0, green: 0, blue: 0), padding: 0, cornerRadius: 0, shadow: 0,
+                showsKeys: false, automaticZooms: false, showsCursor: draft.showsCursor ?? true, zoomsOnSingleClick: false
             )
-            return .incomplete(result)
+            project.cursor.showsClicks = draft.showsClicks
+            return project
         }
-
-        let hasDraftCamera = draftCameraExists ? await hasReadableVideo(cameraURL) : false
-        let unreadableDraftCamera = !hasExistingCamera && draftCameraExists && !hasDraftCamera
-        let hasCamera = hasExistingCamera || hasDraftCamera
-        let duration: Double
-        if hasStudioSource,
-           let sourceDuration = try? await AVURLAsset(url: studioSource).load(.duration).seconds,
-           sourceDuration.isFinite, sourceDuration > 0 {
-            duration = sourceDuration
-        } else {
-            duration = entry.duration ?? 0
-        }
-        let resolvedTelemetry = savedDraft.resolvedTelemetry(movieDuration: duration, hasCameraFile: hasCamera)
-
-        var project = StudioProject(zooms: AutoZoom.zooms(for: resolvedTelemetry, duration: duration), showsCursor: savedDraft.showsCursor ?? true)
-        project.cursor.showsClicks = savedDraft.showsClicks
-        project.showsKeys = savedDraft.showsKeystrokes
-        project.keystrokeMode = resolvedTelemetry.keystrokeMode ?? .all
-        project.camera = resolvedTelemetry.camera?.bubble ?? savedDraft.telemetry.camera?.bubble ?? savedDraft.cameraBubble ?? StudioProject.Camera()
-
-        var result = save(
-            telemetry: resolvedTelemetry,
-            project: project,
-            cameraURL: hasDraftCamera ? cameraURL : nil,
-            to: folder,
-            preservingExisting: true,
-            existingCameraReady: hasExistingCamera,
-            copyCamera: copyCamera,
-            writeData: writeData
-        )
-        if unreadableDraftCamera {
-            result.expectedCamera = true
-            result.savedCamera = false
-            let message = "Draft camera file could not be read"
-            result.errorDescription = result.errorDescription.map { "\($0); \(message)" } ?? message
-        }
-        if result.addedMedia {
-            history.invalidateStudioMovieExport(of: entry)
-        }
-        return result.isComplete ? .completed(result) : .incomplete(result)
+        var project = StudioProject(zooms: AutoZoom.zooms(for: telemetry, duration: duration), showsCursor: draft.showsCursor ?? true)
+        project.cursor.showsClicks = draft.showsClicks
+        project.showsKeys = draft.showsKeystrokes
+        project.keystrokeMode = telemetry.keystrokeMode ?? .all
+        project.camera = telemetry.camera?.bubble ?? draft.telemetry.camera?.bubble ?? draft.cameraBubble ?? StudioProject.Camera()
+        return project
     }
 }

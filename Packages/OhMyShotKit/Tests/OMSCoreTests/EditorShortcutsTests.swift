@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 @testable import OMSCore
 
@@ -65,8 +66,7 @@ struct EditorShortcutsTests {
     }
 
     @Test func aKeyGivenToOneActionIsTakenFromAnyOtherThatHadIt() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let shortcuts = EditorShortcuts(defaults: defaults)
         #expect(shortcuts.isDefault)
@@ -86,8 +86,7 @@ struct EditorShortcutsTests {
     }
 
     @Test func theKeysAreKeptAndRestoredToTheirDefaults() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let shortcuts = EditorShortcuts(defaults: defaults)
         shortcuts.setKey(EditorKey("e"), for: .ellipse)
@@ -107,8 +106,7 @@ struct EditorShortcutsTests {
     /// What was kept is read forgivingly: actions it doesn't know are passed over, and two with one key leave it to the
     /// first Settings lists.
     @Test func whatWasKeptIsReadForgivingly() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let stored: [String: EditorKey?] = ["line": EditorKey("a"), "laser": EditorKey("x"), "text": nil]
         defaults.set(try JSONEncoder().encode(stored), forKey: "annotation.shortcuts")
@@ -120,17 +118,18 @@ struct EditorShortcutsTests {
     }
 
     @Test func everyChangeIsAnnounced() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let shortcuts = EditorShortcuts(defaults: defaults)
-        let posts = Posts()
-        let observer = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: shortcuts, queue: nil) { _ in posts.count += 1 }
+        let posts = Mutex(0)
+        let observer = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: shortcuts, queue: nil) { _ in
+            posts.withLock { $0 += 1 }
+        }
         defer { NotificationCenter.default.removeObserver(observer) }
         shortcuts.setKey(EditorKey("e"), for: .ellipse)
         shortcuts.restoreDefaults()
         shortcuts.restoreDefaults()
-        #expect(posts.count == 2)
+        #expect(posts.withLock { $0 } == 2)
     }
 
     /// Return, Escape, Delete, and the arrows whatever is held, Tab, 1 to 9, Q, and the ⌘ keys the canvas answers itself
@@ -164,9 +163,4 @@ struct EditorShortcutsTests {
             #expect(EditorShortcuts.keptUse(of: key) == nil, "\(key.displayString)")
         }
     }
-}
-
-/// Counts what an observer saw, from wherever it is told.
-private final class Posts: @unchecked Sendable {
-    var count = 0
 }

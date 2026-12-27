@@ -469,12 +469,13 @@ nonisolated public struct RGBA: Codable, Sendable, Hashable {
         CGColor(colorSpace: space, components: [red, green, blue, alpha].map { CGFloat($0) }) ?? cgColor
     }
 
+    func linear(_ value: Double) -> Double {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
     /// Relative luminance (WCAG), 0 for black to 1 for white.
     public var luminance: Double {
-        func linear(_ value: Double) -> Double {
-            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 
     /// Whether white or black reads better on this color: white unless the color is light.

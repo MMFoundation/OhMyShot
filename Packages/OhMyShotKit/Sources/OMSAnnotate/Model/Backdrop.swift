@@ -204,7 +204,7 @@ nonisolated extension AnnotationDocument {
         if !isBare {
             // Canvas past the capture is filled too, so a card holding combined images reads as one.
             matte = edges.edgeColor ?? (canvasReachesPastCapture ? edges.canvasColor ?? .white : nil)
-            if let edge = edges.edgeColor {
+            if edges.edgeColor != nil {
                 if backdrop.balanced, let content = edges.content {
                     // Each side gets the room of the wider one across from it, so what the capture shows
                     // sits centered without anything being cut.
@@ -222,7 +222,6 @@ nonisolated extension AnnotationDocument {
                 }
                 let inset = (min(max(backdrop.inset, 0), Backdrop.insetRange.upperBound) * measure).rounded()
                 card = card.insetBy(dx: -inset, dy: -inset)
-                matte = edge
             }
             radius = min(max(backdrop.cornerRadius, 0) * scale, min(card.width, card.height) / 2)
         }

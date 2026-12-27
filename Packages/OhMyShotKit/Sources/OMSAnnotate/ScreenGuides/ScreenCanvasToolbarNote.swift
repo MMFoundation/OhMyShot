@@ -112,20 +112,8 @@ final class ScreenCanvasToolbarNote {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
-        panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        // Chrome, never content: kept out of captures taken while it shows.
-        panel.sharingType = .none
         // VoiceOver hears the sentence as the mode changes; the panel itself is nothing to land on.
-        panel.setAccessibilityElement(false)
+        let panel = makePassiveNotePanel(stationary: true)
         let view = NSView()
         view.wantsLayer = true
         view.layer?.addSublayer(reading.layer)

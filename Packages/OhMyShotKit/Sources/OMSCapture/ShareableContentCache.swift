@@ -10,31 +10,52 @@ import ScreenCaptureKit
 /// exhaust it (macOS 26.6.2). The cache refreshes at launch, when displays change, and on a miss.
 public final class ShareableContentCache {
     private var content: SCShareableContent?
+    private var generation = 0
+    private let fetch: () async throws -> SCShareableContent
 
-    public init() {}
+    public convenience init() {
+        // Off-screen windows keep this app listed even while its overlay panels are hidden.
+        self.init { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+    }
+
+    init(fetch: @escaping () async throws -> SCShareableContent) {
+        self.fetch = fetch
+    }
+
+    private func invalidate() -> Int {
+        content = nil
+        generation &+= 1
+        return generation
+    }
 
     /// Drops the cached copy and fetches a fresh one in the background.
     public func refresh() {
-        content = nil
-        Task { _ = try? await current() }
+        let generation = invalidate()
+        Task {
+            guard self.generation == generation else { return }
+            _ = try? await load(generation: generation)
+        }
     }
 
-    /// Content fetched now, in one round trip, for what changes without telling the cache: the wallpaper's windows.
+    /// Content fetched now, in one round trip, for windows that change without telling the cache.
     public func fresh() async throws -> SCShareableContent {
-        content = nil
-        return try await current()
+        try await load(generation: invalidate())
     }
 
     /// The cached content, fetching it if there is none yet.
     public func current() async throws -> SCShareableContent {
         if let content { return content }
+        return try await fresh()
+    }
+
+    private func load(generation: Int) async throws -> SCShareableContent {
         let probe = LatencyProbe("capture.content")
-        // Off-screen windows are included so this app is listed even while its overlay panels are
-        // hidden; captures exclude it by application.
-        let fetched = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        defer { probe.discard() }
+        let fetched = try await fetch()
         probe.end()
-        content = fetched
-        return fetched
+        // A display change or another miss can supersede this fetch while it is suspended.
+        if self.generation == generation { content = fetched }
+        return content ?? fetched
     }
 
     /// This app, so captures can exclude its own windows. An app is listed only once it has a window,
@@ -44,8 +65,7 @@ public final class ShareableContentCache {
         if let own = try await current().applications.first(where: { $0.processID == pid }) {
             return own
         }
-        content = nil
-        let own = try await current().applications.first { $0.processID == pid }
+        let own = try await fresh().applications.first { $0.processID == pid }
         if own == nil {
             Log.capture.error("This app is missing from the shareable content; its windows cannot be excluded")
         }
@@ -75,8 +95,7 @@ public final class ShareableContentCache {
     public func windows(withIDs ids: Set<CGWindowID>) async throws -> [SCWindow] {
         let found = try await current().windows.filter { ids.contains($0.windowID) }
         guard found.count < ids.count else { return found }
-        content = nil
-        return try await current().windows.filter { ids.contains($0.windowID) }
+        return try await fresh().windows.filter { ids.contains($0.windowID) }
     }
 
     public func display(id: CGDirectDisplayID) async throws -> SCDisplay {
@@ -84,8 +103,7 @@ public final class ShareableContentCache {
             return display
         }
         // A display attached since the last fetch: fetch once more.
-        content = nil
-        guard let display = try await current().displays.first(where: { $0.displayID == id }) else {
+        guard let display = try await fresh().displays.first(where: { $0.displayID == id }) else {
             throw CaptureError.displayNotFound(id)
         }
         return display

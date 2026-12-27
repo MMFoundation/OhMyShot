@@ -21,10 +21,8 @@ struct ReplayDisplaySelectionTests {
     }
 
     @MainActor @Test func relaunchKeepsTheDeviceAndSoundButNeverFollowsAReusedNumber() throws {
-        let suite = "ReplayDisplaySelectionTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
+        let (settings, defaults, cleanUp) = try makeSettings(prefix: "ReplayDisplaySelectionTests-")
+        defer { cleanUp() }
         let first = display(1, original)
         settings.replayTargetMode = .selectedDisplays
         settings.replayEnabled = true
@@ -44,8 +42,7 @@ struct ReplayDisplaySelectionTests {
     }
 
     @MainActor @Test func legacyNumbersAndUnreadableIdentitiesRequireAnExplicitChoice() throws {
-        let suite = "ReplayDisplaySelectionTests-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "ReplayDisplaySelectionTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "replayEnabled")
         defaults.set([1], forKey: "replayDisplayIDs")

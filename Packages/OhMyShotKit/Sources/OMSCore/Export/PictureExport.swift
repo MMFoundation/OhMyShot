@@ -49,7 +49,7 @@ public enum PictureExport {
             scale = 1
         }
         let resizes = width != image.width || height != image.height
-        let converts = output.convertsToSRGB && image.colorSpace.map { !isSRGB($0) } == true
+        let converts = output.convertsToSRGB && image.colorSpace.map { $0.name != CGColorSpace.sRGB } == true
         // A picture with clear corners or a clear shadow has no edge to draw along.
         let borders = output.addsBorder && width > 2 && height > 2 && !hasTransparentEdge(image)
         let hdr = output.format == .heic && !output.convertsToSRGB && hdr?.width == image.width && hdr?.height == image.height ? hdr : nil
@@ -60,7 +60,7 @@ public enum PictureExport {
         guard let drawn = draw(image, width: width, height: height, toSRGB: output.convertsToSRGB, border: borders, watermark: watermark) else {
             return Prepared(image: image, hdr: hdr, pixelsPerPoint: pixelsPerPoint, isChanged: false, isComplete: false)
         }
-        let drawnHDR = hdr.flatMap { resizes || borders || watermark != nil ? drawHDR($0, width: width, height: height, border: borders, watermark: watermark) : $0 }
+        let drawnHDR = hdr.flatMap { drawHDR($0, width: width, height: height, border: borders, watermark: watermark) }
         return Prepared(image: drawn, hdr: drawnHDR, pixelsPerPoint: scale, isChanged: true, isComplete: true)
     }
 
@@ -113,10 +113,6 @@ public enum PictureExport {
             CGRect(x: 0, y: 1, width: 1, height: height - 2),
             CGRect(x: width - 1, y: 1, width: 1, height: height - 2),
         ])
-    }
-
-    private static func isSRGB(_ space: CGColorSpace) -> Bool {
-        space.name == CGColorSpace.sRGB
     }
 
     /// Whether any pixel of the picture's outermost ring is not opaque: a window with its shadow, or with the

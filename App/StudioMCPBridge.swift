@@ -23,18 +23,6 @@ final class StudioMCPBridge: StudioMCPHost {
         self.socketURL = StudioMCPPaths.socketURL(bundleIdentifier: bundleIdentifier)
     }
 
-    var isRunning: Bool {
-        listener != nil
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        if enabled {
-            start()
-        } else {
-            stop()
-        }
-    }
-
     func start() {
         guard listener == nil else { return }
         listener = StudioMCPListener(socketURL: socketURL, host: self)
@@ -70,8 +58,8 @@ final class StudioMCPBridge: StudioMCPHost {
     }
 
     func activeDocument(projectID: String?) -> (id: String, document: StudioDocument)? {
-        if let projectID, let uuid = UUID(uuidString: projectID),
-           let controller = recordings.studioWindows[uuid] {
+        if let projectID {
+            guard let uuid = UUID(uuidString: projectID), let controller = recordings.studioWindows[uuid] else { return nil }
             return (uuid.uuidString, controller.studio)
         }
         // Prefer the key/frontmost Studio window when no explicit ID is given.
@@ -85,8 +73,32 @@ final class StudioMCPBridge: StudioMCPHost {
         return nil
     }
 
+    func openProjectID(at folder: URL) -> String? {
+        let resolved = folder.resolvingSymlinksInPath()
+        return recordings.studioWindows.first {
+            AtomicFileCopy.isSameFile($0.value.studio.folder.resolvingSymlinksInPath(), resolved)
+        }?.key.uuidString
+    }
+
+    func managesHistoryFile(at url: URL) -> Bool {
+        // Closed recordings and projects with pending masks may have no path in list_projects.
+        // A movie in this directory must be published with its History record and export marker.
+        let directory = history.directory.resolvingSymlinksInPath()
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        var relationship = FileManager.URLRelationship.other
+        do {
+            try FileManager.default.getRelationship(&relationship, ofDirectoryAt: directory, toItemAt: parent)
+            return relationship != .other
+        } catch {
+            return parent.pathComponents.starts(with: directory.pathComponents)
+        }
+    }
+
     func openInStudio(projectID: String?, filePath: String?) async throws -> (id: String, document: StudioDocument) {
-        if let projectID, let uuid = UUID(uuidString: projectID) {
+        if let projectID {
+            guard filePath == nil, let uuid = UUID(uuidString: projectID) else {
+                throw NSError(domain: "StudioMCP", code: 400, userInfo: [NSLocalizedDescriptionKey: "Provide a valid project_id or file_path, not both."])
+            }
             if let existing = recordings.studioWindows[uuid] {
                 existing.show()
                 return (uuid.uuidString, existing.studio)
@@ -110,13 +122,10 @@ final class StudioMCPBridge: StudioMCPHost {
             guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
                 throw NSError(domain: "StudioMCP", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(filePath)"])
             }
-            if url.pathExtension.lowercased() == StudioPackage.fileExtension {
-                let beforeIDs = Set(recordings.studioWindows.keys)
-                await recordings.importStudioPackage(at: url)
-                if let opened = recordings.studioWindows.first(where: { !beforeIDs.contains($0.key) }) {
-                    return (opened.key.uuidString, opened.value.studio)
-                }
-            } else if let id = await recordings.openExternalVideoInTimelineEditor(at: url), let controller = recordings.studioWindows[id] {
+            let openedID = url.pathExtension.lowercased() == StudioPackage.fileExtension
+                ? await recordings.importStudioPackage(at: url)
+                : await recordings.openExternalVideoInTimelineEditor(at: url)
+            if let id = openedID, let controller = recordings.studioWindows[id] {
                 return (id.uuidString, controller.studio)
             }
             throw NSError(domain: "StudioMCP", code: 500, userInfo: [NSLocalizedDescriptionKey: "Could not open \(filePath) in Studio."])

@@ -199,7 +199,7 @@ public final class ScreenSketchController {
         guard isActive else { return }
         let screens = NSScreen.screens
         let kept = screens.map { screen in
-            guard let board = boards.first(where: { $0.display == screen.displayID }) else {
+            guard let board = boards.first(where: { $0.display == screen.guideDisplayID }) else {
                 let board = SketchBoard(screen: screen, controller: self)
                 updateCanvasInput(for: board)
                 board.panel.level = canvasLevel
@@ -232,12 +232,16 @@ public final class ScreenSketchController {
         commitActiveText()
         self.tool = tool
         defaults.set(tool.rawValue, forKey: Self.toolKey)
-        if clicksThrough { setClicksThrough(false, selectCanvasWhenResuming: false) }
+        let resuming = clicksThrough
+        if resuming { updateClickThroughState(false) }
         toolbar?.refresh()
+        if resuming { VoiceOver.announce(String(localized: "Drawing", bundle: .module)) }
         onToolSelected?()
         // Chosen by its key with the pointer on a canvas, the pointer takes the new tool's look at once.
         let pointer = NSEvent.mouseLocation
-        if board(at: pointer) != nil, toolbar?.capsuleFrame.contains(pointer) != true { SketchView.cursor(for: tool).set() }
+        if board(at: pointer)?.panel.isVisible == true, toolbar?.capsuleFrame.contains(pointer) != true {
+            SketchView.cursor(for: tool).set()
+        }
     }
 
     func choose(_ color: RGBA) {
@@ -267,42 +271,25 @@ public final class ScreenSketchController {
         choose(all[target])
     }
 
-    public func setClicksThrough(_ on: Bool) {
-        setClicksThrough(on, selectCanvasWhenResuming: true)
-    }
-
     /// What the toolbar's note and VoiceOver say while Click Through is on: the canvas has given the keyboard up with
     /// the clicks, so T and Escape cannot bring drawing back, and a click on the toolbar does.
     static var clickThroughNote: String {
         String(localized: "Clicks and keys go to the apps. Pick a tool to draw again.", bundle: .module)
     }
 
-    private func setClicksThrough(_ on: Bool, selectCanvasWhenResuming: Bool) {
-        let shouldSelectCanvas = shouldSelectCanvasWhenResuming(on, allowed: selectCanvasWhenResuming)
+    public func setClicksThrough(_ on: Bool) {
+        let shouldSelectCanvas = !on && clicksThrough && !canvasInputEnabled
         updateClickThroughState(on)
         toolbar?.refresh()
         VoiceOver.announce(on ? Self.clickThroughNote : String(localized: "Drawing", bundle: .module))
         if shouldSelectCanvas { onToolSelected?() }
     }
 
-    private func shouldSelectCanvasWhenResuming(_ on: Bool, allowed: Bool) -> Bool {
-        allowed && !on && clicksThrough && !canvasInputEnabled
-    }
-
     private func updateClickThroughState(_ on: Bool) {
         if on { commitActiveText() }
         clicksThrough = on
-        for board in boards { updateClickThroughInput(for: board, on: on) }
-        // Drawing again, the canvas under the pointer takes the keys back; clicking through, the app clicked takes them.
-        if !on && canvasInputEnabled { board(at: NSEvent.mouseLocation)?.takeKeyboard() }
-    }
-
-    private func updateClickThroughInput(for board: SketchBoard, on: Bool) {
-        updateCanvasInput(for: board)
-        if (on || !canvasInputEnabled), board.panel.isKeyWindow {
-            board.panel.orderOut(nil)
-            board.panel.orderFrontRegardless()
-        }
+        updateCanvasInput(releaseKey: on || !canvasInputEnabled)
+        restoreCanvasKeyboardIfNeeded(canvasInputEnabled)
     }
 
     public func setCanvasInputEnabled(_ enabled: Bool, takingKeyboard: Bool = false) {
@@ -312,17 +299,18 @@ public final class ScreenSketchController {
         }
         if !enabled { commitActiveText() }
         canvasInputEnabled = enabled
-        for board in boards {
-            updateCanvasInput(for: board)
-            relinquishCanvasKeyboardIfNeeded(for: board)
-        }
+        updateCanvasInput(releaseKey: !enabled)
         restoreCanvasKeyboardIfNeeded(enabled)
     }
 
-    private func relinquishCanvasKeyboardIfNeeded(for board: SketchBoard) {
-        guard !canvasInputEnabled, board.panel.isKeyWindow else { return }
-        board.panel.orderOut(nil)
-        board.panel.orderFrontRegardless()
+    private func updateCanvasInput(releaseKey: Bool) {
+        for board in boards {
+            updateCanvasInput(for: board)
+            if releaseKey && board.panel.isKeyWindow {
+                board.panel.orderOut(nil)
+                board.panel.orderFrontRegardless()
+            }
+        }
     }
 
     private func restoreCanvasKeyboardIfNeeded(_ enabled: Bool) {
@@ -445,14 +433,10 @@ public final class ScreenSketchController {
     }
 
     #if DEBUG
-    /// Every board's marks, for tests.
-    var debugMarks: [[Annotation]] { boards.map(\.view.marks) }
-    func debugDraw(on board: Int, from start: CGPoint, to end: CGPoint) { boards[board].view.debugDraw(from: start, to: end) }
-
     /// Attaches an off-screen board for headless unit testing without putting a panel on screen.
     @discardableResult
     func debugAttachBoard(frame: CGRect = CGRect(x: 0, y: 0, width: 400, height: 300)) -> SketchView {
-        let board = SketchBoard(headlessFrame: frame, display: CGDirectDisplayID(boards.count + 1), controller: self)
+        let board = SketchBoard(frame: frame, display: CGDirectDisplayID(boards.count + 1), controller: self)
         boards.append(board)
         isActive = true
         return board.view
@@ -470,19 +454,7 @@ public final class ScreenSketchController {
         let bar = SketchToolbarView(controller: controller)
         let room = SketchToolbarView.shadowRoom
         let size = bar.fittingSize
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: size.width + room * 2, height: size.height + room * 2),
-            styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-        if let screen = NSScreen.screens.first {
-            window.setFrameOrigin(CGPoint(x: screen.frame.midX - window.frame.width / 2, y: screen.frame.midY - window.frame.height / 2))
-        }
+        let window = debugToolbarRenderWindow(size: size, margin: room, dark: dark)
         bar.frame = CGRect(origin: .zero, size: window.frame.size)
         window.contentView = bar
         // Kept for as long as the app runs: the bar holds its controller weakly.
@@ -502,12 +474,6 @@ public final class ScreenSketchController {
     #endif
 }
 
-private extension NSScreen {
-    var displayID: CGDirectDisplayID {
-        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-    }
-}
-
 /// One display's canvas: a clear panel over it and the view the marks are drawn in.
 @MainActor
 final class SketchBoard {
@@ -515,24 +481,18 @@ final class SketchBoard {
     let panel: SketchPanel
     let view: SketchView
 
-    init(screen: NSScreen, controller: ScreenSketchController) {
-        display = screen.displayID
-        panel = SketchPanel(frame: screen.frame)
-        view = SketchView(frame: CGRect(origin: .zero, size: screen.frame.size), controller: controller)
-        panel.contentView = view
-        panel.initialFirstResponder = view
+    convenience init(screen: NSScreen, controller: ScreenSketchController) {
+        self.init(frame: screen.frame, display: screen.guideDisplayID, controller: controller)
         panel.orderFrontRegardless()
     }
 
-    #if DEBUG
-    init(headlessFrame frame: CGRect, display: CGDirectDisplayID, controller: ScreenSketchController) {
+    init(frame: CGRect, display: CGDirectDisplayID, controller: ScreenSketchController) {
         self.display = display
         panel = SketchPanel(frame: frame)
         view = SketchView(frame: CGRect(origin: .zero, size: frame.size), controller: controller)
         panel.contentView = view
         panel.initialFirstResponder = view
     }
-    #endif
 
     /// Over its display again, after the display moved or changed size.
     func fit(to screen: NSScreen) {
@@ -555,33 +515,14 @@ final class SketchBoard {
     }
 }
 
-/// A clear, borderless panel over a whole display, on every Space and over full-screen apps, that takes the keyboard
-/// without bringing the app forward.
-final class SketchPanel: NSPanel {
+final class SketchPanel: ScreenCanvasPanel {
     /// Over apps and the menu bar, under the recording bar and its camera, which stay usable.
     static let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
 
     init(frame: CGRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        level = Self.level
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = false
-        // Said outright: a clear window left to the default hands a click on its clear pixels to the app underneath, so
-        // nothing reached the canvas until Click Through had been turned on and off again.
-        ignoresMouseEvents = false
-        acceptsMouseMovedEvents = true
-        animationBehavior = .none
+        super.init(frame: frame, level: Self.level)
         setAccessibilityLabel(String(localized: "Drawing Canvas", bundle: .module))
     }
-
-    var allowsKey = true
-    override var canBecomeKey: Bool { allowsKey }
-    override var canBecomeMain: Bool { false }
 }
 
 /// Draws a display's marks, the mark being drawn, and the laser's trails, in points from the display's top-left
@@ -687,34 +628,28 @@ final class SketchView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         guard let controller else { return }
-        window?.makeKey()
+        if window?.isVisible == true { window?.makeKey() }
         let point = convert(event.locationInWindow, from: nil)
         if controller.isEditingText {
             let hadLocalText = !(activeTextField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             controller.commitActiveText()
             if controller.tool == .text && hadLocalText { return }
         }
-        Self.cursor(for: controller.tool).set()
+        if window?.isVisible == true { Self.cursor(for: controller.tool).set() }
         let width = controller.strokeWidth
-        let style = Style(color: controller.color, lineWidth: width, shadow: true)
         switch controller.tool {
         case .laser:
             var trail = LaserTrail(width: width * 2.5)
             trail.add(point, at: event.timestamp)
             drawingTrail = (trail, controller.color)
             start = point
-        case .pen:
+        case .pen, .highlighter:
             penPoints = [point]
-            drawing = Annotation(shape: .pen(Stroke(points: penPoints)), style: style)
-        case .highlighter:
-            penPoints = [point]
-            drawing = Annotation(
-                shape: .highlighter(Stroke(points: penPoints)),
-                style: Style(color: controller.color.withAlpha(0.38), lineWidth: width * 3.5, shadow: false)
-            )
+            drawing = freehandMark(controller)
         case .arrow, .rectangle, .ellipse:
             start = point
         case .counter:
+            let style = Style(color: controller.color, lineWidth: width, shadow: true)
             controller.willChange()
             marks.append(Annotation(shape: .counter(Counter(center: point, value: controller.nextCounterValue())), style: style))
         case .text:
@@ -742,17 +677,10 @@ final class SketchView: NSView, NSTextFieldDelegate {
             drawingTrail = active
             self.start = point
             startFrames()
-        case .pen:
+        case .pen, .highlighter:
             guard !penPoints.isEmpty else { return }
             penPoints.append(point)
-            drawing = Annotation(shape: .pen(Stroke(points: penPoints)), style: Style(color: controller.color, lineWidth: width, shadow: true))
-        case .highlighter:
-            guard !penPoints.isEmpty else { return }
-            penPoints.append(point)
-            drawing = Annotation(
-                shape: .highlighter(Stroke(points: penPoints)),
-                style: Style(color: controller.color.withAlpha(0.38), lineWidth: width * 3.5, shadow: false)
-            )
+            drawing = freehandMark(controller)
         case .arrow, .rectangle, .ellipse:
             guard let start else { return }
             drawing = Self.shape(controller.tool, from: start, to: point, constrained: constrained, color: controller.color, lineWidth: width)
@@ -790,16 +718,22 @@ final class SketchView: NSView, NSTextFieldDelegate {
         if controller?.handle(event) != true { super.keyDown(with: event) }
     }
 
+    private func freehandMark(_ controller: ScreenSketchController) -> Annotation {
+        let stroke = Stroke(points: penPoints)
+        let highlighter = controller.tool == .highlighter
+        let style = Style(
+            color: highlighter ? controller.color.withAlpha(0.38) : controller.color,
+            lineWidth: controller.strokeWidth * (highlighter ? 3.5 : 1),
+            shadow: !highlighter
+        )
+        return Annotation(shape: highlighter ? .highlighter(stroke) : .pen(stroke), style: style)
+    }
+
     static func shape(
         _ tool: ScreenSketchController.Tool, from start: CGPoint, to end: CGPoint,
         constrained: Bool, color: RGBA, lineWidth: CGFloat = ScreenSketchController.LineWidth.medium.value
     ) -> Annotation? {
-        let annotationTool: AnnotationTool = switch tool {
-        case .arrow: .arrow
-        case .rectangle: .rectangle
-        case .ellipse: .ellipse
-        case .laser, .pen, .counter, .highlighter, .text, .eraser: .select
-        }
+        guard let annotationTool = tool.mark, annotationTool.dragsShape else { return nil }
         guard hypot(end.x - start.x, end.y - start.y) >= 3 else { return nil }
         let settings = ToolSettings(color: color, lineWidth: lineWidth, shadow: true, cornerRadius: 6)
         return annotationTool.mark(from: start, to: end, constrained: constrained, settings: settings)
@@ -826,7 +760,7 @@ final class SketchView: NSView, NSTextFieldDelegate {
         activeTextOrigin = point
         addSubview(field)
         refreshActiveTextStyle()
-        window?.makeKey()
+        if window?.isVisible == true { window?.makeKey() }
         window?.makeFirstResponder(field)
     }
 
@@ -845,6 +779,12 @@ final class SketchView: NSView, NSTextFieldDelegate {
         resizeActiveTextField()
     }
 
+    /// Keep the label, including the shadow and antialiasing in drawingBounds, inside the canvas.
+    private var textArea: CGRect {
+        let margin = AnnotationRenderer.shadowBlur * 2 + AnnotationRenderer.shadowDrop + 2
+        return bounds.insetBy(dx: margin, dy: margin)
+    }
+
     private func resizeActiveTextField() {
         guard let controller, let field = activeTextField, let origin = activeTextOrigin else { return }
         let fontSize = controller.lineWidth.fontSize
@@ -853,10 +793,11 @@ final class SketchView: NSView, NSTextFieldDelegate {
         let measured = (sample as NSString).size(withAttributes: [.font: font])
         let padX = (fontSize * 0.4).rounded()
         let padY = (fontSize * 0.16).rounded()
-        let width = min(max(ceil(measured.width) + padX * 2 + 12, 84), max(bounds.width - origin.x - 16, 84))
+        let area = textArea
+        let width = min(max(ceil(measured.width) + padX * 2 + 12, 84), area.width)
         let height = ceil(max(measured.height, fontSize * TextLayout.lineSpacing)) + padY * 2
-        let x = min(max(origin.x - padX, 8), max(8, bounds.width - width - 8))
-        let y = min(max(origin.y - height / 2, 8), max(8, bounds.height - height - 8))
+        let x = max(area.minX, min(origin.x - padX, area.maxX - width))
+        let y = max(area.minY, min(origin.y - height / 2, area.maxY - height))
         field.frame = CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
     }
 
@@ -866,11 +807,7 @@ final class SketchView: NSView, NSTextFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard !textView.hasMarkedText() else { return false }
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            commitTextEditing()
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             commitTextEditing()
             return true
         }
@@ -883,9 +820,18 @@ final class SketchView: NSView, NSTextFieldDelegate {
         let origin = field.frame.origin
         cancelTextEditing()
         guard let controller, !text.isEmpty else { return }
-        controller.willChange()
-        let block = TextBlock(origin: origin, string: text, fontSize: controller.lineWidth.fontSize, look: .label)
+        let area = textArea
+        var block = TextBlock(origin: origin, string: text, fontSize: controller.lineWidth.fontSize, look: .label)
+        var size = TextLayout(block, scale: 1).size
+        if size.width > area.width {
+            // The label's rounded padding may add a point to the specified wrap width.
+            block.width = max(1, floor(area.width) - 1)
+            size = TextLayout(block, scale: 1).size
+        }
+        block.origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
+        block.origin.y = max(area.minY, min(origin.y, area.maxY - size.height))
         let style = Style(color: controller.color, lineWidth: controller.strokeWidth, shadow: true)
+        controller.willChange()
         marks.append(Annotation(shape: .text(block), style: style))
     }
 
@@ -904,9 +850,8 @@ final class SketchView: NSView, NSTextFieldDelegate {
 
     /// Erases any marks intersecting the path from the previous erase sample to `point`, recording at most
     /// one undo snapshot per erase stroke.
-    @discardableResult
-    func erase(at point: CGPoint) -> Bool {
-        guard let controller else { return false }
+    private func erase(at point: CGPoint) {
+        guard let controller else { return }
         let tolerance = max(controller.strokeWidth * 2, 10)
         let from = lastErasePoint ?? point
         lastErasePoint = point
@@ -922,13 +867,12 @@ final class SketchView: NSView, NSTextFieldDelegate {
                 }
             }
         }
-        guard !hitIDs.isEmpty else { return false }
+        guard !hitIDs.isEmpty else { return }
         if !hasErasedInStroke {
             controller.willChange()
             hasErasedInStroke = true
         }
         marks.removeAll { hitIDs.contains($0.id) }
-        return true
     }
 
     // MARK: Frames
@@ -961,141 +905,25 @@ final class SketchView: NSView, NSTextFieldDelegate {
         laserRoom = padded
         if laser.isEmpty { stopFrames() }
     }
-
-    #if DEBUG
-    func debugDraw(from start: CGPoint, to end: CGPoint) {
-        guard let controller else { return }
-        switch controller.tool {
-        case .highlighter:
-            controller.willChange()
-            marks.append(Annotation(
-                shape: .highlighter(Stroke(points: [start, end])),
-                style: Style(color: controller.color.withAlpha(0.38), lineWidth: controller.strokeWidth * 3.5, shadow: false)
-            ))
-        case .pen:
-            controller.willChange()
-            marks.append(Annotation(
-                shape: .pen(Stroke(points: [start, end])),
-                style: Style(color: controller.color, lineWidth: controller.strokeWidth, shadow: true)
-            ))
-        case .eraser:
-            hasErasedInStroke = false
-            lastErasePoint = start
-            _ = erase(at: end)
-            hasErasedInStroke = false
-            lastErasePoint = nil
-        default:
-            guard let mark = Self.shape(controller.tool, from: start, to: end, constrained: false, color: controller.color, lineWidth: controller.strokeWidth) else { return }
-            controller.willChange()
-            marks.append(mark)
-        }
-    }
-    #endif
 }
 
-/// The toolbar's panel: borderless and clear, over the canvases, on every Space and over full-screen apps, and never
-/// key, so the canvas under the pointer keeps the keyboard. It can be dragged aside by its background.
 @MainActor
-final class SketchToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
+final class SketchToolbar: ScreenCanvasToolbarPanel {
     private let bar: SketchToolbarView
-    private weak var controller: ScreenSketchController?
-    /// Under the capsule while Click Through is on: where clicks and keys go, and how to draw again.
-    let note = ScreenCanvasToolbarNote()
 
     init(controller: ScreenSketchController) {
-        self.controller = controller
         bar = SketchToolbarView(controller: controller)
-        let size = bar.fittingSize
-        let room = SketchToolbarView.shadowRoom
-        super.init(
-            contentRect: CGRect(x: 0, y: 0, width: size.width + room * 2, height: size.height + room * 2),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        isOpaque = false
-        backgroundColor = .clear
-        // The capsule casts its own shadow, in the room around it: a window's shadow would be drawn around the room.
-        hasShadow = false
-        level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        isMovableByWindowBackground = true
-        animationBehavior = .none
-        bar.frame = CGRect(origin: .zero, size: frame.size)
-        contentView = bar
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
-    /// The capsule on screen, without the room around it for its shadow.
-    var capsuleFrame: CGRect {
-        frame.insetBy(dx: SketchToolbarView.shadowRoom, dy: SketchToolbarView.shadowRoom)
-    }
-
-    func avoidOverlap(with otherCapsuleFrame: ScreenCanvasToolbarFrame) {
-        let currentCapsuleFrame = ScreenCanvasToolbarFrame(from: self)
-        let target = ScreenCanvasToolbarPlacement.avoidingOverlap(
-            frame: currentCapsuleFrame, occupied: otherCapsuleFrame
-        )
-        guard target.rect.origin != currentCapsuleFrame.rect.origin else { return }
-        setFrameOrigin(CGPoint(
-            x: frame.minX + target.rect.minX - currentCapsuleFrame.rect.minX,
-            y: frame.minY + target.rect.minY - currentCapsuleFrame.rect.minY
-        ))
-    }
-
-    /// At the top of `screen`, centered, the capsule 12 pt under the menu bar.
-    func place(on screen: NSScreen) {
-        let area = screen.visibleFrame
-        let room = SketchToolbarView.shadowRoom
-        setFrameOrigin(CGPoint(x: (area.midX - frame.width / 2).rounded(), y: (area.maxY - 12 + room - frame.height).rounded()))
-    }
-
-    /// Placed on `screen` and faded in; at once under Reduce Motion.
-    func show(on screen: NSScreen) {
-        place(on: screen)
-        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        alphaValue = fades ? 0 : 1
-        orderFrontRegardless()
-        guard fades else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Theme.Motion.fade
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            animator().alphaValue = 1
-        }
+        super.init(bar: bar)
     }
 
     func refresh() {
         bar.refresh()
-        syncNote()
-    }
-
-    /// With Click Through on, the note says where clicks and keys go and how to draw again; the chips' hover tags
-    /// stand clear of it.
-    private func syncNote() {
-        if controller?.clicksThrough == true {
-            note.show(ScreenSketchController.clickThroughNote, beside: self) { [weak self] in self?.capsuleFrame ?? .zero }
-        } else {
-            note.hide()
-        }
-        bar.hoverTagGap = note.hoverTagGap
-    }
-
-    override func orderOut(_ sender: Any?) {
-        note.hide()
-        super.orderOut(sender)
+        showNote(bar.controller?.clicksThrough == true ? ScreenSketchController.clickThroughNote : nil, for: bar)
     }
 
     func refreshAndResize() {
         refresh()
-        let room = SketchToolbarView.shadowRoom
-        let target = CGSize(width: bar.fittingSize.width + room * 2, height: bar.fittingSize.height + room * 2)
-        guard frame.size != target else { return }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        setFrame(CGRect(x: (center.x - target.width / 2).rounded(), y: (center.y - target.height / 2).rounded(), width: target.width, height: target.height), display: true)
-        bar.frame = CGRect(origin: .zero, size: frame.size)
-        bar.needsLayout = true
+        resize(toFit: bar)
     }
 }
 
@@ -1105,212 +933,70 @@ final class SketchToolbar: NSPanel, ScreenCanvasToolbarFrameSource {
 /// is marked as the editor marks it, its symbol in the accent on the selected fill, and Click Through carries an active
 /// ring while on; the chosen ink is ringed in the label ink, as the style capsule rings it.
 @MainActor
-final class SketchToolbarView: NSView {
+final class SketchToolbarView: ScreenCanvasToolbarView {
     enum Action {
         case lineWidth, undo, redo, clear, clickThrough, capture, done
     }
 
-    /// Room around the capsule for its shadow.
-    static let shadowRoom: CGFloat = 24
-    private static let height: CGFloat = 42
-    private static let inset: CGFloat = 6
-    private static let chip: CGFloat = 30
-    private static let inkChip: CGFloat = 24
-
-    private weak var controller: ScreenSketchController?
-    private var container = NSView()
-    private let backing = NSView()
-    /// The capsule's hairline, drawn inside the backing as the recording bar's is.
-    private let rim = CAShapeLayer()
-    private let stack = NSStackView()
-    private var displayOptions: (any NSObjectProtocol)?
+    fileprivate weak var controller: ScreenSketchController?
     private var toolChips: [ScreenSketchController.Tool: RailChip] = [:]
-    private var inkChips: [RailChip] = []
     private var actionChips: [Action: RailChip] = [:]
-
-    /// How far off their chips the hover tags stand: past the toolbar's note while it is up.
-    var hoverTagGap: CGFloat = 12 {
-        didSet {
-            guard hoverTagGap != oldValue else { return }
-            for chip in Array(toolChips.values) + inkChips + Array(actionChips.values) { chip.hoverTagGap = hoverTagGap }
-        }
-    }
 
     init(controller: ScreenSketchController) {
         self.controller = controller
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2
-        stack.detachesHiddenViews = true
-        stack.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
         for (index, tool) in ScreenSketchController.Tool.allCases.enumerated() {
-            let chip = makeChip(symbol: tool.symbol, name: tool.name, key: "\(index + 1)")
+            let chip = makeChip(
+                symbol: tool.symbol, name: tool.name, help: "\(tool.name) (\(index + 1))", action: #selector(clicked(_:))
+            )
             chip.setButtonType(.onOff)
             toolChips[tool] = chip
             stack.addArrangedSubview(chip)
         }
-        addDivider()
-        for color in ScreenSketchController.colors {
-            let chip = makeInkChip(color)
-            inkChips.append(chip)
-            stack.addArrangedSubview(chip)
-        }
-        addDivider()
-        let widthChip = makeLineWidthChip(controller.lineWidth)
+        stack.addCapsuleDivider()
+        addInks(ScreenSketchController.colors, action: #selector(clicked(_:)))
+        stack.addCapsuleDivider()
+        let widthChip = makeLineWidthChip(
+            name: controller.lineWidth.name, diameter: controller.lineWidth.dotDiameter, action: #selector(clicked(_:))
+        )
         actionChips[.lineWidth] = widthChip
         stack.addArrangedSubview(widthChip)
-        addDivider()
+        stack.addCapsuleDivider()
         add(.undo, symbol: "arrow.uturn.backward", name: String(localized: "Undo", bundle: .module), help: String(localized: "Undo (⌘Z)", bundle: .module))
         add(.redo, symbol: "arrow.uturn.forward", name: String(localized: "Redo", bundle: .module), help: String(localized: "Redo (⇧⌘Z)", bundle: .module))
         let clear = String(localized: "Clear", bundle: .module)
         add(.clear, symbol: "trash", name: clear, help: "\(clear) (⌫)")
-        addDivider()
+        stack.addCapsuleDivider()
         add(.clickThrough, symbol: "cursorarrow.click.2", name: String(localized: "Click Through", bundle: .module), help: ScreenCanvasToolbarNote.clickThroughHelp)
         actionChips[.clickThrough]?.setButtonType(.onOff)
         add(.capture, symbol: "camera", name: String(localized: "Capture", bundle: .module), help: String(localized: "Capture screen with drawings", bundle: .module))
         actionChips[.capture]?.isHidden = controller.onCapture == nil
         let done = String(localized: "Done", bundle: .module)
         add(.done, symbol: "xmark", name: done, help: "\(done) (Esc)")
-        // The stack's own size from the start: laid out at 0 × 0 before its first layout, it could not hold its
-        // chips, and AppKit would log a broken constraint for each.
-        stack.frame.size = CGSize(width: stack.fittingSize.width, height: Self.height)
-
-        backing.wantsLayer = true
-        backing.addSubview(stack)
-        rim.fillColor = nil
-        backing.layer?.addSublayer(rim)
-        installContainer()
-        setAccessibilityElement(true)
-        setAccessibilityRole(.toolbar)
-        setAccessibilityLabel(String(localized: "Draw on Screen", bundle: .module))
-        refresh()
+        finishSetup(label: String(localized: "Draw on Screen", bundle: .module))
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-    }
-
-    override var fittingSize: NSSize {
-        NSSize(width: stack.fittingSize.width, height: Self.height)
-    }
-
-    /// The capsule's own rectangle, centered in the room left for its shadow.
-    private var capsuleRect: CGRect {
-        let size = fittingSize
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    }
-
-    override func layout() {
-        super.layout()
-        let capsule = capsuleRect
-        let radius = capsule.height / 2
-        container.frame = capsule
-        GlassSurface.layout(container: container, cornerRadius: radius)
-        backing.frame = container.bounds
-        backing.layer?.cornerRadius = radius
-        stack.frame = backing.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rim.frame = backing.bounds
-        let inset = rim.lineWidth / 2
-        rim.path = CGPath(roundedRect: backing.bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil)
-        CATransaction.commit()
-        layer?.shadowPath = CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refresh()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        rim.contentsScale = window?.backingScaleFactor ?? 2
-    }
-
-    /// Glass, or a solid capsule with Reduce Transparency; swapped when the setting changes while drawing.
-    private func installContainer() {
-        let wantsSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let isSolid = !GlassSurface.isGlass(container) && container.superview != nil
-        guard container.superview == nil || wantsSolid != isSolid else { return }
-        container.removeFromSuperview()
-        backing.removeFromSuperview()
-        container = GlassSurface.makeContainer(reduceTransparency: wantsSolid)
-        GlassSurface.attach(backing: backing, to: container)
-        addSubview(container, positioned: .below, relativeTo: nil)
-        needsLayout = true
-    }
-
-    /// Reduce Transparency and Increase Contrast switched while drawing take effect at once.
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.installContainer()
-                self?.refresh()
-            }
-        }
-    }
-
-    /// Shows what is chosen and what can act now, resolved for this view's appearance and Increase Contrast.
-    func refresh() {
+    override func refreshChips(fills: Palette) {
         guard let controller else { return }
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let dark = effectiveAppearance.isDark
-        var accent = NSColor.controlAccentColor.cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            backing.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            rim.lineWidth = contrast ? 1 : 0.5
-            rim.strokeColor = contrast
-                ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35))
-                : NSColor.separatorColor.cgColor
-            accent = NSColor.controlAccentColor.cgColor
-        }
-        let fills = (on: Theme.ChipFill.selectedColor(dark: dark, contrast: contrast), hover: Theme.ChipFill.hoverColor(dark: dark, contrast: contrast))
         for (tool, chip) in toolChips { paint(chip, fills: fills, on: tool == controller.tool && !controller.clicksThrough) }
-        for (index, chip) in inkChips.enumerated() {
-            let ink = ScreenSketchController.colors[index]
-            let chosen = ink == controller.color
-            chip.image = StyleCapsule.dot(ink, selected: chosen)
-            chip.setAccessibilityValue(chosen ? String(localized: "Selected", bundle: .module) : nil)
-        }
+        paintInks(ScreenSketchController.colors, selected: controller.color)
         if let widthChip = actionChips[.lineWidth] {
-            widthChip.image = Self.lineWidthDot(diameter: controller.lineWidth.dotDiameter)
+            widthChip.image = StyleCapsule.sizeDot(diameter: controller.lineWidth.dotDiameter)
             widthChip.toolTip = "\(controller.lineWidth.name) ([ / ])"
             widthChip.setAccessibilityValue(controller.lineWidth.name)
-            widthChip.menu = makeLineWidthMenu(selected: controller.lineWidth)
+            widthChip.menu = makeLineWidthMenu(
+                choices: ScreenSketchController.LineWidth.allCases.map { ($0.name, $0.rawValue) },
+                selected: controller.lineWidth.rawValue, action: #selector(lineWidthChosen(_:))
+            )
             paint(widthChip, fills: fills)
         }
         paint(actionChips[.undo], fills: fills, enabled: controller.canUndo)
         paint(actionChips[.redo], fills: fills, enabled: controller.canRedo)
         paint(actionChips[.clear], fills: fills, enabled: controller.hasMarks)
-        if let throughChip = actionChips[.clickThrough] {
-            paint(throughChip, fills: fills, on: controller.clicksThrough)
-            throughChip.layer?.borderWidth = controller.clicksThrough ? (contrast ? 2 : 1.5) : 0
-            throughChip.layer?.borderColor = controller.clicksThrough ? accent : nil
-            throughChip.toolTip = controller.clicksThrough
-                ? String(localized: "Click here to resume drawing", bundle: .module)
-                : ScreenCanvasToolbarNote.clickThroughHelp
-            throughChip.setAccessibilityValue(controller.clicksThrough ? String(localized: "On", bundle: .module) : String(localized: "Off", bundle: .module))
-        }
+        paintClickThrough(
+            actionChips[.clickThrough], fills: fills, on: controller.clicksThrough,
+            resumeHelp: String(localized: "Click here to resume drawing", bundle: .module)
+        )
         if let captureChip = actionChips[.capture] {
             captureChip.isHidden = controller.onCapture == nil
             paint(captureChip, fills: fills)
@@ -1318,101 +1004,16 @@ final class SketchToolbarView: NSView {
         paint(actionChips[.done], fills: fills)
     }
 
-    /// A chip that is on takes the selected fill under an accent symbol; one that is off, the hover fill under the
-    /// pointer; one that cannot act now, the tertiary ink and no fill.
-    private func paint(_ chip: RailChip?, fills: (on: CGColor, hover: CGColor), on: Bool = false, enabled: Bool = true) {
-        guard let chip else { return }
-        chip.isEnabled = enabled
-        chip.state = on ? .on : .off
-        chip.contentTintColor = !enabled ? .tertiaryLabelColor : on ? .controlAccentColor : .labelColor
-        chip.layer?.backgroundColor = on ? fills.on : enabled && chip.isHovered ? fills.hover : .clear
-    }
-
-    private func addDivider() {
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(6, after: last) }
-        stack.addArrangedSubview(divider)
-        stack.setCustomSpacing(6, after: divider)
-    }
-
     private func add(_ action: Action, symbol: String, name: String, help: String) {
-        let chip = makeChip(symbol: symbol, name: name, help: help)
+        let chip = makeChip(symbol: symbol, name: name, help: help, action: #selector(clicked(_:)))
         chip.setButtonType(.momentaryChange)
         actionChips[action] = chip
         stack.addArrangedSubview(chip)
     }
 
-    private func makeChip(symbol: String, name: String, key: String) -> RailChip {
-        makeChip(symbol: symbol, name: name, help: "\(name) (\(key))")
-    }
-
-    private func makeChip(symbol: String, name: String, help: String) -> RailChip {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        let chip = RailChip(image: image ?? NSImage(), target: self, action: #selector(clicked(_:)))
-        configure(chip, side: Self.chip, name: name, help: help)
-        return chip
-    }
-
-    /// An ink's chip: its dot, 16 pt in a 24 pt chip, with no fill of its own.
-    private func makeInkChip(_ color: RGBA) -> RailChip {
-        let chip = RailChip(image: StyleCapsule.dot(color, selected: false), target: self, action: #selector(clicked(_:)))
-        let name = StyleCapsule.colorName(color)
-        configure(chip, side: Self.inkChip, name: name, help: name)
-        return chip
-    }
-
-    private func makeLineWidthChip(_ lineWidth: ScreenSketchController.LineWidth) -> RailChip {
-        let chip = RailChip(image: Self.lineWidthDot(diameter: lineWidth.dotDiameter), target: self, action: #selector(clicked(_:)))
-        chip.setButtonType(.momentaryChange)
-        configure(chip, side: Self.chip, name: String(localized: "Line Width", bundle: .module), help: "\(lineWidth.name) ([ / ])")
-        chip.menu = makeLineWidthMenu(selected: lineWidth)
-        return chip
-    }
-
-    private func makeLineWidthMenu(selected: ScreenSketchController.LineWidth) -> NSMenu {
-        let menu = NSMenu()
-        for width in ScreenSketchController.LineWidth.allCases {
-            let item = NSMenuItem(title: width.name, action: #selector(lineWidthChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = width.rawValue
-            item.state = width == selected ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
-    }
-
     @objc private func lineWidthChosen(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let width = ScreenSketchController.LineWidth(rawValue: raw) else { return }
         controller?.choose(width)
-    }
-
-    private static func lineWidthDot(diameter: CGFloat) -> NSImage {
-        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: CGRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2, width: diameter, height: diameter)).fill()
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
-    private func configure(_ chip: RailChip, side: CGFloat, name: String, help: String) {
-        chip.answersInInactiveWindow = true
-        chip.onHover = { [weak self] _ in self?.refresh() }
-        chip.isBordered = false
-        chip.imagePosition = .imageOnly
-        chip.contentTintColor = .labelColor
-        chip.wantsLayer = true
-        chip.layer?.cornerRadius = side / 2
-        chip.toolTip = help
-        chip.setAccessibilityLabel(name)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.widthAnchor.constraint(equalToConstant: side).isActive = true
-        chip.heightAnchor.constraint(equalToConstant: side).isActive = true
     }
 
     @objc private func clicked(_ sender: NSButton) {

@@ -10,15 +10,7 @@ public enum FileNamePrompt {
     ///   - fileExtension: the format's, which saving adds.
     ///   - folder: where the file goes, by its Finder name.
     public static func ask(offering name: String, fileExtension: String, folder: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            // From the run loop, as an event's action would run it: inside a task a modal alert would hold every
-            // other task on the main actor until it closed.
-            RunLoop.main.perform {
-                MainActor.assumeIsolated {
-                    continuation.resume(returning: run(offering: name, fileExtension: fileExtension, folder: folder))
-                }
-            }
-        }
+        await SavePanel.onRunLoop { run(offering: name, fileExtension: fileExtension, folder: folder) }
     }
 
     /// In-place annotation keeps its overlay and undo stack alive. A sheet stays above that panel and takes Escape

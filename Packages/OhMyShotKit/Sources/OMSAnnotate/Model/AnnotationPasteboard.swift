@@ -64,20 +64,14 @@ nonisolated public enum AnnotationPasteboard {
             .filter { !$0.isNull && !$0.isEmpty }
             .reduce(CGRect.null) { $0.union($1) }
         if !combined.isNull, canvas.width > 0, canvas.height > 0 {
-            var dx: CGFloat = 0
-            var dy: CGFloat = 0
-            if combined.width <= canvas.width {
-                if combined.maxX > canvas.maxX { dx = canvas.maxX - combined.maxX }
-                if combined.minX + dx < canvas.minX { dx = canvas.minX - combined.minX }
-            } else {
-                dx = canvas.midX - combined.midX
+            func shift(_ project: (CGRect) -> (size: CGFloat, low: CGFloat, high: CGFloat, middle: CGFloat)) -> CGFloat {
+                let group = project(combined), target = project(canvas)
+                guard group.size <= target.size else { return target.middle - group.middle }
+                let offset = min(target.high - group.high, 0)
+                return group.low + offset < target.low ? target.low - group.low : offset
             }
-            if combined.height <= canvas.height {
-                if combined.maxY > canvas.maxY { dy = canvas.maxY - combined.maxY }
-                if combined.minY + dy < canvas.minY { dy = canvas.minY - combined.minY }
-            } else {
-                dy = canvas.midY - combined.midY
-            }
+            let dx = shift { ($0.width, $0.minX, $0.maxX, $0.midX) }
+            let dy = shift { ($0.height, $0.minY, $0.maxY, $0.midY) }
             if dx != 0 || dy != 0 {
                 moved = moved.map { $0.translated(by: CGSize(width: dx, height: dy)) }
             }

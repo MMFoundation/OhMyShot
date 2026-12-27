@@ -70,18 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let requester { Log.app.notice("Quit requested by \(requester, privacy: .public)") }
         let reopens = Relauncher.isRelaunchRequested
             || (requester.map { $0.hasPrefix("com.apple.systempreferences") || $0.hasPrefix("com.apple.settings.") } ?? false)
+        func cancelQuit() {
+            Relauncher.isRelaunchRequested = false
+            root?.replay?.resumeAfterCancelledQuit()
+            decidingQuit = false
+            sender.reply(toApplicationShouldTerminate: false)
+        }
         let quit = { [self] (mayQuit: Bool) in
-            guard mayQuit else {
-                Relauncher.isRelaunchRequested = false
-                decidingQuit = false
-                return sender.reply(toApplicationShouldTerminate: false)
-            }
+            guard mayQuit, root?.captures.hasInPlaceWork != true, root?.annotations.isEditing != true else { return cancelQuit() }
             guard reopens else { return sender.reply(toApplicationShouldTerminate: true) }
             Relauncher.startNewCopy { started in
                 Relauncher.isRelaunchRequested = false
                 guard !started else { return sender.reply(toApplicationShouldTerminate: true) }
-                self.decidingQuit = false
-                sender.reply(toApplicationShouldTerminate: false)
+                cancelQuit()
                 let alert = NSAlert()
                 alert.messageText = String(localized: "Couldn’t reopen OhMyShot")
                 alert.informativeText = String(localized: "OhMyShot is still running. Quit and reopen it manually to apply the change.")
@@ -91,8 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let root {
             let closeEditors: (() async -> Bool)?
-            if root.annotations.isEditing {
-                closeEditors = { await root.annotations.closeBeforeQuitting() }
+            if root.captures.hasInPlaceWork || root.annotations.isEditing {
+                closeEditors = {
+                    guard await root.captures.finishInPlaceBeforeQuitting() else { return false }
+                    return await root.annotations.closeBeforeQuitting()
+                }
             } else {
                 closeEditors = nil
             }
@@ -123,7 +127,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         root?.prepareForTermination()
     }
 
-    /// About OhMyShot from the app menu.
     /// Whether deleting a capture erases it rather than moving it to the Trash, for the File menu's name for ⌘⌫.
     var deletesCapturesImmediately: Bool { root?.settings.deletesCapturesImmediately ?? false }
 

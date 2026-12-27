@@ -8,14 +8,7 @@ import Testing
 @Suite(.serialized)
 struct QuickAccessCopyTextTests {
     private func item() throws -> QuickAccessItem {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        return QuickAccessItem(
-            id: UUID(), fileURL: URL(filePath: "/tmp/copy-text.png"), thumbnail: try #require(context.makeImage()),
-            pixelWidth: 1, pixelHeight: 1, displayID: 0
-        )
+        try QuickAccessWindowTests.inMemoryItem(fileURL: URL(filePath: "/tmp/copy-text.png"))
     }
 
     private func actions() -> QuickAccessController.Actions {
@@ -24,10 +17,6 @@ struct QuickAccessCopyTextTests {
             open: { _ in }, annotate: { _ in }, reveal: { _ in }, recognizeText: { _ in },
             pin: { _ in false }, moveToTrash: { _ in }, closed: { _ in }
         )
-    }
-
-    private func card(of controller: QuickAccessController) throws -> CaptureCardView {
-        try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
     }
 
     @Test(arguments: [TextCopy.copied(characters: 42), .noText], [false, true])
@@ -42,7 +31,7 @@ struct QuickAccessCopyTextTests {
         controller.stackPointerLocation = { pointer }
         let capture = try item()
         controller.add(capture)
-        let card = try card(of: controller)
+        let card = try card(in: controller)
         if !keyed {
             let frame = try #require(controller.screenFrame(ofCard: capture.id))
             pointer = CGPoint(x: frame.midX, y: frame.midY)
@@ -68,7 +57,7 @@ struct QuickAccessCopyTextTests {
         controller.add(capture)
         controller.perform(.copyText, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
-        #expect(try card(of: controller).notice == nil)
+        #expect(try card(in: controller).notice == nil)
         #expect(controller.item(capture.id) != nil)
     }
 
@@ -81,7 +70,7 @@ struct QuickAccessCopyTextTests {
         defer { controller.dismissAll() }
         let capture = try item()
         controller.add(capture)
-        let card = try card(of: controller)
+        let card = try card(in: controller)
         controller.perform(.copyText, on: capture, keyed: false)
         controller.perform(.copyText, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
@@ -94,48 +83,36 @@ struct QuickAccessCopyTextTests {
         #expect(card.notice == TextCopy.noText.message)
     }
 
-    /// A card closing by itself waits while its text is read, and goes once it has been.
-    @Test func aCardIsNotClosedByItselfWhileItsTextIsRead() async throws {
+    /// Reading holds the card until the result, including across a trip to the Trash and back.
+    @Test(arguments: [false, true])
+    func aCardIsNotClosedByItselfWhileItsTextIsRead(undoTrash: Bool) async throws {
+        let (started, announce) = AsyncStream<UUID>.makeStream()
+        let (replies, reply) = AsyncStream<TextCopy>.makeStream()
+        defer { announce.finish(); reply.finish() }
         var actions = actions()
-        var resume: CheckedContinuation<TextCopy, Never>?
-        actions.copyText = { _ in await withCheckedContinuation { resume = $0 } }
+        actions.copyText = { item in
+            announce.yield(item.id)
+            var iterator = replies.makeAsyncIterator()
+            return await iterator.next() ?? .superseded
+        }
         actions.preferences = { QuickAccessPreferences(closeAfter: 3, closeAction: .close) }
         let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
         defer { controller.dismissAll() }
         let capture = try item()
         controller.add(capture)
         controller.perform(.copyText, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try #require(await waitForEvent(from: AsyncEventReader(started)) == capture.id)
+        if undoTrash {
+            controller.perform(.moveToTrash, on: capture, keyed: false)
+            try #require(controller.undoTrash(capture.id))
+        }
         controller.closeDueCards(at: .greatestFiniteMagnitude)
         #expect(controller.item(capture.id) != nil)
-        try #require(resume).resume(returning: .copied(characters: 1))
-        for _ in 0..<20 { await Task.yield() }
-        controller.closeDueCards(at: .greatestFiniteMagnitude)
-        #expect(controller.item(capture.id) == nil)
-    }
-
-    /// Moved to the Trash and brought back while its text is read, a card is held again until the reading ends, and
-    /// then says what it copied.
-    @Test func aCardBroughtBackFromTheTrashWaitsForItsReading() async throws {
-        var actions = actions()
-        var resume: CheckedContinuation<TextCopy, Never>?
-        actions.copyText = { _ in await withCheckedContinuation { resume = $0 } }
-        actions.preferences = { QuickAccessPreferences(closeAfter: 3, closeAction: .close) }
-        let controller = QuickAccessController(actions: actions)
-        defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        controller.perform(.copyText, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
-        controller.perform(.moveToTrash, on: capture, keyed: false)
-        #expect(controller.undoTrash(capture.id))
-        // Brought back, the card asks where the pointer is; one resting where the card stands would hold it too.
-        try card(of: controller).setHovering(false)
-        controller.closeDueCards(at: .greatestFiniteMagnitude)
-        #expect(controller.item(capture.id) != nil)
-        try #require(resume).resume(returning: .copied(characters: 1))
-        for _ in 0..<20 { await Task.yield() }
-        #expect(try card(of: controller).notice == TextCopy.copied(characters: 1).message)
+        let card = try card(in: controller)
+        reply.yield(.copied(characters: 1))
+        try await requireEventually { card.notice != nil }
+        #expect(card.notice == TextCopy.copied(characters: 1).message)
         controller.closeDueCards(at: .greatestFiniteMagnitude)
         #expect(controller.item(capture.id) == nil)
     }

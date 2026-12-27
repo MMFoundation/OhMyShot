@@ -55,7 +55,7 @@ public final class TelemetryRecorder {
         let png: Data
     }
     private var cursorIndices: [CursorImage: Int] = [:]
-    private var lastCursorShape: CursorShape?
+    private var lastCursorImage: (shape: CursorShape, image: NSImage, checked: Double)?
     private var lastCursor = 0
     /// The latest reading in time.
     private var lastSample: StudioTelemetry.Sample?
@@ -71,6 +71,10 @@ public final class TelemetryRecorder {
     private static let cursorScale = 4.0
 
     public init() {}
+
+    isolated deinit {
+        stopAcquiring()
+    }
 
     /// The mode a Studio recording writes keys down in, or nil for none: `mode` (Settings' Keystrokes
     /// choice, under which Shortcuts only never writes typing down) when Input Monitoring allows keys at all and
@@ -104,9 +108,13 @@ public final class TelemetryRecorder {
     }
 
     public func resume() {
+        resume(at: CACurrentMediaTime(), acquire: acquire)
+    }
+
+    func resume(at time: Double, acquire: () -> Void) {
         guard isRecording, isPaused else { return }
         isPaused = false
-        activeSince = CACurrentMediaTime()
+        activeSince = time
         lastGeometryCheck = -.infinity
         lastSample = nil
         movedSinceTick = false
@@ -158,12 +166,17 @@ public final class TelemetryRecorder {
     }
 
     private func listenForKeys(_ keyMode: KeystrokeMode) {
-        let monitor = KeyMonitor()
-        monitor.onPress = { [weak self] key in self?.press(key) }
+        let monitor = makeKeyMonitor()
         if monitor.start() {
             keyMonitor = monitor
             telemetry.keystrokeMode = keyMode
         }
+    }
+
+    func makeKeyMonitor() -> KeyMonitor {
+        let monitor = KeyMonitor()
+        monitor.onTimedPress = { [weak self] key, time in self?.press(key, at: time) }
+        return monitor
     }
 
     /// An immutable copy of what has been written down so far, without stopping the recorder. Order samples and
@@ -222,7 +235,7 @@ public final class TelemetryRecorder {
         activeSince = -.infinity
         telemetry = StudioTelemetry(width: area.width, height: area.height, pixelsPerPoint: pixelsPerPoint)
         cursorIndices = [:]
-        lastCursorShape = nil
+        lastCursorImage = nil
         lastCursor = 0
         lastSample = nil
         movedSinceTick = false
@@ -234,7 +247,7 @@ public final class TelemetryRecorder {
     /// left to the events when one has come since the last reading, unless the look changed.
     func sample(at time: Double = CACurrentMediaTime(), location: @autoclosure () -> CGPoint = NSEvent.mouseLocation, cursor: Int? = nil) {
         guard !isPaused, time >= activeSince else { return }
-        let cursor = cursor ?? cursorIndex()
+        let cursor = cursor ?? cursorIndex(at: time)
         lastCursor = cursor
         defer { movedSinceTick = false }
         if movedSinceTick, cursor == lastSample?.cursor { return }
@@ -245,28 +258,25 @@ public final class TelemetryRecorder {
     }
 
     /// The pointer at `location` (global points) at `time`, as a move, a drag, a press, or a release places it.
-    func move(at time: Double, location: CGPoint) {
-        guard !isPaused, time >= activeSince else { return }
+    @discardableResult
+    func move(at time: Double, location: CGPoint) -> CGPoint? {
+        guard !isPaused, time >= activeSince else { return nil }
         movedSinceTick = true
         let place = local(location, at: time)
         write(.init(time: time, x: place.x, y: place.y, cursor: lastCursor))
+        return place
     }
 
     /// A press of button `number`: a click, which its release ends.
     func click(_ button: StudioTelemetry.Click.Button, number: Int, at time: Double, location: CGPoint) {
-        guard !isPaused, time >= activeSince else { return }
-        let place = local(location, at: time)
+        guard let place = move(at: time, location: location) else { return }
         held[number] = telemetry.clicks.count
         telemetry.clicks.append(.init(time: time, x: place.x, y: place.y, button: button))
-        move(at: time, location: location)
     }
 
     /// The release of button `number`, which ends its click; one pressed before recording began has none.
     func release(number: Int, at time: Double, location: CGPoint) {
-        guard !isPaused, time >= activeSince else { return }
-        move(at: time, location: location)
-        guard let index = held.removeValue(forKey: number), telemetry.clicks.indices.contains(index) else { return }
-        let place = local(location, at: time)
+        guard let place = move(at: time, location: location), let index = held.removeValue(forKey: number) else { return }
         telemetry.clicks[index].releaseTime = time
         telemetry.clicks[index].releaseX = place.x
         telemetry.clicks[index].releaseY = place.y
@@ -412,15 +422,20 @@ public final class TelemetryRecorder {
         if sample.time >= lastSample?.time ?? -.infinity { lastSample = sample }
     }
 
-    /// The cursor showing now, written down the first time it is seen. Its size and hot spot tell most cursors
-    /// apart cheaply; when they change, its picture is compared too, which tells the rest apart.
-    private func cursorIndex() -> Int {
+    private func cursorIndex(at time: Double) -> Int {
         guard let cursor = NSCursor.currentSystem else { return lastCursor }
-        let image = cursor.image
-        let shape = CursorShape(size: image.size, hotSpot: cursor.hotSpot)
-        guard shape != lastCursorShape else { return lastCursor }
-        lastCursorShape = shape
-        guard let png = Self.png(of: image, scale: Self.cursorScale) else { return lastCursor }
+        return cursorIndex(image: cursor.image, hotSpot: cursor.hotSpot, at: time)
+    }
+
+    /// A new image can have the same geometry. Recheck even the same NSImage periodically in case it was redrawn.
+    func cursorIndex(
+        image: NSImage, hotSpot: CGPoint, at time: Double,
+        encode: @MainActor (NSImage, Double) -> Data? = TelemetryRecorder.png(of:scale:)
+    ) -> Int {
+        let shape = CursorShape(size: image.size, hotSpot: hotSpot)
+        if let last = lastCursorImage, shape == last.shape, image === last.image, time - last.checked < 0.1 { return lastCursor }
+        guard let png = encode(image, Self.cursorScale) else { return lastCursor }
+        lastCursorImage = (shape, image, time)
         let identity = CursorImage(shape: shape, png: png)
         if let index = cursorIndices[identity] {
             lastCursor = index
@@ -486,7 +501,7 @@ nonisolated final class PointerTap: @unchecked Sendable {
     private var events: [Event] = []
     private var port: CFMachPort?
     private var runLoop: CFRunLoop?
-    private var stopped = false
+    private var tapLease: ActiveResources.Lease?
     /// The main display's height, which turns the tap's places (from its top-left corner) into AppKit's.
     private let mainDisplayHeight: Double
     private let ownProcess = getpid()
@@ -508,11 +523,13 @@ nonisolated final class PointerTap: @unchecked Sendable {
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
             let loop = CFRunLoopGetCurrent()
-            let port = lock.withLock {
-                runLoop = loop
-                return self.port
+            guard let port = lock.withLock({ self.port }),
+                  let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+                ready.signal()
+                return
             }
-            if let port { CFRunLoopAddSource(loop, CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes) }
+            CFRunLoopAddSource(loop, source, .commonModes)
+            lock.withLock { runLoop = loop }
             ready.signal()
             CFRunLoopRun()
         }
@@ -520,7 +537,12 @@ nonisolated final class PointerTap: @unchecked Sendable {
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
+        guard lock.withLock({ runLoop != nil }) else {
+            CFMachPortInvalidate(port)
+            return nil
+        }
         CGEvent.tapEnable(tap: port, enable: true)
+        tapLease = ActiveResources.shared.acquire(.eventTap)
     }
 
     /// What was heard since the last time, in the order it happened.
@@ -534,21 +556,26 @@ nonisolated final class PointerTap: @unchecked Sendable {
 
     /// Stops listening; what was heard stays for `drain()`.
     func stop() {
-        let (port, loop) = lock.withLock {
-            stopped = true
-            return (self.port, runLoop)
+        let (port, loop, lease) = lock.withLock {
+            defer {
+                self.port = nil
+                runLoop = nil
+                tapLease = nil
+            }
+            return (self.port, runLoop, tapLease)
         }
         if let port {
             CGEvent.tapEnable(tap: port, enable: false)
             CFMachPortInvalidate(port)
         }
         if let loop { CFRunLoopStop(loop) }
+        lease?.end()
     }
 
     private func hear(_ type: CGEventType, _ event: CGEvent) {
         // The system turns a tap off when it answers slowly or at the user's say; it is turned back on.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            let port = lock.withLock { stopped ? nil : self.port }
+            let port = lock.withLock { self.port }
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return
         }

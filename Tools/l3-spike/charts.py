@@ -1,31 +1,21 @@
 """Draw screen-style charts and more tables with headless Chrome, at 1x and 2x, with their truth as JSON, for comparing
 VLM packs (Docs/ocr.md › PaddleOCR-VL-1.8). Tables go beside tables.py's (same truth: rows of cells), charts to their own
 folder (truth: {"rows": [[label, value, …], …], "labelled": bool}, a row a category, its values as written on the chart
-when `labelled`, else only as the axis lets one estimate them).
+when `labelled`, else estimated against `axis_range`, the span of the displayed scale).
 
 charts.py TABLES_DIR CHARTS_DIR
 """
-import html, json, subprocess, sys
+import html, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from l3_corpus import shoot
+
 tables_out, charts_out = Path(sys.argv[1]).absolute(), Path(sys.argv[2]).absolute()
-tables_out.mkdir(parents=True, exist_ok=True)
-charts_out.mkdir(parents=True, exist_ok=True)
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 FONT = "-apple-system,'PingFang SC',sans-serif"
 LIGHT = ("#1d1d1f", "#ffffff", "#d2d2d7", "#f5f5f7", "#6e6e73")
 DARK = ("#e6e6e6", "#1e1e1e", "#3a3a3a", "#2a2a2a", "#9a9a9f")
 COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#ff453a", "#64d2ff"]
-
-
-def shoot(name, page, folder, bg, size="760,420"):
-    (folder / f"{name}.html").write_text(page)
-    for scale in (1, 2):
-        png = folder / f"{name}_{scale}x.png"
-        subprocess.run([CHROME, "--headless", "--disable-gpu", "--hide-scrollbars", f"--force-device-scale-factor={scale}",
-                        f"--window-size={size}", f"--screenshot={png}", (folder / f"{name}.html").as_uri()],
-                       capture_output=True, timeout=60)
-        subprocess.run(["magick", str(png), "-trim", "-bordercolor", bg, "-border", str(10 * scale), "+repage", str(png)], check=True)
 
 
 # Tables unlike tables.py's: no rules between cells, zebra rows, many columns in small type, a list of files.
@@ -80,8 +70,7 @@ for tid, (dark, style, px, rows) in TABLES.items():
     body{{margin:0;background:{bg};color:{fg};font:{px}px {FONT}}}
     table{{border-collapse:collapse;margin:12px}} th,td{{{cell};padding:5px 12px;text-align:left}}
     th{{font-weight:600;border-bottom:1px solid {line}}} {zebra}</style><table>{body}</table>"""
-    shoot(tid, page, tables_out, bg, "900,300")
-    (tables_out / f"{tid}.json").write_text(json.dumps(rows, ensure_ascii=False))
+    shoot(tid, page, tables_out, bg, rows, "900,300")
 
 
 def svg_bars(title, labels, series, names, unit, dark, labelled, horizontal=False, maximum=None):
@@ -128,7 +117,7 @@ def svg_bars(title, labels, series, names, unit, dark, labelled, horizontal=Fals
             x = w - right - 90 * (len(names) - j)
             parts.append(f'<rect x="{x}" y="34" width="10" height="10" rx="2" fill="{COLORS[j]}"/>'
                          f'<text x="{x + 14}" y="43" font-size="12" fill="{fg}">{html.escape(name)}</text>')
-    return w, h, bg, parts
+    return w, h, bg, parts, maximum
 
 
 def svg_line(title, labels, values, unit, dark):
@@ -150,7 +139,7 @@ def svg_line(title, labels, values, unit, dark):
         parts.append(f'<text x="{x}" y="{y - 12}" text-anchor="middle" font-size="12" fill="{fg}">{v:g}{unit}</text>')
     parts.append(f'<polyline points="{" ".join(f"{x},{y}" for x, y in points)}" fill="none" stroke="{COLORS[0]}" stroke-width="2.5"/>')
     parts += [f'<circle cx="{x}" cy="{y}" r="4" fill="{COLORS[0]}"/>' for x, y in points]
-    return w, h, bg, parts
+    return w, h, bg, parts, maximum
 
 
 def svg_pie(title, labels, values, dark):
@@ -168,7 +157,7 @@ def svg_pie(title, labels, values, dark):
         y = 90 + i * 34
         parts.append(f'<rect x="440" y="{y - 11}" width="14" height="14" rx="3" fill="{COLORS[i]}"/>'
                      f'<text x="462" y="{y}" font-size="13" fill="{fg}">{html.escape(label)}  {v:g}%</text>')
-    return w, h, bg, parts
+    return w, h, bg, parts, None
 
 
 CHARTS = {
@@ -185,9 +174,11 @@ CHARTS = {
     "c-pie-en": (svg_pie("Monthly budget", ["Rent", "Food", "Transport", "Savings", "Other"], [35, 22, 12, 18, 13], False),
                  [["Rent", "35%"], ["Food", "22%"], ["Transport", "12%"], ["Savings", "18%"], ["Other", "13%"]], True),
 }
-for cid, ((w, h, bg, parts), rows, labelled) in CHARTS.items():
+for cid, ((w, h, bg, parts, axis_range), rows, labelled) in CHARTS.items():
     page = f"""<!doctype html><meta charset=utf-8><style>body{{margin:0;background:{bg};font-family:{FONT}}}</style>
     <svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" style="margin:12px">{"".join(parts)}</svg>"""
-    shoot(cid, page, charts_out, bg)
-    (charts_out / f"{cid}.json").write_text(json.dumps({"rows": rows, "labelled": labelled}, ensure_ascii=False))
+    truth = {"rows": rows, "labelled": labelled}
+    if not labelled:
+        truth["axis_range"] = axis_range
+    shoot(cid, page, charts_out, bg, truth)
 print("ok")

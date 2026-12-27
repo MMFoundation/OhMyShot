@@ -5,16 +5,14 @@ import Testing
 @MainActor
 struct TextRecognitionWrappingSettingTests {
     @Test func recognizedTextWrapsByDefault() throws {
-        let suite = "TextRecognitionWrappingSettingTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextRecognitionWrappingSettingTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
 
         #expect(SettingsStore(defaults: defaults).textRecognitionWrapsText)
     }
 
     @Test func wrappingPreferenceKeepsBothChoices() throws {
-        let suite = "TextRecognitionWrappingSettingTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "TextRecognitionWrappingSettingTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = SettingsStore(defaults: defaults)

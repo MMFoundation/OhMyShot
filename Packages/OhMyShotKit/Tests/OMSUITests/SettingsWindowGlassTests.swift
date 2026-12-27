@@ -30,7 +30,7 @@ struct SettingsWindowGlassTests {
         let suite = "OMSUITests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let dependencies = Self.dependencies(SettingsStore(defaults: defaults), defaults: defaults)
+        let dependencies = settingsDependencies(defaults: defaults)
         let withoutGlass = SettingsWindowController.hiddenRowTitles(for: dependencies, glassIsAvailable: false)
         #expect(withoutGlass.contains("Appearance"))
         #expect(SettingsTab.general.row(matching: "Liquid Glass", hiding: withoutGlass) == nil)
@@ -49,7 +49,7 @@ struct SettingsWindowGlassTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
-        let controller = SettingsWindowController(dependencies: Self.dependencies(settings, defaults: defaults))
+        let controller = SettingsWindowController(dependencies: settingsDependencies(defaults: defaults, settings: settings))
         let window = try #require(controller.window)
         defer { window.close() }
         let background = window.backgroundColor
@@ -59,7 +59,7 @@ struct SettingsWindowGlassTests {
         #expect(Self.glass(in: window) == nil)
 
         settings.settingsWindowUsesGlass = true
-        #expect(try await Self.eventually(window) { !window.isOpaque })
+        #expect(try await waitForSettingsLayout(window) { !window.isOpaque })
         #expect(window.backgroundColor == .clear)
         let glass = try #require(Self.glass(in: window))
         let content = try #require(window.contentView)
@@ -72,7 +72,7 @@ struct SettingsWindowGlassTests {
         #expect(abs(alpha - WindowGlassView.washOpacity) < 0.001)
 
         settings.resetToDefaults()
-        #expect(try await Self.eventually(window) { window.isOpaque })
+        #expect(try await waitForSettingsLayout(window) { window.isOpaque })
         #expect(window.backgroundColor == background)
         #expect(Self.glass(in: window) == nil)
     }
@@ -87,10 +87,10 @@ struct SettingsWindowGlassTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         settings.settingsWindowUsesGlass = true
-        let controller = SettingsWindowController(dependencies: Self.dependencies(settings, defaults: defaults))
+        let controller = SettingsWindowController(dependencies: settingsDependencies(defaults: defaults, settings: settings))
         let window = try #require(controller.window)
         defer { window.close() }
-        #expect(try await Self.eventually(window) { !window.isOpaque })
+        #expect(try await waitForSettingsLayout(window) { !window.isOpaque })
         let content = try #require(window.contentView)
         let frame = try #require(content.superview)
         let close = try #require(window.standardWindowButton(.closeButton))
@@ -98,19 +98,6 @@ struct SettingsWindowGlassTests {
         let contentIndex = try #require(frame.subviews.firstIndex(of: content))
         let titleBarIndex = try #require(frame.subviews.firstIndex(of: titleBar))
         #expect(titleBarIndex > contentIndex)
-    }
-
-    private static func dependencies(_ settings: SettingsStore, defaults: UserDefaults) -> SettingsDependencies {
-        SettingsDependencies(
-            settings: settings,
-            permissions: PermissionCenter(defaults: defaults),
-            urlScheme: "ohmyshot-tests",
-            relaunch: {},
-            openHistory: {},
-            retentionPreview: { _ in RetentionPreviewCounts(count: 0, favorites: 0) },
-            destinations: UploadDestinationStore(defaults: defaults, secrets: InMemorySecretStore()),
-            uploadRecords: UploadRecordStore(fileURL: nil)
-        )
     }
 
     /// The window's glass, once SwiftUI has put it in.
@@ -121,17 +108,6 @@ struct SettingsWindowGlassTests {
             return view.subviews.lazy.compactMap(find).first
         }
         return window.contentView.flatMap(find)
-    }
-
-    /// Lays the window out until `condition` holds, for up to two seconds: SwiftUI applies a change on a later pass,
-    /// and the window is made see-through after that.
-    private static func eventually(_ window: NSWindow, _ condition: () -> Bool) async throws -> Bool {
-        for _ in 0..<100 {
-            window.layoutIfNeeded()
-            if condition() { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
     }
 }
 

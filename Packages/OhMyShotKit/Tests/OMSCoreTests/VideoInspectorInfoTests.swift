@@ -45,7 +45,7 @@ struct VideoInspectorInfoTests {
         #expect(info.sourceURL?.path(percentEncoded: false) == "/tmp/OriginalClip.mp4")
         #expect(info.containerFormat == "MPEG-4 Movie")
         #expect(info.fileSizeBytes > 0)
-        #expect(info.duration > 0.3)
+        #expect(abs(info.duration - 0.5) < 1.0 / 60) // Within half a frame at 30 fps.
         #expect((info.totalDataRateBitsPerSecond ?? 0) > 0)
 
         let video = try #require(info.primaryVideo)
@@ -89,22 +89,29 @@ struct VideoInspectorInfoTests {
                 kCVPixelBufferHeightKey as String: height,
             ]
         )
+        try #require(writer.canAdd(input))
         writer.add(input)
-        writer.startWriting()
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
+        let deadline = ContinuousClock.now + .seconds(10)
         for frame in 0..<frameCount {
             while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+                try #require(ContinuousClock.now < deadline, "Timed out waiting to write frame \(frame)")
                 try await Task.sleep(for: .milliseconds(5))
             }
             var pixelBuffer: CVPixelBuffer?
-            CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+            let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+            try #require(status == kCVReturnSuccess)
             let buffer = try #require(pixelBuffer)
             let pts = CMTime(value: CMTimeValue(frame), timescale: fps)
-            adaptor.append(buffer, withPresentationTime: pts)
+            guard adaptor.append(buffer, withPresentationTime: pts) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         }
         input.markAsFinished()
         await writer.finishWriting()
-        #expect(writer.status == .completed)
+        if let error = writer.error { throw error }
+        try #require(writer.status == .completed)
     }
 }

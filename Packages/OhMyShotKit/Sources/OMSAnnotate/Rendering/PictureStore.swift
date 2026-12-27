@@ -112,15 +112,17 @@ nonisolated public final class PictureStore: @unchecked Sendable {
 
     /// The picture's size in pixels, without reading its pixels.
     public func pixelSize(named name: String) -> CGSize? {
+        metadata(named: name)?.pixelSize
+    }
+
+    /// Upright size and stated pixels per point, read together without decoding the picture.
+    func metadata(named name: String) -> (pixelSize: CGSize, scale: CGFloat?)? {
         guard
             let source = CGImageSourceCreateWithURL(url(named: name) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = properties[kCGImagePropertyPixelWidth] as? Int,
-            let height = properties[kCGImagePropertyPixelHeight] as? Int
+            let size = ImageLoader.orientedPixelSize(in: properties)
         else { return nil }
-        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-        // Orientations 5 to 8 turn the picture a quarter.
-        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        return (CGSize(width: size.width, height: size.height), ImageLoader.pixelsPerPoint(in: properties).map { CGFloat($0) })
     }
 
     /// The picture, scaled so its longer side is at least `longest` pixels where it has them, and at

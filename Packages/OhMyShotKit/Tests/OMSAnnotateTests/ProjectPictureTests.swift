@@ -22,13 +22,8 @@ struct ProjectPictureTests {
     private func red(of picture: URL) throws -> UInt8 {
         let source = try #require(CGImageSourceCreateWithURL(picture as CFURL, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        // The context's own buffer, which lives as long as it does.
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return try #require(context.data).load(as: UInt8.self)
+        try #require(image.width == 8 && image.height == 4)
+        return UInt8(Pixels(image)[0, 0].r)
     }
 
     @Test func twoProjectsOfOneNameKeepTheirOwnPictures() async throws {

@@ -13,14 +13,15 @@ extension QuickAccessWindowTests {
 
 extension QuickAccessWindowTests.QuickAccessCompletionTests {
     private func item() throws -> QuickAccessItem {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        return QuickAccessItem(
-            id: UUID(), fileURL: URL(filePath: "/tmp/completion.png"), thumbnail: try #require(context.makeImage()),
-            pixelWidth: 1, pixelHeight: 1, displayID: 0
-        )
+        try QuickAccessWindowTests.inMemoryItem(fileURL: URL(filePath: "/tmp/completion.png"))
+    }
+
+    private func present(_ actions: QuickAccessController.Actions) throws -> (QuickAccessController, QuickAccessItem) {
+        let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
+        let capture = try item()
+        controller.add(capture)
+        return (controller, capture)
     }
 
     private func exportDirectory() throws -> URL {
@@ -52,9 +53,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             var actions = actions(succeeds: succeeds)
             var closed: [QuickAccessItem] = []
             actions.closed = { closed.append($0) }
-            let controller = QuickAccessController(actions: actions)
-            let capture = try item()
-            controller.add(capture)
+            let (controller, capture) = try present(actions)
+            defer { controller.dismissAll() }
             controller.perform(command, on: capture, keyed: false)
             for _ in 0..<20 { await Task.yield() }
             if succeeds, command == .copy {
@@ -67,7 +67,6 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             if succeeds, command == .save || command == .saveAs {
                 #expect(closed.first?.savedURL != nil)
             }
-            controller.dismissAll()
         }
     }
 
@@ -75,9 +74,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: true)
         var resume: CheckedContinuation<Bool, Never>?
         actions.copy = { _ in await withCheckedContinuation { resume = $0 } }
-        let controller = QuickAccessController(actions: actions)
-        let capture = try item()
-        controller.add(capture)
+        let (controller, capture) = try present(actions)
+        defer { controller.dismissAll() }
         controller.copyLatest()
         for _ in 0..<20 { await Task.yield() }
         #expect(controller.item(capture.id) != nil)
@@ -98,11 +96,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             copies += 1
             return await withCheckedContinuation { resume = $0 }
         }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         card.setHovering(!keyed)
         let originalTitle = card.copyButton.title
         controller.perform(.copy, on: capture, keyed: keyed)
@@ -133,11 +129,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             return true
         }
         actions.closed = { _ in closed += 1 }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         card.setHovering(!keyed)
         controller.perform(.copyAndKeep, on: capture, keyed: keyed)
         for _ in 0..<20 { await Task.yield() }
@@ -155,11 +149,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: false)
         var succeeds = false
         actions.copy = { _ in succeeds }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         let originalTitle = card.copyButton.title
         controller.copyLatest()
         for _ in 0..<20 { await Task.yield() }
@@ -175,10 +167,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
     @Test(arguments: [false, true])
     func oldCopyConfirmationDoesNotCloseRestoredCard(trashed: Bool) async throws {
-        let controller = QuickAccessController(actions: actions(succeeds: true))
+        let (controller, capture) = try present(actions(succeeds: true))
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         controller.copyLatest()
         for _ in 0..<20 { await Task.yield() }
         if trashed {
@@ -271,10 +261,6 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
     private static let diskFull = ExportFailure(cause: .diskFull, summary: "Couldn’t save: the disk is full", detail: "The disk is full.")
 
-    private func card(in controller: QuickAccessController) throws -> CaptureCardView {
-        try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
-    }
-
     @Test(arguments: [CardCommand.save, .saveAs])
     func failedSaveSaysWhyAndHoldsTheCardUntilASaveWorks(command: CardCommand) async throws {
         var actions = actions(succeeds: false)
@@ -282,10 +268,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         actions.save = { _, _ in outcome }
         actions.saveAs = { _ in outcome }
         actions.preferences = { QuickAccessPreferences(closeAfter: 3) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         controller.perform(command, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
         let card = try card(in: controller)
@@ -305,10 +289,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     @Test func aCancelledSaveIsNoFailure() async throws {
         var actions = actions(succeeds: false)
         actions.preferences = { QuickAccessPreferences(closeAfter: 3) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         controller.perform(.save, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
         #expect(try card(in: controller).failure == nil)
@@ -406,10 +388,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var handOver = Result<URL, ExportFailure>.failure(Self.cannotPrepare)
         actions.fileToHandOver = { _ in handOver }
         actions.preferences = { QuickAccessPreferences(closeAfter: 3) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         let card = try card(in: controller)
         let fileToHandOver = try #require(card.fileToHandOver)
         // Not the capture's own file in its place: nothing at all.
@@ -427,10 +407,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     }
 
     @Test func aCopyHandedOverLeavesAFailedSaveSaid() throws {
-        let controller = QuickAccessController(actions: actions(succeeds: true))
+        let (controller, capture) = try present(actions(succeeds: true))
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         controller.showFailure(Self.diskFull, for: capture.id)
         let card = try card(in: controller)
         #expect(card.fileToHandOver?() == capture.fileURL)
@@ -442,10 +420,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     @Test func aFailedHandOverNeverTakesTheCardFromAFailedSave() throws {
         var actions = actions(succeeds: true)
         actions.preferences = { QuickAccessPreferences(closeAfter: 3) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         #expect(controller.showFailure(Self.diskFull, for: capture.id))
         #expect(!controller.showFailure(Self.cannotPrepare, for: capture.id))
         let card = try card(in: controller)
@@ -477,10 +453,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
     /// An upload whose copy is made after all clears the card's earlier failure to make one.
     @Test func aCopyMadeForAnUploadClearsAFailureToMakeOne() throws {
-        let controller = QuickAccessController(actions: actions(succeeds: true))
+        let (controller, capture) = try present(actions(succeeds: true))
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         #expect(controller.showFailure(Self.cannotPrepare, for: capture.id))
         controller.clearHandOverFailure(for: capture.id)
         #expect(try card(in: controller).failure == nil)
@@ -511,10 +485,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         actions.preferences = { QuickAccessPreferences(closeAfter: 3, closeAction: .saveAndClose) }
         var closed: [QuickAccessItem] = []
         actions.closed = { closed.append($0) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         let export = try Self.writeExport(in: folder, named: "history-export.png")
         controller.markSaved(capture.id, at: export)
         controller.closeDueCards(at: ProcessInfo.processInfo.systemUptime + 3600)
@@ -530,10 +502,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: false)
         actions.save = { _, _ in .failed(Self.diskFull) }
         actions.preferences = { QuickAccessPreferences(closeAfter: 3) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         controller.perform(.save, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
         controller.perform(.moveToTrash, on: capture, keyed: false)
@@ -545,10 +515,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
     /// A card that failed to save and then went to the Trash leaves nothing of its failure behind.
     @Test func aCardSentToTheTrashTakesItsFailureWithIt() throws {
-        let controller = QuickAccessController(actions: actions(succeeds: true))
+        let (controller, capture) = try present(actions(succeeds: true))
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
         #expect(controller.showFailure(Self.diskFull, for: capture.id))
         controller.perform(.moveToTrash, on: capture, keyed: false)
         controller.finishTrashingNow()
@@ -600,9 +568,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: true)
         var hasLink = false
         actions.sharing.hasLink = { _ in hasLink }
-        let controller = QuickAccessController(actions: actions)
-        let capture = try item()
-        controller.add(capture)
+        let (controller, capture) = try present(actions)
+        defer { controller.dismissAll() }
         controller.perform(.copyLink, on: capture, keyed: false)
         #expect(!controller.isEmpty)
         controller.perform(.annotate, on: capture, keyed: false)
@@ -617,7 +584,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         let controller = QuickAccessController(actions: actions(succeeds: true))
         defer { controller.dismissAll() }
         controller.add(try item())
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         var sent: [CardCommand] = []
         card.onCommand = { sent.append($0) }
         let button = card.copyButton
@@ -631,11 +598,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     /// ⌥⌘C leaves the keyboard on the card, to be copied again or used further; ⌘C gives it back to the app in front.
     @Test(arguments: [(CardCommand.copyAndKeep, true), (.copy, false)])
     func copyWithOptionKeepsTheKeyboard(command: CardCommand, keepsKeyboard: Bool) throws {
-        let controller = QuickAccessController(actions: actions(succeeds: true))
+        let (controller, capture) = try present(actions(succeeds: true))
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         controller.focusLatest()
         #expect(card.isSelected)
         controller.perform(command, on: capture, keyed: true)
@@ -646,11 +611,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: true)
         actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
         actions.sharing.hasLink = { _ in true }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
 
         controller.perform(.copy, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
@@ -679,11 +642,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
         let first = try item()
         controller.add(first)
-        let click = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let firstCard = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let click = try rightClick()
+        let firstCard = try card(in: controller)
         let singleTitles = try #require(firstCard.menu(for: click)).items.map(\.title)
         #expect(singleTitles.contains("Show Original in Finder"))
         #expect(!singleTitles.contains("Combine All into Collage…"))
@@ -713,11 +673,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var prefs = QuickAccessPreferences(corner: .bottomLeft, size: .medium, closeAfter: 10)
         var actions = actions(succeeds: true)
         actions.preferences = { prefs }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, _) = try present(actions)
         defer { controller.dismissAll() }
-        let capture = try item()
-        controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         #expect(card.isCountdownRingVisible)
 
         prefs = QuickAccessPreferences(corner: .topRight, size: .large, closeAfter: 0)
@@ -730,12 +688,13 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         var actions = actions(succeeds: true)
         actions.preferences = { QuickAccessPreferences(corner: .bottomLeft, size: .medium, closeAfter: 10) }
         let controller = QuickAccessController(actions: actions)
+        QuickAccessWindowTests.fixLayout(of: controller)
         controller.clock = { now }
         defer { controller.dismissAll() }
 
         let capture = try item()
         controller.add(capture)
-        let card = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let card = try card(in: controller)
         #expect(card.isCountdownRingVisible)
         #expect(!card.isCountdownRingPaused)
 
@@ -771,11 +730,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             return await SaveOutcome.saving(into: folder) { try Self.writeExport(in: folder, named: "should-not-save-again.png") }
         }
         actions.preferences = { QuickAccessPreferences(closesAfterAction: true) }
-        let controller = QuickAccessController(actions: actions)
+        let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
-
-        let capture = try item()
-        controller.add(capture)
         controller.markSaved(capture.id, at: try Self.writeExport(in: folder, named: "already-saved.png"))
         controller.perform(.save, on: capture, keyed: false)
 
@@ -840,11 +796,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             thumbnail: screenshot.thumbnail, pixelWidth: 100, pixelHeight: 100, displayID: 0, duration: 5
         )
         controller.add(screenshot)
-        let click = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1
-        ))
-        let shotCard = try #require(controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first)
+        let click = try rightClick()
+        let shotCard = try card(in: controller)
         let shotMenu = try #require(shotCard.menu(for: click))
         let translateItem = try #require(shotMenu.items.first { $0.title == "Translate…" })
         _ = translateItem.target?.perform(translateItem.action, with: translateItem)
@@ -853,7 +806,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         controller.dismissAll()
         controller.add(recording)
         let recCard = try #require(
-            controller.debugPanel?.contentView?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == recording.id }
+            controller.stack?.subviews.compactMap { $0 as? CaptureCardView }.first { $0.item.id == recording.id }
         )
         let recMenu = try #require(recCard.menu(for: click))
         #expect(!recMenu.items.contains { $0.title == "Translate…" })

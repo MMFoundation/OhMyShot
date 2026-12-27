@@ -16,6 +16,10 @@ public final class ScreenGuidesController {
         case vertical
         case crosshair
 
+        func canDrag(_ guide: ScreenGuide) -> Bool {
+            self != .crosshair && !guide.isLocked
+        }
+
         var name: String {
             switch self {
             case .select: String(localized: "Move Guides", bundle: .module)
@@ -123,7 +127,7 @@ public final class ScreenGuidesController {
     public var canUndo: Bool { !history.isEmpty }
     public var canRedo: Bool { !future.isEmpty }
     public var hasGuides: Bool {
-        if boards.isEmpty {
+        if boards.isEmpty && !isActive {
             return storedGuidesByDisplay.values.contains { !$0.isEmpty }
         }
         return boards.contains { !$0.view.guides.isEmpty }
@@ -145,7 +149,7 @@ public final class ScreenGuidesController {
         selected = nil
         boards = NSScreen.screens.map { screen in
             let board = GuidesBoard(screen: screen, controller: self)
-            board.view.guides = storedGuidesByDisplay[displayKey(board.display)] ?? []
+            board.view.workspaceGuides = storedGuidesByDisplay[displayKey(board.display)] ?? []
             return board
         }
         let pointer = NSEvent.mouseLocation
@@ -193,26 +197,36 @@ public final class ScreenGuidesController {
 
     private func screensChanged() {
         guard isActive else { return }
-        syncBoardsToStorage()
         let screens = NSScreen.screens
+        for board in boards where !screens.contains(where: { $0.guideDisplayID == board.display }) {
+            disconnectDisplay(board.display)
+        }
         let kept = screens.map { screen -> GuidesBoard in
             if let existing = boards.first(where: { $0.display == screen.guideDisplayID }) {
                 existing.fit(to: screen)
                 return existing
             }
             let board = GuidesBoard(screen: screen, controller: self)
-            board.view.guides = storedGuidesByDisplay[displayKey(board.display)] ?? []
+            board.view.workspaceGuides = storedGuidesByDisplay[displayKey(board.display)] ?? []
             updateCanvasInput(for: board)
             return board
         }
-        for board in boards where !kept.contains(where: { $0 === board }) { board.close() }
-        let added = kept.contains { board in !boards.contains { $0 === board } }
+        let added = kept.count > boards.count
         boards = kept
         if let toolbar, !screens.contains(where: { $0.frame.intersects(toolbar.capsuleFrame) }), let screen = NSScreen.main ?? screens.first {
             toolbar.place(on: screen)
         }
         toolbar?.refresh()
         if added { onCanvasesShown?() }
+    }
+
+    func disconnectDisplay(_ display: CGDirectDisplayID) {
+        guard let index = boards.firstIndex(where: { $0.display == display }) else { return }
+        if selected?.display == display { clearSelection() }
+        if previewDisplay == display { previewDisplay = nil }
+        let board = boards.remove(at: index)
+        storedGuidesByDisplay[displayKey(display)] = board.view.workspaceGuides
+        board.close()
     }
 
     // MARK: Tools & Style Choices
@@ -224,6 +238,7 @@ public final class ScreenGuidesController {
             updateClickThroughState(false)
             VoiceOver.announce(String(localized: "Editing guides", bundle: .module))
         }
+        previewDisplay.flatMap(board(for:))?.view.refreshHoverAndCursor()
         redrawAll()
         toolbar?.refresh()
         onToolSelected?()
@@ -231,30 +246,27 @@ public final class ScreenGuidesController {
 
     public func choose(_ color: RGBA) {
         self.color = color
-        if let sel = selected, let board = board(for: sel.display),
-           let index = board.view.guides.firstIndex(where: { $0.id == sel.id }),
-           !board.view.guides[index].isLocked {
-            willChange()
-            board.view.guides[index].color = color
-            syncAndSave()
-        } else {
-            savePersistence()
-        }
-        redrawAll()
-        toolbar?.refresh()
+        updateGuideStyle { $0.color = color }
     }
 
     public func toggleDashed() {
         dashed.toggle()
+        updateGuideStyle { $0.dashed = dashed }
+    }
+
+    private func updateGuideStyle(_ edit: (inout ScreenGuide) -> Void) {
         if let sel = selected, let board = board(for: sel.display),
            let index = board.view.guides.firstIndex(where: { $0.id == sel.id }),
            !board.view.guides[index].isLocked {
-            willChange()
-            board.view.guides[index].dashed = dashed
-            syncAndSave()
-        } else {
-            savePersistence()
+            var next = board.view.workspaceGuides[index]
+            edit(&next)
+            if next != board.view.workspaceGuides[index] {
+                willChange()
+                board.view.workspaceGuides[index] = next
+                syncBoardsToStorage()
+            }
         }
+        savePersistence()
         redrawAll()
         toolbar?.refresh()
     }
@@ -284,7 +296,6 @@ public final class ScreenGuidesController {
         layout.isEnabled.toggle()
         syncAndSave()
         redrawAll()
-        toolbar?.refresh()
         VoiceOver.announce(layout.isEnabled
             ? String(localized: "Layout overlay on", bundle: .module)
             : String(localized: "Layout overlay off", bundle: .module))
@@ -297,15 +308,10 @@ public final class ScreenGuidesController {
         layout = clamped
         syncAndSave()
         redrawAll()
-        toolbar?.refresh()
     }
 
     public func applyLayoutPreset(_ preset: LayoutPreset) {
-        willChange()
-        layout = preset.apply(preservingColor: layout.color, opacity: layout.opacity)
-        syncAndSave()
-        redrawAll()
-        toolbar?.refresh()
+        updateLayout(preset.apply(preservingColor: layout.color, opacity: layout.opacity))
     }
 
     public func toggleLabels() {
@@ -345,19 +351,13 @@ public final class ScreenGuidesController {
     private func updateClickThroughState(_ on: Bool) {
         if on { toolbar?.dismissPopover() }
         clicksThrough = on
-        for board in boards { updateClickThroughInput(for: board) }
+        for board in boards {
+            updateCanvasInput(for: board, releaseKey: clicksThrough || !canvasInputEnabled)
+            board.view.needsDisplay = true
+        }
         if !on && canvasInputEnabled {
             board(at: NSEvent.mouseLocation)?.takeKeyboard()
         }
-    }
-
-    private func updateClickThroughInput(for board: GuidesBoard) {
-        updateCanvasInput(for: board)
-        if (clicksThrough || !canvasInputEnabled), board.panel.isKeyWindow {
-            board.panel.orderOut(nil)
-            board.panel.orderFrontRegardless()
-        }
-        board.view.needsDisplay = true
     }
 
     public func setCanvasInputMode(_ mode: CanvasInputMode) {
@@ -368,17 +368,8 @@ public final class ScreenGuidesController {
         }
         if !enabled { toolbar?.dismissPopover() }
         canvasInputEnabled = enabled
-        for board in boards {
-            updateCanvasInput(for: board)
-            relinquishCanvasKeyboardIfNeeded(for: board)
-        }
+        for board in boards { updateCanvasInput(for: board, releaseKey: !enabled) }
         restoreCanvasKeyboardIfNeeded()
-    }
-
-    private func relinquishCanvasKeyboardIfNeeded(for board: GuidesBoard) {
-        guard !canvasInputEnabled, board.panel.isKeyWindow else { return }
-        board.panel.orderOut(nil)
-        board.panel.orderFrontRegardless()
     }
 
     /// The canvas under the pointer takes the keys back, after the Layout popover's fields had them, or another canvas.
@@ -387,9 +378,14 @@ public final class ScreenGuidesController {
         board(at: NSEvent.mouseLocation)?.takeKeyboard()
     }
 
-    private func updateCanvasInput(for board: GuidesBoard) {
-        board.panel.allowsKey = canvasInputEnabled && !clicksThrough
-        board.panel.ignoresMouseEvents = !canvasInputEnabled || clicksThrough
+    private func updateCanvasInput(for board: GuidesBoard, releaseKey: Bool = false) {
+        let canReceiveInput = canvasInputEnabled && !clicksThrough
+        board.panel.allowsKey = canReceiveInput
+        board.panel.ignoresMouseEvents = !canReceiveInput
+        if releaseKey, board.panel.isKeyWindow {
+            board.panel.orderOut(nil)
+            board.panel.orderFrontRegardless()
+        }
     }
 
     public func capture() {
@@ -404,13 +400,11 @@ public final class ScreenGuidesController {
         for board in boards {
             board.view.selectedGuideID = board.display == display ? id : nil
         }
-        toolbar?.refresh()
     }
 
     func clearSelection() {
         selected = nil
         for board in boards { board.view.selectedGuideID = nil }
-        toolbar?.refresh()
     }
 
     @discardableResult
@@ -420,7 +414,7 @@ public final class ScreenGuidesController {
         let clamped = ScreenGuidesGeometry.clamp(position, within: extent)
         willChange()
         let guide = ScreenGuide(axis: axis, position: clamped, color: color, dashed: dashed)
-        board.view.guides.append(guide)
+        board.view.workspaceGuides.append(guide)
         selectGuide(guide.id, on: display)
         syncAndSave()
         return guide
@@ -431,17 +425,21 @@ public final class ScreenGuidesController {
         willChange()
         let h = ScreenGuide(axis: .horizontal, position: ScreenGuidesGeometry.clamp(point.y, within: board.view.bounds.height), color: color, dashed: dashed)
         let v = ScreenGuide(axis: .vertical, position: ScreenGuidesGeometry.clamp(point.x, within: board.view.bounds.width), color: color, dashed: dashed)
-        board.view.guides.append(contentsOf: [h, v])
+        board.view.workspaceGuides.append(contentsOf: [h, v])
         selectGuide(v.id, on: display)
         syncAndSave()
     }
 
     public func addCenterGuides(on display: CGDirectDisplayID) {
+        addGuides(on: display, using: ScreenGuidesGeometry.centerGuides)
+    }
+
+    private func addGuides(on display: CGDirectDisplayID, using makeGuides: (CGRect, RGBA, Bool, CGFloat) -> [ScreenGuide]) {
         guard let board = board(for: display) else { return }
         willChange()
         let rect = layout.respectsSafeArea ? board.view.safeArea : board.view.bounds
-        let created = ScreenGuidesGeometry.centerGuides(in: rect, color: color, dashed: dashed, backingScale: board.view.backingScale)
-        board.view.guides.append(contentsOf: created)
+        let created = makeGuides(rect, color, dashed, board.view.backingScale)
+        board.view.workspaceGuides.append(contentsOf: created)
         if let last = created.last { selectGuide(last.id, on: display) }
         syncAndSave()
     }
@@ -452,13 +450,7 @@ public final class ScreenGuidesController {
     }
 
     public func addRuleOfThirdsGuides(on display: CGDirectDisplayID) {
-        guard let board = board(for: display) else { return }
-        willChange()
-        let rect = layout.respectsSafeArea ? board.view.safeArea : board.view.bounds
-        let created = ScreenGuidesGeometry.ruleOfThirdsGuides(in: rect, color: color, dashed: dashed, backingScale: board.view.backingScale)
-        board.view.guides.append(contentsOf: created)
-        if let last = created.last { selectGuide(last.id, on: display) }
-        syncAndSave()
+        addGuides(on: display, using: ScreenGuidesGeometry.ruleOfThirdsGuides)
     }
 
     public func addRuleOfThirdsOnActiveDisplay() {
@@ -473,17 +465,14 @@ public final class ScreenGuidesController {
         willChange()
         let nextAxis = board.view.guides[index].axis.toggled
         let newExtent = nextAxis == .horizontal ? bounds.height : bounds.width
-        let rawTarget: CGFloat
-        if let point {
-            rawTarget = nextAxis == .horizontal ? point.y : point.x
-        } else {
-            rawTarget = min(board.view.guides[index].position, newExtent)
-        }
-        board.view.guides[index].axis = nextAxis
-        board.view.guides[index].position = ScreenGuidesGeometry.deviceAligned(
+        var guide = board.view.guides[index]
+        let rawTarget = point.map { nextAxis == .horizontal ? $0.y : $0.x } ?? guide.position
+        guide.axis = nextAxis
+        guide.position = ScreenGuidesGeometry.deviceAligned(
             ScreenGuidesGeometry.clamp(rawTarget, within: newExtent),
             backingScale: backingScale
         )
+        board.view.workspaceGuides[index] = guide
         syncAndSave()
     }
 
@@ -491,16 +480,17 @@ public final class ScreenGuidesController {
         guard let board = board(for: display),
               let index = board.view.guides.firstIndex(where: { $0.id == id }) else { return }
         willChange()
-        board.view.guides[index].isLocked.toggle()
+        board.view.workspaceGuides[index].isLocked.toggle()
         board.view.announceGuide(id)
         syncAndSave()
     }
 
     func setGuideColor(_ swatch: RGBA, for id: UUID, on display: CGDirectDisplayID) {
         guard let board = board(for: display),
-              let index = board.view.guides.firstIndex(where: { $0.id == id }) else { return }
+              let index = board.view.guides.firstIndex(where: { $0.id == id }),
+              board.view.guides[index].color != swatch else { return }
         willChange()
-        board.view.guides[index].color = swatch
+        board.view.workspaceGuides[index].color = swatch
         syncAndSave()
     }
 
@@ -508,7 +498,7 @@ public final class ScreenGuidesController {
         guard let board = board(for: display),
               let index = board.view.guides.firstIndex(where: { $0.id == id }) else { return }
         willChange()
-        board.view.guides[index].dashed.toggle()
+        board.view.workspaceGuides[index].dashed.toggle()
         syncAndSave()
     }
 
@@ -523,7 +513,7 @@ public final class ScreenGuidesController {
         copy.id = UUID()
         copy.position = ScreenGuidesGeometry.deviceAligned(nextPos, backingScale: board.view.backingScale)
         copy.isLocked = false
-        board.view.guides.append(copy)
+        board.view.workspaceGuides.append(copy)
         selectGuide(copy.id, on: display)
         syncAndSave()
     }
@@ -532,7 +522,7 @@ public final class ScreenGuidesController {
         guard let board = board(for: display),
               let index = board.view.guides.firstIndex(where: { $0.id == id }) else { return }
         willChange()
-        board.view.guides.remove(at: index)
+        board.view.workspaceGuides.remove(at: index)
         if selected?.id == id { clearSelection() }
         syncAndSave()
     }
@@ -540,7 +530,7 @@ public final class ScreenGuidesController {
     /// Removes a guide dragged to the display edge (undo snapshot was already captured at drag start).
     func finishEdgeDelete(_ id: UUID, on display: CGDirectDisplayID) {
         guard let board = board(for: display) else { return }
-        board.view.guides.removeAll { $0.id == id }
+        board.view.workspaceGuides.removeAll { $0.id == id }
         if selected?.id == id { clearSelection() }
         syncAndSave()
     }
@@ -552,7 +542,7 @@ public final class ScreenGuidesController {
     public func clearGuides() {
         guard hasGuides else { return }
         willChange()
-        for board in boards { board.view.guides = [] }
+        for board in boards { board.view.workspaceGuides = [] }
         // The guides on screen go. Those kept for a display that is not connected now stay for when it is back: they
         // cannot be seen to be meant, and once Guides closes no Undo would bring them back.
         if boards.isEmpty { storedGuidesByDisplay = [:] }
@@ -574,7 +564,7 @@ public final class ScreenGuidesController {
         )
         guard abs(next - guide.position) > 0.0001 else { return true }
         willChange()
-        board.view.guides[index].position = next
+        board.view.workspaceGuides[index].position = next
         board.view.announceGuide(sel.id)
         syncAndSave()
         return true
@@ -603,7 +593,6 @@ public final class ScreenGuidesController {
         let set = GuideSet(name: name, guides: guides, layout: layout)
         sets.append(set)
         savePersistence()
-        toolbar?.refresh()
         return set
     }
 
@@ -619,12 +608,11 @@ public final class ScreenGuidesController {
                 copy.position = ScreenGuidesGeometry.clamp(copy.position, within: extent)
                 return copy
             }
-            target.view.guides = clampedGuides
+            target.view.workspaceGuides = clampedGuides
             clearSelection()
         }
         syncAndSave()
         redrawAll()
-        toolbar?.refresh()
     }
 
     public func overwriteSet(id: UUID, fromDisplay display: CGDirectDisplayID? = nil) {
@@ -632,7 +620,6 @@ public final class ScreenGuidesController {
         sets[index].guides = currentGuides(on: display)
         sets[index].layout = layout
         savePersistence()
-        toolbar?.refresh()
     }
 
     public func renameSet(id: UUID, to rawName: String) {
@@ -640,13 +627,11 @@ public final class ScreenGuidesController {
         guard !name.isEmpty, let index = sets.firstIndex(where: { $0.id == id }) else { return }
         sets[index].name = name
         savePersistence()
-        toolbar?.refresh()
     }
 
     public func deleteSet(id: UUID) {
         sets.removeAll { $0.id == id }
         savePersistence()
-        toolbar?.refresh()
     }
 
     // MARK: Prompts (Save Set, Rename Set, Exact Position)
@@ -694,11 +679,13 @@ public final class ScreenGuidesController {
         ), let parsed = Double(input.trimmingCharacters(in: .whitespacesAndNewlines)), parsed.isFinite else { return }
         let points = unit == .pixels ? CGFloat(parsed) / scale : CGFloat(parsed)
         let extent = guide.axis == .horizontal ? board.view.bounds.height : board.view.bounds.width
-        willChange()
-        board.view.guides[index].position = ScreenGuidesGeometry.deviceAligned(
+        let next = ScreenGuidesGeometry.deviceAligned(
             ScreenGuidesGeometry.clamp(points, within: extent),
             backingScale: scale
         )
+        guard next != guide.position else { return }
+        willChange()
+        board.view.workspaceGuides[index].position = next
         syncAndSave()
     }
 
@@ -734,7 +721,7 @@ public final class ScreenGuidesController {
         storedGuidesByDisplay = snapshot.guidesByDisplay
         layout = snapshot.layout.clamped
         for board in boards {
-            board.view.guides = storedGuidesByDisplay[displayKey(board.display)] ?? []
+            board.view.workspaceGuides = storedGuidesByDisplay[displayKey(board.display)] ?? []
         }
         if let sel = selected, board(for: sel.display)?.view.guides.contains(where: { $0.id == sel.id }) != true {
             clearSelection()
@@ -792,9 +779,10 @@ public final class ScreenGuidesController {
         }
 
         // Space / Return / Keypad Enter places a preview guide.
-        if [49, 36, 76].contains(event.keyCode), flags.isEmpty, tool != .select, !clicksThrough, let board = placementBoard(receiving: display) {
+        if [49, 36, 76].contains(event.keyCode), flags.isSubset(of: [.shift, .option]),
+           tool != .select, !clicksThrough, let board = placementBoard(receiving: display) {
             if board.panel.isVisible, !board.panel.isKeyWindow { board.takeKeyboard() }
-            return board.view.commitPreviewGuide()
+            return board.view.commitPreviewGuide(modifiers: flags)
         }
 
         // Delete / Forward Delete: plain deletes selected guide; Command-Delete clears all guides.
@@ -928,6 +916,10 @@ public final class ScreenGuidesController {
         }
     }
 
+    func previewModifiersChanged(_ flags: NSEvent.ModifierFlags, receiving display: CGDirectDisplayID) {
+        placementBoard(receiving: display)?.view.updatePlacementModifiers(flags)
+    }
+
     private func placementBoard(receiving display: CGDirectDisplayID?) -> GuidesBoard? {
         if let previewDisplay, let board = board(for: previewDisplay), board.view.previewPoint != nil { return board }
         return display.flatMap(board(for:)) ?? board(at: NSEvent.mouseLocation) ?? boards.first
@@ -940,8 +932,8 @@ public final class ScreenGuidesController {
     }
 
     private func currentGuides(on display: CGDirectDisplayID?) -> [ScreenGuide] {
-        if let display, let board = board(for: display) { return board.view.guides }
-        if let board = activeBoard() { return board.view.guides }
+        if let display, let board = board(for: display) { return board.view.workspaceGuides }
+        if let board = activeBoard() { return board.view.workspaceGuides }
         return storedGuidesByDisplay.values.first ?? []
     }
 
@@ -951,7 +943,7 @@ public final class ScreenGuidesController {
 
     private func syncBoardsToStorage() {
         for board in boards {
-            storedGuidesByDisplay[displayKey(board.display)] = board.view.guides
+            storedGuidesByDisplay[displayKey(board.display)] = board.view.workspaceGuides
         }
     }
 
@@ -1002,14 +994,12 @@ public final class ScreenGuidesController {
         display: CGDirectDisplayID? = nil
     ) -> GuidesCanvasView {
         let id = display ?? CGDirectDisplayID(boards.count + 1)
-        let board = GuidesBoard(headlessFrame: frame, safeArea: safeArea, backingScale: backingScale, display: id, controller: self)
-        board.view.guides = storedGuidesByDisplay[displayKey(id)] ?? []
+        let board = GuidesBoard(frame: frame, safeArea: safeArea, backingScale: backingScale, display: id, controller: self)
+        board.view.workspaceGuides = storedGuidesByDisplay[displayKey(id)] ?? []
+        updateCanvasInput(for: board)
         boards.append(board)
         isActive = true
         return board.view
     }
-
-    var debugGuides: [[ScreenGuide]] { boards.map(\.view.guides) }
-    var debugSelectedGuideID: UUID? { selected?.id }
     #endif
 }

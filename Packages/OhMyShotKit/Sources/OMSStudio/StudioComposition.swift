@@ -21,15 +21,36 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     var audioTracks: [AudioTrack] = []
     /// The kept recording segments laid end to end in this composition.
     @_spi(StudioUI) public internal(set) var segments: [Segment] = []
-    /// Natural pixel dimensions of imported assets, for mapping source masks through aspect fill.
+    /// Display dimensions of imported assets, for mapping source masks through aspect fill.
     var externalSizes: [String: CGSize] = [:]
+    /// Redactions stay in encoded source coordinates, including those saved before orientation support.
+    /// A nil key identifies the primary recording, regardless of which track carries it in a dissolve.
+    var redactionTransforms: [String?: CGAffineTransform] = [:]
+
+    @_spi(StudioUI) public func displayedRedactionRect(_ mask: StudioProject.RedactionMask) -> CGRect {
+        guard let transform = redactionTransforms[mask.mediaAsset], !transform.isIdentity else { return mask.rect }
+        return mask.rect.applying(transform)
+    }
+
+    @_spi(StudioUI) public func sourceRedactionRect(_ displayed: CGRect, mediaAsset: String?) -> CGRect {
+        guard let transform = redactionTransforms[mediaAsset], !transform.isIdentity else { return displayed }
+        return displayed.applying(transform.inverted())
+    }
 
     /// Micro-fade duration (15 ms) applied on each side of an interior cut boundary to avoid pops or clicks.
     static let cutMicroFade = 0.015
 
     struct AudioTrack: Equatable {
+        struct Gain: Equatable {
+            let start: Double
+            let end: Double
+            let volume: Double
+        }
+
         let sound: StudioSound
         let trackID: CMPersistentTrackID
+        /// Non-unit clip volumes, ordered by the samples actually inserted on this track.
+        var gains: [Gain] = []
     }
 
     /// One of the recording's sounds kept apart, in a file of its own on the recording's timeline.
@@ -62,17 +83,16 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         guard !tracks.isEmpty, duration > 0 else { return nil }
         let clampedFadeIn = min(StudioProject.Audio.clampedFade(audio.fadeIn), duration)
         let clampedFadeOut = min(StudioProject.Audio.clampedFade(audio.fadeOut), duration)
-        let hasCutGaps: Bool = segments.count > 1 && (1..<segments.count).contains { index in
-            let previous = segments[index - 1]
-            let next = segments[index]
-            return next.sourceStart - (previous.sourceStart + previous.sourceDuration) > 1e-4
+        func hasCutGap(_ previous: Segment, _ next: Segment) -> Bool {
+            previous.mediaAsset == next.mediaAsset
+                && next.movieStart >= previous.movieStart + previous.duration - 1e-6
+                && next.sourceStart - (previous.sourceStart + previous.sourceDuration) > 1e-4
         }
-        let hasSegmentGains = segments.contains { abs($0.audioGain - 1.0) > 1e-4 }
+        let neighbors = zip(segments, segments.dropFirst())
         let needsMix = clampedFadeIn > 1e-6
             || clampedFadeOut > 1e-6
-            || hasCutGaps
-            || hasSegmentGains
-            || tracks.contains { abs(audio.effectiveGain(for: $0.sound) - 1.0) > 1e-6 }
+            || neighbors.contains(where: hasCutGap)
+            || tracks.contains { !$0.gains.isEmpty || abs(audio.effectiveGain(for: $0.sound) - 1.0) > 1e-6 }
         guard needsMix else { return nil }
 
         var fadeIn = clampedFadeIn
@@ -91,22 +111,17 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             let rightEnd: Double
         }
         var dips: [CutDip] = []
-        if segments.count > 1 {
-            for index in 1..<segments.count {
-                let previous = segments[index - 1]
-                let next = segments[index]
-                // Only micro-fade across actual cut gaps, never across continuous speed-change seams.
-                guard next.sourceStart - (previous.sourceStart + previous.sourceDuration) > 1e-4 else { continue }
-                let boundary = next.movieStart
-                let leftReach = min(Self.cutMicroFade, previous.duration * 0.25)
-                let rightReach = min(Self.cutMicroFade, next.duration * 0.25)
-                guard leftReach > 0 || rightReach > 0 else { continue }
-                dips.append(CutDip(
-                    leftStart: max(0, boundary - leftReach),
-                    boundary: boundary,
-                    rightEnd: min(duration, boundary + rightReach)
-                ))
-            }
+        // Only micro-fade across actual cut gaps, never across continuous speed-change seams or dissolves.
+        for (previous, next) in neighbors where hasCutGap(previous, next) {
+            let boundary = next.movieStart
+            let leftReach = min(Self.cutMicroFade, previous.duration * 0.25)
+            let rightReach = min(Self.cutMicroFade, next.duration * 0.25)
+            guard leftReach > 0 || rightReach > 0 else { continue }
+            dips.append(CutDip(
+                leftStart: max(0, boundary - leftReach),
+                boundary: boundary,
+                rightEnd: min(duration, boundary + rightReach)
+            ))
         }
 
         func outerGain(at t: Double) -> Double {
@@ -136,14 +151,6 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             return gain
         }
 
-        func segmentGain(at t: Double) -> Double {
-            guard hasSegmentGains else { return 1.0 }
-            for segment in segments.reversed() where t >= segment.movieStart - 1e-6 && t <= segment.movieStart + segment.duration + 1e-6 {
-                return max(0, min(segment.audioGain, 1))
-            }
-            return 1.0
-        }
-
         var rawTimes: [Double] = [0, duration]
         if fadeInEnd > 1e-6, fadeInEnd < duration { rawTimes.append(fadeInEnd) }
         if fadeOutStart > 1e-6, fadeOutStart < duration { rawTimes.append(fadeOutStart) }
@@ -152,10 +159,10 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             rawTimes.append(dip.boundary)
             rawTimes.append(dip.rightEnd)
         }
-        if hasSegmentGains {
-            for segment in segments {
-                rawTimes.append(segment.movieStart)
-                rawTimes.append(segment.movieStart + segment.duration)
+        for track in tracks {
+            for gain in track.gains {
+                rawTimes.append(gain.start)
+                rawTimes.append(gain.end)
             }
         }
 
@@ -181,59 +188,78 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 parameters.setVolume(Float(max(effective, 0)), at: .zero)
                 return parameters
             }
-            var lastVolume: Float?
-            var lastWasRamp = false
+            var gainIndex = 0
             for index in 0..<(points.count - 1) {
                 let a = points[index], b = points[index + 1]
                 guard b.cm > a.cm else { continue }
-                let segGain = segmentGain(at: (a.seconds + b.seconds) / 2)
+                let mid = (a.seconds + b.seconds) / 2
+                while gainIndex < track.gains.count, mid >= track.gains[gainIndex].end { gainIndex += 1 }
+                let segGain = gainIndex < track.gains.count && mid >= track.gains[gainIndex].start ? track.gains[gainIndex].volume : 1
                 let v0 = Float(effective * outerGain(at: a.seconds) * cutGain(at: a.seconds) * segGain)
                 let v1 = Float(effective * outerGain(at: b.seconds) * cutGain(at: b.seconds) * segGain)
-                if abs(v0 - v1) <= 1e-5 {
-                    if lastWasRamp || lastVolume.map({ abs($0 - v0) > 1e-5 }) ?? true {
-                        parameters.setVolume(v0, at: a.cm)
-                    }
-                    lastVolume = v0
-                    lastWasRamp = false
-                } else {
-                    parameters.setVolumeRamp(
-                        fromStartVolume: v0,
-                        toEndVolume: v1,
-                        timeRange: CMTimeRange(start: a.cm, end: b.cm)
-                    )
-                    lastVolume = v1
-                    lastWasRamp = true
-                }
+                // Explicitly hold flat intervals. The asset reader otherwise interpolates between
+                // successive setVolume calls, fading the earlier clip over its entire duration.
+                parameters.setVolumeRamp(
+                    fromStartVolume: v0, toEndVolume: v1, timeRange: CMTimeRange(start: a.cm, end: b.cm)
+                )
             }
             return parameters
         }
         return mix
     }
 
+    typealias FrameTime = (source: Double, title: Double, requestedSource: Double)
+
+    /// The editor maps movie seconds to source seconds before AVFoundation rounds the endpoints.
+    struct EditClock: Equatable, Sendable {
+        let movieStart: Double
+        let sourceStart: Double
+        let speed: Double
+
+        func sourceTime(at time: Double) -> Double {
+            sourceStart + max(0, time - movieStart) * speed
+        }
+    }
+
     /// The parts of the recording (or imported clips) kept, where each starts in the movie, how long it lasts there,
     /// and how much faster than recorded it plays.
     @_spi(StudioUI) public struct Segment: Equatable, Sendable {
-        public let movieStart: Double
-        var sourceStart: Double
+        public internal(set) var movieStart: Double
+        public internal(set) var sourceStart: Double
         /// In the movie.
-        public let duration: Double
-        var speed: Double = 1
+        public internal(set) var duration: Double
+        public internal(set) var speed: Double = 1
         /// Track ID in the composition holding this segment's video frames (invalid for pure clock segments).
         var trackID: CMPersistentTrackID = kCMPersistentTrackID_Invalid
+        /// A composition track can carry clips with different display orientations.
+        var imageTransform: CGAffineTransform = .identity
         /// Whether this segment comes from the primary recording (so cursor, clicks, auto-zooms, camera apply).
-        var isPrimarySource: Bool { mediaAsset == nil }
-        var mediaAsset: String?
-        var clipID: UUID?
+        public var isPrimarySource: Bool { mediaAsset == nil }
+        public internal(set) var mediaAsset: String?
+        public internal(set) var clipID: UUID?
         /// Whether this segment holds a single frozen source frame for `duration` seconds.
         var isFreeze: Bool = false
-        /// Per-clip audio gain multiplier (`0` = muted, `1` = full).
-        var audioGain: Double = 1
+        var editClock: EditClock?
 
         /// How much of the recording it holds.
-        var sourceDuration: Double { isFreeze ? 0 : duration * speed }
+        public var sourceDuration: Double { isFreeze ? 0 : duration * speed }
 
         public func sourceTime(at movieTime: Double) -> Double {
             isFreeze ? sourceStart : sourceStart + min(max(movieTime - movieStart, 0), duration) * speed
+        }
+
+        mutating func place(source: CMTimeRange, at start: CMTime, duration length: CMTime) {
+            editClock = EditClock(movieStart: movieStart, sourceStart: sourceStart, speed: speed)
+            movieStart = start.seconds
+            duration = length.seconds
+            sourceStart = source.start.seconds
+            speed = source.duration.seconds / duration
+        }
+
+        /// Explicit clips share a movie-time title track. All source-bound edits keep their own clock.
+        func frameTime(at movieTime: Double) -> FrameTime {
+            let source = sourceTime(at: movieTime)
+            return (source, clipID == nil && isPrimarySource ? source : movieTime, editClock?.sourceTime(at: movieTime) ?? source)
         }
     }
 
@@ -287,14 +313,17 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     ) async throws -> StudioComposition {
         try Task.checkCancellation()
         let sourceDuration = try await source.load(.duration).seconds
+        guard sourceDuration.isFinite, sourceDuration > 0 else { throw StudioError.noVideo }
+        defer { withExtendedLifetime((source, sounds, camera)) {} }
         let composition = AVMutableComposition()
         let sourceVideo = try await source.loadTracks(withMediaType: .video).first
         guard let sourceVideo, let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw StudioError.noVideo
         }
         let fps = renderer.project.resolvedFramesPerSecond
-        let singleFrame = time(max(try await sourceVideo.load(.minFrameDuration).seconds, 1.0 / Double(fps)))
-        let sourceVideoEnd = try await sourceVideo.load(.timeRange).end
+        let sourceGeometry = try await StudioVideoGeometry.load(from: sourceVideo)
+        let sourceRange = try await sourceVideo.load(.timeRange)
+        let sourceTick = CMTime(value: 1, timescale: try await sourceVideo.load(.naturalTimeScale))
 
         // Each sound kept apart, or the recording's own; a sound's track is cut to what it holds, so a part past
         // its end is silence rather than a failure.
@@ -305,10 +334,13 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         }
         if sourceAudio.isEmpty {
             for track in try await source.loadTracks(withMediaType: .audio) {
-                sourceAudio.append((.recorded, track, nil))
+                let range = clips.isEmpty ? nil : try await track.load(.timeRange)
+                sourceAudio.append((.recorded, track, range))
             }
         }
         let audio = sourceAudio.compactMap { _ in composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) }
+        guard audio.count == sourceAudio.count else { throw StudioError.renderFailed }
+        var clipGains: [CMPersistentTrackID: [AudioTrack.Gain]] = [:]
 
         var segments: [Segment] = []
         var transitions: [Transition] = []
@@ -316,8 +348,11 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         var externalAudioTrack: AVMutableCompositionTrack?
         var extraTrackIDs: [CMPersistentTrackID] = []
         var externalSizes: [String: CGSize] = [:]
+        var redactionTransforms: [String?: CGAffineTransform] = [nil: sourceGeometry.normalizedTransform]
 
-        let normalizedClips = clips.compactMap { $0.normalized(primaryDuration: sourceDuration) }
+        guard let normalizedClips = StudioProject.normalizedClips(clips, primaryDuration: sourceDuration) else {
+            throw StudioError.noVideo
+        }
         if !normalizedClips.isEmpty {
             // Multi-clip mode: supports split segments, reordered clips, imported external clips, per-clip
             // speed/mute/volume, crossfade dissolves (dual-track overlap), and fade-to-black transitions.
@@ -329,102 +364,117 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             }
             // AVAssetTrack holds its asset weakly. Keep each owner through the last insertion, including
             // for a duplicate clip. A detached track fails insertTimeRange with AVFoundation -12780.
-            var loadedExternalAssets: [String: (asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack?)] = [:]
+            struct External {
+                let asset: AVURLAsset
+                let video: AVAssetTrack
+                let audio: AVAssetTrack?
+                let geometry: StudioVideoGeometry
+                let videoRange: CMTimeRange
+                let duration: Double
+            }
+            var loadedExternalAssets: [String: External] = [:]
             defer { withExtendedLifetime(loadedExternalAssets) {} }
-            let plan = clipSegments(clips: normalizedClips, primaryDuration: sourceDuration)
+            let plan = clipSegments(normalized: normalizedClips)
+            guard plan.count == normalizedClips.count else { throw StudioError.noVideo }
             var useSecondary = false
 
             for (clip, planned) in zip(normalizedClips, plan) {
                 try Task.checkCancellation()
                 let clipVideoTrack: AVAssetTrack
                 let clipExternalAudio: AVAssetTrack?
-                let isPrimary: Bool
+                let clipGeometry: StudioVideoGeometry
+                let videoRange: CMTimeRange
                 if let assetName = clip.mediaAsset, let mediaFolder {
+                    let external: External
                     if let cached = loadedExternalAssets[assetName] {
-                        clipVideoTrack = cached.video
-                        clipExternalAudio = cached.audio
+                        external = cached
                     } else {
                         let assetURL = mediaFolder.appending(path: assetName)
                         let extAsset = AVURLAsset(url: assetURL)
                         guard let extVideo = try await extAsset.loadTracks(withMediaType: .video).first else { throw StudioError.noVideo }
-                        externalSizes[assetName] = try await extVideo.load(.naturalSize)
-                        let extAudio = try? await extAsset.loadTracks(withMediaType: .audio).first
-                        loadedExternalAssets[assetName] = (extAsset, extVideo, extAudio)
-                        clipVideoTrack = extVideo
-                        clipExternalAudio = extAudio
+                        external = External(
+                            asset: extAsset, video: extVideo, audio: try await extAsset.loadTracks(withMediaType: .audio).first,
+                            geometry: try await StudioVideoGeometry.load(from: extVideo),
+                            videoRange: try await extVideo.load(.timeRange), duration: try await extAsset.load(.duration).seconds
+                        )
+                        loadedExternalAssets[assetName] = external
+                        externalSizes[assetName] = external.geometry.displaySize
+                        redactionTransforms[assetName] = external.geometry.normalizedTransform
                     }
-                    isPrimary = false
+                    guard external.duration.isFinite, time(clip.sourceEnd) <= time(external.duration) else { throw StudioError.noVideo }
+                    clipVideoTrack = external.video
+                    clipExternalAudio = external.audio
+                    clipGeometry = external.geometry
+                    videoRange = external.videoRange
                 } else if clip.mediaAsset == nil {
                     clipVideoTrack = sourceVideo
                     clipExternalAudio = nil
-                    isPrimary = true
+                    clipGeometry = sourceGeometry
+                    videoRange = sourceRange
                 } else {
                     throw StudioError.noVideo
                 }
 
-                // Use the same boundaries as the editor, including the overlap on the incoming track.
-                let startMovie = planned.movieStart
-                let played = planned.duration
-                let previousEnd = segments.last.map { $0.movieStart + $0.duration } ?? 0
+                // Match the exact track insertion times. Even one ULP at a cut can pick the
+                // outgoing clip's redactions for the first frame of the incoming clip.
+                let startCM = time(planned.movieStart)
+                let endCM = time(planned.movieStart + planned.duration)
+                guard endCM > startCM else { throw StudioError.noVideo }
+                let lengthCM = endCM - startCM
+                let startMovie = startCM.seconds
+                let played = lengthCM.seconds
+                let previousEnd = segments.last.map { time($0.movieStart + $0.duration).seconds } ?? 0
                 let overlaps = startMovie < previousEnd
                 if overlaps { useSecondary.toggle() }
                 let targetVideoTrack = (useSecondary ? secondaryVideoTrack : nil) ?? video
-                let startCM = time(startMovie)
-                let endCM = time(startMovie + played)
-                guard endCM > startCM else { continue }
-                let lengthCM = endCM - startCM
                 let srcRange = CMTimeRange(start: time(clip.sourceStart), end: time(clip.sourceEnd))
-                guard srcRange.duration > .zero else { continue }
+                guard srcRange.duration > .zero, srcRange.intersection(videoRange).duration > .zero else {
+                    throw StudioError.noVideo
+                }
                 try place(srcRange, of: clipVideoTrack, in: targetVideoTrack, at: startCM, lasting: lengthCM)
 
+                // A video dissolve retains the outgoing sound until its end. Trim only overlapping
+                // samples on the same audio track. Independent tracks can both play at their own gain.
+                func placeAudio(_ source: AVAssetTrack, range: CMTimeRange?, in track: AVMutableCompositionTrack) throws {
+                    let held = range.map(srcRange.intersection) ?? srcRange
+                    guard held.duration > .zero else { return }
+                    let at = startCM + stretched(held.start - srcRange.start, by: clip.speed)
+                    // A new composition track has an invalid timeRange until its first insertion.
+                    let trackEnd = track.segments.isEmpty ? CMTime.zero : track.timeRange.end
+                    let audioAt = max(at, trackEnd)
+                    let targetLen = held == srcRange ? lengthCM : stretched(held.duration, by: clip.speed)
+                    let audioEnd = min(endCM, at + targetLen)
+                    guard audioEnd > audioAt else { return }
+                    let skip = clip.speed == 1 ? audioAt - at : CMTimeMultiplyByFloat64(audioAt - at, multiplier: clip.speed)
+                    let clippedRange = CMTimeRange(start: held.start + skip, end: held.end)
+                    guard clippedRange.duration > .zero else { return }
+                    if trackEnd < at {
+                        track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at))
+                    }
+                    try place(clippedRange, of: source, in: track, at: audioAt, lasting: audioEnd - audioAt)
+                    if clip.volume < 1 {
+                        clipGains[track.trackID, default: []].append(.init(start: audioAt.seconds, end: audioEnd.seconds, volume: clip.volume))
+                    }
+                }
                 if !clip.isMuted, clip.volume > 0.001 {
-                    if isPrimary {
+                    if clip.isPrimarySource {
                         for (track, sourceTrack) in zip(audio, sourceAudio) {
-                            let held = sourceTrack.range.map(srcRange.intersection) ?? srcRange
-                            guard held.duration > .zero else { continue }
-                            let at = startCM + stretched(held.start - srcRange.start, by: clip.speed)
-                            if track.timeRange.end < at {
-                                track.insertEmptyTimeRange(CMTimeRange(start: track.timeRange.end, end: at))
-                            }
-                            let audioAt = max(at, track.timeRange.end)
-                            let targetLen = held == srcRange ? lengthCM : stretched(held.duration, by: clip.speed)
-                            let trimmedLen = max(.zero, (at + targetLen) - audioAt)
-                            guard trimmedLen > .zero else { continue }
-                            let skipSrc = clip.speed == 1 ? (audioAt - at) : CMTimeMultiplyByFloat64(audioAt - at, multiplier: clip.speed)
-                            let clippedRange = CMTimeRange(start: held.start + skipSrc, end: held.end)
-                            if clippedRange.duration > .zero {
-                                try place(clippedRange, of: sourceTrack.track, in: track, at: audioAt, lasting: trimmedLen)
-                            }
+                            try placeAudio(sourceTrack.track, range: sourceTrack.range, in: track)
                         }
                     } else if let extAudio = clipExternalAudio {
                         if externalAudioTrack == nil {
                             externalAudioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
                         }
-                        if let extTrack = externalAudioTrack {
-                            let extRange = try await extAudio.load(.timeRange)
-                            let held = srcRange.intersection(extRange)
-                            if held.duration > .zero {
-                                let at = startCM + stretched(held.start - srcRange.start, by: clip.speed)
-                                if extTrack.timeRange.end < at {
-                                    extTrack.insertEmptyTimeRange(CMTimeRange(start: extTrack.timeRange.end, end: at))
-                                }
-                                let audioAt = max(at, extTrack.timeRange.end)
-                                let targetLen = held == srcRange ? lengthCM : stretched(held.duration, by: clip.speed)
-                                let trimmedLen = max(.zero, (at + targetLen) - audioAt)
-                                if trimmedLen > .zero {
-                                    let skipSrc = clip.speed == 1 ? (audioAt - at) : CMTimeMultiplyByFloat64(audioAt - at, multiplier: clip.speed)
-                                    let clippedRange = CMTimeRange(start: held.start + skipSrc, end: held.end)
-                                    if clippedRange.duration > .zero {
-                                        try place(clippedRange, of: extAudio, in: extTrack, at: audioAt, lasting: trimmedLen)
-                                    }
-                                }
-                            }
-                        }
+                        guard let externalAudioTrack else { throw StudioError.renderFailed }
+                        let extRange = try await extAudio.load(.timeRange)
+                        try placeAudio(extAudio, range: extRange, in: externalAudioTrack)
                     }
                 }
 
                 var currentSeg = planned
+                currentSeg.place(source: srcRange, at: startCM, duration: lengthCM)
                 currentSeg.trackID = targetVideoTrack.trackID
+                currentSeg.imageTransform = clipGeometry.imageTransform
                 if let prev = segments.last {
                     let maxTransition = min(clip.transitionDuration, prev.duration * 0.45, played * 0.45)
                     if overlaps {
@@ -454,14 +504,15 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 let length = until - cursor
                 var seg = rawSegment
                 seg.trackID = video.trackID
+                seg.imageTransform = sourceGeometry.imageTransform
                 if seg.isFreeze {
-                    let availableFrame = min(singleFrame, sourceVideoEnd)
-                    if availableFrame > .zero {
-                        let holdAt = min(max(time(seg.sourceStart), .zero), max(.zero, sourceVideoEnd - availableFrame))
-                        seg.sourceStart = holdAt.seconds
-                        try video.insertTimeRange(CMTimeRange(start: holdAt, duration: availableFrame), of: sourceVideo, at: cursor)
-                        video.scaleTimeRange(CMTimeRange(start: cursor, duration: availableFrame), toDuration: length)
-                    }
+                    let held = try still(at: time(seg.sourceStart), in: sourceRange, tick: sourceTick)
+                    // The input track may have a much coarser clock than the editor. Freeze
+                    // masks and titles at the selected instant, even inside a long sample.
+                    seg.movieStart = cursor.seconds
+                    seg.duration = length.seconds
+                    seg.sourceStart = min(max(rawSegment.sourceStart, sourceRange.start.seconds), sourceRange.end.seconds.nextDown)
+                    try place(held, of: sourceVideo, in: video, at: cursor, lasting: length)
                     // Audio stays silent during a freeze frame.
                     for track in audio {
                         track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
@@ -469,7 +520,8 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 } else {
                     let range = seg.speed == 1
                         ? CMTimeRange(start: time(seg.sourceStart), duration: length)
-                        : CMTimeRange(start: time(seg.sourceStart), end: time(seg.sourceStart + seg.sourceDuration))
+                        : CMTimeRange(start: time(seg.sourceStart), end: time(seg.sourceStart + rawSegment.sourceDuration))
+                    seg.place(source: range, at: cursor, duration: length)
                     try place(range, of: sourceVideo, in: video, at: cursor, lasting: length)
                     for (track, sourceTrack) in zip(audio, sourceAudio) {
                         let held = sourceTrack.range.map(range.intersection) ?? range
@@ -486,11 +538,14 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         let duration = segments.map { $0.movieStart + $0.duration }.max() ?? 0
         let movieEnd = composition.duration
         var cameraTrackID: CMPersistentTrackID?
+        var cameraTransform = CGAffineTransform.identity
         if let camera, let cameraVideo = try await camera.asset.loadTracks(withMediaType: .video).first,
            let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            cameraTransform = try await StudioVideoGeometry.load(from: cameraVideo).imageTransform
             let cameraDuration = try await camera.asset.load(.duration).seconds
-            let cameraEnd = try await cameraVideo.load(.timeRange).end
-            let frame = time(max(try await cameraVideo.load(.minFrameDuration).seconds, 1.0 / Double(fps)))
+            let cameraRange = try await cameraVideo.load(.timeRange)
+            let cameraEnd = cameraRange.end
+            let cameraTick = CMTime(value: 1, timescale: try await cameraVideo.load(.naturalTimeScale))
             let primarySegments = segments.filter { $0.isPrimarySource && !$0.isFreeze }
             let ranges = cameraRanges(segments: primarySegments, cameraStart: camera.start, cameraDuration: cameraDuration)
             // Where the camera has nothing (before it began, after it ended), its nearest frame is held, so its
@@ -498,11 +553,8 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             var cursor = CMTime.zero
             func hold(_ cameraTime: CMTime, until end: CMTime) throws {
                 guard end > cursor, cameraEnd > .zero else { return }
-                let availableFrame = min(frame, cameraEnd)
-                guard availableFrame > .zero else { return }
-                let held = min(max(cameraTime, .zero), max(.zero, cameraEnd - availableFrame))
-                try track.insertTimeRange(CMTimeRange(start: held, duration: availableFrame), of: cameraVideo, at: cursor)
-                track.scaleTimeRange(CMTimeRange(start: cursor, duration: availableFrame), toDuration: end - cursor)
+                let held = try still(at: cameraTime, in: cameraRange, tick: cameraTick)
+                try place(held, of: cameraVideo, in: track, at: cursor, lasting: end - cursor)
                 cursor = end
             }
             for range in ranges {
@@ -520,7 +572,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 cursor = cursor + length
             }
             if let last = ranges.last {
-                try hold(time(last.cameraStart + last.duration) - frame, until: movieEnd)
+                try hold(time(last.cameraStart + last.duration) - cameraTick, until: movieEnd)
             }
             if !track.segments.isEmpty { cameraTrackID = track.trackID }
         }
@@ -530,20 +582,20 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             if track.segments.isEmpty {
                 composition.removeTrack(track)
             } else {
-                audioTracks.append(AudioTrack(sound: sourceTrack.sound, trackID: track.trackID))
+                audioTracks.append(AudioTrack(sound: sourceTrack.sound, trackID: track.trackID, gains: clipGains[track.trackID] ?? []))
             }
         }
         if let extTrack = externalAudioTrack {
             if extTrack.segments.isEmpty {
                 composition.removeTrack(extTrack)
             } else {
-                audioTracks.append(AudioTrack(sound: .recorded, trackID: extTrack.trackID))
+                audioTracks.append(AudioTrack(sound: .recorded, trackID: extTrack.trackID, gains: clipGains[extTrack.trackID] ?? []))
             }
         }
         // One instruction over the whole movie, to the tracks' own end.
         let instruction = StudioInstruction(
             timeRange: CMTimeRange(start: .zero, end: composition.duration), trackID: video.trackID,
-            extraTrackIDs: extraTrackIDs, cameraTrackID: cameraTrackID,
+            extraTrackIDs: extraTrackIDs, cameraTrackID: cameraTrackID, cameraTransform: cameraTransform,
             renderer: renderer, segments: segments, transitions: transitions,
             reusesFrames: reusesFrames && transitions.isEmpty && externalSizes.isEmpty
         )
@@ -576,7 +628,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         return StudioComposition(
             asset: composition.copy() as? AVComposition ?? composition, videoComposition: videoComposition,
             renderer: renderer, duration: duration, colors: colors,
-            audioTracks: audioTracks, segments: segments, externalSizes: externalSizes
+            audioTracks: audioTracks, segments: segments, externalSizes: externalSizes, redactionTransforms: redactionTransforms
         )
     }
 
@@ -598,6 +650,13 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         public var properties: [String: String] {
             [AVVideoColorPrimariesKey: primaries, AVVideoTransferFunctionKey: transferFunction, AVVideoYCbCrMatrixKey: matrix]
         }
+    }
+
+    /// Stretch one tick of the input track. An output frame can span several input samples.
+    private static func still(at time: CMTime, in range: CMTimeRange, tick: CMTime) throws -> CMTimeRange {
+        guard tick.isNumeric, tick > .zero, range.duration >= tick else { throw StudioError.noVideo }
+        let rounded = CMTimeConvertScale(time, timescale: tick.timescale, method: .roundTowardNegativeInfinity)
+        return CMTimeRange(start: min(max(rounded, range.start), range.end - tick), duration: tick)
     }
 
     /// Inserts `range` of `source` into `track` at `at`, stretched to `length` where that is not its own.
@@ -624,6 +683,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     ) -> [Segment] {
         let speeds = StudioProject.normalizedSpeeds(speeds, duration: duration)
         let freezes = freezeFrames.compactMap { $0.normalized(recordingDuration: duration) }.sorted { $0.at < $1.at }
+        var nextFreeze = freezes.startIndex
         var segments: [Segment] = []
         var movie = 0.0
         func add(from start: Double, to end: Double, speed: Double) {
@@ -633,7 +693,11 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
         }
         func addSlice(from start: Double, to end: Double, speed: Double) {
             var cursor = start
-            for freeze in freezes where freeze.at >= start - 1e-6 && freeze.at <= end + 1e-6 {
+            // A hold on a shared boundary belongs to the first kept slice reaching it.
+            while nextFreeze < freezes.count, freezes[nextFreeze].at <= end + 1e-6 {
+                let freeze = freezes[nextFreeze]
+                nextFreeze += 1
+                guard freeze.at >= start - 1e-6 else { continue }
                 let at = min(max(freeze.at, cursor), end)
                 if at > cursor + 1e-6 { add(from: cursor, to: at, speed: speed) }
                 segments.append(Segment(movieStart: movie, sourceStart: at, duration: freeze.duration, speed: 1, isFreeze: true))
@@ -664,7 +728,11 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
 
     /// Computes movie-time segments for an explicit multi-clip timeline (`project.clips`).
     @_spi(StudioUI) public static func clipSegments(clips: [StudioProject.TimelineClip], primaryDuration: Double) -> [Segment] {
-        let normalized = clips.compactMap { $0.normalized(primaryDuration: primaryDuration) }
+        guard let normalized = StudioProject.normalizedClips(clips, primaryDuration: primaryDuration) else { return [] }
+        return clipSegments(normalized: normalized)
+    }
+
+    private static func clipSegments(normalized: [StudioProject.TimelineClip]) -> [Segment] {
         var segments: [Segment] = []
         var movieCursor = 0.0
         for (index, clip) in normalized.enumerated() {
@@ -675,9 +743,10 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 if candidate >= 0.05 { overlap = candidate }
             }
             let start = max(0, movieCursor - overlap)
+            guard time(clip.sourceEnd).isNumeric, time(start + played).isNumeric else { return [] }
             segments.append(Segment(
                 movieStart: start, sourceStart: clip.sourceStart, duration: played, speed: clip.speed,
-                mediaAsset: clip.mediaAsset, clipID: clip.id, isFreeze: false, audioGain: clip.isMuted ? 0 : clip.volume
+                mediaAsset: clip.mediaAsset, clipID: clip.id
             ))
             movieCursor = start + played
         }
@@ -689,13 +758,18 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     /// or the last one's end. What each frame of the movie is drawn from, and so where the playhead goes as the
     /// movie plays.
     @_spi(StudioUI) public static func sourceTime(_ time: Double, in segments: [Segment]) -> Double {
-        guard !segments.isEmpty else { return time }
+        segment(at: time, in: segments)?.sourceTime(at: time) ?? time
+    }
+
+    /// At an overlap the incoming clip owns the playhead.
+    static func segment(at time: Double, in segments: [Segment]) -> Segment? {
+        guard !segments.isEmpty else { return nil }
         var low = 0, high = segments.count
         while low < high {
             let middle = (low + high) / 2
             if segments[middle].movieStart <= time { low = middle + 1 } else { high = middle }
         }
-        return segments[max(0, low - 1)].sourceTime(at: time)
+        return segments[max(0, low - 1)]
     }
 
     /// The movie's time at the recording's `time`, the other way: a time inside a cut is where the cut was left
@@ -732,7 +806,8 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
     /// `seconds` in 6000ths of a second, to the nearest (CMTime(seconds:) rounds down: 1.78 s came out as
     /// 10679 of them).
     static func time(_ seconds: Double) -> CMTime {
-        CMTime(value: CMTimeValue((seconds * 6_000).rounded()), timescale: 6_000)
+        guard let ticks = CMTimeValue(exactly: (seconds * 6_000).rounded()) else { return .invalid }
+        return CMTime(value: ticks, timescale: 6_000)
     }
 
     /// The frames this composition's compositors finished so far: drawn, handed back again unchanged, and
@@ -766,10 +841,9 @@ nonisolated final class StudioInstruction: NSObject, AVVideoCompositionInstructi
     let requiredSourceTrackIDs: [NSValue]?
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     let trackID: CMPersistentTrackID
-    /// Additional video tracks used for overlapping crossfade transitions.
-    let extraTrackIDs: [CMPersistentTrackID]
     /// The camera's track, when there is one.
     let cameraTrackID: CMPersistentTrackID?
+    let cameraTransform: CGAffineTransform
     let renderer: StudioRenderer
     let segments: [StudioComposition.Segment]
     let transitions: [StudioComposition.Transition]
@@ -779,13 +853,13 @@ nonisolated final class StudioInstruction: NSObject, AVVideoCompositionInstructi
 
     init(
         timeRange: CMTimeRange, trackID: CMPersistentTrackID, extraTrackIDs: [CMPersistentTrackID] = [],
-        cameraTrackID: CMPersistentTrackID? = nil, renderer: StudioRenderer,
+        cameraTrackID: CMPersistentTrackID? = nil, cameraTransform: CGAffineTransform = .identity, renderer: StudioRenderer,
         segments: [StudioComposition.Segment], transitions: [StudioComposition.Transition] = [], reusesFrames: Bool = true
     ) {
         self.timeRange = timeRange
         self.trackID = trackID
-        self.extraTrackIDs = extraTrackIDs
         self.cameraTrackID = cameraTrackID
+        self.cameraTransform = cameraTransform
         self.renderer = renderer
         self.segments = segments
         self.transitions = transitions
@@ -824,13 +898,7 @@ nonisolated final class StudioInstruction: NSObject, AVVideoCompositionInstructi
 
     /// The segment owning `movieTime`.
     func segment(at movieTime: Double) -> StudioComposition.Segment? {
-        guard !segments.isEmpty else { return nil }
-        var low = 0, high = segments.count
-        while low < high {
-            let middle = (low + high) / 2
-            if segments[middle].movieStart <= movieTime { low = middle + 1 } else { high = middle }
-        }
-        return segments[max(0, low - 1)]
+        StudioComposition.segment(at: movieTime, in: segments)
     }
 
     /// Any transition active at `movieTime`.
@@ -879,8 +947,7 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
         let instruction: StudioInstruction
         let renderContext: AVVideoCompositionRenderContext
         let source: CVPixelBuffer
-        /// The recording's time it shows.
-        let time: Double
+        let time: StudioComposition.FrameTime
         let output: CVPixelBuffer
         let generation: Int
     }
@@ -974,10 +1041,13 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
             return fail(request, number: number)
         }
         let movieTime = request.compositionTime.seconds
-        let camera = instruction.cameraTrackID.flatMap { request.sourceFrame(byTrackID: $0) }.map { CIImage(cvPixelBuffer: $0) }
+        let camera = instruction.cameraTrackID.flatMap { request.sourceFrame(byTrackID: $0) }.map {
+            let image = CIImage(cvPixelBuffer: $0)
+            return instruction.cameraTransform.isIdentity ? image : image.transformed(by: instruction.cameraTransform)
+        }
 
-        // Handle active crossfade or fade-to-black transitions between clips.
-        if let transition = instruction.transition(at: movieTime) {
+        let activeTransition = instruction.transition(at: movieTime)
+        if let transition = activeTransition {
             switch transition.kind {
             case .crossfade(let outgoing, let incoming):
                 if let outBuf = request.sourceFrame(byTrackID: outgoing.trackID),
@@ -994,7 +1064,7 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
                         from: outImg, to: inImg, progress: progress, canvas: instruction.renderer.layout.canvas
                     )
                     renderAndFinish(
-                        blended, into: output, source: inBuf, time: incoming.sourceTime(at: movieTime), instruction: instruction,
+                        blended, into: output, source: inBuf, time: incoming.frameTime(at: movieTime), instruction: instruction,
                         request: request, number: number, generation: generation
                     )
                     return
@@ -1010,8 +1080,7 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
         guard let source = request.sourceFrame(byTrackID: activeTrackID) else {
             return fail(request, number: number)
         }
-        let time = activeSegment.sourceTime(at: movieTime)
-        let activeTransition = instruction.transition(at: movieTime)
+        let time = activeSegment.frameTime(at: movieTime)
         if activeTransition == nil, activeSegment.isPrimarySource,
            let kept = reusable(for: request, instruction: instruction, source: source, at: time) {
             finishing.async { [self] in finish(number, with: kept, reused: true) }
@@ -1034,7 +1103,7 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
     }
 
     private func renderAndFinish(
-        _ image: CIImage, into output: CVPixelBuffer, source: CVPixelBuffer, time: Double,
+        _ image: CIImage, into output: CVPixelBuffer, source: CVPixelBuffer, time: StudioComposition.FrameTime,
         instruction: StudioInstruction, request: AVAsynchronousVideoCompositionRequest, number: Int, generation: Int
     ) {
         let drawing: Drawing
@@ -1077,7 +1146,8 @@ nonisolated final class StudioCompositor: NSObject, AVVideoCompositing, @uncheck
     /// the same composition and render context, the same recording's frame, no camera, and nothing else
     /// drawn changed between the two times.
     private func reusable(
-        for request: AVAsynchronousVideoCompositionRequest, instruction: StudioInstruction, source: CVPixelBuffer, at time: Double
+        for request: AVAsynchronousVideoCompositionRequest, instruction: StudioInstruction, source: CVPixelBuffer,
+        at time: StudioComposition.FrameTime
     ) -> Drawn? {
         guard instruction.reusesFrames, instruction.cameraTrackID == nil, let drawn = lock.withLock({ last }),
               drawn.instruction === instruction, drawn.renderContext === request.renderContext, drawn.source === source,

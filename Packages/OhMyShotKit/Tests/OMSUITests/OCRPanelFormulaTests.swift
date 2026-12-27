@@ -8,15 +8,15 @@ import Testing
 
 /// Formulas in the OCR panel's text: found and read beside Vision's reading, then put into the lines as LaTeX.
 struct OCRPanelFormulaTests {
+    private let preferences = UITestPreferences()
+
     /// Answers the reading when the test says so, after saying how many it found; puts each formula in as a line of its
     /// own, as `$…$`.
     private nonisolated final class Reader: @unchecked Sendable {
         private let lock = NSLock()
         private var waiting: CheckedContinuation<[FormulaMerge.Formula], Never>?
-        private var _reads = 0
         private var _merged: [[OCRLine]] = []
 
-        var reads: Int { lock.withLock { _reads } }
         var isWaiting: Bool { lock.withLock { waiting != nil } }
         /// The lines each merge was given.
         var merged: [[OCRLine]] { lock.withLock { _merged } }
@@ -26,10 +26,8 @@ struct OCRPanelFormulaTests {
                 read: { [self] _, found in
                     found(.init(formulas: 1, tables: 0))
                     let formulas = await withCheckedContinuation { continuation in
-                        lock.withLock {
-                            _reads += 1
-                            waiting = continuation
-                        }
+                        lock.withLock { waiting = continuation }
+                        if Task.isCancelled { answer([]) }
                     }
                     return .init(formulas: formulas)
                 },
@@ -49,19 +47,8 @@ struct OCRPanelFormulaTests {
         }
     }
 
-    private static func image(width: Int = 400, height: Int = 200) -> CGImage {
-        let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()!
-    }
-
-    private static func model() -> TextRecognitionModel {
-        let defaults = UserDefaults(suiteName: "OCRPanelFormulaTests-\(UUID().uuidString)")!
-        return TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator())
+    private func model() throws -> TextRecognitionModel {
+        ocrPanelModel(settings: SettingsStore(defaults: try preferences.make()))
     }
 
     private static func analysis(_ lines: [OCRLine] = []) -> @Sendable (CGImage) async throws -> TextAnalysis {
@@ -73,75 +60,73 @@ struct OCRPanelFormulaTests {
     private static let line = OCRLine(text: "Euler wrote", box: CGRect(x: 10, y: 10, width: 120, height: 20), confidence: 1)
     private static let formula = FormulaMerge.Formula(kind: .display, box: CGRect(x: 10, y: 60, width: 200, height: 40), latex: #"e^{i\pi}+1=0"#)
 
-    /// Lets the model's tasks run until `condition` holds, or a second has gone by.
-    private static func settle(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
-    @Test func formulasComeIntoTheTextOnceRead() async {
-        let model = Self.model()
+    @Test func formulasComeIntoTheTextOnceRead() async throws {
+        let model = try model()
         let reader = Reader()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
+        defer { model.unload(); reader.answer([]) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
         // The reading starts with the image, beside Vision's.
-        await Self.settle { model.phase == .ready && reader.isWaiting && model.beingRead != nil }
+        try await requireEventually { model.phase == .ready && reader.isWaiting && model.beingRead != nil }
         #expect(model.text == "Euler wrote")
         #expect(model.beingRead == .init(formulas: 1, tables: 0))
         #expect(model.panes.isEmpty)
 
         reader.answer([Self.formula])
-        await Self.settle { model.beingRead == nil && model.lines.count == 2 }
+        try await requireEventually { model.beingRead == nil && model.lines.count == 2 }
         #expect(reader.merged == [[Self.line]])
         #expect(model.text == "Euler wrote\n$e^{i\\pi}+1=0$")
         // The formula's line is outlined on the image as any other.
         #expect(model.lineRanges.count == 2)
     }
 
-    @Test func noFormulasLeaveTheTextAsItWas() async {
-        let model = Self.model()
+    @Test func noFormulasLeaveTheTextAsItWas() async throws {
+        let model = try model()
         let reader = Reader()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
-        await Self.settle { reader.isWaiting && model.phase == .ready }
+        defer { model.unload(); reader.answer([]) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
+        try await requireEventually { reader.isWaiting && model.phase == .ready }
         let revision = model.revision
         reader.answer([])
-        await Self.settle { model.beingRead == nil }
+        try await requireEventually { model.beingRead == nil }
         try? await Task.sleep(for: .milliseconds(30))
         #expect(reader.merged.isEmpty)
         #expect(model.revision == revision)
         #expect(model.text == "Euler wrote")
     }
 
-    @Test func anImageWithNoTextButAFormulaHasText() async {
-        let model = Self.model()
+    @Test func anImageWithNoTextButAFormulaHasText() async throws {
+        let model = try model()
         let reader = Reader()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis(), elements: reader.formulas)
-        await Self.settle { model.phase == .empty && model.beingRead != nil }
+        defer { model.unload(); reader.answer([]) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis(), elements: reader.formulas)
+        try await requireEventually { model.phase == .empty && model.beingRead != nil && reader.isWaiting }
         reader.answer([Self.formula])
-        await Self.settle { model.phase == .ready }
+        try await requireEventually { model.phase == .ready }
         #expect(model.text == "$e^{i\\pi}+1=0$")
     }
 
-    @Test func editsStayAndRevertBringsTheFormulas() async {
-        let model = Self.model()
+    @Test func editsStayAndRevertBringsTheFormulas() async throws {
+        let model = try model()
         let reader = Reader()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
-        await Self.settle { reader.isWaiting && model.phase == .ready }
+        defer { model.unload(); reader.answer([]) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line]), elements: reader.formulas)
+        try await requireEventually { reader.isWaiting && model.phase == .ready }
         model.textEdited("Euler wrote, as I recall")
         reader.answer([Self.formula])
-        await Self.settle { model.beingRead == nil && model.lines.count == 2 }
+        try await requireEventually { model.beingRead == nil && model.lines.count == 2 }
         #expect(model.text == "Euler wrote, as I recall")
         #expect(model.edited)
         model.revert()
         #expect(model.text == "Euler wrote\n$e^{i\\pi}+1=0$")
     }
 
-    @Test func aNewImageDropsTheLastOnesFormulas() async {
-        let model = Self.model()
+    @Test func aNewImageDropsTheLastOnesFormulas() async throws {
+        let model = try model()
         let first = Reader()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line]), elements: first.formulas)
-        await Self.settle { first.isWaiting && model.phase == .ready }
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis())
+        defer { model.unload(); first.answer([]) }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line]), elements: first.formulas)
+        try await requireEventually { first.isWaiting && model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis())
         #expect(model.beingRead == nil)
         // The old reading's answer lands nowhere.
         first.answer([Self.formula])
@@ -151,7 +136,7 @@ struct OCRPanelFormulaTests {
         #expect(model.beingRead == nil)
     }
 
-    @Test func aTableReadLaterTakesVisionsLinesAndTable() async {
+    @Test func aTableReadLaterTakesVisionsLinesAndTable() async throws {
         let rows = [
             OCRLine(text: "Region Q1", box: CGRect(x: 10, y: 40, width: 200, height: 20), confidence: 1),
             OCRLine(text: "North 1,240", box: CGRect(x: 10, y: 70, width: 200, height: 20), confidence: 1),
@@ -162,33 +147,38 @@ struct OCRPanelFormulaTests {
             TextAnalysis(result: OCRResult(lines: lines, text: "", duration: .zero), tables: [visionTable], codes: [])
         }
         let table = TableMerge.Table(kind: .table, box: CGRect(x: 8, y: 36, width: 210, height: 58), rows: [["Region", "Q1"], ["North", "1,240"]], isWhole: true)
+        let release = OCRPanelGate()
+        defer { release.open() }
         let elements = TextRecognitionWindowController.Elements(
             read: { _, found in
                 found(.init(formulas: 0, tables: 1))
-                try? await Task.sleep(for: .milliseconds(100))
+                await release.wait()
                 return .init(tables: [table])
             },
             merge: { lines, _, _ in lines }
         )
-        let model = Self.model()
-        model.load(image: Self.image(), scale: 2, analyze: analyze, elements: elements)
-        await Self.settle { model.phase == .ready && model.beingRead != nil }
+        let model = try model()
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: analyze, elements: elements)
+        try await requireEventually { model.phase == .ready && model.beingRead != nil }
         #expect(model.beingRead == .init(formulas: 0, tables: 1))
         #expect(model.tables == [visionTable])
-        await Self.settle { model.beingRead == nil && model.text.contains("\t") }
+        release.open()
+        try await requireEventually { model.beingRead == nil && model.text.contains("\t") }
         #expect(model.text == "Euler wrote\nRegion\tQ1\nNorth\t1,240")
         #expect(model.tables == [OCRTable(rows: table.rows)])
     }
 
-    @Test func withoutThePackNothingIsRead() async {
-        let model = Self.model()
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line]))
-        await Self.settle { model.phase == .ready }
+    @Test func withoutThePackNothingIsRead() async throws {
+        let model = try model()
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line]))
+        try await requireEventually { model.phase == .ready }
         #expect(model.beingRead == nil)
         #expect(model.text == "Euler wrote")
     }
 
-    @Test func translationKeepsVisionTableCellsAfterTableMerge() async {
+    @Test func translationKeepsVisionTableCellsAfterTableMerge() async throws {
         let rows = [
             OCRLine(text: "Region Q1", box: CGRect(x: 10, y: 40, width: 200, height: 20), confidence: 1),
             OCRLine(text: "North 1,240", box: CGRect(x: 10, y: 70, width: 200, height: 20), confidence: 1),
@@ -205,9 +195,10 @@ struct OCRPanelFormulaTests {
             },
             merge: { lines, _, _ in lines }
         )
-        let model = Self.model()
-        model.load(image: Self.image(), scale: 2, analyze: analyze, elements: elements)
-        await Self.settle { model.beingRead == nil && model.lines.contains(where: \.isTableRow) }
+        let model = try model()
+        defer { model.unload() }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: analyze, elements: elements)
+        try await requireEventually { model.beingRead == nil && model.lines.contains(where: \.isTableRow) }
         // Display/copy lines use the VLM table rows, while translation keeps Vision's cell lines so tables can translate.
         let allTableRows = model.lines.allSatisfy(\.isTableRow)
         let translationHasTableRow = model.translationLines.contains(where: \.isTableRow)
@@ -227,7 +218,10 @@ struct OCRPanelFormulaTests {
                 units: units,
                 text: "",
                 translated: [],
-                image: nil
+                image: nil,
+                isTextOnly: false,
+                sourceText: nil,
+                cloudModel: nil
             )
         }
         #expect(TranslationPane.emptyReason(for: makeTranslation([.code])) == .code)
@@ -270,10 +264,11 @@ struct OCRPanelFormulaTests {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
 
-        let model = TextRecognitionModel(settings: settings, translator: Translator(), pasteboard: pasteboard)
+        let model = ocrPanelModel(settings: settings, pasteboard: pasteboard)
+        defer { model.unload() }
         let mathLine = OCRLine(text: "$e^{i\\pi}+1=0$", box: CGRect(x: 10, y: 60, width: 200, height: 40), confidence: 1, math: .inline)
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([Self.line, mathLine]))
-        await Self.settle { model.phase == .ready }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([Self.line, mathLine]))
+        try await requireEventually { model.phase == .ready }
         #expect(model.text == "Euler wrote\n$e^{i\\pi}+1=0$")
 
         settings.formulaDelimiter = .displayDollar
@@ -288,11 +283,22 @@ struct OCRPanelFormulaTests {
         #expect(pasteboard.string(forType: .string) == #"\(\frac{a}{b}\)"#)
 
         // Pure-formula content respects `.raw` cleanly without leaving delimiters.
-        model.load(image: Self.image(), scale: 2, analyze: Self.analysis([mathLine]))
-        await Self.settle { model.phase == .ready && model.lines.count == 1 }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: Self.analysis([mathLine]))
+        try await requireEventually { model.phase == .ready && model.lines.count == 1 }
         settings.formulaDelimiter = .raw
         model.copyText()
         #expect(pasteboard.string(forType: .string) == #"e^{i\pi}+1=0"#)
+    }
+
+    private func loadTable(on model: TextRecognitionModel) async throws -> OCRTable {
+        let table = OCRTable(rows: [["Region", "Q1"], ["North", "100"]])
+        let line = Self.line
+        model.load(image: ocrPanelImage(), scale: 2, analyze: { _ in
+            TextAnalysis(result: OCRResult(lines: [line], text: line.text, duration: .zero), tables: [table], codes: [])
+        })
+        try await requireEventually { model.phase == .ready }
+        try #require(model.currentTable == table)
+        return table
     }
 
     @Test func inlineTableCellEditingUpdatesTSVAndCSVExports() async throws {
@@ -302,16 +308,11 @@ struct OCRPanelFormulaTests {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
 
-        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator(), pasteboard: pasteboard)
-        let table = OCRTable(rows: [["Region", "Q1"], ["North", "100"]])
-        let line = Self.line
-        let analyze: @Sendable (CGImage) async throws -> TextAnalysis = { _ in
-            TextAnalysis(result: OCRResult(lines: [line], text: line.text, duration: .zero), tables: [table], codes: [])
-        }
-        model.load(image: Self.image(), scale: 2, analyze: analyze)
-        await Self.settle { model.phase == .ready && !model.tables.isEmpty }
+        let model = ocrPanelModel(settings: SettingsStore(defaults: defaults), pasteboard: pasteboard)
+        defer { model.unload() }
+        _ = try await loadTable(on: model)
 
-        model.updateTableCell(row: 1, column: 1, value: "1,240 \"net\"")
+        model.updateTableCell(source: model.source, tableIndex: nil, row: 1, column: 1, value: "1,240 \"net\"")
         #expect(model.currentTable?.rows == [["Region", "Q1"], ["North", "1,240 \"net\""]])
 
         model.copyTable(as: .tsv)
@@ -322,14 +323,9 @@ struct OCRPanelFormulaTests {
     }
 
     @Test func anEditedTableSaysSoAndRevertBringsBackWhatWasRead() async throws {
-        let model = Self.model()
-        let table = OCRTable(rows: [["Region", "Q1"], ["North", "100"]])
-        let line = Self.line
-        let analyze: @Sendable (CGImage) async throws -> TextAnalysis = { _ in
-            TextAnalysis(result: OCRResult(lines: [line], text: line.text, duration: .zero), tables: [table], codes: [])
-        }
-        model.load(image: Self.image(), scale: 2, analyze: analyze)
-        await Self.settle { model.phase == .ready && !model.tables.isEmpty }
+        let model = try model()
+        defer { model.unload() }
+        let table = try await loadTable(on: model)
         #expect(!model.shownTableIsEdited)
 
         let undo = UndoManager()
@@ -343,8 +339,8 @@ struct OCRPanelFormulaTests {
         undo.undo()
         #expect(model.currentTable?.rows == table.rows && !model.shownTableIsEdited)
 
-        model.updateTableCell(row: 0, column: 0, value: "Area")
-        model.updateTableCell(row: 1, column: 1, value: "120")
+        model.updateTableCell(source: model.source, tableIndex: nil, row: 0, column: 0, value: "Area")
+        model.updateTableCell(source: model.source, tableIndex: nil, row: 1, column: 1, value: "120")
         #expect(model.shownTableIsEdited)
         undo.beginUndoGrouping()
         model.revertTables(undoManager: undo)
@@ -356,34 +352,35 @@ struct OCRPanelFormulaTests {
         #expect(model.currentTable?.rows == [["Area", "Q1"], ["North", "120"]] && model.shownTableIsEdited)
     }
 
-    @Test func imageRotationAndAreaCropReAnalyzeAndRestoreFullImage() async {
-        let model = Self.model()
+    @Test func imageRotationAndAreaCropReAnalyzeAndRestoreFullImage() async throws {
+        let model = try model()
+        defer { model.unload() }
         let analyze: @Sendable (CGImage) async throws -> TextAnalysis = { img in
             let text = "\(img.width)x\(img.height)"
             let line = OCRLine(text: text, box: CGRect(x: 0, y: 0, width: 40, height: 12), confidence: 1)
             return TextAnalysis(result: OCRResult(lines: [line], text: text, duration: .zero), tables: [], codes: [])
         }
         model.freshAnalyzer = { analyze }
-        model.load(image: Self.image(width: 400, height: 200), scale: 2, analyze: analyze)
-        await Self.settle { model.phase == .ready && model.text == "400x200" }
+        model.load(image: ocrPanelImage(), scale: 2, analyze: analyze)
+        try await requireEventually { model.phase == .ready && model.text == "400x200" }
         #expect(!model.isCropped)
 
         // Rotating 90° clockwise transposes dimensions and re-runs OCR.
         model.rotateImage(clockwise: true)
-        await Self.settle { model.phase == .ready && model.text == "200x400" }
+        try await requireEventually { model.phase == .ready && model.text == "200x400" }
         #expect(model.image?.width == 200 && model.image?.height == 400)
         #expect(!model.isCropped)
 
         // Cropping to a sub-region sets isCropped, preserves fullImage, and re-runs OCR on the cropped pixels.
         model.cropImage(to: CGRect(x: 20, y: 30, width: 100, height: 80))
-        await Self.settle { model.phase == .ready && model.text == "100x80" }
+        try await requireEventually { model.phase == .ready && model.text == "100x80" }
         #expect(model.isCropped)
         #expect(model.image?.width == 100 && model.image?.height == 80)
         #expect(model.fullImage?.width == 200 && model.fullImage?.height == 400)
 
         // Restoring full image brings back the full rotated image and clears isCropped.
         model.restoreFullImage()
-        await Self.settle { model.phase == .ready && model.text == "200x400" }
+        try await requireEventually { model.phase == .ready && model.text == "200x400" }
         #expect(!model.isCropped)
         #expect(model.image?.width == 200 && model.image?.height == 400)
     }
@@ -395,7 +392,8 @@ struct OCRPanelFormulaTests {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
 
-        let model = TextRecognitionModel(settings: SettingsStore(defaults: defaults), translator: Translator(), pasteboard: pasteboard)
+        let model = ocrPanelModel(settings: SettingsStore(defaults: defaults), pasteboard: pasteboard)
+        defer { model.unload() }
         let wifi = OCRCode(payload: "WIFI:T:WPA;S:Lab;P:p\\;ss;;", kind: .qr, box: .zero)
         let wifiAction = try #require(model.action(for: wifi))
         #expect(wifiAction.symbol == "key")

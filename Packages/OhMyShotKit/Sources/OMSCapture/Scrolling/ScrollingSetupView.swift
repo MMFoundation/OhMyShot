@@ -6,22 +6,25 @@ import OMSDesign
 /// the dimmed screen, as a recording's is, with its corners and edges to adjust it and the scrolling bar under
 /// it. A drag outside the frame chooses a new area. Return starts, Escape cancels, and a double click inside
 /// the frame starts as well.
-///
-/// Flipped: points from the display's top-left corner, as the frame's drawing expects.
 final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
     /// Start was chosen: the area in global points, and whether the app scrolls it.
     var onStart: ((CGRect, Bool, CGWindowID?) -> Void)?
 
     /// The area in global points.
     private(set) var area: CGRect
-    let windowID: CGWindowID?
+    private let selectedWindow: (id: CGWindowID, frame: CGRect)?
+    /// A crop of the chosen window keeps its identity. Cancelling a redraw restores it with the old area.
+    var windowID: CGWindowID? {
+        guard let selectedWindow, selectedWindow.frame.contains(area) else { return nil }
+        return selectedWindow.id
+    }
     /// Optional locked aspect ratio for custom scrolling capture shortcuts.
     private let ratio: AspectRatio?
 
     init(display: DisplayInfo, area: CGRect, ratio: AspectRatio? = nil, windowID: CGWindowID? = nil) {
         self.area = area
         self.ratio = ratio
-        self.windowID = windowID
+        selectedWindow = windowID.map { ($0, area) }
         super.init(display: display, bar: ScrollingBar())
         bar.onStart = { [weak self] in self?.start(autoScrolls: false) }
         bar.onAutoScroll = { [weak self] in self?.start(autoScrolls: true) }
@@ -43,7 +46,6 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
 
     private static let instructions = String(localized: "Press Return to start, then scroll what is under the area. The arrow keys move the area; with Option they resize it. Tab goes to its width and height in pixels. Press Escape to cancel.", bundle: .module)
 
-    /// Says what to do next.
     override func begin() {
         VoiceOver.announce(Self.instructions, from: self)
     }
@@ -61,7 +63,6 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
         start(autoScrolls: false)
     }
 
-    /// Return starts; Tab types the size, and the arrows move the area.
     override var frameShortcutRows: [ShortcutPanel.Row] {
         [ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Start capture", bundle: .module))]
             + fitShortcut + sizeShortcut + moveShortcut + closingShortcuts
@@ -90,9 +91,6 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
         AreaFrame.pixelReading(area.size, pixelsPerPoint: display.pixelsPerPoint)
     }
 
-    /// What the bar's size fields show, for tests.
-    var barSizeSummary: String { bar.shownText }
-
     private func update() {
         chrome.selection = frameRect
         chrome.showsHandles = true
@@ -107,13 +105,7 @@ final class ScrollingSetupView: AreaSetupView<ScrollingBar> {
     }
 
     private func type(width: Int?, height: Int?) {
-        let scale = display.pixelsPerPoint
-        var size = area.size
-        if let width { size.width = CGFloat(width) / scale }
-        if let height { size.height = CGFloat(height) / scale }
-        size.width = max(size.width, minimumSide)
-        size.height = max(size.height, minimumSide)
-        let sized = AreaFrame.sized(AreaFrame.local(area, on: display), to: size, in: bounds)
+        let sized = typedArea(area, width: width, height: height, keeping: keptRatio)
         if setArea(sized) { NSAccessibility.post(element: self, notification: .valueChanged) }
     }
 

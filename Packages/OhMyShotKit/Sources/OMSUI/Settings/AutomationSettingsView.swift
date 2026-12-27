@@ -32,12 +32,47 @@ public final class AutomationDeniedStore {
     }
 }
 
+struct MCPSetupSnippets {
+    let path: String
+
+    private var shellArgument: String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    var claudeCodeCommand: String { "claude mcp add ohmyshot -- \(shellArgument)" }
+    var codexCommand: String { "codex mcp add ohmyshot -- \(shellArgument)" }
+
+    var cursorConfigJSON: String? {
+        let config = ["mcpServers": ["ohmyshot": ["command": path]]]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(config) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// Each successful press gets a fresh timer, even when the same button is pressed twice.
+struct SetupCopyFeedback {
+    private(set) var button: String?
+    private var request: UUID?
+
+    mutating func record(_ button: String, succeeded: Bool) -> UUID? {
+        self.button = succeeded ? button : nil
+        request = succeeded ? UUID() : nil
+        return request
+    }
+
+    mutating func expire(_ request: UUID) {
+        if self.request == request { self = Self() }
+    }
+}
+
 struct AutomationSettingsView: View {
     @Bindable var settings: SettingsStore
     let urlScheme: String
     var deniedStore: AutomationDeniedStore = .shared
     @State private var confirmsCommandLineAccess = false
-    @State private var copiedSnippet: String?
+    @State private var copyFeedback = SetupCopyFeedback()
 
     var body: some View {
         SettingsPane {
@@ -114,7 +149,7 @@ struct AutomationSettingsView: View {
             SettingsDivider()
 
             SettingsRow(String(localized: "AI video editing (MCP)", bundle: .module), help: [
-                HelpTopic(String(localized: "Enable local MCP server", bundle: .module), Text("Exposes OhMyShot’s Studio timeline editor over a local user-only Model Context Protocol (MCP) server so AI coding tools like Claude Code, Codex, and Cursor can inspect clicks and pauses, render preview frames, add zooms up to 10×, cut, split, add titles, and export videos. Every batch edit stays a single Undo step. Off by default with zero background activity.", bundle: .module)),
+                HelpTopic(String(localized: "Enable local MCP server", bundle: .module), Text("Let AI tools inspect and edit Studio projects using a local MCP server for your account. Each batch in an open window has one Undo step. Edits made by package path are saved directly and cannot be undone. The server is off by default.", bundle: .module)),
             ]) {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(isOn: $settings.mcpEnabled) {
@@ -124,7 +159,8 @@ struct AutomationSettingsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: Self.mcpBinaryPath)
+                        let setup = MCPSetupSnippets(path: Self.mcpBinaryPath)
+                        Text(verbatim: setup.path)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -138,19 +174,19 @@ struct AutomationSettingsView: View {
                                 id: "claude",
                                 title: "Claude Code",
                                 accessibilityLabel: String(localized: "Copy Claude Code Setup", bundle: .module),
-                                snippet: Self.claudeCodeCommand
+                                snippet: setup.claudeCodeCommand
                             )
                             copySnippetButton(
                                 id: "codex",
                                 title: "Codex",
                                 accessibilityLabel: String(localized: "Copy Codex Setup", bundle: .module),
-                                snippet: Self.codexCommand
+                                snippet: setup.codexCommand
                             )
                             copySnippetButton(
                                 id: "cursor",
                                 title: "Cursor",
                                 accessibilityLabel: String(localized: "Copy Cursor Config", bundle: .module),
-                                snippet: Self.cursorConfigJSON
+                                snippet: setup.cursorConfigJSON
                             )
                         }
                     }
@@ -168,15 +204,16 @@ struct AutomationSettingsView: View {
     }
 
     @ViewBuilder
-    private func copySnippetButton(id: String, title: String, accessibilityLabel: String, snippet: String) -> some View {
-        let isCopied = copiedSnippet == id
+    private func copySnippetButton(id: String, title: String, accessibilityLabel: String, snippet: String?) -> some View {
+        let isCopied = copyFeedback.button == id
         Button {
+            guard let snippet else { return }
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(snippet, forType: .string)
-            copiedSnippet = id
+            let written = NSPasteboard.general.setString(snippet, forType: .string)
+            guard let request = copyFeedback.record(id, succeeded: written) else { return NSSound.beep() }
             Task {
                 try? await Task.sleep(for: .seconds(1.8))
-                if copiedSnippet == id { copiedSnippet = nil }
+                copyFeedback.expire(request)
             }
         } label: {
             HStack(spacing: 4) {
@@ -187,6 +224,7 @@ struct AutomationSettingsView: View {
         }
         .fixedSize()
         .controlSize(.small)
+        .disabled(snippet == nil)
         .accessibilityLabel(Text(verbatim: accessibilityLabel))
     }
 
@@ -196,26 +234,6 @@ struct AutomationSettingsView: View {
             if FileManager.default.fileExists(atPath: candidate) { return candidate }
         }
         return "/Applications/OhMyShot.app/Contents/MacOS/ohmyshot-mcp"
-    }
-
-    static var claudeCodeCommand: String {
-        "claude mcp add ohmyshot -- \"\(mcpBinaryPath)\""
-    }
-
-    static var codexCommand: String {
-        "codex mcp add ohmyshot -- \"\(mcpBinaryPath)\""
-    }
-
-    static var cursorConfigJSON: String {
-        """
-        {
-          "mcpServers": {
-            "ohmyshot": {
-              "command": "\(mcpBinaryPath)"
-            }
-          }
-        }
-        """
     }
 
     private func approve(_ identifier: String) {

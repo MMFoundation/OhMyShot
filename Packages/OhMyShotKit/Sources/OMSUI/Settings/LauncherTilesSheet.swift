@@ -95,17 +95,9 @@ struct LauncherTilesSheet: View {
                 if !items.isEmpty {
                     Section {
                         ForEach(items) { item in
-                            Toggle(isOn: itemShown(item)) {
-                                Label {
-                                    Text(verbatim: item.title)
-                                } icon: {
-                                    Image(systemName: item.systemImage ?? "square.dashed")
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 20)
-                                }
+                            LayoutChoiceRow(item: item, layout: $settings.launcherTiles) {
+                                moveItem(item, by: $0, in: section)
                             }
-                            .accessibilityAction(named: Text("Move Up", bundle: .module)) { moveItem(item, by: -1, in: section) }
-                            .accessibilityAction(named: Text("Move Down", bundle: .module)) { moveItem(item, by: 1, in: section) }
                         }
                         .onMove { from, to in
                             arrangedItems[section]?.move(fromOffsets: from, toOffset: to)
@@ -131,17 +123,10 @@ struct LauncherTilesSheet: View {
     private var sectionsList: some View {
         List {
             ForEach(arrangedSections) { section in
-                Toggle(isOn: sectionShown(section)) {
-                    Label {
-                        Text(verbatim: section.displayTitle)
-                    } icon: {
-                        Image(systemName: section.symbolName)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20)
-                    }
-                }
-                .accessibilityAction(named: Text("Move Up", bundle: .module)) { moveSection(section, by: -1) }
-                .accessibilityAction(named: Text("Move Down", bundle: .module)) { moveSection(section, by: 1) }
+                LayoutChoiceRow(
+                    item: LayoutChoice(id: section.rawValue, title: section.displayTitle, systemImage: section.symbolName),
+                    layout: $settings.menuBarSections
+                ) { moveSection(section, by: $0) }
             }
             .onMove { from, to in
                 arrangedSections.move(fromOffsets: from, toOffset: to)
@@ -150,20 +135,6 @@ struct LauncherTilesSheet: View {
         }
         .listStyle(.bordered(alternatesRowBackgrounds: false))
         .frame(height: 440)
-    }
-
-    private func itemShown(_ item: LayoutChoice) -> Binding<Bool> {
-        Binding(
-            get: { settings.launcherTiles.shows(item.id, hiddenByDefault: item.hiddenByDefault) },
-            set: { settings.launcherTiles.set(item.id, shown: $0, hiddenByDefault: item.hiddenByDefault) }
-        )
-    }
-
-    private func sectionShown(_ section: MenuBarSection) -> Binding<Bool> {
-        Binding(
-            get: { settings.menuBarSections.shows(section.rawValue) },
-            set: { settings.menuBarSections.set(section.rawValue, shown: $0) }
-        )
     }
 
     private func moveItem(_ item: LayoutChoice, by step: Int, in section: MenuBarSection) {
@@ -216,14 +187,8 @@ private extension MenuBarSection {
 }
 
 #if DEBUG
-/// Customize Menu Bar… in a window behind the wallpaper, for scripted pictures of it.
-public enum LauncherTilesSheetDebug {
-    private static var window: NSWindow?
-
-    public static func render(settings: SettingsStore, choices: LauncherTileChoices, dark: Bool) -> NSWindow {
-        window?.close()
-        let host = NSHostingController(rootView: LauncherTilesSheet(settings: settings, choices: choices)
-            .background(Color(nsColor: .windowBackgroundColor)))
+enum LauncherPreviewWindow {
+    static func make<Content: View>(_ host: NSHostingController<Content>, dark: Bool) -> NSWindow {
         host.sizingOptions = [.preferredContentSize]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.borderless]
@@ -232,13 +197,27 @@ public enum LauncherTilesSheetDebug {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.center()
         window.orderFront(nil)
+        return window
+    }
+}
+
+/// Customize Menu Bar… in a window behind the wallpaper, for scripted pictures of it.
+public enum LauncherTilesSheetDebug {
+    private static var window: NSWindow?
+
+    public static func render(settings: SettingsStore, choices: LauncherTileChoices, dark: Bool) -> NSWindow {
+        window?.close()
+        let host = NSHostingController(rootView: LauncherTilesSheet(settings: settings, choices: choices)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        let window = LauncherPreviewWindow.make(host, dark: dark)
         self.window = window
         return window
     }
 
-    public static func close() {
-        window?.close()
+    public static func close(_ expected: NSWindow? = nil) {
+        guard let current = window, expected == nil || current === expected else { return }
         window = nil
+        current.close()
     }
 }
 #endif

@@ -111,7 +111,7 @@ struct StudioStyleTests {
         // Only the first wave before the second begins at 0.14 s.
         #expect(effect.pieces(age: 0.1).count == 1)
         let both = effect.pieces(age: 0.3)
-        #expect(both.count == 2)
+        try #require(both.count == 2)
         // The first is further out and fainter than the second.
         #expect(both[0].size > both[1].size && both[0].opacity < both[1].opacity)
         // Each widens from a fifth of its size to all of it, fading as it goes.
@@ -143,31 +143,24 @@ struct StudioStyleTests {
 
     private static var white: CIImage { CIImage(color: .white).cropped(to: canvas) }
 
-    /// The pixel's red, green, and blue in sRGB, counted from the top-left.
-    private static func color(of image: CGImage, x: Int, y: Int) throws -> [Double] {
-        let context = try #require(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<3).map { Double(bytes[$0]) }
+    private static func clickRenderer(project: StudioProject, accent: StudioRenderer.RingColor = .systemBlue) -> StudioRenderer {
+        let telemetry = StudioTelemetry(
+            width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)],
+            clicks: [.init(time: 1, x: 80, y: 50, button: .primary)]
+        )
+        return StudioRenderer(
+            telemetry: telemetry, project: project, duration: 2, recordingSize: CGSize(width: 320, height: 200), background: nil, ringColor: accent
+        )
     }
 
     /// The line of a ring 0.03 s after a click on a white page, the pixel across it with the least of `channel`:
     /// the ring is then 54 × 0.43 points across and 86% there.
     private static func ringLine(_ project: StudioProject, accent: StudioRenderer.RingColor = .systemBlue, least channel: Int) throws -> [Double] {
-        let telemetry = StudioTelemetry(
-            width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)],
-            clicks: [.init(time: 1, x: 80, y: 50, button: .primary)]
-        )
-        let renderer = StudioRenderer(
-            telemetry: telemetry, project: project, duration: 2, recordingSize: CGSize(width: 320, height: 200), background: nil, ringColor: accent
-        )
+        let renderer = clickRenderer(project: project, accent: accent)
         let frame = try Self.frame(renderer, source: Self.white, at: 1.03)
         let piece = try #require(StudioProject.ClickEffect.ring.pieces(age: 0.03).first)
         let radius = 54 * 2 * piece.size / 2
-        let across = try (Int(160 + radius * 0.8)...Int(160 + radius + 2)).map { try Self.color(of: frame, x: $0, y: 100) }
+        let across = try (Int(160 + radius * 0.8)...Int(160 + radius + 2)).map { try studioRGB(of: frame, x: $0, y: 100) }
         return try #require(across.min { $0[channel] < $1[channel] })
     }
 
@@ -196,17 +189,13 @@ struct StudioStyleTests {
         var project = Self.plain()
         project.cursor.clickEffect = .ripple
         project.cursor.clickColor = .red
-        let telemetry = StudioTelemetry(
-            width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)],
-            clicks: [.init(time: 1, x: 80, y: 50, button: .primary)]
-        )
-        let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 2, recordingSize: CGSize(width: 320, height: 200), background: nil)
+        let renderer = Self.clickRenderer(project: project)
         // 0.2 s in: the first wave out at 72 × (0.2 + 0.8 × 0.595) points across, the second behind it.
         let frame = try Self.frame(renderer, source: Self.white, at: 1.2)
         let pieces = StudioProject.ClickEffect.ripple.pieces(age: 0.2)
-        #expect(pieces.count == 2)
+        try #require(pieces.count == 2)
         func darkest(near radius: Double) throws -> [Double] {
-            let row = try (Int(160 + radius - 4)...Int(160 + radius + 4)).map { try Self.color(of: frame, x: $0, y: 100) }
+            let row = try (Int(160 + radius - 4)...Int(160 + radius + 4)).map { try studioRGB(of: frame, x: $0, y: 100) }
             return try #require(row.min { $0[1] < $1[1] })
         }
         // Radii in pixels: half the diameter in points, times two pixels a point.
@@ -216,21 +205,17 @@ struct StudioStyleTests {
         #expect(first[0] > 240 && first[1] < 230, "\(first)")
         #expect(second[0] > 240 && second[1] < 230, "\(second)")
         // Between the two waves and in the middle, the page is as white as it was: no wash.
-        #expect(try Self.color(of: frame, x: 160 + Int((outer + inner) / 2), y: 100).min()! > 250)
-        #expect(try Self.color(of: frame, x: 160, y: 100).min()! > 250)
+        #expect(try studioRGB(of: frame, x: 160 + Int((outer + inner) / 2), y: 100).min()! > 250)
+        #expect(try studioRGB(of: frame, x: 160, y: 100).min()! > 250)
     }
 
     @Test func noEffectLeavesThePage() throws {
         var project = Self.plain()
         project.cursor.showsClicks = false
-        let telemetry = StudioTelemetry(
-            width: 160, height: 100, pixelsPerPoint: 2, samples: [.init(time: 0, x: 80, y: 50, cursor: 0)],
-            clicks: [.init(time: 1, x: 80, y: 50, button: .primary)]
-        )
-        let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 2, recordingSize: CGSize(width: 320, height: 200), background: nil)
+        let renderer = Self.clickRenderer(project: project)
         let frame = try Self.frame(renderer, source: Self.white, at: 1.1)
         for x in stride(from: 100, to: 260, by: 4) {
-            #expect(try Self.color(of: frame, x: x, y: 100).min()! > 250)
+            #expect(try studioRGB(of: frame, x: x, y: 100).min()! > 250)
         }
     }
 
@@ -269,15 +254,15 @@ struct StudioStyleTests {
             return try Self.frame(renderer, source: Self.white, at: 0.5)
         }
         // The pointer is at 160, 100 on the movie. Up and to the left of it, outside the square: the light.
-        let lit = try Self.color(of: try frame(.highlight), x: 160 - 16, y: 100 - 16)
+        let lit = try studioRGB(of: try frame(.highlight), x: 160 - 16, y: 100 - 16)
         // 8 points from the hot spot, well inside the halo's solid 60%: white under a warm yellow at 0.40.
         #expect(lit[0] > 250 && lit[1] > 225 && lit[1] < 245 && lit[2] > 150 && lit[2] < 200, "\(lit)")
         // As recorded, the same place is the page.
-        #expect(try Self.color(of: try frame(.recorded), x: 160 - 16, y: 100 - 16).min()! > 250)
+        #expect(try studioRGB(of: try frame(.recorded), x: 160 - 16, y: 100 - 16).min()! > 250)
         // Far outside the halo (42 points out), the page; and the cursor itself is still drawn.
         let highlighted = try frame(.highlight)
-        #expect(try Self.color(of: highlighted, x: 160 - 60, y: 100 - 60).min()! > 250)
-        #expect(try Self.color(of: highlighted, x: 160 + 8, y: 100 + 8).max()! < 20)
+        #expect(try studioRGB(of: highlighted, x: 160 - 60, y: 100 - 60).min()! > 250)
+        #expect(try studioRGB(of: highlighted, x: 160 + 8, y: 100 + 8).max()! < 20)
     }
 
     @Test func theHighlightGrowsWithTheCursor() throws {
@@ -291,7 +276,7 @@ struct StudioStyleTests {
             let frame = try Self.frame(renderer, source: Self.white, at: 0.5)
             // 36 pixels up and to the left of the pointer is 25 points away: beyond the halo's radius of 22
             // points at 1×, and inside the solid 60% of its 44 points' radius at 2×.
-            return try Self.color(of: frame, x: 160 - 36, y: 100 - 36)[2] < 245
+            return try studioRGB(of: frame, x: 160 - 36, y: 100 - 36)[2] < 245
         }
         #expect(try !lit(size: 1))
         #expect(try lit(size: 2))
@@ -310,12 +295,12 @@ struct StudioStyleTests {
         }
         // The tip is the hot spot; 1.5 points right and 5 down is inside the arrow's body, black.
         let arrow = try frame(.arrow)
-        #expect(try Self.color(of: arrow, x: 160 + 3, y: 100 + 10).max()! < 30)
-        #expect(try Self.color(of: try frame(.recorded), x: 160 + 3, y: 100 + 10).min()! > 250)
+        #expect(try studioRGB(of: arrow, x: 160 + 3, y: 100 + 10).max()! < 30)
+        #expect(try studioRGB(of: try frame(.recorded), x: 160 + 3, y: 100 + 10).min()! > 250)
         // Left of the tip and above it, the page; its white edge is no darker than the page.
-        #expect(try Self.color(of: arrow, x: 160 - 12, y: 100 - 12).min()! > 250)
+        #expect(try studioRGB(of: arrow, x: 160 - 12, y: 100 - 12).min()! > 250)
         // Beyond the arrow's width (11 points) on the row of its tip, the page.
-        #expect(try Self.color(of: arrow, x: 160 + 40, y: 100 + 2).min()! > 250)
+        #expect(try studioRGB(of: arrow, x: 160 + 40, y: 100 + 2).min()! > 250)
     }
 
     @Test func theArrowGrowsWithTheSize() throws {
@@ -328,7 +313,7 @@ struct StudioStyleTests {
             let renderer = StudioRenderer(telemetry: telemetry, project: project, duration: 2, recordingSize: CGSize(width: 320, height: 200), background: nil)
             let frame = try Self.frame(renderer, source: Self.white, at: 0.5)
             // Down the arrow's left edge, 36 pixels below its tip: black if the arrow reaches that far.
-            return try Self.color(of: frame, x: 160 + 3, y: 100 + 36).max()! < 60
+            return try studioRGB(of: frame, x: 160 + 3, y: 100 + 36).max()! < 60
         }
         // At 1× the arrow's left edge is 16.2 points long, and 36 pixels is 18 points: past it. At 2× it is 32.4.
         #expect(try !black(size: 1))

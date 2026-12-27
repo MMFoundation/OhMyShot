@@ -23,45 +23,53 @@ struct CaptureCardPictureTests {
 
     private func isRed(_ image: CGImage) -> Bool {
         var pixel: [UInt8] = [0, 0, 0, 0]
-        let context = CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        pixel.withUnsafeMutableBytes { buffer in
+            let context = CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.interpolationQuality = .none
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
         return pixel[0] > 200 && pixel[2] < 50
     }
 
-    @Test func aScrollingCaptureShowsItsTop() throws {
+    @Test func aScrollingCaptureShowsItsTop() {
         let tall = picture(width: 220, height: 3000, splitsAcross: true)
-        let shown = try #require(CaptureCardView.shownPart(of: tall))
+        let shown = CardPicture.shownPart(of: tall)
         #expect(shown.width == 220 && shown.height == 172)
         #expect(isRed(shown))
     }
 
-    @Test func aWideCaptureShowsItsLeftEnd() throws {
+    @Test func aWideCaptureShowsItsLeftEnd() {
         let wide = picture(width: 4000, height: 100, splitsAcross: false)
-        let shown = try #require(CaptureCardView.shownPart(of: wide))
+        let shown = CardPicture.shownPart(of: wide)
         #expect(shown.width == 220 && shown.height == 100)
         #expect(isRed(shown))
     }
 
-    @Test func ordinaryCapturesAreShownWhole() throws {
+    @Test func ordinaryCapturesAreShownWhole() {
         for (width, height) in [(800, 600), (600, 1200), (3440, 1440)] {
             let image = picture(width: width, height: height, splitsAcross: true)
-            #expect(CaptureCardView.shownPart(of: image) === image)
+            #expect(CardPicture.shownPart(of: image) === image)
         }
     }
 
     @MainActor
-    @Test func swipeFeedbackCountdownRingAndCompactShortCardLayout() {
-        let thumb = picture(width: 400, height: 120, splitsAcross: true)
+    private func card(_ filename: String, imageHeight: Int, frameHeight: CGFloat) -> CaptureCardView {
         let item = QuickAccessItem(
-            id: UUID(), kind: .screenshot, fileURL: URL(filePath: "/tmp/test.png"),
-            thumbnail: thumb, pixelWidth: 400, pixelHeight: 120, displayID: 1
+            id: UUID(), kind: .screenshot, fileURL: URL.temporaryDirectory.appending(path: filename),
+            thumbnail: picture(width: 400, height: imageHeight, splitsAcross: true),
+            pixelWidth: 400, pixelHeight: imageHeight, displayID: 1
         )
         let card = CaptureCardView(item: item, size: .medium)
-        card.frame = CGRect(x: 0, y: 0, width: 220, height: 100)
+        card.frame = CGRect(x: 0, y: 0, width: 220, height: frameHeight)
+        return card
+    }
+
+    @MainActor
+    @Test func swipeFeedbackCountdownRingAndCompactShortCardLayout() {
+        let card = card("test.png", imageHeight: 120, frameHeight: 100)
         card.layout()
         // Short card (< 124 pt) uses compact 26 pt pills with 4 pt spacing.
         #expect(card.copyButton.pillHeight == 26)
@@ -92,13 +100,7 @@ struct CaptureCardPictureTests {
     /// A swipe closes a card only toward its own edge of the screen; one as long the other way springs back.
     @MainActor
     @Test func swipeClosesOnlyTowardTheCardsEdge() {
-        let thumb = picture(width: 400, height: 120, splitsAcross: true)
-        let item = QuickAccessItem(
-            id: UUID(), kind: .screenshot, fileURL: URL(filePath: "/tmp/test.png"),
-            thumbnail: thumb, pixelWidth: 400, pixelHeight: 120, displayID: 1
-        )
-        let card = CaptureCardView(item: item, size: .medium)
-        card.frame = CGRect(x: 0, y: 0, width: 220, height: 100)
+        let card = card("test.png", imageHeight: 120, frameHeight: 100)
         var closed = 0
         card.onCommand = { if $0 == .close { closed += 1 } }
         func swipe(_ distance: CGFloat) {
@@ -126,13 +128,7 @@ struct CaptureCardPictureTests {
 
     @MainActor
     @Test func edgeOnlySwipeIgnoresInwardSwipesForLeftAndRightCorners() {
-        let thumb = picture(width: 400, height: 240, splitsAcross: true)
-        let item = QuickAccessItem(
-            id: UUID(), kind: .screenshot, fileURL: URL(filePath: "/tmp/edge-swipe.png"),
-            thumbnail: thumb, pixelWidth: 400, pixelHeight: 240, displayID: 1
-        )
-        let card = CaptureCardView(item: item, size: .medium)
-        card.frame = CGRect(x: 0, y: 0, width: 220, height: 140)
+        let card = card("edge-swipe.png", imageHeight: 240, frameHeight: 140)
         card.layout()
 
         var closed = 0
@@ -163,13 +159,7 @@ struct CaptureCardPictureTests {
 
     @MainActor
     @Test func countdownDisplaySupportsPausedFrozenFraction() {
-        let thumb = picture(width: 400, height: 240, splitsAcross: true)
-        let item = QuickAccessItem(
-            id: UUID(), kind: .screenshot, fileURL: URL(filePath: "/tmp/ring.png"),
-            thumbnail: thumb, pixelWidth: 400, pixelHeight: 240, displayID: 1
-        )
-        let card = CaptureCardView(item: item, size: .medium)
-        card.frame = CGRect(x: 0, y: 0, width: 220, height: 140)
+        let card = card("ring.png", imageHeight: 240, frameHeight: 140)
         card.layout()
 
         card.setCountdownDisplay(.paused(fraction: 0.62, interval: 10))

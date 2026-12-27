@@ -2,12 +2,12 @@ import Foundation
 import Testing
 @testable import OMSCore
 
+func makeStore(_ directory: URL? = nil) -> HistoryStore {
+    HistoryStore(directory: directory ?? URL.temporaryDirectory.appending(path: "HistoryTests-\(UUID())", directoryHint: .isDirectory))
+}
+
 /// Finding one capture, and the expired ones, without listing the history on the main actor after every capture.
 struct HistoryLookupTests {
-    private func makeStore(_ directory: URL? = nil) -> HistoryStore {
-        HistoryStore(directory: directory ?? FileManager.default.temporaryDirectory.appending(path: "HistoryLookupTests-\(UUID().uuidString)"))
-    }
-
     private func add(_ store: HistoryStore, _ byte: UInt8, ago seconds: TimeInterval = 0) throws -> HistoryItem {
         try store.add(data: Data([byte]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil, date: .now.addingTimeInterval(-seconds))
     }

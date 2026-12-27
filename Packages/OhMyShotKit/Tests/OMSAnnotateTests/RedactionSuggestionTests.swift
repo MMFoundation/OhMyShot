@@ -10,17 +10,13 @@ struct RedactionSuggestionTests {
     private static let email = RedactionSuggestion(rect: CGRect(x: 100, y: 20, width: 200, height: 30), label: "Email address")
     private static let phone = RedactionSuggestion(rect: CGRect(x: 100, y: 80, width: 180, height: 30), label: "Phone number")
 
+    private let scratch = ScratchDefaults()
+
     /// A session whose capture reads as holding an email address and a phone number, counting each read;
     /// each read takes `delay`.
-    private func makeSession(reads: ReadCounter, delay: Duration = .zero) -> AnnotationSession {
+    private func makeSession(reads: ReadCounter, delay: Duration = .zero) throws -> AnnotationSession {
         let found = [Self.email, Self.phone]
-        let context = CGContext(
-            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
-        let session = AnnotationSession(image: context.makeImage()!, scale: 1, tool: .arrow)
+        let session = AnnotationSession(image: try whiteCapture(), scale: 1, tool: .arrow, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
         session.textReader = { _ in
             CaptureReading(redactionSuggestions: {
@@ -38,27 +34,9 @@ struct RedactionSuggestionTests {
         }
     }
 
-    /// The canvas on `session`, filling an unshown window (hit queries and accessibility frames need one).
-    private func makeCanvas(_ session: AnnotationSession) -> (canvas: AnnotationCanvasView, window: NSWindow) {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let canvas = AnnotationCanvasView(session: session)
-        canvas.contentInsets = NSEdgeInsetsZero
-        canvas.frame = window.contentView!.bounds
-        window.contentView!.addSubview(canvas)
-        canvas.layoutSubtreeIfNeeded()
-        return (canvas, window)
-    }
-
-    private func step(_ session: AnnotationSession, _ change: () -> Void) {
-        session.undoManager.beginUndoGrouping()
-        change()
-        session.undoManager.endUndoGrouping()
-    }
-
-    @Test func theCaptureIsReadOnceTheRedactionToolIsInHand() async {
+    @Test func theCaptureIsReadOnceTheRedactionToolIsInHand() async throws {
         let reads = ReadCounter()
-        let session = makeSession(reads: reads)
+        let session = try makeSession(reads: reads)
         #expect(session.redactionSuggestions.isEmpty)
         session.tool = .redact
         await waitForSuggestions(session)
@@ -69,8 +47,8 @@ struct RedactionSuggestionTests {
         #expect(await reads.value == 1)
     }
 
-    @Test func aClickCoversOneAndUndoBringsItBack() async {
-        let session = makeSession(reads: ReadCounter())
+    @Test func aClickCoversOneAndUndoBringsItBack() async throws {
+        let session = try makeSession(reads: ReadCounter())
         session.tool = .redact
         await waitForSuggestions(session)
         step(session) { #expect(session.acceptRedactionSuggestion(at: CGPoint(x: 150, y: 35))) }
@@ -89,8 +67,8 @@ struct RedactionSuggestionTests {
         #expect(session.openRedactionSuggestions == [Self.email, Self.phone])
     }
 
-    @Test func redactAllIsOneStep() async {
-        let session = makeSession(reads: ReadCounter())
+    @Test func redactAllIsOneStep() async throws {
+        let session = try makeSession(reads: ReadCounter())
         session.tool = .redact
         await waitForSuggestions(session)
         step(session) { session.acceptAllRedactionSuggestions() }
@@ -101,8 +79,8 @@ struct RedactionSuggestionTests {
         #expect(session.document.items.isEmpty)
     }
 
-    @Test func aSuggestionCoveredByHandIsNotOffered() async {
-        let session = makeSession(reads: ReadCounter())
+    @Test func aSuggestionCoveredByHandIsNotOffered() async throws {
+        let session = try makeSession(reads: ReadCounter())
         session.tool = .redact
         await waitForSuggestions(session)
         step(session) {
@@ -113,8 +91,8 @@ struct RedactionSuggestionTests {
         #expect(session.openRedactionSuggestions == [Self.email])
     }
 
-    @Test func aSuggestionCroppedAwayIsNotOffered() async {
-        let session = makeSession(reads: ReadCounter())
+    @Test func aSuggestionCroppedAwayIsNotOffered() async throws {
+        let session = try makeSession(reads: ReadCounter())
         session.tool = .redact
         await waitForSuggestions(session)
         step(session) {
@@ -130,8 +108,8 @@ struct RedactionSuggestionTests {
 }
 
 extension RedactionSuggestionTests {
-    @Test func aSuggestionPartlyCroppedIsCoveredOnlyWithinTheCrop() async {
-        let session = makeSession(reads: ReadCounter())
+    @Test func aSuggestionPartlyCroppedIsCoveredOnlyWithinTheCrop() async throws {
+        let session = try makeSession(reads: ReadCounter())
         session.tool = .redact
         await waitForSuggestions(session)
         step(session) {
@@ -149,9 +127,9 @@ extension RedactionSuggestionTests {
         #expect(session.openRedactionSuggestions.isEmpty)
     }
 
-    @Test func aReadingDroppedMidwayReadsAgainTheNextTime() async {
+    @Test func aReadingDroppedMidwayReadsAgainTheNextTime() async throws {
         let reads = ReadCounter()
-        let session = makeSession(reads: reads, delay: .milliseconds(150))
+        let session = try makeSession(reads: reads, delay: .milliseconds(150))
         session.tool = .redact
         #expect(session.isFindingRedactions)
         session.cancelReading()
@@ -166,9 +144,9 @@ extension RedactionSuggestionTests {
         #expect(await reads.value == 2)
     }
 
-    @Test func aCanvasLeavingItsWindowDropsTheReading() async {
-        let session = makeSession(reads: ReadCounter(), delay: .milliseconds(150))
-        let (canvas, window) = makeCanvas(session)
+    @Test func aCanvasLeavingItsWindowDropsTheReading() async throws {
+        let session = try makeSession(reads: ReadCounter(), delay: .milliseconds(150))
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .redact
         #expect(session.isFindingRedactions)
@@ -176,21 +154,21 @@ extension RedactionSuggestionTests {
         #expect(!session.isFindingRedactions)
     }
 
-    @Test func aSuggestionsHelpTagNamesItsKindAndWhatAClickDoes() async {
-        let session = makeSession(reads: ReadCounter())
-        let (canvas, window) = makeCanvas(session)
+    @Test func aSuggestionsHelpTagNamesItsKindAndWhatAClickDoes() async throws {
+        let session = try makeSession(reads: ReadCounter())
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .redact
         await waitForSuggestions(session)
         // AppKit asks the owner through Objective-C; without the protocol it shows the view's description.
         #expect(canvas.responds(to: #selector(NSViewToolTipOwner.view(_:stringForToolTip:point:userData:))))
-        let point = canvas.convert(canvas.windowPoint(forDocument: CGPoint(x: 150, y: 35)), from: nil)
+        let point = canvas.viewPoint(CGPoint(x: 150, y: 35))
         #expect(canvas.view(canvas, stringForToolTip: 0, point: point, userData: nil) == "Email address\nClick to redact")
     }
 
     @Test func voiceOverFindsEachSuggestionAsAButtonThatCoversIt() async throws {
-        let session = makeSession(reads: ReadCounter())
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession(reads: ReadCounter())
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .redact
         await waitForSuggestions(session)
@@ -210,39 +188,29 @@ extension RedactionSuggestionTests {
     }
 
     @Test func escapingARedactionDrawnByHandBringsTheSuggestionsBack() async throws {
-        let session = makeSession(reads: ReadCounter())
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession(reads: ReadCounter())
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         session.tool = .redact
         await waitForSuggestions(session)
         func shown() -> Int { (canvas.accessibilityChildren() ?? []).compactMap { $0 as? SuggestionElement }.count }
-        func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
         #expect(shown() == 2)
         // Drawn by hand, clear of them: the suggestions step aside.
-        canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 20, y: 150)))
-        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 80, y: 190)))
+        canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: CGPoint(x: 20, y: 150)))
+        canvas.mouseDragged(with: try canvas.documentMouse(.leftMouseDragged, at: CGPoint(x: 80, y: 190)))
         #expect(shown() == 0)
         // Escape abandons the redaction mid-drag: they come back, and stay when the button is let go.
-        let escape = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ))
+        let escape = try key("\u{1b}", keyCode: 53, windowNumber: window.windowNumber)
         canvas.keyDown(with: escape)
         #expect(session.document.items.isEmpty)
         #expect(shown() == 2)
-        canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 80, y: 190)))
+        canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: CGPoint(x: 80, y: 190)))
         #expect(shown() == 2)
     }
 
     @Test func drawingAManualRedactionKeepsToolRemainingSuggestionsAndRedactAll() async throws {
-        let session = makeSession(reads: ReadCounter())
-        let (canvas, window) = makeCanvas(session)
+        let session = try makeSession(reads: ReadCounter())
+        let (canvas, window) = mountCanvas(session)
         defer { window.close() }
         let capsule = StyleCapsule()
         func suggestionElements() -> [SuggestionElement] {
@@ -254,13 +222,6 @@ extension RedactionSuggestionTests {
             }
             return walk(capsule).compactMap { $0.accessibilityLabel() }
         }
-        func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: canvas.windowPoint(forDocument: point), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
 
         session.tool = .redact
         await waitForSuggestions(session)
@@ -270,14 +231,10 @@ extension RedactionSuggestionTests {
 
         // Drag a manual redaction covering the email address: Redact stays in hand, the new redaction is
         // selected, and the remaining phone number suggestion plus Redact All (1) stay visible.
-        step(session) {
-            do {
-                canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 90, y: 15)))
-                canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 310, y: 55)))
-                canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 310, y: 55)))
-            } catch {
-                Issue.record(error)
-            }
+        try step(session) {
+            canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: CGPoint(x: 90, y: 15)))
+            canvas.mouseDragged(with: try canvas.documentMouse(.leftMouseDragged, at: CGPoint(x: 310, y: 55)))
+            canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: CGPoint(x: 310, y: 55)))
         }
         let manual = try #require(session.document.items.first)
         #expect(session.tool == .redact)
@@ -307,13 +264,9 @@ extension RedactionSuggestionTests {
         #expect(chipLabels().contains("Redact All (1)"))
 
         // Clicking the remaining visible suggestion covers it.
-        step(session) {
-            do {
-                canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 150, y: 95)))
-                canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 150, y: 95)))
-            } catch {
-                Issue.record(error)
-            }
+        try step(session) {
+            canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: CGPoint(x: 150, y: 95)))
+            canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: CGPoint(x: 150, y: 95)))
         }
         #expect(session.document.items.count == 2)
         #expect(session.openRedactionSuggestions.isEmpty)

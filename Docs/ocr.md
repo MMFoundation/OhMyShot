@@ -1946,10 +1946,11 @@ cover its cells.
 **Where.** Capture Text gives the VLM a 10 s reading budget (`TextCaptureCoordinator.tableWait`) and copies Vision's
 reading of what is left; the panel shows Vision's reading first, with "Reading tables…" (or "Reading formulas and
 tables…") under it, and lets the VLM read for 60 s; Recognize Text in Image reads them in its run of the text reader.
-For the one-picture element helper, `TextReaderTool.elements` allows two more seconds for startup, returning the
-completed formulas and tables, and exiting. Its hard process deadline is therefore 12 s in Capture Text and 62 s
-in the panel; a helper that hangs is still terminated and then killed if needed. An explicit `timeout` overrides
-this deadline; without a reading budget the default stays 120 s for model compilation.
+For VLM-only requests, `TextReaderTool.elements` allows two extra seconds for startup and shutdown.
+The process deadline is 12 s in Capture Text and 62 s in the panel. When the helper reads formulas first,
+it allows 30 s for formulas and 5 s of overhead, giving deadlines of 45 s and 95 s respectively.
+The app terminates a hung helper and kills it if necessary. An explicit `timeout` overrides the deadline.
+Without a VLM reading budget the default stays 120 s for model compilation.
 The history's search text doesn't, nor will it: it reads in the background, where plan rule 7 keeps the VLM's 2.6 GB
 out, and Vision's reading of a table's cells is in it already (only their order in rows is the VLM's). The text reader
 loads the VLM only once a table or chart was found, and not at all while the system is short of memory: with the

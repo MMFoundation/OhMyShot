@@ -1,15 +1,12 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 @testable import OMSCore
 
 struct HistoryStoreTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)"))
-    }
-
     @Test func addedItemsAreListedNewestFirst() throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
@@ -79,21 +76,27 @@ struct HistoryStoreTests {
         #expect(store.items().map(\.id) == [item.id])
     }
 
+    private func diskFullStore() throws -> (HistoryStore, URL, writes: () -> [String], cleanup: () -> Void) {
+        let root = URL.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID())", directoryHint: .isDirectory)
+        let outside = root.appending(path: "Source", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let writes = Mutex<[String]>([])
+        let store = HistoryStore(directory: root.appending(path: "History", directoryHint: .isDirectory)) { _, url in
+            writes.withLock { $0.append(url.lastPathComponent) }
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        return (store, outside, { writes.withLock { $0 } }, { try? FileManager.default.removeItem(at: root) })
+    }
+
     /// A capture whose record cannot be written does not stay in the folder, where nothing would show it and no retention
     /// would remove it: one written or copied in is removed, and one moved in goes back where it was.
     @Test func aCaptureWhoseRecordCannotBeWrittenLeavesNothingBehind() async throws {
-        let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
-        let outside = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
-        try manager.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer {
-            try? manager.removeItem(at: directory)
-            try? manager.removeItem(at: outside)
+        let (store, outside, writes, cleanup) = try diskFullStore()
+        defer { cleanup() }
+        #expect(throws: CocoaError(.fileWriteOutOfSpace)) {
+            try store.add(data: Data([1]), name: "Shot", fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         }
-        let store = HistoryStore(directory: directory) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
-        #expect(throws: CocoaError.self) {
-            try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
-        }
+        #expect(writes() == ["Shot.png.json"])
         let picture = outside.appending(path: "Picture.png")
         let context = try #require(CGContext(
             data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -101,33 +104,29 @@ struct HistoryStoreTests {
         ))
         let png = try ImageExporter.encoded(#require(context.makeImage()), as: .png)
         try png.write(to: picture)
-        await #expect(throws: CocoaError.self) { try await store.add(copyOf: picture) }
+        await #expect(throws: CocoaError(.fileWriteOutOfSpace)) { try await store.add(copyOf: picture) }
+        #expect(writes() == ["Shot.png.json", "Picture.png.json"])
         #expect(try Data(contentsOf: picture) == png)
         let recording = outside.appending(path: "Recording.mov")
         try Data([2]).write(to: recording)
-        #expect(throws: CocoaError.self) {
-            try store.add(movingFileAt: recording, kind: .recording, pixelWidth: 1, pixelHeight: 1, appName: nil, duration: 1)
+        #expect(throws: CocoaError(.fileWriteOutOfSpace)) {
+            try store.add(movingFileAt: recording, name: "Recording", kind: .recording, pixelWidth: 1, pixelHeight: 1, appName: nil, duration: 1)
         }
+        #expect(writes() == ["Shot.png.json", "Picture.png.json", "Recording.mov.json"])
         #expect(try Data(contentsOf: recording) == Data([2]))
         // Opened again, the history holds no capture and no file.
-        let reopened = HistoryStore(directory: directory)
+        let reopened = makeStore(store.directory)
         #expect(reopened.items().isEmpty)
-        #expect(try manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false)).isEmpty)
     }
 
     /// A replay History can't take is not handed back to be deleted, as nothing could make it again: it goes to the export
     /// folder under the name it was to have, made unique as a saved copy's is, and History keeps nothing of it.
     @Test func aFileHistoryCannotTakeIsSavedToTheFolderInstead() throws {
-        let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
-        let outside = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
+        let (store, outside, writes, cleanup) = try diskFullStore()
+        defer { cleanup() }
         let folder = outside.appending(path: "Saved", directoryHint: .isDirectory)
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            try? manager.removeItem(at: directory)
-            try? manager.removeItem(at: outside)
-        }
-        let store = HistoryStore(directory: directory) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // A saved copy of an earlier capture already has the name.
         try Data([9]).write(to: folder.appending(path: "Replay 1.mp4"))
         let clip = outside.appending(path: "Replay \(UUID().uuidString).mp4")
@@ -140,22 +139,16 @@ struct HistoryStoreTests {
         #expect(moved == .folder(saved))
         #expect(try Data(contentsOf: saved) == Data([3]))
         #expect(try Data(contentsOf: folder.appending(path: "Replay 1.mp4")) == Data([9]))
-        #expect(!manager.fileExists(atPath: clip.path(percentEncoded: false)))
-        #expect(HistoryStore(directory: directory).items().isEmpty)
-        #expect(try manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: clip.path(percentEncoded: false)))
+        #expect(writes() == ["Replay 1.mp4.json"])
+        #expect(makeStore(store.directory).items().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false)).isEmpty)
     }
 
     /// A file that can go neither into History nor into the folder stays where it was, for whoever has it to keep.
     @Test func aFileThatCanGoNowhereStaysWhereItWas() throws {
-        let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
-        let outside = manager.temporaryDirectory.appending(path: "HistoryStoreTests-\(UUID().uuidString)")
-        try manager.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer {
-            try? manager.removeItem(at: directory)
-            try? manager.removeItem(at: outside)
-        }
-        let store = HistoryStore(directory: directory) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let (store, outside, writes, cleanup) = try diskFullStore()
+        defer { cleanup() }
         // A file where the folder should be: no folder can be made there.
         let folder = outside.appending(path: "Saved")
         try Data().write(to: folder)
@@ -168,7 +161,8 @@ struct HistoryStoreTests {
             )
         }
         #expect(try Data(contentsOf: clip) == Data([3]))
-        #expect(HistoryStore(directory: directory).items().isEmpty)
+        #expect(writes() == ["Replay 1.mp4.json"])
+        #expect(makeStore(store.directory).items().isEmpty)
     }
 
     /// While History takes it, a file goes there as `add(movingFileAt:…)` puts it, and the folder is left alone.
@@ -194,6 +188,68 @@ struct HistoryStoreTests {
         #expect(store.items().map(\.id) == [item.id])
         #expect(try Data(contentsOf: store.fileURL(for: item)) == Data([3]))
         #expect(!manager.fileExists(atPath: folder.path(percentEncoded: false)))
+    }
+
+    @Test func publishingAReplayKeepsTheSourceUntilTheRecordIsComplete() throws {
+        let manager = FileManager.default
+        let root = URL.temporaryDirectory.appending(path: "Replay-\(UUID())", directoryHint: .isDirectory)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let history = root.appending(path: "History"), saved = root.appending(path: "Saved")
+        let source = root.appending(path: "clip.mp4"), snapshot = root.appending(path: "BeforeMove")
+        let movie = Data([3, 4])
+        try movie.write(to: source)
+        let store = HistoryStore(directory: history) { bytes, record in
+            // Exiting at this write must leave the only movie at its source.
+            let manager = FileManager.default
+            #expect(try Data(contentsOf: source) == movie)
+            #expect(!manager.fileExists(atPath: record.deletingPathExtension().path()))
+            try bytes.write(to: record, options: .atomic)
+            try manager.copyItem(at: history, to: snapshot)
+        }
+        let moved = try store.add(
+            movingFileAt: source, name: "Replay", kind: .recording, pixelWidth: 640, pixelHeight: 480, appName: "Video",
+            duration: 15, pixelsPerPoint: 2, orSavingInto: saved
+        )
+        guard case .history(let item) = moved else { Issue.record("Expected a saved replay"); return }
+
+        // A restart before the move shows no phantom movie. The prepared record is exactly the one
+        // needed to find the movie after the move, without any further publication.
+        let pending = HistoryStore(directory: snapshot)
+        #expect(pending.items().isEmpty)
+        let prepared = try #require(pending.item(fileName: item.fileName))
+        #expect(prepared.id == item.id)
+        let reopened = HistoryStore(directory: history)
+        #expect(reopened.items() == [prepared])
+        #expect(try Data(contentsOf: reopened.fileURL(for: prepared)) == movie)
+        #expect(!manager.fileExists(atPath: source.path()))
+        #expect(pending.removeExpired(retention: .never) == 0)
+        #expect(try manager.contentsOfDirectory(atPath: snapshot.path()).isEmpty)
+    }
+
+    @Test func aFailedReplayMoveDropsItsRecordAndKeepsBothFiles() throws {
+        let manager = FileManager.default
+        let root = URL.temporaryDirectory.appending(path: "Replay-\(UUID())", directoryHint: .isDirectory)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let history = root.appending(path: "History"), saved = root.appending(path: "Saved")
+        let source = root.appending(path: "clip.mp4")
+        try Data([1]).write(to: source)
+        let store = HistoryStore(directory: history) { bytes, record in
+            try bytes.write(to: record, options: .atomic)
+            // Another writer acquired the movie path after the initial name check.
+            try Data([9]).write(to: record.deletingPathExtension(), options: .withoutOverwriting)
+        }
+        let moved = try store.add(
+            movingFileAt: source, name: "Replay", kind: .recording, pixelWidth: 1, pixelHeight: 1, appName: nil,
+            duration: 15, pixelsPerPoint: 2, orSavingInto: saved
+        )
+        let fallback = saved.appending(path: "Replay.mp4")
+        #expect(moved == .folder(fallback))
+        #expect(try Data(contentsOf: fallback) == Data([1]))
+        #expect(try Data(contentsOf: history.appending(path: "Replay.mp4")) == Data([9]))
+        #expect(try manager.contentsOfDirectory(atPath: history.path()) == ["Replay.mp4"])
+        #expect(HistoryStore(directory: history).items().isEmpty)
     }
 
     @Test func copyingAndMovingSkipANameAlreadyClaimedByAnotherCapture() async throws {
@@ -238,9 +294,12 @@ struct HistoryStoreTests {
 
         let item = try await store.add(copyOf: source)
         #expect(item.pixelWidth == 2 && item.pixelHeight == 4)
-        let marked = try store.replaceImage(of: item, with: Data([2]), pixelWidth: 2, pixelHeight: 4, annotations: Data("{}".utf8))
+        let marked = try store.replaceImage(of: item, with: Data([2]), pixelWidth: 9, pixelHeight: 7, annotations: Data("{}".utf8))
+        #expect(marked.pixelWidth == 9 && marked.pixelHeight == 7)
         let restored = try store.restoreOriginal(of: marked)
         #expect(restored.pixelWidth == 2 && restored.pixelHeight == 4)
+        let saved = try #require(makeStore(store.directory).item(id: item.id))
+        #expect(saved.pixelWidth == 2 && saved.pixelHeight == 4)
     }
 
     @Test func aFileThatIsNoPictureIsNotCopied() async throws {
@@ -259,6 +318,7 @@ struct HistoryStoreTests {
         let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
         store.delete(item)
         #expect(store.items().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false)).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: store.fileURL(for: item).path(percentEncoded: false)))
     }
 
@@ -505,7 +565,8 @@ struct HistoryStoreTests {
         #expect(store.items().isEmpty)
         #expect(!store.hasStudioProject(item))
         #expect(!FileManager.default.fileExists(atPath: store.fileURL(for: item).path(percentEncoded: false)))
-        #expect(trashed.count == 2)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false)).isEmpty)
+        try #require(trashed.count == 2)
         let trashedFile = trashed[0]
         let trashedStudio = trashed[1]
         #expect(trashedFile.lastPathComponent == item.fileName)
@@ -594,14 +655,6 @@ struct HistoryStoreTests {
         let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 10, pixelHeight: 10, appName: nil)
         let marked = try store.replaceImage(of: item, with: Data([2]), pixelWidth: 10, pixelHeight: 10, annotations: Data([9]))
         #expect(marked.pixelsPerPoint == nil && store.item(id: item.id)?.pixelsPerPoint == nil)
-    }
-
-    @Test func aRecordFromBeforeTheseFieldsExistedStillReads() throws {
-        let store = makeStore()
-        defer { try? FileManager.default.removeItem(at: store.directory) }
-        let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 4, pixelHeight: 4, appName: nil)
-        let read = try #require(store.item(id: item.id))
-        #expect(read.pixelsPerPoint == nil && read.windowTitle == nil && read.isTemplateNamed == nil)
     }
 
     @Test func aFilesRecordIsFoundByItsPath() throws {

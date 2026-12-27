@@ -158,11 +158,7 @@ struct ReplayInteractionTests {
         defer { panel.close() }
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(50))
-        func field(in view: NSView) -> ShortcutRecorderField? {
-            if let field = view as? ShortcutRecorderField { return field }
-            return view.subviews.lazy.compactMap { field(in: $0) }.first
-        }
-        let recorder = try #require(field(in: host))
+        let recorder = try #require(firstRecorder(in: host))
         recorder.conflictPolicy = .init(menuItem: .allow, systemShortcut: .allow)
         #expect(HotkeyCenter.assignedShortcut(for: name) == nil)
         #expect(panel.makeFirstResponder(recorder))
@@ -197,17 +193,37 @@ struct ReplayInteractionTests {
         #expect(model.phase == .off)
     }
 
-    @Test func nativeButtonsStartSaveAndStopWithoutOpeningSettings() async throws {
-        _ = NSApplication.shared
+    private func interactiveModel() -> ReplayOverlayModel {
         let model = ReplayOverlayModel()
         model.duration = .minutes5
-        var saves: [TimeInterval?] = []
-        model.onSetEnabled = { enabled in
+        model.onSetEnabled = { [weak model] enabled in
+            guard let model else { return }
             model.isEnabled = enabled
             model.isRunning = enabled
             model.hasVideo = enabled
             model.bufferedSeconds = enabled ? 83 : 0
         }
+        return model
+    }
+
+    @Test func replayPowerCallbackDoesNotKeepItsModelAlive() throws {
+        weak var observed: ReplayOverlayModel?
+        let setEnabled: (Bool) -> Void
+        do {
+            let model = interactiveModel()
+            observed = model
+            setEnabled = try #require(model.onSetEnabled)
+            setEnabled(true)
+            #expect(model.phase == .ready)
+        }
+        #expect(observed == nil)
+        setEnabled(false)
+    }
+
+    @Test func nativeButtonsStartSaveAndStopWithoutOpeningSettings() async throws {
+        _ = NSApplication.shared
+        let model = interactiveModel()
+        var saves: [TimeInterval?] = []
         model.onSave = { saves.append($0) }
         var dismissals = 0
         model.onDismiss = { dismissals += 1 }

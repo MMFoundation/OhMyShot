@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// What DeepL says of a key's account (`CloudReader.deepLUsage`): the characters translated this billing period, and
 /// the most it allows.
@@ -35,17 +34,11 @@ extension CloudReader {
         var body: [String: Any] = ["text": batch.map(\.text), "target_lang": Self.deepLTarget(target), "preserve_formatting": true]
         if let source { body["source_lang"] = Self.deepLSource(source) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        let data = try await deepLAnswer(to: request, origin: model.origin)
-        guard let answer = try? JSONDecoder().decode(DeepLTranslations.self, from: data), answer.translations.count == batch.count else {
+        let data = try await bufferedAnswer(to: request, origin: model.origin, traceDeepL: true)
+        guard let answer = try? JSONDecoder().decode(DeepLTranslations.self, from: data) else {
             throw CloudReadingError.unexpectedAnswer
         }
-        var translations: [Int: String] = [:]
-        for (item, translation) in zip(batch, answer.translations) {
-            let text = translation.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { translations[item.index] = text }
-        }
-        guard !translations.isEmpty || batch.isEmpty else { throw CloudReadingError.noTranslation }
-        return translations
+        return try CloudTranslation.ordered(answer.translations.map(\.text), for: batch)
     }
 
     /// Checks that DeepL takes `model`'s key, and what its account has used, with `/v2/usage`, which counts no
@@ -57,7 +50,7 @@ extension CloudReader {
         guard let key else { throw CloudReadingError.keyMissing }
         do {
             let request = Self.deepLRequest(to: endpoint.deletingLastPathComponent().appending(path: "usage"), key: key)
-            let data = try await deepLAnswer(to: request, origin: model.origin)
+            let data = try await bufferedAnswer(to: request, origin: model.origin, traceDeepL: true)
             guard let usage = try? JSONDecoder().decode(DeepLUsage.self, from: data) else { throw CloudReadingError.unexpectedAnswer }
             return usage
         } catch {
@@ -69,21 +62,6 @@ extension CloudReader {
         var request = URLRequest(url: url)
         request.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
         return request
-    }
-
-    /// The body of DeepL's answer to `request`. Holds a lease and a session of its own until it is in, as
-    /// `streamedAnswer` does.
-    private func deepLAnswer(to request: URLRequest, origin: String?) async throws -> Data {
-        let lease = resources.acquire(.cloudReading)
-        defer { lease.end() }
-        let session = URLSession(configuration: makeConfiguration())
-        defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request, delegate: CloudRedirect(origin: origin))
-        guard let http = response as? HTTPURLResponse else { throw CloudReadingError.unexpectedAnswer }
-        guard !(200..<300).contains(http.statusCode) else { return data }
-        // `failure` logs the error itself; the trace beside it names the request in DeepL's own logs, for a support ticket.
-        Log.cloud.notice("DeepL answered \(http.statusCode, privacy: .public), trace \(http.value(forHTTPHeaderField: "X-Trace-ID") ?? "none", privacy: .public)")
-        throw CloudReadingError.from(status: http.statusCode, body: data)
     }
 
     /// The language DeepL is asked for by `target`, as translation targets are stored ("ja", "zh-Hans"): the same, in

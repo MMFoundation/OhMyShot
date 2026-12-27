@@ -26,9 +26,14 @@ extension OverlayView {
         }
         if supportsKeyboardFraming { help = keyboardFramingHelp(after: help) }
         if selfTimerDelay != nil, !isDraggingSelection {
-            help = Sentences.joined(help, String(localized: "Press D or 1–5 to change the Self-Timer delay for this capture.", bundle: .module))
+            let count = selfTimerBar.availableDelays.count
+            let delayKeys = isAllInOne
+                ? String(localized: "Press 1–\(count) to change the Self-Timer delay for this capture.", bundle: .module)
+                : String(localized: "Press D or 1–\(count) to change the Self-Timer delay for this capture.", bundle: .module)
+            help = Sentences.joined(help, delayKeys)
         }
         setAccessibilityHelp(help)
+        if showsKeys, !isResetting, !isAnnotating { layoutKeys(help) }
         refreshShortcuts()
     }
 
@@ -54,15 +59,13 @@ extension OverlayView {
         return rows + [.explainKeys, .cancel]
     }
 
-    /// Choosing a window, as its help says: Tab through the windows and Return to take one, Shift-clicks for several where
-    /// the purpose takes them, the wheel into a window's parts where a picture is taken, Space for an area, and W for the
-    /// window chooser where it opens (All-In-One's Window chip names its W).
+    /// All-In-One's Window chip already names its W.
     private var windowRows: [ShortcutPanel.Row] {
         var rows: [ShortcutPanel.Row] = []
         if canCycleWindow { rows.append(ShortcutPanel.Row(key: KeyCap.tab, label: Self.nextWindow)) }
-        rows.append(ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Choose the window", bundle: .module)))
-        if purpose.choosesSeveralWindows, !selectsLiveTranslation { rows.append(Self.addWindowsRow) }
-        if purpose.takesPicture, selectedWindows.isEmpty {
+        rows.append(confirmWindowRow)
+        if canAddWindows { rows.append(Self.addWindowsRow) }
+        if canPickWindowElement {
             rows.append(ShortcutPanel.Row(key: KeyCap.wheel, label: String(localized: "Part of the window", bundle: .module)))
         }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Choose an area", bundle: .module)))
@@ -103,10 +106,7 @@ extension OverlayView {
         }
     }
 
-    /// Dragging out an area, in Capture Area and the purposes like it and in All-In-One's Area only: Shift's shape and
-    /// Command's free edges while dragging, Tab's size where it opens, Space for a window (All-In-One's back to Auto), W,
-    /// L, and C where they work, and the arrows. All-In-One's modes name their letters on its bar; those Customize
-    /// Toolbar… leaves off keep them, and are listed.
+    /// Before the drag, including All-In-One's Area only.
     private var choosingRows: [ShortcutPanel.Row] {
         var rows: [ShortcutPanel.Row] = []
         if purpose != .text { rows.append(Self.keepShapeRow) }
@@ -120,22 +120,27 @@ extension OverlayView {
         return isAllInOne ? rows + modesLeftOutRows : rows
     }
 
-    /// All-In-One's Auto before an area: Space for an area alone, Tab through the windows and Return to take one,
-    /// Shift-clicks for several, L and C, and the arrows; the modes on its bar name their letters in their tags.
+    private var confirmWindowRow: ShortcutPanel.Row {
+        let label = selectedWindows.isEmpty
+            ? String(localized: "Choose the window", bundle: .module)
+            : String(localized: "Confirm selection", bundle: .module)
+        return ShortcutPanel.Row(key: KeyCap.returnKey, label: label)
+    }
+
     private var allInOneRows: [ShortcutPanel.Row] {
         var rows = [
             ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Area only", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.tab, label: Self.nextWindow),
-            ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Choose the window", bundle: .module)),
+            confirmWindowRow,
         ]
-        if purpose.choosesSeveralWindows { rows.append(Self.addWindowsRow) }
+        if canAddWindows { rows.append(Self.addWindowsRow) }
         if purpose.recallsLastArea { rows.append(Self.lastAreaRow) }
         if takesColorWithC { rows.append(ShortcutPanel.Row(key: "C", label: Self.copyColor)) }
         rows.append(Self.movePixelRow)
         return rows + modesLeftOutRows
     }
 
-    /// The letters of All-In-One's modes Customize Toolbar… leaves off the bar, which keep them.
+    /// The bar tags visible modes with their letters. Modes omitted in Customize Toolbar… keep their keys.
     private var modesLeftOutRows: [ShortcutPanel.Row] {
         toolbar.modesLeftOut.compactMap { mode in
             mode.choice.key.map { ShortcutPanel.Row(key: $0.uppercased(), label: mode.title) }
@@ -165,8 +170,7 @@ extension OverlayView {
         ]
     }
 
-    /// Once the keyboard's frame has its first corner: the arrows on the other, Return to confirm, and in Measure
-    /// Option-Return to keep the box as drawn.
+    /// Once the keyboard's frame has its first corner.
     private var keyboardFramingRows: [ShortcutPanel.Row] {
         let confirm = ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Confirm", bundle: .module))
         guard purpose == .measure else { return [Self.moveCornerRow, confirm, .cancel] }
@@ -208,6 +212,9 @@ extension OverlayView {
 
     private var selectionHelp: String {
         if mode == .window {
+            if !selectedWindows.isEmpty {
+                return String(localized: "Click or press Return to confirm the selection. Shift-click to add or remove a window. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
+            }
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
         var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
@@ -250,6 +257,13 @@ extension OverlayView {
     /// Shows `help`'s keys a sentence a line in a reading capsule near this display's edge (`keysFrame`), over everything
     /// the overlay shows, in the shortcut panel's place; it is part of the overlay, so it is never in a capture.
     func showKeys(_ help: String) {
+        guard !help.isEmpty else { return }
+        layoutKeys(help)
+        refreshShortcuts()
+        VoiceOver.announce(help, from: self)
+    }
+
+    private func layoutKeys(_ help: String) {
         let lines = Sentences.split(help)
         guard !lines.isEmpty else { return }
         let mouse = NSEvent.mouseLocation
@@ -263,8 +277,6 @@ extension OverlayView {
             )
             keyList.layer.isHidden = false
         }
-        refreshShortcuts()
-        VoiceOver.announce(help, from: self)
     }
 
     func handlesKeyHelp(_ event: NSEvent) -> Bool {
@@ -378,11 +390,11 @@ extension OverlayView {
         let listsKeys = listsShortcuts
         if mode == .window, listsKeys { return nil }
         if mode == .window {
-            if selectsLiveTranslation { return String(localized: "Tab Cycle", bundle: .module) }
-            if purpose.takesPicture && purpose.choosesSeveralWindows {
+            if !canAddWindows { return String(localized: "Tab Cycle", bundle: .module) }
+            if canPickWindowElement {
                 return String(localized: "Scroll Element · Tab Cycle · ⇧ Click Multi-select", bundle: .module)
             }
-            return purpose.choosesSeveralWindows ? String(localized: "Tab Cycle · ⇧ Click Multi-select", bundle: .module) : String(localized: "Tab Cycle", bundle: .module)
+            return String(localized: "Tab Cycle · ⇧ Click Multi-select", bundle: .module)
         }
         if purpose == .color { return listsKeys ? nil : String(localized: "⌥ Click for details · Tab Format", bundle: .module) }
         if selectsLiveTranslation, selection.rect == nil { return Self.liveTranslationHelp }

@@ -5,24 +5,19 @@ import Testing
 
 @MainActor
 struct AnnotationSessionTests {
+    private let scratch = ScratchDefaults()
+
     private func makeSession() -> AnnotationSession {
-        let session = AnnotationSession(image: makeBase(), scale: 2)
+        let session = AnnotationSession(image: makeBase(), scale: 2, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
         return session
-    }
-
-    /// Commits `change` as one undo group, as an event would.
-    private func step(_ session: AnnotationSession, _ change: () -> Void) {
-        session.undoManager.beginUndoGrouping()
-        change()
-        session.undoManager.endUndoGrouping()
     }
 
     private func rectangle(at x: CGFloat) -> Annotation {
         Annotation(shape: .rectangle(Box(rect: CGRect(x: x, y: 10, width: 20, height: 20))), style: Style())
     }
 
-    @Test func changesUndoAndRedoWithTheirSelection() {
+    private func selectedRectangle() -> (AnnotationSession, Annotation) {
         let session = makeSession()
         let mark = rectangle(at: 10)
         step(session) {
@@ -30,6 +25,11 @@ struct AnnotationSessionTests {
             document.items.append(mark)
             session.commit(document, selecting: [mark.id], actionName: "Add Rectangle")
         }
+        return (session, mark)
+    }
+
+    @Test func changesUndoAndRedoWithTheirSelection() {
+        let (session, mark) = selectedRectangle()
         #expect(session.selection == [mark.id])
         #expect(session.undoManager.undoActionName == "Add Rectangle")
         session.undoManager.undo()
@@ -48,15 +48,19 @@ struct AnnotationSessionTests {
             document.items.append(mark)
             session.commit(document, actionName: "Add Rectangle")
         }
+        var histories = 0
+        session.observe { event in if event == .history { histories += 1 } }
         step(session) {
             session.beginLiveChange()
             for offset in stride(from: 1, through: 30, by: 1) {
                 var document = session.document
                 document.items[0] = mark.translated(by: CGSize(width: CGFloat(offset), height: 0))
                 session.updateLive(document)
+                #expect(histories == 0)
             }
             session.endLiveChange(actionName: "Move")
         }
+        #expect(histories == 1)
         #expect(session.document.items[0].bounds(scale: 2).minX > mark.bounds(scale: 2).minX + 29)
         session.undoManager.undo()
         #expect(session.document.items == [mark])
@@ -74,13 +78,7 @@ struct AnnotationSessionTests {
     }
 
     @Test func styleChangesApplyToTheSelectionAndTheNextMark() {
-        let session = makeSession()
-        let mark = rectangle(at: 10)
-        step(session) {
-            var document = session.document
-            document.items.append(mark)
-            session.commit(document, selecting: [mark.id], actionName: "Add Rectangle")
-        }
+        let (session, _) = selectedRectangle()
         step(session) {
             session.changeSettings("Color") { $0.color = .blue }
         }
@@ -112,13 +110,7 @@ struct AnnotationSessionTests {
     }
 
     @Test func nudgesMoveByPointsOfTheCapturedScreen() {
-        let session = makeSession()
-        let mark = rectangle(at: 10)
-        step(session) {
-            var document = session.document
-            document.items.append(mark)
-            session.commit(document, selecting: [mark.id], actionName: "Add Rectangle")
-        }
+        let (session, mark) = selectedRectangle()
         step(session) { session.nudgeSelection(by: CGSize(width: 10, height: 0)) }
         // 10 points at 2× is 20 pixels.
         #expect(session.document.items[0].bounds(scale: 2).minX - mark.bounds(scale: 2).minX == 20)

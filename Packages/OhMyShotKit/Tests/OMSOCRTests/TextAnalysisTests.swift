@@ -71,6 +71,15 @@ struct TextDetectorTests {
         let items = TextDetector.items(in: "Meeting on October 9, 2026 at 3 PM")
         #expect(items.contains { $0.kind == .date && $0.date != nil })
     }
+
+    @Test func mapsReceivesTheWholeAddressAsOneQueryItem() throws {
+        let address = "123 Main & Elm Street, Apt #5, New York, NY 10001"
+        let url = try #require(TextDetector.mapsURL(for: address))
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(components.scheme == "maps")
+        #expect(components.queryItems == [URLQueryItem(name: "q", value: address)])
+        #expect(components.fragment == nil)
+    }
 }
 
 struct TableFillTests {
@@ -115,6 +124,7 @@ struct TableFillTests {
 
 /// The codes a selection's chips look for: found in one pass, boxes in the picture's pixels from the top left, even
 /// with the selection drawn tight around the code.
+@Suite(.serialized)
 struct SelectionCodeTests {
     private func qr(_ message: String, side: CGFloat) throws -> CGImage {
         let filter = try #require(CIFilter(name: "CIQRCodeGenerator"))

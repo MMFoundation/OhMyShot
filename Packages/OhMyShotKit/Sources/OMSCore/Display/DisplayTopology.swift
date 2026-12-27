@@ -28,6 +28,10 @@ public final class DisplayTopology {
         }
     }
 
+    isolated deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
     public func rebuild() {
         revision &+= 1
         let next = Self.currentLayout()

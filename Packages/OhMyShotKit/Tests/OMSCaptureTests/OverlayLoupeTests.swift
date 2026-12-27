@@ -14,12 +14,7 @@ struct OverlayLoupeTests {
         scale: Int = 2, origin: CGPoint = .zero, point: CGPoint = CGPoint(x: 400, y: 300)
     ) throws -> (display: DisplayInfo, frame: CapturedFrame, global: CGPoint) {
         let width = Int(size.width) * scale, height = Int(size.height) * scale
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let context = try OverlayPanelTestFixtures.filledContext(width: width, height: height)
         let x = Int((point.x * CGFloat(scale)).rounded(.down))
         let y = Int(((size.height - point.y) * CGFloat(scale)).rounded(.down))
         context.setFillColor(CGColor(srgbRed: 18.0 / 255, green: 52.0 / 255, blue: 86.0 / 255, alpha: 1))
@@ -332,6 +327,34 @@ struct OverlayLoupeTests {
             #expect(view.debugLoupeCenterColors.stroke.flatMap { ScreenColor($0) }?.hex == expected)
             #expect(view.debugLoupeCenterColors.outlineVisible == isPicker)
             #expect(view.color(at: point)?.hex == (index % 2 == 0 ? "#000000" : "#FFFFFF"))
+        }
+    }
+
+    @Test(arguments: [ColorFormat.hex, .displayP3])
+    func resizingAtScreenEdgesKeepsTheColorReadingVisible(format: ColorFormat) throws {
+        let fixture = try fixture(scale: 2)
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: .annotate, colorFormat: format)
+        view.show(fixture.frame, frozen: true)
+        for returningToSelection in [true, false] {
+            view.enterAnnotation()
+            for point in [CGPoint(x: 400, y: 0.25), CGPoint(x: 0.25, y: 300), CGPoint(x: 799.75, y: 300)] {
+                view.showEdgeLoupe(at: point)
+                let reading = try #require(view.debugPointerLayers.colorReading)
+                let lens = try #require(view.debugPointerLayers.loupe)
+                #expect(view.bounds.insetBy(dx: 6, dy: 6).contains(reading))
+                #expect(!reading.intersects(lens))
+                #expect(view.debugLensRaised)
+            }
+            if returningToSelection {
+                view.leaveAnnotation(mode: .area, windows: [], showsToolbar: false, pointer: fixture.global)
+                #expect(view.isFrozen)
+            } else {
+                view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false)
+                #expect(!view.isFrozen)
+            }
+            #expect(!view.debugLensRaised && view.debugEdgeLayersShow.border && view.debugEdgeLayersShow.snapped)
         }
     }
 

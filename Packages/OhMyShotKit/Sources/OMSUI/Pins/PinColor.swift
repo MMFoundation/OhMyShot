@@ -93,7 +93,6 @@ public struct PinColor {
     /// surrounding space allowed. A bare number is not a color.
     public static func parse(_ text: String) -> PinColor? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
         if trimmed.hasPrefix("#") { return parseHex(String(trimmed.dropFirst())) }
         let lowered = trimmed.lowercased()
         guard lowered.hasSuffix(")") else { return nil }
@@ -121,8 +120,7 @@ public struct PinColor {
     }
 
     private static func parseRGB(_ inside: Substring) -> PinColor? {
-        let parts = tokenize(inside)
-        guard parts.count == 3 || parts.count == 4 else { return nil }
+        guard let parts = components(inside, allowsCommas: true) else { return nil }
         var channels: [Double] = []
         for part in parts.prefix(3) {
             if part.hasSuffix("%"), let percent = Double(part.dropLast()), (0...100).contains(percent) {
@@ -138,9 +136,7 @@ public struct PinColor {
     }
 
     private static func parseHSL(_ inside: Substring) -> PinColor? {
-        let parts = tokenize(inside)
-        guard parts.count == 3 || parts.count == 4 else { return nil }
-        guard let hue = parseAngle(parts[0]),
+        guard let parts = components(inside, allowsCommas: true), let hue = parseAngle(parts[0]),
               parts[1].hasSuffix("%"), let satPct = Double(parts[1].dropLast()), (0...100).contains(satPct),
               parts[2].hasSuffix("%"), let lightPct = Double(parts[2].dropLast()), (0...100).contains(lightPct)
         else { return nil }
@@ -164,18 +160,7 @@ public struct PinColor {
     }
 
     private static func parseOKLCH(_ inside: Substring) -> PinColor? {
-        let parts = tokenize(inside)
-        guard parts.count == 3 || parts.count == 4 else { return nil }
-        let lightness: Double
-        if parts[0] == "none" {
-            lightness = 0
-        } else if parts[0].hasSuffix("%"), let pct = Double(parts[0].dropLast()), (0...100).contains(pct) {
-            lightness = pct / 100
-        } else if let value = Double(parts[0]), (0...1).contains(value) {
-            lightness = value
-        } else {
-            return nil
-        }
+        guard let parts = components(inside), let lightness = unitChannel(parts[0]) else { return nil }
         let chroma: Double
         if parts[1] == "none" {
             chroma = 0
@@ -219,31 +204,38 @@ public struct PinColor {
     }
 
     private static func parseColorFunction(_ inside: Substring) -> PinColor? {
-        let parts = tokenize(inside)
-        guard parts.count == 4 || parts.count == 5, parts[0] == "display-p3" else { return nil }
-        var channels: [Double] = []
-        for part in parts[1...3] {
-            if part == "none" {
-                channels.append(0)
-            } else if part.hasSuffix("%"), let pct = Double(part.dropLast()), (0...100).contains(pct) {
-                channels.append(pct / 100)
-            } else if let value = Double(part), (0...1).contains(value) {
-                channels.append(value)
-            } else {
-                return nil
-            }
-        }
-        guard let alpha = parts.count == 5 ? parseAlpha(parts[4]) : 1.0,
+        guard let parts = components(inside, count: 4), parts[0] == "display-p3",
+              let red = unitChannel(parts[1]), let green = unitChannel(parts[2]), let blue = unitChannel(parts[3]),
+              let alpha = parts.count == 5 ? parseAlpha(parts[4]) : 1.0,
               let space = CGColorSpace(name: CGColorSpace.displayP3),
-              let p3 = CGColor(colorSpace: space, components: [channels[0], channels[1], channels[2], alpha])
+              let p3 = CGColor(colorSpace: space, components: [red, green, blue, alpha])
         else { return nil }
         return PinColor(p3)
     }
 
-    private static func tokenize(_ inside: Substring) -> [String] {
-        inside
-            .split(whereSeparator: { $0 == "," || $0 == "/" || $0.isWhitespace })
-            .map(String.init)
+    /// Legacy RGB and HSL use commas throughout. The space-separated syntax allows one slash before alpha only.
+    private static func components(_ inside: Substring, count: Int = 3, allowsCommas: Bool = false) -> [String]? {
+        if inside.contains(",") {
+            guard allowsCommas, !inside.contains("/") else { return nil }
+            let fields = inside.split(separator: ",", maxSplits: count + 1, omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard fields.count == count || fields.count == count + 1, !fields.contains("") else { return nil }
+            return fields
+        }
+        let sections = inside.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+        guard sections.count <= 2, let channels = sections.first else { return nil }
+        var fields = channels.split(maxSplits: count, whereSeparator: \.isWhitespace).map(String.init)
+        guard fields.count == count else { return nil }
+        if sections.count == 2 {
+            let alpha = sections[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !alpha.isEmpty else { return nil }
+            fields.append(alpha)
+        }
+        return fields
+    }
+
+    private static func unitChannel(_ raw: String) -> Double? {
+        raw == "none" ? 0 : parseAlpha(raw)
     }
 
     private static func parseAlpha(_ raw: String) -> Double? {
@@ -285,7 +277,7 @@ public struct PinColor {
 
     private static func alphaString(_ alpha: Double) -> String {
         let opacity = (alpha * 100).rounded() / 100
-        return opacity.formatted(.number.precision(.fractionLength(0...2)))
+        return opacity.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...2)))
     }
 
     private static func unit(_ value: Double) -> Double {

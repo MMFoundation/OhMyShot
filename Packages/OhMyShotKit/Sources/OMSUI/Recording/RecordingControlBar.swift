@@ -78,15 +78,7 @@ public final class RecordingControlBar {
         let panel = ControlBarPanel(frame: frame.insetBy(dx: -Self.shadowRoom, dy: -Self.shadowRoom))
         view.frame = CGRect(origin: .zero, size: panel.frame.size)
         panel.contentView = view
-        panel.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
-        panel.orderFrontRegardless()
-        if panel.alphaValue < 1 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Theme.Motion.fade
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-        }
+        panel.showWithFade()
         self.panel = panel
         bar = view
         lease = ActiveResources.shared.acquire(.window)
@@ -177,19 +169,7 @@ public final class RecordingControlBar {
         if let microphoneLevel { view.updateMicrophone(level: microphoneLevel) }
         if microphoneStalled { view.updateMicrophone(stalled: true) }
         let size = view.fittingSize
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: size.width + shadowRoom * 2, height: size.height + shadowRoom * 2),
-            styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-        if let screen = NSScreen.screens.first {
-            window.setFrameOrigin(CGPoint(x: screen.frame.midX - window.frame.width / 2, y: screen.frame.midY - window.frame.height / 2))
-        }
+        let window = debugToolbarRenderWindow(size: size, margin: shadowRoom, dark: dark)
         view.frame = CGRect(origin: .zero, size: window.frame.size)
         window.contentView = view
         window.orderFront(nil)
@@ -233,6 +213,17 @@ final class ControlBarPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    func showWithFade() {
+        alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
+        orderFrontRegardless()
+        guard alphaValue < 1 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Theme.Motion.fade
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
 }
 
 /// The capsule: a red dot and the time in the reading face, the microphone's meter when it is recorded (a
@@ -242,7 +233,7 @@ final class ControlBarPanel: NSPanel {
 final class ControlBarView: NSView {
     private let actions: RecordingControlBar.Actions
     private var container = NSView()
-    private var displayOptions: (any NSObjectProtocol)?
+    private let displayOptions = DisplayOptionsObserver()
     private let backing = NSView()
     /// The capsule's hairline, drawn inside the backing as the countdown disc's rim is.
     private let rim = CAShapeLayer()
@@ -253,8 +244,6 @@ final class ControlBarView: NSView {
     private let time = NSTextField(labelWithString: "0:00")
     /// Live file-size readout shown beside the time when a target file size is set (e.g. "4.2 / 10 MB").
     private let sizeLabel = NSTextField(labelWithString: "")
-    private var lastFileBytes = 0
-    private var lastTargetBytes = 0
     /// The microphone chip: shows the live meter, a slashed icon when muted, or a warning when stalled/denied.
     private let meter = MicrophoneChip()
     private let showsMicrophone: Bool
@@ -270,9 +259,9 @@ final class ControlBarView: NSView {
     private var denied = false
     private let drawButton: CardButton?
     private let pauseButton = CardButton(style: .barIcon, title: String(localized: "Pause", bundle: .module), symbolName: "pause.fill")
-    private let restartButton = CardButton(style: .barIcon, title: String(localized: "Restart", bundle: .module), symbolName: "arrow.counterclockwise")
-    private let deleteButton = CardButton(style: .barIcon, title: String(localized: "Delete", bundle: .module), symbolName: "trash")
-    private let stopButton = CardButton(style: .barIcon, title: String(localized: "Stop", bundle: .module), symbolName: "stop.fill")
+    private let restartButton = CardButton(style: .barIcon, title: String(localized: "Restart Recording", bundle: .module), symbolName: "arrow.counterclockwise")
+    private let deleteButton = CardButton(style: .barIcon, title: String(localized: "Delete Recording", bundle: .module), symbolName: "trash")
+    private let stopButton = CardButton(style: .barIcon, title: String(localized: "Stop Recording", bundle: .module), symbolName: "stop.fill")
     private var paused = false
     /// Delete or Restart pressed once: it waits `confirmTime` for a second press, its symbol red, and the time gives
     /// way to its question. The button's own title is kept to put back.
@@ -343,6 +332,8 @@ final class ControlBarView: NSView {
         if let drawButton {
             drawButton.target = self
             drawButton.action = #selector(drawClicked)
+            drawButton.setAccessibilityRole(.checkBox)
+            updateDrawing(false)
             stack.addArrangedSubview(drawButton)
         }
         for (button, action) in [(pauseButton, #selector(pauseClicked)), (restartButton, #selector(restartClicked)), (deleteButton, #selector(deleteClicked)), (stopButton, #selector(stopClicked))] {
@@ -351,9 +342,6 @@ final class ControlBarView: NSView {
             stack.addArrangedSubview(button)
         }
         stopButton.symbolTint = .systemRed
-        stopButton.title = String(localized: "Stop Recording", bundle: .module)
-        restartButton.title = String(localized: "Restart Recording", bundle: .module)
-        deleteButton.title = String(localized: "Delete Recording", bundle: .module)
 
         backing.wantsLayer = true
         backing.addSubview(stack)
@@ -380,29 +368,10 @@ final class ControlBarView: NSView {
         return NSSize(width: width, height: Self.height)
     }
 
-    /// The capsule's own rectangle, centered in the room left for its shadow.
-    private var capsuleRect: CGRect {
-        let size = fittingSize
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    }
-
     override func layout() {
         super.layout()
-        let capsule = capsuleRect
-        let radius = capsule.height / 2
-        container.frame = capsule
-        GlassSurface.layout(container: container, cornerRadius: radius)
-        backing.frame = container.bounds
-        backing.layer?.cornerRadius = radius
-        stack.frame = backing.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rim.frame = backing.bounds
-        let inset = rim.lineWidth / 2
-        rim.path = CGPath(roundedRect: backing.bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil)
-        CATransaction.commit()
-        layer?.shadowPath = CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil)
         applyAppearance()
+        layoutToolbarCapsule(container: container, backing: backing, stack: stack, rim: rim)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -413,35 +382,16 @@ final class ControlBarView: NSView {
     /// Glass, or a solid capsule with Reduce Transparency; swapped when the setting changes, as the bar stays up for the
     /// whole recording.
     private func installContainer() {
-        let wantsSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let isSolid = !GlassSurface.isGlass(container) && container.superview != nil
-        guard container.superview == nil || wantsSolid != isSolid else { return }
-        container.removeFromSuperview()
-        backing.removeFromSuperview()
-        container = GlassSurface.makeContainer(reduceTransparency: wantsSolid)
-        GlassSurface.attach(backing: backing, to: container)
-        addSubview(container, positioned: .below, relativeTo: nil)
-        needsLayout = true
+        installToolbarCapsule(container: &container, backing: backing)
     }
 
     /// Reduce Transparency and Increase Contrast switched during the recording take effect at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.installContainer()
-                self?.needsLayout = true
-            }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            self?.installContainer()
+            self?.needsLayout = true
         }
-    }
-
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -486,23 +436,20 @@ final class ControlBarView: NSView {
     }
 
     func updateDrawing(_ drawing: Bool) {
-        drawButton?.isSelected = drawing
+        guard let drawButton else { return }
+        let changed = drawButton.isSelected != drawing
+        drawButton.isSelected = drawing
+        drawButton.setAccessibilityValue(NSNumber(value: drawing))
+        if changed, drawButton.window != nil {
+            NSAccessibility.post(element: drawButton, notification: .valueChanged)
+        }
     }
 
     private func refreshMicrophoneDisplay() {
-        guard showsMicrophone else { return }
-        if denied {
-            let warning = String(localized: "Microphone access is off, so this recording has no microphone sound. Turn on OhMyShot in System Settings › Privacy & Security › Microphone.", bundle: .module)
-            meter.isSelected = false
-            meter.symbolTint = .systemOrange
-            meter.label = warning
-            meter.setAccessibilityElement(true)
-            meter.setAccessibilityRole(.image)
-            meter.setAccessibilityLabel(warning)
-            meter.setAccessibilityValue(nil)
-            meter.setSymbol("mic.slash")
-        } else if stalled {
-            let warning = String(localized: "The microphone stopped sending sound. It may have been disconnected.", bundle: .module)
+        if denied || stalled {
+            let warning = denied
+                ? String(localized: "Microphone access is off, so this recording has no microphone sound. Turn on OhMyShot in System Settings › Privacy & Security › Microphone.", bundle: .module)
+                : String(localized: "The microphone stopped sending sound. It may have been disconnected.", bundle: .module)
             meter.isSelected = false
             meter.symbolTint = .systemOrange
             meter.label = warning
@@ -538,16 +485,16 @@ final class ControlBarView: NSView {
     }
 
     func update(fileBytes: Int, targetBytes: Int?) {
-        let target = targetBytes ?? 0
-        lastFileBytes = max(0, fileBytes)
-        lastTargetBytes = max(0, target)
-        guard target > 0 else {
+        guard let target = targetBytes, target > 0 else {
             sizeLabel.isHidden = true
             sizeLabel.stringValue = ""
+            sizeLabel.toolTip = nil
+            updateAccessibilityValue()
             needsLayout = true
             return
         }
-        let currentText = RecordingSizeTarget.formatBytes(lastFileBytes)
+        let current = max(0, fileBytes)
+        let currentText = RecordingSizeTarget.formatBytes(current)
         let targetText = RecordingSizeTarget.formatBytes(target)
         let text = "\(currentText) / \(targetText)"
         if sizeLabel.stringValue != text {
@@ -555,7 +502,7 @@ final class ControlBarView: NSView {
             needsLayout = true
         }
         sizeLabel.isHidden = false
-        let fraction = Double(lastFileBytes) / Double(target)
+        let fraction = Double(current) / Double(target)
         if fraction >= 1.0 {
             sizeLabel.textColor = .systemRed
         } else if fraction >= 0.8 {
@@ -564,6 +511,7 @@ final class ControlBarView: NSView {
             sizeLabel.textColor = .secondaryLabelColor
         }
         sizeLabel.toolTip = String(localized: "Recording size: \(currentText) of \(targetText) target", bundle: .module)
+        updateAccessibilityValue()
     }
 
     func update(elapsed: Duration, paused: Bool) {
@@ -578,9 +526,15 @@ final class ControlBarView: NSView {
             pauseMark.isHidden = !paused
             applyAppearance()
         }
-        setAccessibilityValue(paused
-            ? String(localized: "Paused at \(text)", bundle: .module)
-            : String(localized: "Recording, \(text)", bundle: .module))
+        updateAccessibilityValue()
+    }
+
+    private func updateAccessibilityValue() {
+        let status = paused
+            ? String(localized: "Paused at \(shownTime)", bundle: .module)
+            : String(localized: "Recording, \(shownTime)", bundle: .module)
+        let value = [status, sizeLabel.toolTip].compactMap { $0 }.joined(separator: ", ")
+        if accessibilityValue() as? String != value { setAccessibilityValue(value) }
     }
 
     /// The dot is red while recording and gives way to a pause symbol while paused; the time steps back to secondary
@@ -597,17 +551,18 @@ final class ControlBarView: NSView {
             dot.layer?.backgroundColor = paused ? NSColor.clear.cgColor : NSColor.systemRed.cgColor
         }
         time.textColor = armed != nil ? .systemRed : paused ? .secondaryLabelColor : .labelColor
-        pulseTime(paused && armed == nil)
+        updateTimePulse(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     private static let pulseKey = "paused"
 
     /// While paused, the time fades to a third and back every 1.6 s, as a paused recorder's display blinks; never under
     /// Reduce Motion, nor while Delete or Restart asks its question in the time's place.
-    private func pulseTime(_ on: Bool) {
+    func updateTimePulse(reduceMotion: Bool) {
         guard let layer = time.layer else { return }
+        let on = paused && armed == nil && !reduceMotion
         let pulsing = layer.animation(forKey: Self.pulseKey) != nil
-        if on, !pulsing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if on, !pulsing {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1
             pulse.toValue = 0.35
@@ -771,18 +726,7 @@ private final class MicrophoneChip: NSControl {
     override func mouseDown(with event: NSEvent) {
         guard isInteractive else { return super.mouseDown(with: event) }
         HoverTag.shared.withdraw(from: self)
-        NSApp.preventWindowOrdering()
-        pressed = true
-        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let inside = bounds.contains(convert(next.locationInWindow, from: nil))
-            if next.type == .leftMouseUp {
-                pressed = false
-                if inside { sendAction(action, to: target) }
-                return
-            }
-            pressed = inside
-        }
-        pressed = false
+        trackButtonPress { pressed = $0 }
     }
 
     override func accessibilityPerformPress() -> Bool {

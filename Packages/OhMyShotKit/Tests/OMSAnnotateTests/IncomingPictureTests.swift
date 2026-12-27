@@ -118,6 +118,66 @@ struct IncomingPictureTests {
         }
     }
 
+    @Test func unreadableImageMetadataFallsBackOnlyWhenEveryFileFailedAndThereIsNoFinderIcon() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let valid = try pictureFile("Valid.png")
+        let empty = folder.appending(path: "Empty.png")
+        try Data().write(to: empty)
+        let beside = try encoded(width: 30, height: 20, as: .tiff)
+        withCopied([empty], tiff: beside) { board in
+            #expect(IncomingPicture.keep(from: board, in: store).map(\.pixelSize) == [CGSize(width: 30, height: 20)])
+        }
+        withCopied([empty, valid], tiff: beside) { board in
+            #expect(IncomingPicture.keep(from: board, in: store).map(\.pixelSize) == [CGSize(width: 6, height: 4)])
+        }
+        withCopied([empty], tiff: beside, icon: try encoded(width: 32, height: 32, as: .icns)) { board in
+            #expect(IncomingPicture.keep(from: board, in: store).isEmpty)
+        }
+    }
+
+    @Test func aRetinaTIFFPastesUprightAtTheSameSizeFromAFileAndFromData() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try #require(CGContext(
+            data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 40, y: 0, width: 40, height: 40))
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), [
+            kCGImagePropertyOrientation: 6, kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144
+        ] as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "Retina.tiff")
+        try (data as Data).write(to: file)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try #require(board.setData(data as Data, forType: .tiff))
+        let pasted = try #require(IncomingPicture.keep(from: board, in: store).first)
+        let imported = try #require(IncomingPicture.keep([file], in: store).first)
+        #expect(pasted.name.hasSuffix(".png") && imported.name.hasSuffix(".tiff"))
+        let scratch = ScratchDefaults()
+        let defaults = scratch.make()
+        let session = AnnotationSession(
+            image: try whiteCapture(), scale: 1, tool: .select, defaults: defaults, toolPreferences: EditorToolPreferences(defaults: defaults)
+        )
+        let canvas = AnnotationCanvasView(session: session)
+        for picture in [pasted, imported] {
+            #expect(picture.scale == 2 && picture.pixelSize == CGSize(width: 40, height: 80))
+            #expect(store.pixelSize(named: picture.name) == picture.pixelSize)
+            let upright = try #require(store.image(named: picture.name, fitting: 80, limit: 80))
+            try #require(upright.width == 40 && upright.height == 80)
+            let pixels = Pixels(upright)
+            #expect(pixels[20, 10].r > 240 && pixels[20, 70].b > 240)
+            canvas.place([picture], at: CGPoint(x: 100, y: 100))
+            #expect(session.selectedItems.first?.bounds(scale: 1) == CGRect(x: 90, y: 80, width: 20, height: 40))
+        }
+    }
+
     /// Picture data alone comes in, whatever its kind. TIFF, which pasteboards hold uncompressed (and make of any other
     /// picture data they are given), is never kept as TIFF.
     @Test func pictureDataAloneComesIn() throws {

@@ -50,6 +50,64 @@ struct WrittenTextTranslationTests {
         #expect(TranslationUnits.writtenMath(in: "$$E = mc^2$$") == .display)
     }
 
+    @Test func aPriceBeforeAFormulaDoesNotConsumeItsOpeningSign() async throws {
+        let text = "Price $5 with $x$"
+        let units = TranslationUnits.lines(of: text)
+        #expect(units.map(\.skip) == [nil])
+        #expect(units.map(\.hasMath) == [true])
+        let translator = Translator(host: nil, ownsSessions: false) { _, _ in .unsupported }
+        let outcome = try await translator.translate(units, to: hans, from: english, preferred: [english, hans]) { texts, source, _ in
+            #expect(texts == [0: text])
+            #expect(source == "en")
+            return [0: "价格 $5 和 $y$"]
+        }
+        #expect(outcome.translations == [0: "价格 $5 和 $x$"])
+        let mixed = OCRLine(text: #"Price \$5-$10 with $x + y$"#, box: .zero, confidence: 1, math: .inline)
+        #expect(TextAssembler.withoutMath(mixed) == #"Price \$5-$10 with  "#)
+        #expect(TranslationUnits.writtenMath(in: "$$a\n+ b$$") == .display)
+        #expect(TranslationUnits.writtenMath(in: "$ x $") == nil)
+    }
+
+    @Test func repeatedLinesKeepTheirOwnSkipReasonsAndMath() {
+        let read = [
+            TranslationUnit(lines: [0], text: "Open", box: .zero, skip: .code),
+            TranslationUnit(lines: [1], text: "Open", box: .zero, skip: .vertical),
+            TranslationUnit(lines: [2], text: "Use $x$", box: .zero, skip: .code),
+            TranslationUnit(lines: [3], text: "Use $x$", box: .zero, hasMath: true),
+        ]
+        let text = TranslationUnits.text(of: read).replacingOccurrences(of: "\n", with: "\n\n") + "\nOpen"
+        let units = TranslationUnits.lines(of: text, read: read)
+        #expect(units.map(\.lines) == [[0], [2], [4], [6], [7]])
+        #expect(units.map(\.skip) == [.code, nil, .code, nil, nil])
+        #expect(units.map(\.hasMath) == [false, false, false, true, false])
+        let outcome = Translator.Outcome(target: hans, translations: [1: "打开", 3: "使用 $x$"])
+        #expect(Translator.text(of: text, lines: units, outcome) == "Open\n\n打开\n\nUse $x$\n\n使用 $x$\nOpen")
+        let edited = TranslationUnits.lines(of: "5 GB\n\nOpen\nUpdated\nUse $x$", read: read)
+        #expect(edited.map(\.skip) == [.figures, nil, nil, nil])
+        #expect(edited.map(\.hasMath) == [false, false, false, true])
+    }
+
+    @Test func untranslatedAppTextAndTableRowsKeepExactCharacters() {
+        let box = CGRect(x: 0, y: 0, width: 300, height: 20)
+        let read = [
+            OCRLine(text: "这是一段中文", box: box, confidence: 1, wrapsToNextLine: false),
+            OCRLine(text: "This is the next paragraph.", box: box.offsetBy(dx: 0, dy: 50), confidence: 1),
+        ]
+        let app = AppTextLine(box: box, pieces: ["这是 一段中文"], app: "Notes")
+        let merged = AppTextMerge.merged(read, with: [app])
+        #expect(merged.taken == [0])
+        let units = TranslationUnits.group(merged.lines)
+        let outcome = Translator.Outcome(target: hans, translations: [1: "这是下一段。"], inTarget: [0])
+        let output = Translator.text(of: units, outcome)
+        #expect(output.text == "这是 一段中文\n这是下一段。")
+        #expect(output.translated == [(output.text as NSString).range(of: "这是下一段。")])
+
+        let row = OCRLine(text: "这是 一段中文\t第二 列", box: box, confidence: 1, isExact: true, isTableRow: true)
+        let table = TranslationUnits.group([row])
+        #expect(table.first?.skip == .table)
+        #expect(table.first?.text == row.text)
+    }
+
     @Test func aLineStillAsItWasReadIsToldAsItWasRead() {
         let read = [
             TranslationUnit(lines: [0], text: "SELECT name FROM users", box: .zero, skip: .code),
@@ -78,20 +136,7 @@ struct WrittenTextTranslationTests {
         #expect(outcome.translations.isEmpty)
     }
 
-    /// Records what the host is asked to translate from.
-    private final class Host: Sendable {
-        let sources = Mutex<[Locale.Language]>([])
-
-        var sessionHost: Translator.SessionHost {
-            Translator.SessionHost(
-                translate: { [self] texts, source, _ in
-                    sources.withLock { $0.append(source) }
-                    return Dictionary(uniqueKeysWithValues: texts.map { ($0.id, "〔\($0.text)〕") })
-                },
-                release: {}
-            )
-        }
-    }
+    private typealias Host = TranslatorSessionTests.Host
 
     @Test func aLanguageThePersonChoseIsTranslatedFromAsItIs() async throws {
         let host = Host()
@@ -101,7 +146,7 @@ struct WrittenTextTranslationTests {
         let outcome = try await translator.translate(units, to: hans, from: english, preferred: [english, hans])
         #expect(outcome.sources == [english])
         #expect(outcome.translations == [0: "〔Pain〕"])
-        #expect(host.sources.withLock { $0 } == [english])
+        #expect(host.asked.withLock { $0.map(\.source) } == [english])
     }
 
     @Test func textSaidToBeInTheTargetIsLeftAsItIs() async throws {
@@ -111,7 +156,7 @@ struct WrittenTextTranslationTests {
         let outcome = try await translator.translate(units, to: hans, from: hans, preferred: [english, hans])
         #expect(outcome.inTarget == [0])
         #expect(outcome.translations.isEmpty)
-        #expect(host.sources.withLock { $0.isEmpty })
+        #expect(host.asked.withLock { $0.isEmpty })
     }
 
     @Test func withACloudModelTheLanguageThePersonChoseCountsToo() async throws {

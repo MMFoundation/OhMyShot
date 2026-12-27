@@ -4,6 +4,22 @@ import OMSCore
 import OSLog
 import SwiftUI
 
+/// A failed request remains actionable until the requested status is reached, including through System Settings.
+struct LoginItemSetting {
+    private(set) var enabled = false
+    private(set) var failure: (requested: Bool, message: String)?
+
+    mutating func refresh(_ enabled: Bool) {
+        self.enabled = enabled
+        if failure?.requested == enabled { failure = nil }
+    }
+
+    mutating func failed(toEnable requested: Bool, message: String, actual: Bool) {
+        failure = (requested, message)
+        refresh(actual)
+    }
+}
+
 /// Settings › General: the app itself, the folder captures are saved to, and how long captures are kept.
 struct GeneralSettingsView: View {
     @Bindable var settings: SettingsStore
@@ -18,13 +34,21 @@ struct GeneralSettingsView: View {
     var launcherTiles: (() -> LauncherTileChoices)? = nil
     @Environment(SettingsSearchTarget.self) private var searchTarget: SettingsSearchTarget?
     @State private var customizesTiles = false
-    @State private var launchAtLogin = false
-    @State private var loadedLaunchAtLogin = false
-    @State private var loginItemError: String?
+    @State private var loginItem = LoginItemSetting()
     @State private var language = AppLanguage.chosen ?? ""
     @State private var confirmsReset = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+
+    private func changeLoginItem(_ enabled: Bool) {
+        do {
+            if enabled != LoginItem.isEnabled { try LoginItem.setEnabled(enabled) }
+            loginItem.refresh(enabled)
+        } catch {
+            Log.app.error("Launch at login couldn’t be turned \(enabled ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
+            loginItem.failed(toEnable: enabled, message: error.localizedDescription, actual: LoginItem.isEnabled)
+        }
+    }
 
     var body: some View {
         SettingsPane {
@@ -61,30 +85,14 @@ struct GeneralSettingsView: View {
             }
             SettingsRow(String(localized: "Startup", bundle: .module)) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle(isOn: $launchAtLogin) {
+                    Toggle(isOn: Binding(get: { loginItem.enabled }, set: { changeLoginItem($0) })) {
                         Text("Launch at login", bundle: .module)
                     }
-                    .task {
-                        guard !loadedLaunchAtLogin else { return }
-                        loadedLaunchAtLogin = true
-                        launchAtLogin = LoginItem.isEnabled
-                    }
+                    .onAppear { loginItem.refresh(LoginItem.isEnabled) }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                        guard loadedLaunchAtLogin else { return }
-                        launchAtLogin = LoginItem.isEnabled
+                        loginItem.refresh(LoginItem.isEnabled)
                     }
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        guard loadedLaunchAtLogin, enabled != LoginItem.isEnabled else { return }
-                        do {
-                            try LoginItem.setEnabled(enabled)
-                            loginItemError = nil
-                        } catch {
-                            Log.app.error("Launch at login couldn’t be turned \(enabled ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
-                            loginItemError = error.localizedDescription
-                            launchAtLogin = LoginItem.isEnabled
-                        }
-                    }
-                    if let loginItemError {
+                    if let loginItemError = loginItem.failure?.message {
                         // What went wrong in the app's words, the system's own reason on the pointer, and where to do it.
                         SettingsWarning(Text("Couldn’t change Launch at login. You can turn OhMyShot on or off in System Settings.", bundle: .module))
                             .help(loginItemError)
@@ -157,7 +165,7 @@ struct GeneralSettingsView: View {
 
             SaveFolderRow(settings: settings, help: [
                 HelpTopic(String(localized: "Save to", bundle: .module), Text("Screenshots, recordings, and text you save go to this folder.", bundle: .module)),
-                HelpTopic(String(localized: "Delete captures immediately", bundle: .module), Text("Captures you delete from a Quick Access card or Capture History are erased instead of going to the Trash, so they can’t be put back. Undo still brings one back for the few seconds before it goes. A copy a card saved goes with it.", bundle: .module)),
+                HelpTopic(String(localized: "Delete captures immediately", bundle: .module), Text("Permanently deletes captures. Quick Access allows Undo only if a delay is set. History allows Undo for one capture and asks for confirmation for a batch. Deleting from a card also removes its own unchanged saved copy.", bundle: .module)),
             ])
             SettingsRow(String(localized: "Deleting", bundle: .module)) {
                 Toggle(isOn: $settings.deletesCapturesImmediately) {

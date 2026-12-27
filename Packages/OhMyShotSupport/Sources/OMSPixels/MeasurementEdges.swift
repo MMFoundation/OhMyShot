@@ -71,7 +71,6 @@ public enum MeasurementEdges {
             let delta = step(cut, across, horizontal: horizontal)
             guard delta > 0 else { return 0 }
             if delta > threshold { return 2 }
-            guard threshold > 0 else { return 0 }
             let count = horizontal ? width : height
             let r = radius
             // Long faint edges count, but a sequence of equal gradient steps must remain one surface.
@@ -96,7 +95,7 @@ public enum MeasurementEdges {
             let score = softScore(cut, across, horizontal: horizontal)
             guard score > Double(threshold) else { return 0 }
             // Strong raw edges own their exact coordinates; broad probes must not ring before them.
-            for neighbor in max(1, cut - 2 * r)...min(count - 1, cut + 2 * r) {
+            for neighbor in (cut - 2 * r)...(cut + 2 * r) {
                 if step(neighbor, across, horizontal: horizontal) > threshold { return 0 }
             }
             guard score >= softScore(cut - 1, across, horizontal: horizontal),
@@ -134,7 +133,7 @@ public enum MeasurementEdges {
     private struct Contour {
         var left: Int
         var right: Int
-        var top: Int
+        let top: Int
         var bottom: Int
         var count = 0
         var strong = 0
@@ -204,7 +203,6 @@ public enum MeasurementEdges {
                 let flags = nodes[node], column = node % stride, row = node / stride
                 contour.left = min(contour.left, column)
                 contour.right = max(contour.right, column)
-                contour.top = min(contour.top, row)
                 contour.bottom = max(contour.bottom, row)
                 contour.count += 1
                 if flags & 16 != 0 { contour.strong += 1 }
@@ -239,8 +237,7 @@ public enum MeasurementEdges {
             contours.append(Contour(left: left, right: right, top: 0, bottom: boxHeight, open: true))
         }
         let outlines = contours.filter {
-            !$0.open && $0.width >= 8 * scale && $0.height >= 8 * scale &&
-                $0.strong >= ($0.width + $0.height) && $0.count >= ($0.width + $0.height)
+            !$0.open && $0.width >= 8 * scale && $0.height >= 8 * scale && $0.strong >= $0.width + $0.height
         }
         if threshold > 0, !outlines.isEmpty {
             contours.removeAll { contour in

@@ -46,7 +46,7 @@ public enum Relauncher {
     /// Gives up waiting after `timeout`, so a copy that hangs while quitting cannot block launch.
     public static func afterOtherInstancesExit(timeout: Duration = .seconds(5), _ body: @escaping () -> Void) {
         let waiter = InstanceWaiter(body: body)
-        guard waiter.othersAreRunning else {
+        guard Relauncher.otherInstancesAreRunning else {
             waiter.finish()
             return
         }
@@ -57,7 +57,7 @@ public enum Relauncher {
             queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                if !waiter.othersAreRunning { waiter.finish() }
+                if !Relauncher.otherInstancesAreRunning { waiter.finish() }
             }
         }
         Task {
@@ -74,10 +74,6 @@ private final class InstanceWaiter {
 
     init(body: @escaping () -> Void) {
         self.body = body
-    }
-
-    var othersAreRunning: Bool {
-        Relauncher.otherInstancesAreRunning
     }
 
     /// Runs the body once; later calls do nothing.

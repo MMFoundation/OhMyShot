@@ -18,12 +18,11 @@ struct StudioTimelineExpansionTests {
 
     private func makeDocument(
         duration: Double = 10,
-        telemetry: StudioTelemetry? = nil,
         project: StudioProject = StudioProject()
     ) throws -> (StudioDocument, URL, UndoManager) {
         let folder = try makeTempFolder()
         let source = folder.appending(path: "source.mp4")
-        let tel = telemetry ?? StudioTelemetry(
+        let telemetry = StudioTelemetry(
             width: 1600, height: 900, pixelsPerPoint: 2,
             samples: [
                 .init(time: 0, x: 200, y: 200, cursor: 0),
@@ -34,7 +33,7 @@ struct StudioTimelineExpansionTests {
         )
         let undo = UndoManager()
         let doc = StudioDocument(
-            source: source, telemetry: tel, project: project, duration: duration,
+            source: source, telemetry: telemetry, project: project, duration: duration,
             recordingSize: CGSize(width: 3200, height: 1800), folder: folder,
             hasBeenExported: false, background: { _, _ in nil }
         )
@@ -130,13 +129,18 @@ struct StudioTimelineExpansionTests {
         let sharpOut = sharpRenderer.image(source: source, at: 2.0)
         let softOut = softRenderer.image(source: source, at: 2.0)
 
-        let sharpCG = try #require(ciContext.createCGImage(sharpOut, from: CGRect(origin: .zero, size: sharpRenderer.layout.canvas)))
-        let softCG = try #require(ciContext.createCGImage(softOut, from: CGRect(origin: .zero, size: softRenderer.layout.canvas)))
+        let bounds = CGRect(origin: .zero, size: sharpRenderer.layout.canvas)
+        let sharpCG = try #require(ciContext.createCGImage(sharpOut, from: bounds, format: .RGBA8, colorSpace: nil))
+        let softCG = try #require(ciContext.createCGImage(softOut, from: bounds, format: .RGBA8, colorSpace: nil))
 
-        func horizontalEdgeEnergy(_ image: CGImage) -> Double {
-            guard let data = image.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return 0 }
+        func horizontalEdgeEnergy(_ image: CGImage) throws -> Double {
+            let data = try #require(image.dataProvider?.data)
+            defer { withExtendedLifetime(data) {} }
+            let ptr = try #require(CFDataGetBytePtr(data))
             let rowBytes = image.bytesPerRow
             let y = image.height / 2
+            try #require(image.width > 2 && image.bitsPerPixel == 32 && rowBytes >= image.width * 4)
+            try #require(CFDataGetLength(data) >= (y + 1) * rowBytes)
             var sum = 0.0
             for x in 1..<(image.width - 1) {
                 let a = Double(ptr[y * rowBytes + (x - 1) * 4])
@@ -146,8 +150,8 @@ struct StudioTimelineExpansionTests {
             return sum
         }
 
-        let sharpEnergy = horizontalEdgeEnergy(sharpCG)
-        let softEnergy = horizontalEdgeEnergy(softCG)
+        let sharpEnergy = try horizontalEdgeEnergy(sharpCG)
+        let softEnergy = try horizontalEdgeEnergy(softCG)
         #expect(sharpEnergy > softEnergy, "Sharp text zoom (\(sharpEnergy)) should preserve crisper edges than bilinear (\(softEnergy)) at 10×")
     }
 
@@ -189,43 +193,35 @@ struct StudioTimelineExpansionTests {
 
     @Test func splitMoveDuplicateDeleteAndTransitionsSupportSingleStepUndo() throws {
         let (doc, folder, undo) = try makeDocument(duration: 10)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        undo.groupsByEvent = false
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
 
+        undo.groupsByEvent = false
         #expect(!doc.isMultiClip)
-        undo.beginUndoGrouping()
-        let rightID = try #require(doc.splitAt(4.0))
-        undo.endUndoGrouping()
+        let rightID = try #require(undo.step { doc.splitAt(4.0) })
         #expect(doc.isMultiClip)
-        #expect(doc.project.clips.count == 2)
+        try #require(doc.project.clips.count == 2)
         #expect(abs(doc.project.clips[0].sourceEnd - 4.0) < 1e-6)
         #expect(abs(doc.project.clips[1].sourceStart - 4.0) < 1e-6)
 
         // Configure crossfade transition on second clip.
-        undo.beginUndoGrouping()
-        doc.updateClip(rightID, named: "Change Transition") {
-            $0.transitionIn = .crossfade
-            $0.transitionDuration = 0.5
+        undo.step {
+            doc.updateClip(rightID, named: "Change Transition") {
+                $0.transitionIn = .crossfade
+                $0.transitionDuration = 0.5
+            }
         }
-        undo.endUndoGrouping()
         let segments = StudioComposition.clipSegments(clips: doc.project.clips, primaryDuration: doc.duration)
-        #expect(segments.count == 2)
+        try #require(segments.count == 2)
         #expect(abs(segments[1].movieStart - 3.5) < 1e-6) // overlapped by 0.5 s crossfade
 
         // Move second clip before first, duplicate it, then delete the duplicate.
-        undo.beginUndoGrouping()
-        doc.moveClip(rightID, by: -1)
-        undo.endUndoGrouping()
-        #expect(doc.project.clips[0].id == rightID)
+        undo.step { doc.moveClip(rightID, by: -1) }
+        #expect(doc.project.clips.first?.id == rightID)
 
-        undo.beginUndoGrouping()
-        let dupID = try #require(doc.duplicateClip(rightID))
-        undo.endUndoGrouping()
+        let dupID = try #require(undo.step { doc.duplicateClip(rightID) })
         #expect(doc.project.clips.count == 3)
 
-        undo.beginUndoGrouping()
-        doc.deleteClip(dupID)
-        undo.endUndoGrouping()
+        undo.step { doc.deleteClip(dupID) }
         #expect(doc.project.clips.count == 2)
 
         // Undo steps cleanly unwind delete -> duplicate -> move -> transition -> split.
@@ -240,40 +236,35 @@ struct StudioTimelineExpansionTests {
         defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
         doc.compositionLoader = { _, _ in throw CancellationError() }
         undo.groupsByEvent = false
-        func step<T>(_ body: () -> T) -> T {
-            undo.beginUndoGrouping()
-            defer { undo.endUndoGrouping() }
-            return body()
-        }
-        let tail = try #require(step { doc.splitAt(5) })
-        step { doc.moveClip(tail, by: -1) }
-        let id = try #require(step { doc.addRedaction(at: 1) })
+        let tail = try #require(undo.step { doc.splitAt(5) })
+        undo.step { doc.moveClip(tail, by: -1) }
+        let id = try #require(undo.step { doc.addRedaction(at: 1) })
         #expect(doc.project.redactions.first?.start == 6)
         #expect(doc.project.redactions.first?.end == 8)
-        let duplicate = try #require(step { doc.duplicateClip(tail) })
-        step { doc.updateClip(duplicate, named: "Change Speed") { $0.speed = 2 } }
+        let duplicate = try #require(undo.step { doc.duplicateClip(tail) })
+        undo.step { doc.updateClip(duplicate, named: "Change Speed") { $0.speed = 2 } }
         #expect(doc.redactionSpans.map(\.start) == [1, 5.5])
         #expect(doc.redactionSpans.map(\.end) == [3, 6.5])
         let second = try #require(doc.redactionSpans.last)
-        let resized = step { doc.editRedaction(second, edge: .start, shift: 0.25) }
+        let resized = undo.step { doc.editRedaction(second, edge: .start, shift: 0.25) }
         #expect(resized?.start == 5.75)
         #expect(doc.redactionSpans.map(\.start) == [1.5, 5.75])
         #expect(doc.project.redactions.map(\.id) == [id])
         var mask = try #require(doc.project.redactions.first)
         mask.rect = CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.4)
-        step { doc.updateRedaction(mask) }
+        undo.step { doc.updateRedaction(mask) }
         #expect(doc.redactionSpans.allSatisfy { $0.source.rect == mask.rect })
-        let right = try #require(step { doc.splitAt(2) })
+        let right = try #require(undo.step { doc.splitAt(2) })
         #expect(doc.redactionSpans.map(\.start) == [1.5, 2, 5.75])
         #expect(Set(doc.redactionSpans.map(\.id)).count == 3)
-        step { doc.updateClip(right, named: "Trim") { $0.sourceStart = 7.5 } }
-        #expect(doc.redactionSpans[1].end == 2.5)
-        step { doc.deleteClip(duplicate) }
+        undo.step { doc.updateClip(right, named: "Trim") { $0.sourceStart = 7.5 } }
+        #expect(doc.redactionSpans.dropFirst().first?.end == 2.5)
+        undo.step { doc.deleteClip(duplicate) }
         #expect(doc.redactionSpans.count == 2)
         undo.undo()
         #expect(doc.redactionSpans.count == 3)
         undo.undo()
-        #expect(doc.redactionSpans[1].end == 3)
+        #expect(doc.redactionSpans.dropFirst().first?.end == 3)
         try await doc.flushSave()
         let saved = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: folder.appending(path: StudioFiles.project)))
         #expect(saved.redactions == [mask] && !saved.requiresRedactionReview)
@@ -304,7 +295,7 @@ struct StudioTimelineExpansionTests {
 
     @Test func trimStartAndTrimEndCutEdgesSafely() throws {
         let (doc, folder, _) = try makeDocument(duration: 10)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
 
         doc.trimStart(to: 1.5)
         doc.trimEnd(to: 8.5)
@@ -314,7 +305,7 @@ struct StudioTimelineExpansionTests {
 
     @Test func titlesRenderAndInvalidateStillFrames() throws {
         let (doc, folder, _) = try makeDocument(duration: 6)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
 
         let id = try #require(doc.addTextOverlay(at: 1.0, text: "Chapter 1"))
         #expect(doc.project.textOverlays.count == 1)
@@ -323,33 +314,53 @@ struct StudioTimelineExpansionTests {
         overlay.fadeDuration = 0.25
         doc.updateTextOverlay(overlay)
 
-        let renderer = StudioRenderer(
-            telemetry: doc.telemetry, project: doc.project, duration: doc.duration,
-            recordingSize: CGSize(width: 640, height: 360), background: nil
-        )
-        // During fade-in (1.10 -> 1.15), frames must NOT be marked still.
+        func makeRenderer() -> StudioRenderer {
+            StudioRenderer(
+                telemetry: doc.telemetry, project: doc.project, duration: doc.duration,
+                recordingSize: CGSize(width: 640, height: 360), background: nil
+            )
+        }
+        let renderer = makeRenderer()
+        doc.removeTextOverlay(id)
+        #expect(doc.project.textOverlays.isEmpty)
+        let control = makeRenderer()
+
+        // The title fade alone invalidates a still frame.
+        #expect(control.isStill(from: 1.10, to: 1.15))
         #expect(!renderer.isStill(from: 1.10, to: 1.15))
         // Well outside title (4.5 -> 4.6), static frames can reuse.
         #expect(renderer.isStill(from: 4.5, to: 4.6))
 
-        // Rendered frame during title differs from blank background.
+        // Sample the same instant so the click at two seconds appears in both frames.
         let blank = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
-        let withTitle = renderer.image(source: blank, at: 2.0)
-        let withoutTitle = renderer.image(source: blank, at: 5.0)
         let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
-        let cgA = try #require(ciContext.createCGImage(withTitle, from: CGRect(origin: .zero, size: renderer.layout.canvas)))
-        let cgB = try #require(ciContext.createCGImage(withoutTitle, from: CGRect(origin: .zero, size: renderer.layout.canvas)))
-        let dataA = try #require(cgA.dataProvider?.data as Data?)
-        let dataB = try #require(cgB.dataProvider?.data as Data?)
-        #expect(dataA != dataB)
-
-        doc.removeTextOverlay(id)
-        #expect(doc.project.textOverlays.isEmpty)
+        let bounds = CGRect(origin: .zero, size: renderer.layout.canvas)
+        try #require(bounds.width >= 1 && bounds.height >= 2 && renderer.layout.canvas == control.layout.canvas)
+        let rowBytes = Int(bounds.width) * 4
+        func pixels(_ renderer: StudioRenderer, at time: Double) throws -> Data {
+            let image = renderer.image(source: blank, at: time)
+            var data = Data(count: rowBytes * Int(bounds.height))
+            try data.withUnsafeMutableBytes { bytes in
+                ciContext.render(image, toBitmap: try #require(bytes.baseAddress), rowBytes: rowBytes, bounds: bounds, format: .RGBA8, colorSpace: nil)
+            }
+            return data
+        }
+        let titled = try pixels(renderer, at: 2)
+        let untitled = try pixels(control, at: 2)
+        // White glyphs cover the black recording. The row through the middle of the movie is clear of the title.
+        let hasGlyphs = stride(from: 0, to: titled.count, by: 4).contains { index in
+            titled[index] > 220 && titled[index + 1] > 220 && titled[index + 2] > 220
+                && untitled[index] < 40 && untitled[index + 1] < 40 && untitled[index + 2] < 40
+        }
+        #expect(hasGlyphs)
+        let middle = Int(bounds.midY) * rowBytes
+        #expect(titled[middle..<(middle + rowBytes)] == untitled[middle..<(middle + rowBytes)])
+        #expect(try pixels(renderer, at: 5) == pixels(control, at: 5))
     }
 
     @Test func freezeFramesHoldSingleSourceFrameInKeptSegments() throws {
         let (doc, folder, _) = try makeDocument(duration: 8)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { doc.releasePreview(); try? FileManager.default.removeItem(at: folder) }
 
         let freezeID = try #require(doc.addFreezeFrame(at: 3.0, duration: 2.0))
         #expect(doc.project.freezeFrames.count == 1)
@@ -359,7 +370,7 @@ struct StudioTimelineExpansionTests {
             freezeFrames: doc.project.freezeFrames
         )
         // Before freeze (0...3), freeze hold (2s at source 3), after freeze (3...8) -> total 10s movie.
-        #expect(segments.count == 3)
+        try #require(segments.count == 3)
         #expect(segments[1].isFreeze)
         #expect(abs(segments[1].sourceStart - 3.0) < 1e-6)
         #expect(abs(segments[1].duration - 2.0) < 1e-6)
@@ -372,7 +383,7 @@ struct StudioTimelineExpansionTests {
 
     // MARK: Silence / Pause Detector
 
-    @Test func silenceDetectorFindsQuietGapsAndRespectsPadding() {
+    @Test func silenceDetectorFindsQuietGapsAndRespectsPadding() throws {
         // 20 ms RMS windows, 6 seconds total (300 windows): loud (0–1s), silent (1–4s), loud (4–6s).
         let windowDuration = 0.02
         var rms = [Float](repeating: 0.0, count: 300)
@@ -382,7 +393,7 @@ struct StudioTimelineExpansionTests {
             rmsWindows: rms, windowDuration: windowDuration, duration: 6.0,
             thresholdDB: -40, minimumDuration: 0.8, padding: 0.15
         )
-        #expect(silences.count == 1)
+        try #require(silences.count == 1)
         #expect(abs(silences[0].lowerBound - 1.15) < 0.05)
         #expect(abs(silences[0].upperBound - 3.85) < 0.05)
 

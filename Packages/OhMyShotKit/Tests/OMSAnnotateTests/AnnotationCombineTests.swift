@@ -21,16 +21,6 @@ struct AnnotationCombineTests {
         return context.makeImage()!
     }
 
-    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) {
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let context = CGContext(
-            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        return (bytes[0], bytes[1], bytes[2], bytes[3])
-    }
-
     private func image(_ rect: CGRect, name: String) -> Annotation {
         Annotation(shape: .image(PlacedImage(rect: rect, name: name)), style: Style(shadow: false))
     }

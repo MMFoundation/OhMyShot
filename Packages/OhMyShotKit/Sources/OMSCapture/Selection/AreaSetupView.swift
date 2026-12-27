@@ -23,14 +23,13 @@ class AreaSetupView<Bar: NSView>: NSView {
     let bar: Bar
     /// The drag adjusting the frame, while one goes on.
     private(set) var adjustment: AreaFrame.Adjustment?
-    /// The local area before a drag outside the frame began selecting a new one, restored on Escape or right-click.
-    private var preSelectArea: CGRect?
+    private var restoreAdjustment: (() -> Void)?
     /// Finds the codes in the area on a frozen screen, for chips over them; set by the overlay for the setups that
     /// take a picture (All-In-One's frame), never for a recording's or a scrolling capture's, which show the live
     /// screen.
     var codeFinder: CodeFinder?
     let codeChips = CodeChipsView(wording: .standard)
-    private var codeScan: Task<Void, Never>?
+    private(set) var codeScan: Task<Void, Never>?
     /// How much neighboring pixels may differ before B takes them for an edge: Measure's, as Settings say.
     var edgeTolerance: MeasureTolerance = .medium
     /// The area (global points) before B fitted it, and as the fit left it: while it is still as the fit left it, B
@@ -108,6 +107,16 @@ class AreaSetupView<Bar: NSView>: NSView {
     /// An adjustment ended with the mouse going up (not with Escape).
     func adjustmentEnded() {}
 
+    /// Save the original selection before the first drag update. A window setup can retain more
+    /// than a rectangle, including the target that must still be isolated after cancellation.
+    func adjustmentRestoration() -> () -> Void {
+        { [weak self, area = adjustableArea, fit, keptRatio] in
+            guard let self, let area else { return }
+            if self.adjustableArea != area { self.areaAdjusted(area) }
+            if let fit, self.adjustableArea == fit.fitted, self.keptRatio == keptRatio { self.fit = fit }
+        }
+    }
+
     // MARK: The frame and its bar
 
     /// Under the frame, as `AreaFrame.barFrame` places it; out of the way while the frame is adjusted. The overlay's
@@ -116,6 +125,7 @@ class AreaSetupView<Bar: NSView>: NSView {
         bar.frame = AreaFrame.barFrame(size: bar.fittingSize, for: frameRect, in: bounds)
         bar.isHidden = adjustment != nil
         chrome.avoiding = bar.isHidden ? .null : bar.frame
+        codeChips.avoiding = chrome.avoiding
         chrome.toolbarFrame = bar.isHidden ? .null : bar.frame
         shortcutsChanged()
     }
@@ -191,6 +201,24 @@ class AreaSetupView<Bar: NSView>: NSView {
         overlay.placeShortcuts()
     }
 
+    /// A typed pixel size in local points, keeping the top-left corner where the display allows it.
+    func typedArea(_ area: CGRect, width: Int?, height: Int?, keeping ratio: CGFloat?) -> CGRect {
+        let scale = display.pixelsPerPoint
+        var size = area.size
+        if let width { size.width = CGFloat(width) / scale }
+        if let height { size.height = CGFloat(height) / scale }
+        if let ratio {
+            if width != nil { size.height = size.width / ratio } else if height != nil { size.width = size.height * ratio }
+        }
+        size.width = max(size.width, minimumSide)
+        size.height = max(size.height, minimumSide)
+        let sized = AreaFrame.sized(AreaFrame.local(area, on: display), to: size, in: bounds)
+        if let ratio, abs(sized.width / sized.height - ratio) > 0.001 {
+            return AreaFrame.shaped(sized, to: ratio, in: bounds)
+        }
+        return sized
+    }
+
     /// Sets the area to `rect` (this view's points), cut to the display and on its pixels, for `areaAdjusted` to keep;
     /// false when too little of it is on the display.
     @discardableResult
@@ -210,20 +238,27 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     // MARK: Codes
 
+    /// The image under the selection, including its placement when the image extends past the selection.
+    func codeSource(in overlay: OverlayView) -> (image: CGImage, frame: CGRect, scale: CGFloat)? {
+        guard let frame = overlay.frame() else { return nil }
+        return (frame.image, frame.frame, frame.pixelsPerPoint)
+    }
+
     /// Looks for QR codes and barcodes in the area as it is now, for chips over them: on a frozen screen only, and
     /// only when Settings want them. Any chips shown go at once; the new ones come when the look is done.
     func refreshCodes(after delay: Duration = .zero) {
         clearCodes()
-        guard let finder = codeFinder, finder.isOn(), let area = adjustableArea,
-              let overlay = superview as? OverlayView, overlay.isFrozen, let frame = overlay.frame() else { return }
+        guard let finder = codeFinder, finder.isOn(), let area = adjustableArea, adjustment == nil,
+              let overlay = superview as? OverlayView, overlay.isFrozen,
+              let (image, frame, scale) = codeSource(in: overlay), scale.isFinite, scale > 0 else { return }
         // Not copied out (a frame across a whole 6K display is 80 MB): the decoder only reads it.
-        let scale = frame.pixelsPerPoint
         let pixels = CGRect(
-            x: ((area.minX - frame.frame.minX) * scale).rounded(), y: ((frame.frame.maxY - area.maxY) * scale).rounded(),
+            x: ((area.minX - frame.minX) * scale).rounded(), y: ((frame.maxY - area.maxY) * scale).rounded(),
             width: (area.width * scale).rounded(), height: (area.height * scale).rounded()
-        ).intersection(CGRect(x: 0, y: 0, width: frame.image.width, height: frame.image.height))
-        guard !pixels.isNull, pixels.width >= 16, pixels.height >= 16, let picture = frame.image.cropping(to: pixels) else { return }
+        ).intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !pixels.isNull, pixels.width >= 16, pixels.height >= 16, let picture = image.cropping(to: pixels) else { return }
         let local = AreaFrame.local(area, on: display)
+        let origin = CGPoint(x: frame.minX - display.frame.minX + pixels.minX / scale, y: display.frame.maxY - frame.maxY + pixels.minY / scale)
         codeScan = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
@@ -231,7 +266,7 @@ class AreaSetupView<Bar: NSView>: NSView {
             guard !Task.isCancelled, let self, self.adjustableArea == area, self.adjustment == nil else { return }
             let codes = found.map { code in
                 CodeChipsView.Code(
-                    box: CGRect(x: local.minX + code.box.minX / scale, y: local.minY + code.box.minY / scale, width: code.box.width / scale, height: code.box.height / scale),
+                    box: CGRect(x: origin.x + code.box.minX / scale, y: origin.y + code.box.minY / scale, width: code.box.width / scale, height: code.box.height / scale),
                     isMatrix: code.isMatrix, payload: code.payload, link: code.webURL
                 )
             }
@@ -401,11 +436,11 @@ class AreaSetupView<Bar: NSView>: NSView {
             return
         }
         // Outside the frame: a new area.
-        preSelectArea = adjustableArea.map { AreaFrame.local($0, on: display) }
         begin(.selecting(start: point))
     }
 
     private func begin(_ adjustment: AreaFrame.Adjustment) {
+        restoreAdjustment = adjustmentRestoration()
         self.adjustment = adjustment
         chrome.showsThirds = true
         clearCodes()
@@ -435,7 +470,7 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard adjustment != nil else { return }
-        preSelectArea = nil
+        restoreAdjustment = nil
         adjustment = nil
         hideEdgeLoupe()
         chrome.showsThirds = false
@@ -448,17 +483,10 @@ class AreaSetupView<Bar: NSView>: NSView {
 
     /// Ends an active drag adjustment and restores the area as it was before the drag began.
     private func cancelAdjustment() {
-        guard let current = adjustment else { return }
-        switch current {
-        case .moving(_, let original), .resizing(_, let original, _):
-            setArea(original)
-        case .selecting:
-            if let previous = preSelectArea {
-                setArea(previous)
-            }
-        }
-        preSelectArea = nil
+        guard let restoreAdjustment else { return }
+        self.restoreAdjustment = nil
         adjustment = nil
+        restoreAdjustment()
         hideEdgeLoupe()
         chrome.showsThirds = false
         placeBar()
@@ -490,6 +518,8 @@ class AreaSetupView<Bar: NSView>: NSView {
             // With a shape kept, right and down grow the area, left and up shrink it, both sides together.
             rect.size.width += dx != 0 ? dx : dy
             rect.size.height = rect.width / ratio
+            // Clipping just one side would break the lock.
+            guard bounds.contains(rect) else { return }
         } else if resizing {
             rect.size.width += dx
             rect.size.height += dy
@@ -514,7 +544,6 @@ class AreaSetupView<Bar: NSView>: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if answersKeyList(event) { return }
         switch event.keyCode {
         case 53: // Escape: a code's card first, then an adjustment, then the whole setup.
             if codeChips.isShowingCard {

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import KeyboardShortcuts
+import Observation
 
 /// A global shortcut triggered by tapping a single modifier key twice in quick succession (such as ⌘⌘).
 public enum ModifierDoubleTap: String, CaseIterable, Codable, Hashable, Sendable {
@@ -194,17 +195,13 @@ struct ModifierDoubleTapDetector: Sendable {
             return .none
 
         case .firstDown(let modifier, let firstKeyCode, let downAt, let downActivity):
-            if relevant.isEmpty {
+            guard let pressed = single else {
                 let duration = timestamp - downAt
                 if duration >= 0, duration <= maxTapDuration, activity == downActivity {
                     state = .awaitingSecond(modifier: modifier, keyCode: firstKeyCode, firstUpAt: timestamp, activity: activity)
                     return .pending(modifier)
                 }
                 state = .idle
-                return .none
-            }
-            guard let pressed = single else {
-                state = .suppressed
                 return .none
             }
             if pressed == modifier, Self.keyCodesCompatible(firstKeyCode, keyCode) {
@@ -215,7 +212,7 @@ struct ModifierDoubleTapDetector: Sendable {
             return .none
 
         case .awaitingSecond(let modifier, let firstKeyCode, let firstUpAt, let upActivity):
-            if relevant.isEmpty {
+            guard let pressed = single else {
                 // Non-relevant flag toggled (e.g. Caps Lock) or stale event during the gap.
                 if !Self.keyCodesCompatible(firstKeyCode, keyCode)
                     || timestamp < firstUpAt
@@ -225,10 +222,6 @@ struct ModifierDoubleTapDetector: Sendable {
                     return .cancelled
                 }
                 return .none
-            }
-            guard let pressed = single else {
-                state = .suppressed
-                return .cancelled
             }
             let gap = timestamp - firstUpAt
             if pressed == modifier,
@@ -245,16 +238,12 @@ struct ModifierDoubleTapDetector: Sendable {
             return .cancelled
 
         case .secondDown(let modifier, let firstKeyCode, let secondDownAt, let downActivity):
-            if relevant.isEmpty {
+            guard let pressed = single else {
                 let duration = timestamp - secondDownAt
                 state = .idle
                 if duration >= 0, duration <= maxTapDuration, activity == downActivity {
                     return .triggered(modifier)
                 }
-                return .cancelled
-            }
-            guard let pressed = single else {
-                state = .suppressed
                 return .cancelled
             }
             if pressed == modifier, Self.keyCodesCompatible(firstKeyCode, keyCode) {
@@ -266,21 +255,22 @@ struct ModifierDoubleTapDetector: Sendable {
     }
 
     /// Aborts any active tap sequence when a non-modifier key or mouse click is observed directly.
-    @discardableResult
-    mutating func cancelForInterveningEvent() -> Outcome {
+    mutating func cancelForInterveningEvent() {
         switch state {
         case .idle, .suppressed:
-            return .none
-        case .firstDown:
+            break
+        case .firstDown, .secondDown:
             state = .suppressed
-            return .none
         case .awaitingSecond:
             state = .idle
-            return .cancelled
-        case .secondDown:
-            state = .suppressed
-            return .cancelled
         }
+    }
+
+    /// The gap ends on the second press. Its release has a separate duration limit.
+    mutating func expireGap() -> Bool {
+        guard case .awaitingSecond = state else { return false }
+        state = .idle
+        return true
     }
 
     /// Resets the state machine back to `.idle` (for example when pausing during shortcut recording).
@@ -290,6 +280,63 @@ struct ModifierDoubleTapDetector: Sendable {
 
     private static func keyCodesCompatible(_ first: UInt16, _ second: UInt16) -> Bool {
         first == 0 || second == 0 || first == second
+    }
+}
+
+/// Keeps the field and launcher previews in sync with the same double-tap timing rules.
+@Observable
+final class ModifierDoubleTapRecorder {
+    private(set) var pendingModifier: ModifierDoubleTap?
+    @ObservationIgnored var previewChanged: (() -> Void)?
+    @ObservationIgnored private var detector = ModifierDoubleTapDetector()
+    @ObservationIgnored private var timeout: Task<Void, Never>?
+
+    func record(_ event: NSEvent, activity: ModifierDoubleTapDetector.ActivitySnapshot) -> ModifierDoubleTap? {
+        let outcome = detector.handleFlagsChanged(
+            flags: event.modifierFlags, keyCode: event.keyCode, timestamp: event.timestamp, activity: activity
+        )
+        switch outcome {
+        case .none:
+            break
+        case .pending(let modifier):
+            timeout?.cancel()
+            pendingModifier = modifier
+            let interval = detector.maxDoubleTapInterval
+            timeout = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(interval))
+                guard !Task.isCancelled else { return }
+                self?.expireGap()
+            }
+            previewChanged?()
+        case .cancelled:
+            clearPreview()
+        case .triggered(let modifier):
+            clearPreview(refresh: false)
+            return modifier
+        }
+        return nil
+    }
+
+    func expireGap() {
+        if detector.expireGap() { clearPreview() }
+    }
+
+    func cancelForInterveningEvent() {
+        detector.cancelForInterveningEvent()
+        clearPreview()
+    }
+
+    func reset() {
+        detector.reset()
+        clearPreview(refresh: false)
+    }
+
+    private func clearPreview(refresh: Bool = true) {
+        timeout?.cancel()
+        timeout = nil
+        guard pendingModifier != nil else { return }
+        pendingModifier = nil
+        if refresh { previewChanged?() }
     }
 }
 

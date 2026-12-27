@@ -9,9 +9,10 @@ import Testing
 /// and headless `.omsstudio` package inspection/editing/rendering/export.
 @MainActor
 struct StudioMCPTests {
-    private final class MockMCPHost: StudioMCPHost {
+    final class MockMCPHost: StudioMCPHost {
         let projectID: String
         let document: StudioDocument
+        var closedProjects: [StudioMCPProjectSummary] = []
 
         init(projectID: String = UUID().uuidString, document: StudioDocument) {
             self.projectID = projectID
@@ -22,7 +23,7 @@ struct StudioMCPTests {
             [StudioMCPProjectSummary(
                 id: projectID, title: "Demo Take", duration: document.duration,
                 pixelWidth: 640, pixelHeight: 360, isOpenInStudio: true, hasStudioProject: true
-            )]
+            )] + closedProjects
         }
 
         func activeDocument(projectID: String?) -> (id: String, document: StudioDocument)? {
@@ -35,43 +36,41 @@ struct StudioMCPTests {
         }
     }
 
-    private func writeSyntheticMovie(to url: URL, duration: Double = 2.0, width: Int = 320, height: Int = 180) async throws {
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-        ]
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-
-        let fps = 30
-        let totalFrames = max(2, Int((duration * Double(fps)).rounded()))
-        for frame in 0..<totalFrames {
-            while !input.isReadyForMoreMediaData {
-                try await Task.sleep(for: .milliseconds(2))
-            }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
-            if let buffer {
-                CVPixelBufferLockBaseAddress(buffer, [])
-                if let base = CVPixelBufferGetBaseAddress(buffer) {
-                    memset(base, frame % 2 == 0 ? 0x60 : 0x90, CVPixelBufferGetBytesPerRow(buffer) * height)
+    func writeSyntheticMovie(
+        to url: URL, duration: Double = 2.0, width: Int = 320, height: Int = 180,
+        redUntil: Double? = nil, transform: CGAffineTransform = .identity
+    ) async throws {
+        _ = try await StudioTestMedia.write(to: url, as: .mp4) { writer in
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            ])
+            input.transform = transform
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            ])
+            try #require(writer.canAdd(input))
+            writer.add(input)
+            try StudioTestMedia.start(writer)
+            let pool = try #require(adaptor.pixelBufferPool)
+            let fps = 30
+            let totalFrames = max(2, Int((duration * Double(fps)).rounded()))
+            for frame in 0..<totalFrames {
+                try await StudioTestMedia.waitUntilReady(input, writer: writer, deadline: .now + .seconds(15))
+                let buffer = try StudioTestMedia.frame(in: pool) { base, row in
+                    let byteCount = row * height
+                    if let redUntil {
+                        let color: UInt32 = Double(frame) / Double(fps) < redUntil ? 0xffff0000 : 0xff0000ff
+                        base.assumingMemoryBound(to: UInt32.self).update(repeating: color, count: byteCount / 4)
+                    } else {
+                        memset(base, frame % 2 == 0 ? 0x60 : 0x90, byteCount)
+                    }
                 }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+                let time = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
+                try StudioTestMedia.checkAppend(adaptor.append(buffer, withPresentationTime: time), writer: writer)
             }
+            input.markAsFinished()
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        if let error = writer.error { throw error }
     }
 
     @Test func initializeAndListToolsRespondPerMCPProtocol() async throws {
@@ -93,6 +92,56 @@ struct StudioMCPTests {
         }
     }
 
+    @Test func requestIDsSurviveWireRoundTripsAndInvalidRequestsCannotDispatch() async throws {
+        for id: MCPRequestID? in [nil, .null, .int(12), .string("12")] {
+            let request = MCPRequest(id: id, method: "ping")
+            let data = try JSONEncoder().encode(request)
+            let decoded = try JSONDecoder().decode(MCPRequest.self, from: data)
+            #expect(decoded.id == id)
+            let reply = await StudioMCPEditEngine.handle(decoded)
+            switch id {
+            case nil: #expect(reply == nil)
+            case .null: #expect(reply?.error?.code == -32600)
+            default: #expect(reply?.id == id && reply?.error == nil)
+            }
+        }
+        let badVersion = MCPRequest(jsonrpc: "1.0", id: .int(9), method: "ping")
+        let reply = try #require(await StudioMCPEditEngine.handle(badVersion))
+        #expect(reply.id == .int(9))
+        #expect(reply.error?.code == -32600)
+        #expect(MCPJSONValue.double(1.5).intValue == nil)
+        #expect(MCPJSONValue.double(4.0).intValue == 4)
+    }
+
+    @Test func invalidToolArgumentsNeverEditTheFrontmostProject() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let document = StudioDocument(
+            source: folder.appending(path: "source.mp4"),
+            telemetry: StudioTelemetry(width: 320, height: 180, pixelsPerPoint: 1),
+            project: StudioProject(), duration: 10, recordingSize: CGSize(width: 320, height: 180),
+            folder: folder, hasBeenExported: false, background: { _, _ in nil }
+        )
+        let host = MockMCPHost(document: document)
+        let edit: MCPJSONValue = .array([.object(["op": .string("add_title"), "text": .string("Unexpected")])])
+        for selector: [String: MCPJSONValue] in [
+            ["project_id": .int(7)], ["project_path": .string("")], ["project_id": .null],
+            ["project_id": .string(host.projectID), "project_path": .string("  ")],
+        ] {
+            var args = selector
+            args["operations"] = edit
+            let result = await StudioMCPEditEngine.callTool(name: "apply_edits", arguments: args, host: host)
+            #expect(result.isError)
+            #expect(document.project.textOverlays.isEmpty)
+        }
+        let request = MCPRequest(jsonrpc: "1.0", id: .string("invalid"), method: "tools/call", params: .object([
+            "name": .string("apply_edits"), "arguments": .object(["operations": edit]),
+        ]))
+        #expect(await StudioMCPEditEngine.handle(request, host: host)?.error?.code == -32600)
+        #expect(document.project.textOverlays.isEmpty)
+    }
+
     @Test func applyEditsBatchesIntoSingleUndoStepAndSupportsUndoRedo() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "oms-mcp-live-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -112,7 +161,6 @@ struct StudioMCPTests {
         doc.undoManagerProvider = { undo }
         let host = MockMCPHost(document: doc)
 
-        // Batch 4 distinct edits in one MCP tool call.
         let call = MCPRequest(id: .int(3), method: "tools/call", params: .object([
             "name": .string("apply_edits"),
             "arguments": .object([
@@ -134,7 +182,6 @@ struct StudioMCPTests {
         #expect(doc.project.textOverlays.count == 1)
         #expect(doc.project.freezeFrames.count == 1)
 
-        // Single MCP undo reverts ALL 4 edits together!
         let undoReq = MCPRequest(id: .int(4), method: "tools/call", params: .object(["name": .string("undo"), "arguments": .object([:])]))
         _ = await StudioMCPEditEngine.handle(undoReq, host: host)
         #expect(doc.project.zooms.isEmpty)
@@ -142,11 +189,12 @@ struct StudioMCPTests {
         #expect(doc.project.textOverlays.isEmpty)
         #expect(doc.project.freezeFrames.isEmpty)
 
-        // Single MCP redo restores all 4 edits.
         let redoReq = MCPRequest(id: .int(5), method: "tools/call", params: .object(["name": .string("redo"), "arguments": .object([:])]))
         _ = await StudioMCPEditEngine.handle(redoReq, host: host)
         #expect(doc.project.zooms.count == 1)
         #expect(doc.project.textOverlays.count == 1)
+        #expect(doc.project.followMouse)
+        #expect(doc.project.freezeFrames.count == 1)
     }
 
     @Test func pendingRedactionReviewBlocksFramesAndVideoInBothLiveAndHeadlessProjects() async throws {

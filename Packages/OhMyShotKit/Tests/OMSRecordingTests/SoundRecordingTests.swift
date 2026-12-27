@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import OMSCore
 import ScreenCaptureKit
 import Testing
 @testable import OMSRecording
@@ -136,6 +137,26 @@ struct SoundRecordingTests {
         defer { try? FileManager.default.removeItem(at: url) }
         #expect(await RecordingDrafts.hasReadableAudio(at: url))
         #expect(!(await RecordingDrafts.hasReadableVideo(at: url)))
+    }
+
+    @Test(arguments: [false, true]) func oldSoundDraftWithMissingOrDamagedRecordIsRecoverable(damaged: Bool) async throws {
+        let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "SoundRecovery-\(UUID())"))
+        defer { try? FileManager.default.removeItem(at: drafts.directory) }
+        let old = Date.now.addingTimeInterval(-8 * 86_400)
+        let draft = try drafts.create(.init(startedAt: old, appName: nil, output: .audio))
+        let source = try await Self.record(RecordingAudio(system: true, microphone: nil))
+        defer { try? FileManager.default.removeItem(at: source) }
+        try FileManager.default.moveItem(at: source, to: draft.movieURL)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: draft.movieURL.path(percentEncoded: false))
+        let record = draft.movieURL.deletingPathExtension().appendingPathExtension("json")
+        if damaged { try Data("{".utf8).write(to: record) } else { try FileManager.default.removeItem(at: record) }
+
+        let orphan = try #require(drafts.leftovers().first)
+        #expect(orphan.info == nil)
+        #expect(await orphan.resolvedOutput() == .audio)
+        #expect(!(await drafts.pruneIfExpiredAndUnreadable(orphan)))
+        let sound = try await RecordingFinisher.finishSound(orphan.movieURL, to: drafts.directory.appending(path: "recovered.m4a"))
+        #expect(sound.hasAudio && sound.duration > 1.9)
     }
 
     @MainActor

@@ -45,11 +45,7 @@ public struct FoundCode: Sendable, Equatable {
     /// URL safe to open from a code action: strictly limited to allowlisted schemes (`http`, `https`, `mailto`, `tel`).
     public var openableURL: URL? {
         switch structured {
-        case .web(let url):
-            return url
-        case .mailto(_, _, let url):
-            return url
-        case .phone(_, let url):
+        case .web(let url), .mailto(_, _, let url), .phone(_, let url):
             return url
         case .wifi, .contact, nil:
             return nil
@@ -141,13 +137,14 @@ public struct FoundCode: Sendable, Equatable {
 
     private static func parsePhone(_ text: String) -> StructuredPayload? {
         guard text.count > 4, text.prefix(4).lowercased() == "tel:" else { return nil }
-        let rawBody = String(text.dropFirst(4))
-        let rawNumber = rawBody.split(separator: ";", maxSplits: 1).first.map(String.init) ?? rawBody
-        let decoded = (rawNumber.removingPercentEncoding ?? rawNumber).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !decoded.isEmpty, decoded.contains(where: \.isNumber) else { return nil }
+        // Ignore parameters before decoding, then stop at encoded delimiters too. Neither their
+        // digits nor the digits of a malformed percent escape belong to the subscriber.
+        let inNumber = { (ch: Character) in ch != ";" && ch != "?" }
+        guard let number = text.dropFirst(4).prefix(while: inNumber).removingPercentEncoding else { return nil }
+        let decoded = number.prefix(while: inNumber).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard decoded.contains(where: \.isNumber) else { return nil }
         let dialable = decoded.filter { $0.isNumber || "+-*#,".contains($0) }
-        guard !dialable.isEmpty,
-              let url = URL(string: "tel:\(dialable)"),
+        guard let url = URL(string: "tel:\(dialable)"),
               url.scheme?.lowercased() == "tel" else { return nil }
         return .phone(number: decoded, url: url)
     }
@@ -249,31 +246,19 @@ public struct FoundCode: Sendable, Equatable {
     }
 
     private static func unescapeWiFi(_ text: Substring) -> String {
-        var out = ""
-        var escaped = false
-        for ch in text {
-            if escaped {
-                out.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else {
-                out.append(ch)
-            }
-        }
-        if escaped { out.append("\\") }
-        return out
+        unescape(text, decodesNewlines: false)
     }
 
     private static func unescapeVCard(_ text: Substring) -> String {
+        unescape(text, decodesNewlines: true)
+    }
+
+    private static func unescape(_ text: Substring, decodesNewlines: Bool) -> String {
         var out = ""
         var escaped = false
         for ch in text {
             if escaped {
-                switch ch {
-                case "n", "N": out.append("\n")
-                default: out.append(ch)
-                }
+                out.append(decodesNewlines && (ch == "n" || ch == "N") ? "\n" : ch)
                 escaped = false
             } else if ch == "\\" {
                 escaped = true

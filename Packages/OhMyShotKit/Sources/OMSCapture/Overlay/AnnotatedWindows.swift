@@ -48,8 +48,7 @@ public struct AnnotatedWindows {
     /// Their picture as a capture of them keeps it; nil when the pictures would not fit together in memory, and the
     /// area is kept as it was marked up instead.
     public func picture() async -> Picture? {
-        guard !snapshots.isEmpty, WindowSnapshot.fitsCompositeCanvas(snapshots, in: layout),
-              let composite = WindowSnapshot.composite(snapshots, in: layout) else { return nil }
+        guard let composite = WindowSnapshot.composite(snapshots, in: layout) else { return nil }
         return Picture(
             frame: composite, pictureFrame: WindowSnapshot.outputPictureFrame(snapshots, in: layout),
             pixelsPerPoint: WindowSnapshot.outputScale(snapshots)

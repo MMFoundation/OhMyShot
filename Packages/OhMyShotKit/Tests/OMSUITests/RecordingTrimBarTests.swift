@@ -33,7 +33,6 @@ struct RecordingTrimBarTests {
         range.setEnd(0.1)
         #expect(abs(range.end - (range.start + RecordingTrimRange.minimumDuration)) < 1e-6)
 
-        // Reset restores full bounds.
         range.reset()
         #expect(!range.isTrimmed)
         #expect(range.start == 0 && range.end == 10)

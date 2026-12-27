@@ -14,10 +14,10 @@ L3=/some/scratch/dir            # outside the repository
 uv venv $L3/venv --python 3.13
 uv pip install --python $L3/venv/bin/python --exclude-newer 2026-10-04 \
   torch==2.14.1 torchvision==0.29.1 transformers==5.18.0 coremltools==9.0 mlx==0.32.3 mlx-vlm==0.7.4 \
-  ftfy==6.3.1 numpy pillow safetensors tokenizers "huggingface-hub==1.33.0" psutil opencv-python-headless
+  ftfy==6.3.1 numpy pillow regex safetensors tokenizers "huggingface-hub==1.33.0" psutil opencv-python-headless
 uv venv $L3/venv-uocr --python 3.13      # Unlimited-OCR 2 came to mlx-vlm in 0.7.11 (2026-10-28)
 uv pip install --python $L3/venv-uocr/bin/python --exclude-newer 2026-10-30 \
-  mlx-vlm==0.7.11 mlx==0.32.4 transformers==5.22.0 tokenizers==0.23.3 huggingface-hub psutil pillow numpy
+  mlx-vlm==0.7.11 mlx==0.32.4 transformers==5.22.0 tokenizers==0.23.3 huggingface-hub psutil pillow numpy regex
 swiftc -O -o $L3/energy Tools/l3-spike/energy.swift -lIOReport
 swiftc -O -o $L3/fprobe Tools/l3-spike/fprobe.swift
 swiftc -parse-as-library -O -o $L3/fm_probe Tools/l3-spike/fm_probe.swift
@@ -35,13 +35,23 @@ The models, each in its own folder under `$L3/models`, at these revisions (all c
 | mlx-community/Unlimited-OCR-2-8bit (baidu/Unlimited-OCR-2, converted by mlx-vlm) | 455c2df42a9df93fe4fbd945784d635d74b6261c | MIT |
 
 ```sh
-PY=$L3/venv/bin/python Tools/l3-spike/fetch.sh PaddlePaddle/PP-FormulaNet_plus-L_safetensors $L3/models/PaddlePaddle_PP-FormulaNet_plus-L_safetensors
+fetch_model() {
+  PY="$L3/venv/bin/python" Tools/l3-spike/fetch.sh "PaddlePaddle/$1" "$L3/models/PaddlePaddle_$1" "$2"
+}
+fetch_model PP-FormulaNet_plus-L_safetensors 6cc004a8e91ea3f3819b05317f40b290cbe99c2b
+fetch_model PP-DocLayoutV3_safetensors e4f489dc536556fc1be02b973ba06756e0d4a2ac
+fetch_model PaddleOCR-VL-1.8 ca6cbfe01cd8f7a226fdc4d0fcfed35f81695e0f
 ```
 
-`fetch.sh` takes the weights and configurations (no repository code) with curl, resuming each file until it has its
-size, and checks the SHA-256 of the large ones. Hugging Face's own client stalled here (xet transfers stopped at a few
-megabytes); a single connection ran at 1–3 MB/s with resets. `pfetch.py URL DEST SIZE SHA256 [PARTS]` finishes a large
-file with parallel Range requests, keeping what `DEST` already holds.
+`fetch.sh REPO DEST [REVISION]` uses curl for weights and configurations. Omit the commit to select the current revision.
+It checks lengths, LFS SHA-256 digests and Git blob IDs against the Hub metadata. A retry resumes partial files in
+`.DEST.partial-REVISION` next to the destination. A failed check leaves the previous snapshot in place. After all files
+verify, `.files` and `REVISION` record their identity for offline conversion. Run the pinned command again for an older
+cache to add missing metadata while reusing verified files. The formula builder accepts both folder names shown above
+and the older names without `PaddlePaddle_`. Keep `formula.sources.json` and `layout.sources.json` in OUT until assembly.
+
+`pfetch.py URL DEST SIZE SHA256 [PARTS]` finishes a large file with parallel Range requests. It verifies an already
+complete file locally and preserves an existing prefix until the whole download passes its checksum.
 
 The corpus, in `$L3/corpus`:
 
@@ -86,12 +96,18 @@ $P $T/vlm_text_speed.py $L3/coreml/vlmtext gpu
 ```
 
 The Swift reader (Packages/OhMyShotVLM, Docs/ocr.md › The VLM pack) against mlx-vlm, stage by stage, and on the corpus.
-`vlm-check` runs from SwiftPM, which can't compile Metal: it finds MLX's kernels in an `mlx.metallib` beside it, the
-`default.metallib` an xcodebuild of mlx-swift (or the app's build) makes.
+Build `vlm-check` with `-Xswiftc -enable-testing` to access the model's intermediate results. MLX looks for
+`mlx.metallib` beside the executable, then for `default.metallib` in the SwiftPM bundle. The example copies the
+uncompressed library from an app build. Use `Debug` in place of `Release` for a debug build.
+
+The stage check compares the first logits, then reads up to the token count the Python run saved, including any end
+token. It reports the matching prefix and whether the tokens and ending agree. For corpus scoring, `vlm-check read`
+accepts `ocr`, `table`, `formula` or `chart` and at least one image. Use unique filename stems across the whole run.
+For example, `a/shot.png` and `b/shot.jpg` both map to the score key `shot`.
 
 ```sh
 V=Packages/OhMyShotVLM; swift build -c release -Xswiftc -enable-testing --package-path $V --product vlm-check
-cp build/Build/Products/Debug/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib "$V/.build/release/mlx.metallib"
+cp build/Build/Products/Release/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib "$V/.build/release/mlx.metallib"
 $P $T/vlm_stages.py $L3/mlx/paddle-8 $L3/corpus/bench/en-ui.png "OCR:" en-ui.safetensors 256   # every stage, mlx-vlm
 $V/.build/release/vlm-check $L3/mlx/paddle-8 en-ui.safetensors $L3/corpus/bench/en-ui.png VOCABULARY.json
 $V/.build/release/vlm-check read PACK ocr text.json $L3/corpus/bench/*.png          # PACK: vlm_pack.py's folder
@@ -104,13 +120,18 @@ energy (`proc_pid_rusage`).
 
 ## Notes
 
+- **Text.** `vlm_score.py` uses L2's `content-v2` metric. It counts grapheme clusters, removes entire emoji
+  sequences and caps the error for an empty reference at one. Rescore older readings for comparisons.
 - **Score.** `score.py` compares normalized LaTeX tokens (token error rate, exact match) and, with `--render`, draws
-  each reading with the same preamble as its truth: "same render" counts readings whose pixels match the truth's.
+  each reading with the same preamble as its truth. "Same render" compares the trimmed, thresholded pixels.
+  Failed readings count as misses and are reported separately. A failed reference stops the check.
   Readings that draw the same formula with other markup (`array` for `pmatrix`) count as errors in both.
 - **Dark pictures.** PP-FormulaNet reads dark ink on light paper: 0% on the dark renders as they are, 95% inverted
   (`darkfix.py`, on the border's brightness). The VLMs read them as they are.
 - **Core ML state.** coremltools 9.0 with torch 2.14 converts a KV cache held as Core ML state (`toy_state.py`);
-  on macOS 27.2 beta it runs on every compute unit. `ctfix.py` is the NumPy 2.5 fix from Tools/l2-spike.
+  on macOS 27.2 beta it runs on every compute unit. `ctfix.py` supplies the NumPy 2.5 fix for both spikes.
+  `fprobe compile` creates its output directory. Timing runs reuse those compiled models. Choose at least three
+  steps (the first two warm up the decoder), up to the decoder's converted mask length.
 - **GLM-OCR's config.** Its `vision_config` now carries `rope_parameters`, which mlx-vlm 0.7.4 refuses; its theta
   (10000) is mlx-vlm's default, so the spike converted a copy of the folder with that key removed.
 - **Quantizing.** coremltools 9.0 crashed (segmentation fault) quantizing PaddleOCR-VL's language model to 4-bit
@@ -133,7 +154,7 @@ though `xcodebuild -showComponent MetalToolchain` says installed, build with
 
 ```sh
 $P Tools/model-packs/vlm_pack.py convert $L3/models $L3/mlx/paddle18-8
-V=Packages/OhMyShotVLM/.build/out/Products/Release/vlm-check   # PACK: a pack's folder, or the conversion
+V=Packages/OhMyShotVLM/.build/release/vlm-check   # PACK: a pack's folder, or the conversion
 $V read PACK table out/table.json $L3/corpus/tables/*.png && $P $T/vlm_score.py table $L3/corpus/tables out/table.json
 $V read PACK chart out/chart.json $L3/corpus/charts/*.png && $P $T/vlm_score.py chart $L3/corpus/charts out/chart.json
 $P $T/vlm_stages.py $L3/mlx/paddle18-8 PICTURE "Table Recognition:" stages.safetensors 512   # then, for parity:

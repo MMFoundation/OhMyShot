@@ -27,7 +27,7 @@ public struct CalendarEvent: Sendable, Equatable {
     /// Whether a date's text says a time of day: digits either side of a colon (a full-width one too), a.m. or p.m.,
     /// or the Chinese and Japanese marks of an hour.
     public static func hasTime(_ text: String) -> Bool {
-        text.range(of: #"\d\s*[:：]\s*\d|(?i)\b[ap]\.?m\b|[点點时時]"#, options: .regularExpression) != nil
+        text.range(of: #"\d\s*[:：]\s*\d|(?i)(?:\b|(?<=\d))[ap]\.?m\b|[点點时時]"#, options: .regularExpression) != nil
     }
 
     /// The file's text, its lines ended with CRLF as RFC 5545 has them. A timed event is written in UTC; an all-day
@@ -41,9 +41,19 @@ public struct CalendarEvent: Sendable, Equatable {
             formatter.dateFormat = format
             return formatter.string(from: date)
         }
-        let span = hasTime
-            ? ["DTSTART:" + stamp(date, "yyyyMMdd'T'HHmmss'Z'", utc: true), "DTEND:" + stamp(date.addingTimeInterval(3600), "yyyyMMdd'T'HHmmss'Z'", utc: true)]
-            : ["DTSTART;VALUE=DATE:" + stamp(date, "yyyyMMdd", utc: false), "DTEND;VALUE=DATE:" + stamp(date.addingTimeInterval(86400), "yyyyMMdd", utc: false)]
+        var span: [String]
+        if hasTime {
+            span = ["DTSTART:" + stamp(date, "yyyyMMdd'T'HHmmss'Z'", utc: true),
+                    "DTEND:" + stamp(date.addingTimeInterval(3600), "yyyyMMdd'T'HHmmss'Z'", utc: true)]
+        } else {
+            // DTEND is exclusive. The local day can be shorter or longer than 24 hours.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            span = ["DTSTART;VALUE=DATE:" + stamp(date, "yyyyMMdd", utc: false)]
+            if let end = calendar.dateInterval(of: .day, for: date)?.end {
+                span.append("DTEND;VALUE=DATE:" + stamp(end, "yyyyMMdd", utc: false))
+            }
+        }
         return (["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//OhMyShot//OCR Panel//EN", "BEGIN:VEVENT",
                  "UID:\(uid.uuidString)", "DTSTAMP:" + stamp(now, "yyyyMMdd'T'HHmmss'Z'", utc: true)]
             + span + ["SUMMARY:\(Self.escaped(title))", "END:VEVENT", "END:VCALENDAR"]).joined(separator: "\r\n") + "\r\n"
@@ -55,6 +65,8 @@ public struct CalendarEvent: Sendable, Equatable {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: ";", with: "\\;")
             .replacingOccurrences(of: ",", with: "\\,")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\n", with: "\\n")
     }
 }

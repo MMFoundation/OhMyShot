@@ -7,26 +7,15 @@ import OMSDesign
 ///
 /// Glass because the rail is small; inside it an opaque window-colored backing, so the capture never
 /// shows through. With Reduce Transparency it is a solid capsule.
-final class ToolRail: NSView {
+final class ToolRail: AnnotationToolbar {
     var onSelect: ((AnnotationTool) -> Void)?
-    /// Double-clicking a single-shot tool locks it so it stays in hand across marks.
-    var onLock: ((AnnotationTool) -> Void)?
+    var onLock: ((AnnotationTool, AnnotationCanvasView.ToolLockTrigger) -> Void)?
     /// The colors 1 to 9 choose now, for the menu to list beside their keys.
     var keyedColors: (() -> [RGBA])?
     /// The canvas the menu's mark and style items go to, which is no responder of the rail's own when a chip has the keys.
     weak var markTarget: AnyObject?
-    /// The keys the chips' tags and the menu name, as Settings › Shortcuts has them.
-    var shortcuts: EditorShortcuts = .shared {
-        didSet { showKeys() }
-    }
-    /// Whether Settings keep tools in hand, so that the tags offer no double-click to keep one.
-    var toolPreferences: EditorToolPreferences = .shared {
-        didSet { showKeys() }
-    }
 
     static let width: CGFloat = 42
-    private static let inset: CGFloat = 6
-    private static let chip: CGFloat = 30
     /// Tools in groups, separated by hairlines: pointing, drawing, words and numbers, hiding and
     /// showing, the picture itself.
     static let groups: [[AnnotationTool]] = [
@@ -37,29 +26,8 @@ final class ToolRail: NSView {
         [.crop, .background],
     ]
 
-    private var container = NSView()
-    private let backing = NSView()
-    private let stack = NSStackView()
-    private var chips: [AnnotationTool: RailChip] = [:]
-    private var selected: AnnotationTool = .arrow
-    private var isLocked = false
-    private var displayOptions: NSObjectProtocol?
-    private var shortcutsChange: NSObjectProtocol?
-    private var toolPreferencesChange: NSObjectProtocol?
-
     init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
-        layer?.shadowColor = .black
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
-
-        stack.orientation = .vertical
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
+        super.init(orientation: .vertical, selected: .arrow, label: String(localized: "Tools", bundle: .module))
         for (index, group) in Self.groups.enumerated() {
             if index > 0 {
                 let divider = NSBox()
@@ -79,119 +47,15 @@ final class ToolRail: NSView {
         // The rail's own size from the start: laid out at 0 × 0 before its first layout, the stack could not
         // hold its 30 pt chips and AppKit logged a broken constraint for each.
         stack.frame.size = CGSize(width: Self.width, height: stack.fittingSize.height)
-        backing.wantsLayer = true
-        installContainer()
-        setAccessibilityElement(true)
-        setAccessibilityRole(.toolbar)
-        setAccessibilityLabel(String(localized: "Tools", bundle: .module))
-        applyAppearance()
-        shortcutsChange = NotificationCenter.default.addObserver(forName: EditorShortcuts.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showKeys() }
-        }
-        toolPreferencesChange = NotificationCenter.default.addObserver(forName: EditorToolPreferences.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showKeys() }
-        }
-    }
-
-    /// Glass, or a solid capsule with Reduce Transparency; swapped when the setting changes.
-    private func installContainer() {
-        let wantsSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let isSolid = !GlassSurface.isGlass(container) && container.superview != nil
-        guard container.superview == nil || wantsSolid != isSolid else { return }
-        container.removeFromSuperview()
-        stack.removeFromSuperview()
-        backing.removeFromSuperview()
-        container = GlassSurface.makeContainer(reduceTransparency: wantsSolid)
-        GlassSurface.install(content: stack, backing: backing, in: container)
-        addSubview(container, positioned: .below, relativeTo: nil)
-        needsLayout = true
-    }
-
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        if let shortcutsChange { NotificationCenter.default.removeObserver(shortcutsChange) }
-        if let toolPreferencesChange { NotificationCenter.default.removeObserver(toolPreferencesChange) }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.installContainer()
-                self?.applyAppearance()
-            }
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
+        updateSurface()
     }
 
     override var fittingSize: NSSize {
         CGSize(width: Self.width, height: stack.fittingSize.height)
     }
 
-    override func layout() {
-        super.layout()
-        let radius = bounds.width / 2
-        container.frame = bounds
-        GlassSurface.layout(container: container, backing: backing, cornerRadius: radius)
-        stack.frame = GlassSurface.contentBounds(of: container, backing: backing)
-        layer?.cornerRadius = radius
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    }
-
     func select(_ tool: AnnotationTool, locked: Bool = false) {
-        selected = tool
-        isLocked = locked && tool.isPutDownAfterMark
-        for (candidate, chip) in chips {
-            let isSelected = candidate == tool
-            let chipLocked = isSelected && isLocked
-            chip.state = isSelected ? .on : .off
-            chip.contentTintColor = isSelected ? .controlAccentColor : .labelColor
-            chip.setAccessibilityValue(chipLocked ? String(localized: "Locked", bundle: .module) : nil)
-            if candidate.isPutDownAfterMark {
-                let actionName = chipLocked
-                    ? String(localized: "Unlock Tool", bundle: .module)
-                    : String(localized: "Lock Tool", bundle: .module)
-                chip.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: actionName) { [weak self] in
-                    self?.onLock?(candidate)
-                    return true
-                }])
-            }
-        }
-        applyAppearance()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    /// Layer colors are resolved for this view's appearance, and again when it or the accessibility
-    /// display options change. Increase Contrast gives the capsule a firm edge and the chips firmer fills.
-    private func applyAppearance() {
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            GlassSurface.setBackgroundColor(NSColor.windowBackgroundColor.cgColor, container: container, backing: backing)
-            let dark = effectiveAppearance.isDark
-            layer?.borderWidth = contrast ? 1 : 0.5
-            layer?.borderColor = contrast ? (dark ? CGColor(gray: 1, alpha: 0.5) : CGColor(gray: 0, alpha: 0.35)) : NSColor.separatorColor.cgColor
-            let highlight = Theme.ChipFill.selectedColor(dark: dark, contrast: contrast)
-            let hover = Theme.ChipFill.hoverColor(dark: dark, contrast: contrast)
-            for (tool, chip) in chips {
-                let locked = tool == selected && isLocked
-                chip.layer?.backgroundColor = tool == selected ? highlight : chip.isHovered ? hover : .clear
-                chip.layer?.borderWidth = locked ? (contrast ? 2 : 1.5) : 0
-                chip.layer?.borderColor = locked ? NSColor.controlAccentColor.cgColor : nil
-            }
-        }
+        selectTool(tool, locked: locked) { [weak self] in self?.onLock?($0, .accessibility) }
     }
 
     private func makeChip(_ tool: AnnotationTool) -> NSButton {
@@ -201,30 +65,15 @@ final class ToolRail: NSView {
         let chip = RailChip(image: image ?? NSImage(), target: self, action: #selector(clicked(_:)))
         chip.onHover = { [weak self] _ in self?.applyAppearance() }
         if tool.isPutDownAfterMark {
-            chip.onDoubleClick = { [weak self] in self?.onLock?(tool) }
+            chip.onDoubleClick = { [weak self] in self?.onLock?(tool, .doubleClick) }
         }
-        chip.isBordered = false
-        chip.imagePosition = .imageOnly
-        chip.contentTintColor = .labelColor
-        chip.wantsLayer = true
-        chip.layer?.cornerRadius = Self.chip / 2
         chip.setButtonType(.onOff)
-        chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
+        let help = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
+        chip.configure(side: Self.chip, name: name, help: help)
         // The rail stands at the canvas's left edge: each tag stands to its right, over the canvas.
         chip.hoverTagEdge = .maxX
-        chip.setAccessibilityLabel(name)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.widthAnchor.constraint(equalToConstant: Self.chip).isActive = true
-        chip.heightAnchor.constraint(equalToConstant: Self.chip).isActive = true
-        chips[tool] = chip
+        toolChips[tool] = chip
         return chip
-    }
-
-    /// Names each chip's tool and the key that picks it now in the chip's tag.
-    private func showKeys() {
-        for (tool, chip) in chips {
-            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
-        }
     }
 
     /// Every tool with its key, which the rail's chips show only in their hover tags: there is no menu bar to list them.
@@ -278,7 +127,7 @@ final class ToolRail: NSView {
     }
 
     @objc private func clicked(_ sender: NSButton) {
-        guard let tool = chips.first(where: { $0.value === sender })?.key else { return }
+        guard let tool = toolChips.first(where: { $0.value === sender })?.key else { return }
         // The chip toggles itself; the session decides what is selected.
         select(selected, locked: isLocked)
         onSelect?(tool)
@@ -294,6 +143,29 @@ final class RailChip: HoverTagButton {
     /// Whether the chip answers the pointer in a window that is not key, its hover and its first click, for a toolbar
     /// that never takes the keyboard.
     var answersInInactiveWindow = false
+
+    func configure(side: CGFloat, name: String, help: String) {
+        isBordered = false
+        imagePosition = .imageOnly
+        contentTintColor = .labelColor
+        wantsLayer = true
+        layer?.cornerRadius = side / 2
+        toolTip = help
+        setAccessibilityLabel(name)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: side).isActive = true
+        heightAnchor.constraint(equalToConstant: side).isActive = true
+    }
+
+    func updateLockAction(for tool: AnnotationTool, locked: Bool, onLock: @escaping (AnnotationTool) -> Void) {
+        guard tool.isPutDownAfterMark else { return }
+        setAccessibilityValue(locked ? String(localized: "Locked", bundle: .module) : nil)
+        let name = locked ? String(localized: "Unlock Tool", bundle: .module) : String(localized: "Lock Tool", bundle: .module)
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: name) {
+            onLock(tool)
+            return true
+        }])
+    }
 
     /// No padding around the frame, as a button otherwise keeps for its bezel: the layer's fill covers
     /// the frame, and it must be the square the constraints give, for a round chip.

@@ -6,6 +6,23 @@ import OMSOCR
 import OSLog
 import UniformTypeIdentifiers
 
+/// Text and image publication share the same success contract in the OCR panel and translation lens.
+protocol OCRPasteboard: AnyObject {
+    func writeOCRItem(_ item: NSPasteboardItem) -> Bool
+    func writeOCRImage(_ image: CGImage, png: Data) -> Bool
+}
+
+extension NSPasteboard: OCRPasteboard {
+    func writeOCRItem(_ item: NSPasteboardItem) -> Bool {
+        clearContents()
+        return writeObjects([item])
+    }
+
+    func writeOCRImage(_ image: CGImage, png: Data) -> Bool {
+        PasteboardWriter.write(png: png, image: image, to: self)
+    }
+}
+
 extension TextRecognitionModel {
     /// Rendered translated overlay image when showing an image translation.
     var translatedImage: CGImage? {
@@ -13,17 +30,16 @@ extension TextRecognitionModel {
     }
 
     var canPinImage: Bool {
-        onPinImage != nil || TextRecognitionWindowController.onPinImage != nil
+        TextRecognitionWindowController.onPinImage != nil
     }
 
     func copyTranslatedImage() {
         guard let image = translatedImage,
-              let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale))
-        else {
-            showNotice(String(localized: "Couldn’t copy the translated image.", bundle: .module))
+              let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale)),
+              pasteboard.writeOCRImage(image, png: png) else {
+            copyFailed(String(localized: "Couldn’t copy the translated image.", bundle: .module))
             return
         }
-        PasteboardWriter.write(png: png, image: image, to: pasteboard)
         flashCopied(String(localized: "Translated image copied", bundle: .module))
     }
 
@@ -38,11 +54,7 @@ extension TextRecognitionModel {
                 directory: directory
             )
             guard let url else { return }
-            let format: ImageExporter.Format = switch url.pathExtension.lowercased() {
-            case "jpg", "jpeg": .jpeg
-            case "heic", "heif": .heic
-            default: .png
-            }
+            let format = ImageExporter.Format(fileExtension: url.pathExtension) ?? .png
             do {
                 try await ImageExporter.write(image, to: url, format: format, pixelsPerPoint: Double(scale))
                 self?.announce(String(localized: "Translated image saved", bundle: .module))
@@ -54,7 +66,7 @@ extension TextRecognitionModel {
     }
 
     func pinTranslatedImage() {
-        guard let image = translatedImage, let pin = onPinImage ?? TextRecognitionWindowController.onPinImage else { return }
+        guard let image = translatedImage, let pin = TextRecognitionWindowController.onPinImage else { return }
         pin(image, scale)
     }
 
@@ -65,7 +77,7 @@ extension TextRecognitionModel {
     func copyFormula(_ latex: String) -> Bool {
         let wrapped = formulaDelimiter().wrap(latex)
         guard !wrapped.isEmpty else { return false }
-        write { $0.setString(wrapped, forType: .string) }
+        guard write({ $0.setString(wrapped, forType: .string) }) else { return false }
         announce(String(localized: "Copied", bundle: .module))
         return true
     }
@@ -77,12 +89,11 @@ extension TextRecognitionModel {
             showNotice(String(localized: "This formula can’t be converted to MathML. You can still copy it as LaTeX.", bundle: .module))
             return false
         }
-        write { item in
-            if let type = UTType(mimeType: "application/mathml+xml") {
-                item.setString(markup, forType: NSPasteboard.PasteboardType(type.identifier))
-            }
-            item.setString(markup, forType: .string)
-        }
+        guard write({ item in
+            if let type = UTType(mimeType: "application/mathml+xml"),
+               !item.setString(markup, forType: NSPasteboard.PasteboardType(type.identifier)) { return false }
+            return item.setString(markup, forType: .string)
+        }) else { return false }
         announce(String(localized: "Copied", bundle: .module))
         return true
     }
@@ -91,47 +102,54 @@ extension TextRecognitionModel {
     func formattedTextForCopy() -> String {
         Self.formatFormulas(
             in: text, lines: lines, edited: edited || source != .device,
-            delimiter: formulaDelimiter(), lineRanges: lineRanges
+            delimiter: formulaDelimiter(), lineRanges: lineRanges, formulas: formulas
         )
     }
 
     static func formatFormulas(
         in text: String, lines: [OCRLine], edited: Bool, delimiter: FormulaDelimiter,
-        lineRanges: [NSRange]? = nil
+        lineRanges: [NSRange]? = nil, formulas: [FormulaMerge.Formula] = []
     ) -> String {
         guard !edited, lines.contains(where: { $0.math != nil }) else { return text }
         if let formatted = formatPureFormulaLines(in: text, lines: lines, delimiter: delimiter) { return formatted }
-        guard delimiter != .raw else { return text }
-        guard let regex = try? NSRegularExpression(pattern: #"\$\$(.+?)\$\$|\$([^$\n]+?)\$"#) else { return text }
+        guard delimiter != .raw, let ranges = recognizedMathRanges(in: text, lines: lines, lineRanges: lineRanges) else { return text }
+        // FormulaMerge marks a whole row, including prices and prose. Match its actual payloads.
+        // A price can precede a formula's opening dollar, so consider overlapping candidates.
+        let payloads = Set(formulas.map { formula in
+            let latex = formula.latex.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let end = latex.last, ".,;:".contains(end), latex.count > 1, latex.dropLast().last != "\\" {
+                return String(latex.dropLast())
+            }
+            return latex
+        })
+        let pattern = #"(?=(?<!\\)(\$\$((?:\\.|[^$\\\n])+)\$\$|\$((?:\\.|[^$\\\n])+)\$))"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         let ns = text as NSString
-        // Only rewrite math delimiters inside recognized math lines, never prose currency like "$5 to $10".
-        let mathRanges = recognizedMathRanges(in: text, lines: lines, lineRanges: lineRanges)
-        let mathLineTexts = lines.filter { $0.math != nil }.map(\.text)
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return text }
         var result = ""
         var cursor = 0
-        for match in matches {
-            let fullText = ns.substring(with: match.range)
-            let isRecognizedMath: Bool
-            if let mathRanges {
-                isRecognizedMath = mathRanges.contains { NSIntersectionRange($0, match.range).length == match.range.length }
-            } else {
-                isRecognizedMath = mathLineTexts.contains { $0.contains(fullText) }
+        for range in ranges where range.location >= 0 && NSMaxRange(range) <= ns.length {
+            for match in regex.matches(in: text, range: range) {
+                let span = match.range(at: 1)
+                guard span.location >= cursor else { continue }
+                let display = match.range(at: 2).location != NSNotFound
+                let inner = ns.substring(with: match.range(at: display ? 2 : 3))
+                if !display {
+                    if payloads.isEmpty {
+                        // Older lines can lack the separate formula list. Apply the same price
+                        // exclusions as TranslationUnits to those lines.
+                        guard inner.first?.isWhitespace == false, inner.last?.isWhitespace == false,
+                              NSMaxRange(span) == ns.length || !(ns.substring(from: NSMaxRange(span)).first?.isWholeNumber ?? false)
+                        else { continue }
+                    } else if !payloads.contains(inner) {
+                        continue
+                    }
+                }
+                result += ns.substring(with: NSRange(location: cursor, length: span.location - cursor))
+                result += delimiter.wrap(inner)
+                cursor = NSMaxRange(span)
             }
-            guard isRecognizedMath else { continue }
-            if match.range.location > cursor {
-                result += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-            }
-            let innerRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
-            let inner = ns.substring(with: innerRange)
-            result += delimiter.wrap(inner)
-            cursor = NSMaxRange(match.range)
         }
-        if cursor < ns.length {
-            result += ns.substring(from: cursor)
-        }
-        return result
+        return result + ns.substring(from: cursor)
     }
 
     private static func formatPureFormulaLines(in text: String, lines: [OCRLine], delimiter: FormulaDelimiter) -> String? {
@@ -186,13 +204,13 @@ extension TextRecognitionModel {
     func copyText() {
         guard !text.isEmpty else { return }
         let output = formattedTextForCopy()
-        write { $0.setString(output, forType: .string) }
+        guard write({ $0.setString(output, forType: .string) }) else { return }
         flashCopied(String(localized: "Copied", bundle: .module))
     }
 
     func copyTranslation() {
-        guard let translation, !translation.outcome.translations.isEmpty else { return }
-        write { $0.setString(translation.text, forType: .string) }
+        guard translates, let translation, !translation.outcome.translations.isEmpty,
+              write({ $0.setString(translation.text, forType: .string) }) else { return }
         flashCopied(String(localized: "Translation copied", bundle: .module))
     }
 
@@ -220,14 +238,13 @@ extension TextRecognitionModel {
     }
 
     /// The table as spreadsheets paste it (tab-separated and HTML), with Markdown as its plain text.
-    func copyTable() {
-        commitPendingTableEdit?()
+    private func copyTable() {
         guard let table = currentTable else { return }
-        write { item in
+        guard write({ item in
             item.setString(table.tsv, forType: NSPasteboard.PasteboardType("public.utf8-tab-separated-values-text"))
-            item.setString(table.html, forType: .html)
-            item.setString(table.markdown, forType: .string)
-        }
+                && item.setString(table.html, forType: .html)
+                && item.setString(table.markdown, forType: .string)
+        }) else { return }
         flashCopied(String(localized: "Table copied", bundle: .module))
     }
 
@@ -242,12 +259,11 @@ extension TextRecognitionModel {
         case .csv: table.csv
         case .tsv: table.tsv
         }
-        write { item in
-            if format == .tsv {
-                item.setString(output, forType: NSPasteboard.PasteboardType("public.utf8-tab-separated-values-text"))
-            }
-            item.setString(output, forType: .string)
-        }
+        guard write({ item in
+            if format == .tsv,
+               !item.setString(output, forType: NSPasteboard.PasteboardType("public.utf8-tab-separated-values-text")) { return false }
+            return item.setString(output, forType: .string)
+        }) else { return false }
         announce(String(localized: "Table copied", bundle: .module))
         return true
     }
@@ -275,16 +291,26 @@ extension TextRecognitionModel {
         }
     }
 
-    func copy(_ string: String) {
-        write { $0.setString(string, forType: .string) }
+    @discardableResult
+    func copy(_ string: String) -> Bool {
+        guard write({ $0.setString(string, forType: .string) }) else { return false }
         announce(String(localized: "Copied", bundle: .module))
+        return true
     }
 
-    private func write(_ fill: (NSPasteboardItem) -> Void) {
+    private func write(_ fill: (NSPasteboardItem) -> Bool) -> Bool {
         let item = NSPasteboardItem()
-        fill(item)
-        pasteboard.clearContents()
-        pasteboard.writeObjects([item])
+        guard fill(item), pasteboard.writeOCRItem(item) else {
+            copyFailed(String(localized: "Couldn’t copy", bundle: .module))
+            return false
+        }
+        return true
+    }
+
+    private func copyFailed(_ message: String) {
+        copiedReset?.cancel()
+        copied = false
+        showNotice(message)
     }
 
     private func flashCopied(_ announcement: String) {

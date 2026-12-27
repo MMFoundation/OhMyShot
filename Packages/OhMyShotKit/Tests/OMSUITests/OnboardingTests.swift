@@ -60,6 +60,31 @@ struct OnboardingTests {
         #expect(KeyCaps.parts(of: "⌃⌥⌘F12") == ["⌃", "⌥", "⌘", "F12"])
         #expect(KeyCaps.parts(of: "⌘Space") == ["⌘", "Space"])
         #expect(KeyCaps.parts(of: "⌘") == ["⌘"])
+        #expect(KeyCaps.parts(of: "⌘⌘") == ["⌘", "⌘"])
+    }
+
+    @Test func changingCaptureAreaToADoubleTapUpdatesEveryTourStep() {
+        var bindings = SystemScreenshotKeys.defaultBindings(for: .release)
+        let model = OnboardingModel(
+            step: .shortcuts, mode: .tour, access: AccessState().access, readHotKeys: { nil },
+            bindings: { bindings }, stepChanged: { _ in }
+        )
+        #expect(model.clashes.contains { $0.shortcut == .captureArea && $0.takenByMacOS })
+        #expect(model.practiceShortcut == nil)
+
+        bindings.removeAll { $0.shortcut == .captureArea }
+        bindings.append(.init(.captureArea, .doubleTap(.command)))
+        model.refresh()
+        #expect(model.assignment(for: .captureArea) == .doubleTap(.command))
+        #expect(model.clashes.map(\.shortcut) == [.captureFullscreen, .allInOne])
+        #expect(model.menuEntries.first?.keys == "⌘⌘")
+        model.next()
+        #expect(model.practiceShortcut == .doubleTap(.command))
+
+        bindings = []
+        model.refresh()
+        #expect(model.menuEntries.first?.keys == nil)
+        #expect(model.practiceShortcut == nil)
     }
 
     @Test func theWelcomeMenuShowsTheStatusMenuWithTheCurrentKeys() {
@@ -107,6 +132,7 @@ struct OnboardingTests {
         }
     }
 
+    #if DEBUG
     @Test func theHintsPanelLeavesRoomAroundItsCardForTheShadow() throws {
         let screen = try #require(NSScreen.main)
         let hint = FirstCaptureHintController(captureID: UUID(), isCopied: true, isSaved: false, close: {})
@@ -120,6 +146,7 @@ struct OnboardingTests {
         #expect(hint.debugWindow.frame == placed.insetBy(dx: -34, dy: -34))
         #expect(!hint.debugWindow.hasShadow)
     }
+    #endif
 
     @Test func aHintHoldsOnlyItsOwnCardAndReleasesWithTheNormalGracePeriod() {
         let practice = UUID(), other = UUID()

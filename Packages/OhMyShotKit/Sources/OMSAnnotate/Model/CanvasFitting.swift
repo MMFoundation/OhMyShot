@@ -1,11 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// The canvas grows to hold what reaches past it, as Shottr's expandable canvas does: a mark drawn or
-/// moved past the picture's edge takes the canvas with it, with room all around, and the canvas shrinks
-/// back once it comes back in. Images combined beside the capture are held edge to edge, as one picture.
 nonisolated extension AnnotationDocument {
-    /// The room left on every side once a mark reaches past the canvas, in points.
+    /// Extra room on an edge a mark crosses, in points.
     public static let canvasMargin: CGFloat = 20
     /// The most a side grows, in points, so a mark flung far off does not make a picture of nothing.
     static let canvasGrowthLimit: CGFloat = 6000
@@ -15,9 +12,8 @@ nonisolated extension AnnotationDocument {
         (canvasBeforeGrowing ?? canvas).standardized
     }
 
-    /// This document with its canvas fitted to what it holds: the set canvas grown to every image
-    /// reaching past it, edge to edge, and then, when any other mark reaches past, by how far the furthest
-    /// does on each side and `canvasMargin` more on every side, as far as `canvasGrowthLimit`.
+    /// Fits combined images edge to edge, then extends only the sides other marks cross, adding
+    /// `canvasMargin` up to `canvasGrowthLimit`. The canvas shrinks back when marks move back in.
     ///
     /// It holds the marks in `touched` (those just drawn, moved, or changed) and those the canvas holds
     /// whole already. A mark a crop cut through, which nothing has touched since, stays cut. Spots, which
@@ -29,7 +25,8 @@ nonisolated extension AnnotationDocument {
         var marks = CGRect.null
         for item in items {
             if case .spotlight = item.shape { continue }
-            let bounds = item.bounds(scale: scale).standardized
+            var bounds = item.bounds(scale: scale).standardized
+            if let tip = item.tip(scale: scale) { bounds = bounds.union(CGRect(origin: tip, size: .zero)) }
             guard !bounds.isNull, !bounds.isInfinite, bounds.width > 0 || bounds.height > 0 else { continue }
             guard touched.contains(item.id) || current.contains(bounds) else { continue }
             if case .image = item.shape {
@@ -43,8 +40,6 @@ nonisolated extension AnnotationDocument {
             let reach = fitted.union(marks)
             let margin = Self.canvasMargin * scale
             let limit = Self.canvasGrowthLimit * scale
-            // Expand only the edge(s) that a mark actually extends beyond, rather than symmetrically
-            // growing opposite edges that nothing crossed.
             let left = reach.minX < fitted.minX ? min(fitted.minX - reach.minX + margin, limit) : 0
             let top = reach.minY < fitted.minY ? min(fitted.minY - reach.minY + margin, limit) : 0
             let right = reach.maxX > fitted.maxX ? min(reach.maxX - fitted.maxX + margin, limit) : 0

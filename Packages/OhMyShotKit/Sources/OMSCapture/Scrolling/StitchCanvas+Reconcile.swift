@@ -50,7 +50,7 @@ nonisolated extension Canvas {
             }
         }
         let parts = movingPartsBetweenEnds()
-        guard let index = PlacementIndex(reference: reference, rows: rows, parts: parts) else { return view.interior(between: []) }
+        guard let index = PlacementIndex(reference: reference, rows: rows, parts: parts) else { return nil }
         let anchors = rows.filter { row in
             guard row >= fixedRows.count || fixedRows[row].isEmpty else { return false }
             return index.anchors(view.line(row), at: row)
@@ -86,17 +86,13 @@ nonisolated extension Canvas {
             reconcileRow(view, reference: reference, row: row, at: position + row, bytes: bytes)
         }
         for row in touched {
-            let index = position + row, number = Self.chunkNumber(of: index), slot = index - number * Self.chunkLines
-            guard let chunk = chunks[number - base] else { continue }
+            guard let (chunk, slot) = storage(for: position + row) else { continue }
             rehash(chunk.pixels.baseAddress + slot * lineBytes, chunk: chunk, slot: slot)
         }
     }
 
     private func reconcileRow(_ view: Lines, reference: Lines, row: Int, at index: Int, bytes: Range<Int>) -> Bool {
-        let number = Self.chunkNumber(of: index)
-        guard number >= base, number - base < chunks.count, let chunk = chunks[number - base] else { return false }
-        let slot = index - number * Self.chunkLines
-        guard chunk.states[slot] != 0, firstSnapshot != nil || firstLines?.contains(index) != true else { return false }
+        guard let (chunk, slot) = storage(for: index), chunk.states[slot] != 0, canRevise(index) else { return false }
         let target = chunk.pixels.baseAddress + slot * lineBytes, old = reference.line(row), new = view.line(row)
         let fixed = row < fixedRows.count ? fixedRows[row] : []
         var changed = false
@@ -126,11 +122,12 @@ nonisolated extension Canvas {
         // Content repeating down the page lines up a period off as well: near where the view should be wins.
         var near = -1
         var nearVotes: Int32 = 0
-        for slot in stride(from: max(0, expectedSlot - reach), to: min(votes.count, expectedSlot + reach + 1), by: 1) where votes[slot] > nearVotes {
+        for slot in stride(from: max(0, expectedSlot - reach), to: min(votes.count, expectedSlot + reach + 1), by: 1) where votes[slot] >= 12 {
+            guard votes[slot] > nearVotes || votes[slot] == nearVotes && abs(slot - expectedSlot) < abs(near - expectedSlot) else { continue }
             near = slot
             nearVotes = votes[slot]
         }
-        if near >= 0, nearVotes >= 12, nearVotes * 2 >= most { return near }
+        if near >= 0, nearVotes * 2 >= most { return near }
         return elsewhere * 3 < most * 2 ? best : nil
     }
 }

@@ -24,22 +24,26 @@ struct OverlayToolbarTests {
     @Test func overTheBarTheArrowShowsInPlaceOfTheCrosshair() {
         let view = makeView()
         view.layoutSubtreeIfNeeded()
-        let bar = view.debugToolbarFrame
+        let bar = view.toolbar.frame
         let onBar = global(CGPoint(x: bar.midX, y: bar.midY))
         view.movePointer(to: onBar)
         #expect(view.wantsSystemCursor(at: onBar))
+        #if DEBUG
         #expect(!view.debugPointerLayers.crosshair && view.debugPointerLayers.loupe == nil && view.debugPointerLayers.colorReading == nil)
+        #endif
 
         let offBar = global(CGPoint(x: bar.midX, y: bar.maxY + 200))
         view.movePointer(to: offBar)
         #expect(!view.wantsSystemCursor(at: offBar))
+        #if DEBUG
         #expect(view.debugPointerLayers.crosshair)
+        #endif
     }
 
     @Test func aDragOverTheFadedBarKeepsTheCrosshair() {
         let view = makeView()
         view.layoutSubtreeIfNeeded()
-        let bar = view.debugToolbarFrame
+        let bar = view.toolbar.frame
         let onBar = global(CGPoint(x: bar.midX, y: bar.midY))
         var selection = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         selection.begin(at: global(CGPoint(x: bar.midX - 300, y: bar.maxY + 300)))
@@ -47,7 +51,9 @@ struct OverlayToolbarTests {
         view.show(selection: selection, showsReading: true, isDragging: true)
         view.movePointer(to: onBar)
         #expect(!view.wantsSystemCursor(at: onBar))
+        #if DEBUG
         #expect(view.debugPointerLayers.crosshair)
+        #endif
     }
 
     @Test func withoutABarThePointerIsAlwaysDrawn() {
@@ -56,6 +62,8 @@ struct OverlayToolbarTests {
         let point = global(CGPoint(x: 720, y: 60))
         view.movePointer(to: point)
         #expect(!view.wantsSystemCursor(at: point))
+        #if DEBUG
         #expect(view.debugPointerLayers.crosshair)
+        #endif
     }
 }

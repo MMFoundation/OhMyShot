@@ -26,6 +26,9 @@ nonisolated public enum Handle: String, Hashable, Sendable, CaseIterable {
     case bottom
     case bottomLeft
     case left
+
+    fileprivate static let box: [Handle] = [.topLeft, .top, .topRight, .right, .bottomRight, .bottom, .bottomLeft, .left]
+    static let corners: [Handle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
 }
 
 nonisolated extension Annotation {
@@ -72,14 +75,15 @@ nonisolated extension Annotation {
 
     /// Where a bubble's tail or a counter's pointer ends, in pixels; nil for marks without one.
     func tip(scale: CGFloat) -> CGPoint? {
-        if isTurned {
-            let upright = upright(scale: scale)
-            return upright.tip(scale: scale).map { Self.turn($0, about: upright.bounds(scale: scale).middle, by: angle) }
-        }
-        return switch shape {
-        case .text(let block) where block.look == .bubble: TextLayout(block, scale: scale).tip(of: block)
-        case .counter(let counter): counter.tail
-        default: nil
+        switch shape {
+        case .text(let block) where block.look == .bubble:
+            // An explicit tip is already on the picture. Only the default tip turns with the plate.
+            if let tip = block.tail { return tip }
+            let layout = TextLayout(block, scale: scale)
+            let tip = layout.tip(of: block)
+            return isTurned ? Self.turn(tip, about: CGRect(origin: block.origin, size: layout.size).middle, by: angle) : tip
+        case .counter(let counter): return counter.tail
+        default: return nil
         }
     }
 
@@ -165,12 +169,19 @@ nonisolated extension Annotation {
             return upright.contains(local, tolerance: tolerance, scale: scale, interior: interior)
         }
         let edgeOnly = !interior && coversArea
+        func hits(_ path: CGPath) -> Bool {
+            guard path.boundingBoxOfPath.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { return false }
+            let edge = path.copy(strokingWithWidth: tolerance * 2, lineCap: .round, lineJoin: .round, miterLimit: 10)
+            return edge.contains(point) || (!edgeOnly && path.contains(point))
+        }
         switch shape {
         case .text, .counter:
             if bounds(scale: scale).insetBy(dx: -tolerance, dy: -tolerance).contains(point) { return true }
             // On a bubble's tail or a counter's pointer.
             guard let outline = calloutOutline(scale: scale) else { return false }
             return outline.contains(point) || outline.copy(strokingWithWidth: tolerance * 2, lineCap: .round, lineJoin: .round, miterLimit: 10).contains(point)
+        case .spotlight(let spot) where spot.oval:
+            return hits(CGPath(ellipseIn: spot.rect.standardized, transform: nil))
         case .redaction, .spotlight, .image:
             let rect = bounds(scale: scale)
             let outer = rect.insetBy(dx: -tolerance, dy: -tolerance)
@@ -183,10 +194,7 @@ nonisolated extension Annotation {
             return hypot(point.x - magnifier.center.x, point.y - magnifier.center.y) <= magnifier.radius + tolerance
         case .arrow, .line, .rectangle, .ellipse, .highlightBox, .pen, .highlighter, .textHighlight:
             guard let path = MarkPaths.outline(of: self, scale: scale) else { return false }
-            guard path.boundingBoxOfPath.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { return false }
-            let edge = path.copy(strokingWithWidth: tolerance * 2, lineCap: .round, lineJoin: .round, miterLimit: 10)
-            if edge.contains(point) { return true }
-            return !edgeOnly && path.contains(point)
+            return hits(path)
         }
     }
 
@@ -210,7 +218,7 @@ nonisolated extension Annotation {
             return Self.handles(of: spot.rect)
         case .image(let image):
             // Corners only: an image stretched along one side is a distorted image.
-            return Self.handles(of: image.rect).filter { [.topLeft, .topRight, .bottomRight, .bottomLeft].contains($0.handle) }
+            return Self.handles(of: image.rect, using: Handle.corners)
         case .text(let block):
             let frame = bounds(scale: scale)
             let width = (handle: Handle.right, point: CGPoint(x: frame.maxX, y: frame.midY))
@@ -222,7 +230,7 @@ nonisolated extension Annotation {
             return [(.tail, counter.tail ?? CalloutPaths.restingTip(center: counter.center, diameter: diameter))]
         case .magnifier(let magnifier):
             // Corners that size the lens about its middle; once it stands apart, what it magnifies moves by its own.
-            let corners = Self.handles(of: magnifier.lensRect).filter { [.topLeft, .topRight, .bottomRight, .bottomLeft].contains($0.handle) }
+            let corners = Self.handles(of: magnifier.lensRect, using: Handle.corners)
             return magnifier.isDetached ? corners + [(.start, magnifier.source)] : corners
         // A highlight snapped to text is drawn again rather than reshaped: its ends belong to words.
         case .pen, .highlighter, .textHighlight:
@@ -230,18 +238,9 @@ nonisolated extension Annotation {
         }
     }
 
-    private static func handles(of rect: CGRect) -> [(handle: Handle, point: CGPoint)] {
+    private static func handles(of rect: CGRect, using handles: [Handle] = Handle.box) -> [(handle: Handle, point: CGPoint)] {
         let rect = rect.standardized
-        return [
-            (.topLeft, CGPoint(x: rect.minX, y: rect.minY)),
-            (.top, CGPoint(x: rect.midX, y: rect.minY)),
-            (.topRight, CGPoint(x: rect.maxX, y: rect.minY)),
-            (.right, CGPoint(x: rect.maxX, y: rect.midY)),
-            (.bottomRight, CGPoint(x: rect.maxX, y: rect.maxY)),
-            (.bottom, CGPoint(x: rect.midX, y: rect.maxY)),
-            (.bottomLeft, CGPoint(x: rect.minX, y: rect.maxY)),
-            (.left, CGPoint(x: rect.minX, y: rect.midY)),
-        ]
+        return handles.map { ($0, $0.point(on: rect)) }
     }
 
     /// The mark with `handle` dragged to `point`. Apply it to the mark as it was when the drag began.
@@ -255,9 +254,12 @@ nonisolated extension Annotation {
             let local = Self.turn(point, about: before.middle, by: -angle)
             let reshaped = upright.moving(handle, to: local, constrained: constrained, scale: scale)
             let after = reshaped.bounds(scale: scale)
-            let anchor = handle.opposite
-            let was = Self.turn(anchor.point(on: before), about: before.middle, by: angle)
-            let now = Self.turn(anchor.point(on: after), about: after.middle, by: angle)
+            // A box keeps the same local anchor even when the drag crosses it and the rect is
+            // standardized. Only reflowed text can move the opposite midpoint in its own frame.
+            let anchor = handle.opposite.point(on: before)
+            let adjusted = if case .text = shape { handle.opposite.point(on: after) } else { anchor }
+            let was = Self.turn(anchor, about: before.middle, by: angle)
+            let now = Self.turn(adjusted, about: after.middle, by: angle)
             return Self.turned(reshaped, by: angle, scale: scale).translated(by: CGSize(width: was.x - now.x, height: was.y - now.y))
         }
         var copy = self
@@ -491,17 +493,13 @@ nonisolated enum Geometry {
         case .left: minX = point.x
         case .start, .end, .bend, .tail: break
         }
-        let corners: Set<Handle> = [.topLeft, .topRight, .bottomRight, .bottomLeft]
-        if keepingAspect, corners.contains(handle), rect.width > 0, rect.height > 0 {
+        if keepingAspect, Handle.corners.contains(handle), rect.width > 0, rect.height > 0 {
             // Hold the opposite corner and grow along the longer of the two drags.
-            let anchorX = [.topLeft, .bottomLeft].contains(handle) ? rect.maxX : rect.minX
-            let anchorY = [.topLeft, .topRight].contains(handle) ? rect.maxY : rect.minY
-            let movingX = anchorX == rect.maxX ? minX : maxX
-            let movingY = anchorY == rect.maxY ? minY : maxY
-            let factor = max(abs(movingX - anchorX) / rect.width, abs(movingY - anchorY) / rect.height)
-            let width = rect.width * factor * (movingX < anchorX ? -1 : 1)
-            let height = rect.height * factor * (movingY < anchorY ? -1 : 1)
-            return CGRect(x: anchorX, y: anchorY, width: width, height: height).standardized
+            let anchor = handle.opposite.point(on: rect)
+            let factor = max(abs(point.x - anchor.x) / rect.width, abs(point.y - anchor.y) / rect.height)
+            let width = rect.width * factor * (point.x < anchor.x ? -1 : 1)
+            let height = rect.height * factor * (point.y < anchor.y ? -1 : 1)
+            return CGRect(x: anchor.x, y: anchor.y, width: width, height: height).standardized
         }
         return CGRect(x: min(minX, maxX), y: min(minY, maxY), width: abs(maxX - minX), height: abs(maxY - minY))
     }

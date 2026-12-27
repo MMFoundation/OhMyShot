@@ -5,6 +5,7 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
+#if DEBUG
 /// A helper app's elevated window across the top of the display, clear but for the notch it draws, as NotchNook keeps
 /// one (#137): pointing at windows never highlights it before its pixels show it drawn under the pointer, so nothing is
 /// highlighted only to be let go a moment later, and once they do, the notch is highlighted where the pointer is.
@@ -127,3 +128,4 @@ struct OverlayHelperSurfaceTests: OverlayControllerTestSupport {
         #expect(view.hoveredWindow == finder)
     }
 }
+#endif

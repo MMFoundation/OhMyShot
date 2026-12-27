@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-@testable import OMSCore
+import OMSCore
 import SwiftUI
 import Testing
 @testable import OMSUI
@@ -9,8 +9,10 @@ import Testing
 /// in the cloud, and the servers on this Mac under headings of their own, and Cloud reading's, likewise.
 @MainActor
 struct CloudTranslationMenuTests {
+    private let preferences = UITestPreferences()
+
     @Test func cloudReadingListsTheServersOnThisMacApartFromTheServicesInTheCloud() throws {
-        let store = Self.store()
+        let store = try store()
         #expect(CloudReadingRow.services(local: false, in: store) == [.anthropic, .gemini, .openAI, .qwen])
         #expect(CloudReadingRow.services(local: true, in: store) == [.jan, .lmStudio, .ollama, .osaurus])
 
@@ -29,7 +31,7 @@ struct CloudTranslationMenuTests {
     }
 
     @Test func everyAIServiceIsOfferedByItsModelOnceItCanTranslate() throws {
-        let store = Self.store()
+        let store = try store()
         store.choose(.anthropic)
         try store.setKey("sk-ant")
         let offers = CloudTranslationMenu.offers(in: store)
@@ -47,8 +49,8 @@ struct CloudTranslationMenuTests {
         #expect(last.preset == .other && last.model.isLocal)
     }
 
-    @Test func theMenuHeadsEachKindOfService() {
-        let store = Self.store()
+    @Test func theMenuHeadsEachKindOfService() throws {
+        let store = try store()
         let menu = NSHostingMenu(rootView: Picker(selection: .constant(CloudTranslationChoice.off)) {
             CloudTranslationMenu(store: store)
         } label: {
@@ -69,11 +71,17 @@ struct CloudTranslationMenuTests {
             }
         }
         read(menu.items)
-        #expect(sections.map(\.heading) == ["", "Translation Services", "Cloud AI", "Local AI"])
-        #expect(sections.map(\.items) == [["Off"], ["DeepL", "Lara Translate"], ["Claude", "Gemini", "OpenAI", "Qwen"], ["Jan", "LM Studio", "Ollama", "Osaurus"]])
+        #expect(sections.map(\.heading) == [
+            "", String(localized: "Translation Services", bundle: .module),
+            String(localized: "Cloud AI", bundle: .module), String(localized: "Local AI", bundle: .module),
+        ])
+        #expect(sections.map(\.items) == [
+            [String(localized: "Off", bundle: .module)], ["DeepL", "Lara Translate"],
+            ["Claude", "Gemini", "OpenAI", "Qwen"], ["Jan", "LM Studio", "Ollama", "Osaurus"],
+        ])
     }
 
-    private static func store() -> CloudModelStore {
-        CloudModelStore(defaults: UserDefaults(suiteName: "CloudTranslationMenuTests-\(UUID().uuidString)")!, secrets: InMemorySecretStore())
+    private func store() throws -> CloudModelStore {
+        CloudModelStore(defaults: try preferences.make(), secrets: InMemorySecretStore())
     }
 }

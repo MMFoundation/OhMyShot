@@ -56,15 +56,27 @@ public enum VoiceIsolation {
     /// once whole; on failure `url` is left as it was, and it is left as it is when it has no microphone or was isolated.
     @concurrent
     public static func isolate(movieAt url: URL, using scratch: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Outcome {
+        try await isolate(movieAt: url, using: scratch, progress: progress, makeBuffer: IsolatedStream.sampleBuffer)
+    }
+
+    static func isolate(
+        movieAt url: URL, using scratch: URL, progress: (@Sendable (Double) -> Void)?,
+        makeBuffer: @escaping IsolatedStream.MakeBuffer
+    ) async throws -> Outcome {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard let microphoneIndex = microphoneIndex(ofTracksWithChannels: try await channels(of: audioTracks)) else { return .noMicrophone }
         guard !(await isMarkedIsolated(asset)) else { return .alreadyIsolated }
         guard isAvailable else { throw IsolationError.unavailable }
+        guard url.resolvingSymlinksInPath() != scratch.resolvingSymlinksInPath() else {
+            throw IsolationError.writingFailed("the microphone scratch file must be separate from the recording")
+        }
         try? FileManager.default.removeItem(at: scratch)
         do {
-            try await rewrite(asset, isolating: microphoneIndex, of: audioTracks, at: scratch, progress: progress)
+            let stream = IsolatedStream(isolator: try VoiceIsolator(), makeBuffer: makeBuffer)
+            try await rewrite(asset, isolating: microphoneIndex, of: audioTracks, with: stream, at: scratch, progress: progress)
+            try Task.checkCancellation()
         } catch {
             try? FileManager.default.removeItem(at: scratch)
             throw error
@@ -93,7 +105,7 @@ public enum VoiceIsolation {
     /// Writes the movie of `asset` again at `scratch`, marked, with the voice isolated in its audio track at
     /// `microphoneIndex`.
     private static func rewrite(
-        _ asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], at scratch: URL,
+        _ asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], with stream: IsolatedStream, at scratch: URL,
         progress: (@Sendable (Double) -> Void)?
     ) async throws {
         let duration = try await asset.load(.duration)
@@ -103,14 +115,15 @@ public enum VoiceIsolation {
         mark.identifier = isolatedMark
         mark.value = "1" as NSString
         writer.metadata = [mark]
-        let (pumps, isolated) = try await pumps(
-            of: asset, isolating: microphoneIndex, of: audioTracks, from: reader, to: writer, duration: duration, progress: progress
+        let pumps = try await pumps(
+            of: asset, isolating: microphoneIndex, of: audioTracks, with: stream,
+            from: reader, to: writer, duration: duration, progress: progress
         )
         guard reader.startReading() else { throw IsolationError.readingFailed(String(describing: reader.error)) }
         guard writer.startWriting() else { throw IsolationError.writingFailed(String(describing: writer.error)) }
         writer.startSession(atSourceTime: .zero)
         do {
-            try await run(pumps, reading: reader, isolated: isolated)
+            try await run(pumps, reading: reader, isolated: stream)
         } catch {
             reader.cancelReading()
             writer.cancelWriting()
@@ -122,41 +135,35 @@ public enum VoiceIsolation {
     }
 
     /// A pump for each of the movie's tracks, in its order: its pictures and its other sounds copied as they were, its
-    /// microphone's voice isolated; and the stream isolating it, which says whether it could.
+    /// microphone's voice isolated.
     private static func pumps(
-        of asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], from reader: AVAssetReader,
+        of asset: AVURLAsset, isolating microphoneIndex: Int, of audioTracks: [AVAssetTrack], with stream: IsolatedStream, from reader: AVAssetReader,
         to writer: AVAssetWriter, duration: CMTime, progress: (@Sendable (Double) -> Void)?
-    ) async throws -> ([Pump], IsolatedStream?) {
+    ) async throws -> [Pump] {
         var pumps: [Pump] = []
         for track in try await asset.loadTracks(withMediaType: .video) {
             pumps.append(try await copying(track, from: reader, to: writer))
         }
-        var isolated: IsolatedStream?
         for (index, track) in audioTracks.enumerated() {
             guard index == microphoneIndex else {
                 pumps.append(try await copying(track, from: reader, to: writer))
                 continue
             }
-            let (pump, stream) = try isolating(track, from: reader, to: writer, duration: duration, progress: progress)
-            pumps.append(pump)
-            isolated = stream
+            pumps.append(try isolating(track, with: stream, from: reader, to: writer, duration: duration, progress: progress))
         }
-        return (pumps, isolated)
+        return pumps
     }
 
     /// Runs `pumps` all at once, as the writer interleaves the tracks and waits for whichever is behind. Throws when
     /// cancelled, when reading failed, or when the effect failed part of the way, which left the rest of the voice out.
-    private static func run(_ pumps: [Pump], reading reader: AVAssetReader, isolated: IsolatedStream?) async throws {
-        await withTaskCancellationHandler {
-            await withTaskGroup(of: Void.self) { group in
-                for pump in pumps { group.addTask { await pump.run() } }
-            }
-        } onCancel: {
-            pumps.forEach { $0.cancel() }
+    private static func run(_ pumps: [Pump], reading reader: AVAssetReader, isolated: IsolatedStream) async throws {
+        do {
+            try await Pump.run(pumps)
+        } catch RecordingFinisher.FinishError.writingFailed(let detail) {
+            throw IsolationError.writingFailed(detail)
         }
-        try Task.checkCancellation()
         guard reader.status != .failed else { throw IsolationError.readingFailed(String(describing: reader.error)) }
-        if let problem = isolated?.problem { throw IsolationError.renderingFailed(problem) }
+        if let problem = isolated.problem { throw IsolationError.renderingFailed(problem) }
     }
 
     /// A pump copying `track` as it was encoded.
@@ -175,23 +182,21 @@ public enum VoiceIsolation {
     /// A pump reading the microphone's `track` as samples from the movie's start, isolating the voice in them, and
     /// encoding them again as the recorder does.
     private static func isolating(
-        _ track: AVAssetTrack, from reader: AVAssetReader, to writer: AVAssetWriter, duration: CMTime,
+        _ track: AVAssetTrack, with stream: IsolatedStream, from reader: AVAssetReader, to writer: AVAssetWriter, duration: CMTime,
         progress: (@Sendable (Double) -> Void)?
-    ) throws -> (Pump, IsolatedStream) {
+    ) throws -> Pump {
         // A mix of the one track renders silence where it has none, so the samples run on from the movie's start.
-        let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: VoiceIsolator.readingSettings)
+        let settings = RecordingAudio.pcmSettings(channels: 1, sampleRate: VoiceIsolator.sampleRate)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: settings)
         reader.add(output)
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 1))
         try RecordingFinisher.add(input, to: writer)
-        let isolator = try VoiceIsolator()
-        let stream = IsolatedStream(isolator: isolator)
-        let pump = Pump(
+        return Pump(
             output: output, input: input, label: "voice.isolate",
             transform: { stream.isolate($0) },
             ending: { _ in stream.finish() },
             onSample: RecordingFinisher.sampleProgress(totalSeconds: duration.seconds, report: progress)
         )
-        return (pump, stream)
     }
 }
 
@@ -200,18 +205,6 @@ public enum VoiceIsolation {
 final class VoiceIsolator {
     static let sampleRate = Double(RecordingAudio.sampleRate)
     static let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-    /// What the movie's microphone is read as: the effect's own format, samples of one channel as floats.
-    static var readingSettings: [String: Any] {
-        [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsNonInterleaved: false,
-            AVLinearPCMIsBigEndianKey: false,
-        ]
-    }
     private static let slice: AVAudioFrameCount = 4_096
 
     private let engine = AVAudioEngine()
@@ -328,7 +321,9 @@ final class VoiceIsolator {
 /// The microphone's samples as the movie's reader hands them over, through a `VoiceIsolator`, as sample buffers placed
 /// one after another from the first one's time: a gap between two is filled with silence, so none moves.
 final class IsolatedStream {
+    typealias MakeBuffer = @Sendable ([Float], CMTime) -> CMSampleBuffer?
     private let isolator: VoiceIsolator
+    private let makeBuffer: MakeBuffer
     /// Where the next sample in goes, and the next out, in samples from the movie's start.
     private var nextIn: Int64?
     private var nextOut: Int64 = 0
@@ -343,14 +338,19 @@ final class IsolatedStream {
         failure ?? (nextIn != nil && written == 0 ? "shorter than the effect's delay" : nil)
     }
 
-    init(isolator: VoiceIsolator) {
+    init(isolator: VoiceIsolator, makeBuffer: @escaping MakeBuffer = IsolatedStream.sampleBuffer) {
         self.isolator = isolator
+        self.makeBuffer = makeBuffer
     }
 
     /// The isolated samples for `sample` (one channel of floats); nil when there are none yet, or the effect failed, when
     /// the rest is passed over and `problem` says why.
     func isolate(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
-        guard failure == nil, let samples = Self.floats(of: sample) else { return nil }
+        guard failure == nil, sample.numSamples > 0 else { return nil }
+        guard let samples = Self.floats(of: sample) else {
+            failure = "could not read microphone samples"
+            return nil
+        }
         let start = Self.position(of: sample.presentationTimeStamp)
         do {
             var out: [Float] = []
@@ -370,9 +370,15 @@ final class IsolatedStream {
 
     /// The effect's last samples, once the microphone's have all gone in.
     func finish() -> CMSampleBuffer? {
-        guard failure == nil, nextIn != nil else { return nil }
+        guard failure == nil, let nextIn else { return nil }
         do {
-            return buffer(of: try isolator.finish())
+            let last = buffer(of: try isolator.finish())
+            guard failure == nil else { return nil }
+            guard nextOut == nextIn else {
+                failure = "the effect returned incomplete microphone audio"
+                return nil
+            }
+            return last
         } catch {
             failure = String(describing: error)
             return nil
@@ -382,9 +388,13 @@ final class IsolatedStream {
     private func buffer(of samples: [Float]) -> CMSampleBuffer? {
         guard !samples.isEmpty else { return nil }
         let time = CMTime(value: nextOut, timescale: CMTimeScale(VoiceIsolator.sampleRate))
+        guard let buffer = makeBuffer(samples, time) else {
+            failure = "could not create isolated microphone samples"
+            return nil
+        }
         nextOut += Int64(samples.count)
         written += samples.count
-        return Self.sampleBuffer(of: samples, at: time)
+        return buffer
     }
 
     private static func position(of time: CMTime) -> Int64 {
@@ -394,10 +404,14 @@ final class IsolatedStream {
 
     /// The samples of one channel of floats `sample` holds.
     static func floats(of sample: CMSampleBuffer) -> [Float]? {
-        guard let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+        guard let block = CMSampleBufferGetDataBuffer(sample),
+              let format = sample.formatDescription?.audioStreamBasicDescription,
+              format.mFormatID == kAudioFormatLinearPCM, format.mChannelsPerFrame == 1,
+              format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0,
+              format.mBitsPerChannel == 32, format.mBytesPerFrame == MemoryLayout<Float>.size else { return nil }
         let count = CMSampleBufferGetNumSamples(sample)
         let length = CMBlockBufferGetDataLength(block)
-        guard count > 0, length >= count * MemoryLayout<Float>.size else { return nil }
+        guard count > 0, count <= length / MemoryLayout<Float>.size else { return nil }
         var samples = [Float](repeating: 0, count: count)
         let status = samples.withUnsafeMutableBytes { bytes in
             CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size, destination: bytes.baseAddress!)

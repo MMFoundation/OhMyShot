@@ -14,10 +14,10 @@ struct WindowPictureTests {
         let matte = try image([[clear, gray], [gray, translucent]])
         let display = try image([[red, red], [blue, blue]])
         let picture = await WindowPicture.render(base: matte, matte: matte, backdrop: display, shadow: false)
-        #expect(try pixel(picture.image, 0, 0) == clear)
-        #expect(try pixel(picture.image, 1, 0) == red)
-        #expect(try pixel(picture.image, 0, 1) == blue)
-        #expect(try pixel(picture.image, 1, 1) == translucent)
+        #expect(try sRGBPixel(picture.image, 0, 0) == clear)
+        #expect(try sRGBPixel(picture.image, 1, 0) == red)
+        #expect(try sRGBPixel(picture.image, 0, 1) == blue)
+        #expect(try sRGBPixel(picture.image, 1, 1) == translucent)
     }
 
     @Test func offsetMatteWithEmptyCenterRegistersInAsymmetricNativeShadow() async throws {
@@ -35,11 +35,11 @@ struct WindowPictureTests {
         #expect(picture.windowPixels == CGRect(x: 1, y: 2, width: 3, height: 3))
         #expect(picture.frame(around: CGRect(x: 0, y: 500, width: 1.5, height: 1.5))
             == CGRect(x: -0.5, y: 498.5, width: 3, height: 4))
-        #expect(try pixel(picture.image, 1, 2) == red)
-        #expect(try pixel(picture.image, 3, 4) == blue)
-        #expect(try pixel(picture.image, 2, 3) == clear)
-        #expect(try pixel(picture.image, 4, 6) == shadowPixel)
-        #expect(try pixel(picture.image, 0, 0) == clear)
+        #expect(try sRGBPixel(picture.image, 1, 2) == red)
+        #expect(try sRGBPixel(picture.image, 3, 4) == blue)
+        #expect(try sRGBPixel(picture.image, 2, 3) == clear)
+        #expect(try sRGBPixel(picture.image, 4, 6) == shadowPixel)
+        #expect(try sRGBPixel(picture.image, 0, 0) == clear)
     }
 
     @Test func translucentNativeWindowKeepsItsOwnColorAndKnownPlacementAtScreenEdge() async throws {
@@ -94,8 +94,8 @@ struct WindowPictureTests {
         #expect(!WindowPicture.backdropMatchesWallpaper(matte: whiteWindow, backdrop: fullGlass, wallpaper: wallpaper))
 
         // BGRA little-endian images (as ScreenCaptureKit returns) match identically.
-        let bgraWindow = try bgraImage(Array(repeating: Array(repeating: windowWhite, count: 8), count: 8))
-        let bgraWallpaper = try bgraImage(Array(repeating: Array(repeating: wallpaperDark, count: 8), count: 8))
+        let bgraWindow = try image(Array(repeating: Array(repeating: windowWhite, count: 8), count: 8), bgra: true)
+        let bgraWallpaper = try image(Array(repeating: Array(repeating: wallpaperDark, count: 8), count: 8), bgra: true)
         #expect(WindowPicture.backdropShowsWindowContent(matte: bgraWindow, backdrop: bgraWindow))
         #expect(!WindowPicture.backdropShowsWindowContent(matte: bgraWindow, backdrop: bgraWallpaper))
         #expect(WindowPicture.backdropMatchesWallpaper(matte: bgraWindow, backdrop: bgraWallpaper, wallpaper: bgraWallpaper))
@@ -110,39 +110,53 @@ struct WindowPictureTests {
             [shadowPixel, gray, gray, shadowPixel],
             [shadowPixel, shadowPixel, shadowPixel, shadowPixel],
         ])
-        let picture = await WindowPicture.native(base: base, matte: matte, shadow: true)
+        let picture = await WindowPicture.render(base: base, matte: matte, backdrop: nil, shadow: true)
         #expect(picture.image === base)
         #expect(picture.windowPixels == CGRect(x: 1, y: 1, width: 2, height: 2))
+        let mismatched = try image([[gray]])
+        let rejected = await WindowPicture.render(base: base, matte: matte, backdrop: mismatched, shadow: true)
+        #expect(rejected.image === base && rejected.windowPixels == nil)
     }
 
-    private func bgraImage(_ rgbaRows: [[[UInt8]]]) throws -> CGImage {
-        let width = try #require(rgbaRows.first?.count)
-        let bytes = rgbaRows.flatMap { row in row.flatMap { [$0[2], $0[1], $0[0], $0[3]] } }
+    @Test(arguments: [false, true])
+    func pixelFixturesPreservePremultipliedChannelsInBothOrders(bgra: Bool) throws {
+        let bitmap = try image([[red, translucent], [blue, clear]], bgra: bgra)
+        #expect(try sRGBPixel(bitmap, 0, 0) == red)
+        #expect(try sRGBPixel(bitmap, 1, 0) == translucent)
+        #expect(try sRGBPixel(bitmap, 0, 1) == blue)
+        #expect(try sRGBPixel(bitmap, 1, 1) == clear)
+    }
+
+    private func image(_ rows: [[[UInt8]]], bgra: Bool = false) throws -> CGImage {
+        let width = try #require(rows.first?.count)
+        let bytes: [UInt8]
+        let bitmapInfo: CGBitmapInfo
+        if bgra {
+            bytes = rows.flatMap { row in row.flatMap { [$0[2], $0[1], $0[0], $0[3]] } }
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        } else {
+            bytes = rows.flatMap { $0.flatMap { $0 } }
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
         let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
         return try #require(CGImage(
-            width: width, height: rgbaRows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+            width: width, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: bitmapInfo,
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         ))
     }
+}
 
-    private func image(_ rows: [[[UInt8]]]) throws -> CGImage {
-        let width = try #require(rows.first?.count)
-        let bytes = rows.flatMap { $0.flatMap { $0 } }
-        let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
-        return try #require(CGImage(width: width, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-    }
-
-    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let sample = try #require(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
-        let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setBlendMode(.copy)
-        context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let bytes = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
-        return Array(UnsafeBufferPointer(start: bytes, count: 4))
-    }
+/// Premultiplied sRGB bytes of a window picture, measured from the top left.
+func sRGBPixel(_ image: CGImage, _ x: Int, _ y: Int) throws -> [UInt8] {
+    let sample = try #require(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    context.setBlendMode(.copy)
+    context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let bytes = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+    return withExtendedLifetime(context) { Array(UnsafeBufferPointer(start: bytes, count: 4)) }
 }

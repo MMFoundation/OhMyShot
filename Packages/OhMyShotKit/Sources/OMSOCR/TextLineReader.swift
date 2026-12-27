@@ -200,10 +200,6 @@ public struct TextLineReader: Sendable {
         }
     }
 
-    static func ink(of placed: Placed, in image: CGImage) -> Ink? {
-        Shades(image).flatMap { ink(of: placed, in: $0) }
-    }
-
     /// Where a line's glyphs are: its ink's top and bottom, its baseline (the lowest row as dense as the
     /// body of its letters), and each word's ink, the line's ends on a glyph Vision clipped moving out to
     /// the glyph's edge. Nil where the background is too busy to tell ink from.

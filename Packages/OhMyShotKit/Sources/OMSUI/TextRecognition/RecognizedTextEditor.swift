@@ -2,6 +2,22 @@ import AppKit
 import OMSOCR
 import SwiftUI
 
+private func configureOCRTextView(_ textView: NSTextView) {
+    textView.isVerticallyResizable = true
+    textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    textView.isRichText = false
+    textView.usesFindBar = true
+    textView.isIncrementalSearchingEnabled = true
+    textView.drawsBackground = false
+    textView.textContainerInset = NSSize(width: 12, height: 14)
+    textView.defaultParagraphStyle = RecognizedTextEditor.paragraphStyle
+    textView.linkTextAttributes = [
+        .foregroundColor: NSColor.linkColor,
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+        .cursor: NSCursor.pointingHand,
+    ]
+}
+
 /// The editable text of the OCR panel: an `NSTextView`, so input methods, undo, Find, and services behave
 /// as everywhere else on the Mac. The selection follows the model both ways, detected links can be
 /// clicked, and a text the model replaces (switching line breaks) is a single undoable change.
@@ -21,21 +37,14 @@ struct RecognizedTextEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = ActivityTrackingTextView(frame: .zero)
-        textView.isVerticallyResizable = true
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        configureOCRTextView(textView)
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.documentView = textView
 
         textView.delegate = context.coordinator
-        textView.isRichText = false
         textView.allowsUndo = true
-        textView.usesFindBar = true
-        textView.isIncrementalSearchingEnabled = true
-        textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 12, height: 14)
-        textView.defaultParagraphStyle = Self.paragraphStyle
         textView.typingAttributes[.paragraphStyle] = Self.paragraphStyle
         // Recognized text is the source of truth here; the system must not "correct" it.
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -44,13 +53,12 @@ struct RecognizedTextEditor: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
-        textView.linkTextAttributes = [
-            .foregroundColor: NSColor.linkColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-            .cursor: NSCursor.pointingHand,
-        ]
         textView.setAccessibilityLabel(String(localized: "Recognized text", bundle: .module))
-        textView.onActivityChange = { [model] active in model.editorIsActive = active }
+        let session = model.editorSession
+        textView.onActivityChange = { [weak model] active in
+            guard let model, model.editorSession == session else { return }
+            model.editorIsActive = active
+        }
         context.coordinator.textView = textView
         context.coordinator.apply(model.text, undoable: false)
         context.coordinator.appliedRevision = model.revision
@@ -59,9 +67,16 @@ struct RecognizedTextEditor: NSViewRepresentable {
         return scrollView
     }
 
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        guard let textView = coordinator.textView else { return }
+        textView.delegate = nil
+        textView.onActivityChange = nil
+        textView.undoManager?.removeAllActions(withTarget: textView)
+    }
+
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
-        guard let textView = coordinator.textView else { return }
+        guard coordinator.session == model.editorSession, let textView = coordinator.textView else { return }
         OCRTextWrapping.apply(model.wrapsText, to: scrollView)
         let body = NSFont.preferredFont(forTextStyle: .body)
         let font: NSFont = model.isCode ? .monospacedSystemFont(ofSize: body.pointSize, weight: .regular) : body
@@ -100,7 +115,8 @@ struct RecognizedTextEditor: NSViewRepresentable {
         if coordinator.appliedFocusRequest != model.focusRequest {
             coordinator.appliedFocusRequest = model.focusRequest
             Task { @MainActor [weak textView, weak coordinator] in
-                guard let textView, let coordinator, textView.window?.makeFirstResponder(textView) == true else { return }
+                guard let textView, let coordinator, coordinator.session == coordinator.model.editorSession,
+                      textView.window?.makeFirstResponder(textView) == true else { return }
                 // The highlight was drawn before focus arrived; drawing it again shows it as active.
                 coordinator.isApplyingSelection = true
                 textView.setSelectedRange(textView.selectedRange())
@@ -112,7 +128,8 @@ struct RecognizedTextEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let model: TextRecognitionModel
-        weak var textView: NSTextView?
+        let session: UUID
+        weak var textView: ActivityTrackingTextView?
         var appliedRevision: Int?
         var appliedFocusRequest = 0
         /// The links last styled, so the text storage is only touched when they change.
@@ -127,6 +144,7 @@ struct RecognizedTextEditor: NSViewRepresentable {
 
         init(model: TextRecognitionModel) {
             self.model = model
+            session = model.editorSession
         }
 
         /// Replaces the whole text; undoable, so switching line breaks never loses an edit for good.
@@ -152,7 +170,14 @@ struct RecognizedTextEditor: NSViewRepresentable {
         /// widen a cell or end a row. Left alone while an input method is composing, as links are.
         func styleTables(force: Bool = false) {
             guard let textView, let storage = textView.textStorage, let font = textView.font, !textView.hasMarkedText() else { return }
-            let blocks = isCode ? [] : TableTabStops.blocks(in: textView.string, font: font)
+            let text = textView.string
+            var starts = Set<Int>()
+            if !isCode, !model.edited, text == model.text {
+                for (line, range) in zip(model.lines, model.lineRanges) where line.isTableRow {
+                    starts.insert(range.location)
+                }
+            }
+            let blocks = isCode ? [] : TableTabStops.blocks(in: text, font: font, tableRowStarts: starts)
             guard force || blocks != styledTables else { return }
             styledTables = blocks
             TableTabStops.apply(blocks, base: textView.defaultParagraphStyle ?? RecognizedTextEditor.paragraphStyle, to: storage)
@@ -173,13 +198,13 @@ struct RecognizedTextEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard !isApplyingText, let textView else { return }
+            guard !isApplyingText, session == model.editorSession, let textView else { return }
             styleTables()
             model.textEdited(textView.string)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard !isApplyingSelection, !isApplyingText, let textView else { return }
+            guard !isApplyingSelection, !isApplyingText, session == model.editorSession, let textView else { return }
             isReportingSelection = true
             model.selection = textView.selectedRange()
             isReportingSelection = false
@@ -249,22 +274,10 @@ struct TranslatedTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = NSTextView(frame: .zero)
-        textView.isVerticallyResizable = true
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isEditable = false
         textView.isSelectable = true
-        textView.isRichText = false
-        textView.usesFindBar = true
-        textView.isIncrementalSearchingEnabled = true
-        textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 12, height: 14)
+        configureOCRTextView(textView)
         textView.font = .preferredFont(forTextStyle: .body)
-        textView.defaultParagraphStyle = RecognizedTextEditor.paragraphStyle
-        textView.linkTextAttributes = [
-            .foregroundColor: NSColor.linkColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-            .cursor: NSCursor.pointingHand,
-        ]
         textView.setAccessibilityLabel(String(localized: "Translation", bundle: .module))
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false

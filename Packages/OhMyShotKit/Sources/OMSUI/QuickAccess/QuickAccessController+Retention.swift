@@ -108,7 +108,6 @@ extension QuickAccessController {
         } else {
             item.savedURL = nil
             item.ownedFile = item.ownedFile ?? items[index].ownedFile
-            stack?.markUnsaved(item.id)
         }
         rememberSavedCopies(for: item)
         replaceVisibleCard(item, at: index)
@@ -128,9 +127,12 @@ extension QuickAccessController {
     public func pictureChanged(_ entry: HistoryItem, savedCopyIsStale: Bool, thumbnail: @escaping () async -> CGImage?) -> Task<Void, Never>? {
         pruneSavedCopiesIfNeeded()
         // A capture without a card forgets its saved copy too, so a card restored later offers Save again.
-        if savedCopyIsStale, var copies = savedCopiesByID[entry.id] {
-            copies.saved = nil
-            setSavedCopies(copies, for: entry.id)
+        if savedCopyIsStale {
+            invalidateActions(for: entry.id)
+            if var copies = savedCopiesByID[entry.id] {
+                copies.saved = nil
+                setSavedCopies(copies, for: entry.id)
+            }
         }
         guard let card = visibleOrRecentlyClosedItem(entry.id) else { return nil }
         update(QuickAccessItem(entry, fileURL: card.fileURL, thumbnail: Self.hiddenThumbnail, displayID: card.displayID), keepsSaved: !savedCopyIsStale)
@@ -149,7 +151,7 @@ extension QuickAccessController {
     /// Marks a capture saved on its card: a copy of it is at `url`, so the card is not saved again when it closes by itself.
     /// `byCard`: the card saved it itself, and its Move to Trash takes it with the capture. A copy saved elsewhere (from the
     /// editor or Capture History) is not the card's to take: its Trash leaves it, and takes only a copy of its own, if any.
-    /// A stale external copy never marks the capture saved or clears a failure; it invalidates a matching saved URL and relinquishes matching card ownership.
+    /// An outdated copy cannot mark the capture saved or clear a failure. The card still owns an export it made itself.
     public func markSaved(_ id: UUID, at url: URL, byCard: Bool = false, isCurrent: Bool = true) {
         pruneSavedCopiesIfNeeded()
         if let history, history.item(id: id) == nil {
@@ -157,49 +159,43 @@ extension QuickAccessController {
             return
         }
         let currentItem = visibleOrRecentlyClosedItem(id)
-        let currentOwned = currentItem?.ownedFile ?? savedCopiesByID[id]?.owned
+        var copies = SavedCopies(
+            saved: currentItem?.savedFile ?? savedCopiesByID[id]?.saved,
+            owned: currentItem?.ownedFile ?? savedCopiesByID[id]?.owned
+        )
+        let replacesOwned = copies.owned.map { Self.sameFileURL(url, $0.url) } ?? false
         if !isCurrent {
-            guard !byCard else { return }
-            let currentSaved = currentItem?.savedFile ?? savedCopiesByID[id]?.saved
-            invalidateReplacedCopies(at: url, for: id, previous: .init(saved: currentSaved, owned: currentOwned))
+            let replacesSaved = copies.saved.map { Self.sameFileURL(url, $0.url) } ?? false
+            if byCard {
+                guard currentItem != nil || history != nil else { return }
+                // A newer, still-valid export wins over a late result for an earlier picture.
+                if replacesSaved, copies.saved?.validatedURL != nil { return }
+                if copies.saved == nil || copies.owned == nil || replacesOwned {
+                    copies.owned = QuickAccessItem.SavedFile(url)
+                }
+            } else {
+                guard replacesSaved || replacesOwned else { return }
+                if replacesOwned { copies.owned = nil }
+            }
+            if replacesSaved { copies.saved = nil }
+            recordCopies(copies, for: id)
             return
         }
-        let saved = QuickAccessItem.SavedFile(url)
-        var copies = SavedCopies(saved: saved, owned: byCard ? saved : currentOwned)
-        if !byCard, let owned = copies.owned, Self.sameFileURL(url, owned.url) {
-            copies.owned = nil
-        }
-        recordCurrentCopies(copies, for: id, at: url)
+        copies.saved = QuickAccessItem.SavedFile(url)
+        if byCard { copies.owned = copies.saved }
+        else if replacesOwned { copies.owned = nil }
+        recordCopies(copies, for: id)
+        clearFailure(for: id)
+        resolveRecovery(id)
     }
 
-    private func recordCurrentCopies(_ copies: SavedCopies, for id: UUID, at url: URL) {
+    private func recordCopies(_ copies: SavedCopies, for id: UUID) {
         setSavedCopies(copies, for: id)
         if let index = items.firstIndex(where: { $0.id == id }) {
             items[index].savedFile = copies.saved
             items[index].ownedFile = copies.owned
-            stack?.markSaved(id, at: url)
-            clearFailure(for: id)
+            stack?.replace(items[index])
         } else if let index = recentlyClosed.firstIndex(where: { $0.item.id == id }) {
-            recentlyClosed[index].item.savedFile = copies.saved
-            recentlyClosed[index].item.ownedFile = copies.owned
-        }
-    }
-
-    private func invalidateReplacedCopies(at url: URL, for id: UUID, previous: SavedCopies) {
-        let replacesSavedCopy = previous.saved.map { Self.sameFileURL(url, $0.url) } ?? false
-        let replacesOwnedCopy = previous.owned.map { Self.sameFileURL(url, $0.url) } ?? false
-        guard replacesSavedCopy || replacesOwnedCopy else { return }
-        let copies = SavedCopies(
-            saved: replacesSavedCopy ? nil : previous.saved,
-            owned: replacesOwnedCopy ? nil : previous.owned
-        )
-        setSavedCopies(copies, for: id)
-        if let index = items.firstIndex(where: { $0.id == id }) {
-            items[index].savedFile = copies.saved
-            items[index].ownedFile = copies.owned
-            if replacesSavedCopy { stack?.markUnsaved(id) }
-        }
-        if let index = recentlyClosed.firstIndex(where: { $0.item.id == id }) {
             recentlyClosed[index].item.savedFile = copies.saved
             recentlyClosed[index].item.ownedFile = copies.owned
         }

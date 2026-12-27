@@ -44,8 +44,7 @@ public enum AppTextMerge {
         public var changed: Int
         /// How many scraps went.
         public var dropped: Int
-        /// The app most of the text came from, when the lines it bears out hold half its characters or more: what
-        /// Capture Text's card says the text is from. Nil when Vision read most of it.
+        /// The app named on the Capture Text card, if it supplied at least half the non-space characters.
         public var source: String?
     }
 
@@ -85,8 +84,6 @@ public enum AppTextMerge {
         return Merged(lines: merged, taken: taken, changed: changed, dropped: scraps.count, source: source(of: merged, taken: taken, read: read))
     }
 
-    /// The app most of `lines` (merged) came from, when the lines `taken` from apps hold half their characters or
-    /// more.
     static func source(of lines: [OCRLine], taken: [Int], read: [AppTextLine]) -> String? {
         let all = lines.reduce(0) { $0 + characters(in: $1.text) }
         var byApp: [String: Int] = [:]
@@ -94,8 +91,9 @@ public enum AppTextMerge {
             guard let app = read.first(where: { $0.box == lines[index].box })?.app, !app.isEmpty else { continue }
             byApp[app, default: 0] += characters(in: lines[index].text)
         }
-        guard all > 0, byApp.values.reduce(0, +) * 2 >= all else { return nil }
-        return byApp.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
+        let leading = byApp.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }
+        guard all > 0, let leading, leading.value * 2 >= all else { return nil }
+        return leading.key
     }
 
     private static func characters(in text: String) -> Int {
@@ -112,7 +110,8 @@ public enum AppTextMerge {
     /// read one between the characters each stands for, else where neither side is Han, kana, or Hangul. A line break
     /// within the part becomes a space.
     static func match(_ seen: String, in pieces: [String]) -> String? {
-        let (s, sSpaced) = marks(of: seen)
+        let (characters, sSpaced) = SecondReading.spaced(seen)
+        let s = characters.map(key)
         guard !s.isEmpty else { return nil }
         let shown = Shown(pieces)
         guard !shown.marks.isEmpty, shown.marks.count <= longest else { return nil }
@@ -122,7 +121,7 @@ public enum AppTextMerge {
         guard a.count * 4 + allowed >= s.count * 4, let found = bestPart(of: a, for: s), found.cost <= allowed else { return nil }
 
         let part = Array(a[found.start..<found.end])
-        let pair = alignment(s, part)
+        let pair = SecondReading.alignment(s, part, gap: 4, substitution: substitution)
         guard sameDigits(s, part, pair) else { return nil }
         var text = ""
         for k in part.indices {
@@ -186,23 +185,7 @@ public enum AppTextMerge {
     }
 
     private static func isDigit(_ character: Character) -> Bool {
-        character.isASCII && character.isNumber
-    }
-
-    /// Vision's characters other than spaces, folded, each with whether a space comes before it.
-    private static func marks(of text: String) -> (keys: [Character], spacedBefore: [Bool]) {
-        var keys: [Character] = [], spaced: [Bool] = []
-        var space = false
-        for character in text {
-            if character.isWhitespace {
-                space = !keys.isEmpty
-                continue
-            }
-            keys.append(key(character))
-            spaced.append(space)
-            space = false
-        }
-        return (keys, spaced)
+        character.unicodeScalars.first?.properties.generalCategory == .decimalNumber
     }
 
     /// A character as the two readings are compared: widths folded (`SecondReading.folded`), curly quotation marks
@@ -268,34 +251,6 @@ public enum AppTextMerge {
             swap(&start, &nextStart)
         }
         return best
-    }
-
-    /// For each character of `b`, the character of `a` it stands for in an alignment of least cost, nil where `b` holds
-    /// one more.
-    private static func alignment(_ a: [Character], _ b: [Character]) -> [Int?] {
-        guard !a.isEmpty, !b.isEmpty else { return [Int?](repeating: nil, count: b.count) }
-        var cost = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
-        for i in 0...a.count { cost[i][0] = i * 4 }
-        for j in 0...b.count { cost[0][j] = j * 4 }
-        for i in 1...a.count {
-            for j in 1...b.count {
-                cost[i][j] = min(cost[i - 1][j] + 4, cost[i][j - 1] + 4, cost[i - 1][j - 1] + substitution(a[i - 1], b[j - 1]))
-            }
-        }
-        var pair = [Int?](repeating: nil, count: b.count)
-        var i = a.count, j = b.count
-        while i > 0, j > 0 {
-            if cost[i][j] == cost[i - 1][j - 1] + substitution(a[i - 1], b[j - 1]) {
-                pair[j - 1] = i - 1
-                i -= 1
-                j -= 1
-            } else if cost[i][j] == cost[i][j - 1] + 4 {
-                j -= 1
-            } else {
-                i -= 1
-            }
-        }
-        return pair
     }
 }
 

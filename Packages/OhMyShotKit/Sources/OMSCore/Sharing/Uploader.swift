@@ -39,16 +39,9 @@ public final class Uploader: Sendable {
         self.multipartPartSize = multipartPartSize
     }
 
-    /// No cookies, no cache and no background session: an upload is one request and leaves nothing behind.
+    /// All requests for one upload share an ephemeral session without cookies or a cache.
     public static func defaultConfiguration() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 6 * 3600
-        return configuration
+        .stateless(requestTimeout: 60, resourceTimeout: 6 * 3600)
     }
 
     /// Uploads one file.
@@ -202,11 +195,7 @@ public final class Uploader: Sendable {
 
     /// What `<Code>` and `<Message>` say in an S3 error body.
     static func s3Error(in body: String) -> (code: String?, message: String?) {
-        func value(_ tag: String) -> String? {
-            guard let open = body.range(of: "<\(tag)>"), let close = body.range(of: "</\(tag)>", range: open.upperBound..<body.endIndex) else { return nil }
-            return String(body[open.upperBound..<close.lowerBound])
-        }
-        return (value("Code"), value("Message"))
+        (xmlValue("Code", in: body), xmlValue("Message", in: body))
     }
 
     /// An HTTP error status as the sentence for it.
@@ -235,7 +224,8 @@ struct Transport: Sendable {
 
     func send(_ request: URLRequest, body fileURL: URL? = nil) async throws -> UploadResponse {
         let host = request.url.map { Uploader.hostWithPort(of: $0) } ?? ""
-        let delegate = ProgressDelegate(report: progress, followsRedirects: followsRedirects)
+        // Control requests such as the multipart completion XML send no file bytes.
+        let delegate = ProgressDelegate(report: fileURL == nil ? nil : progress, followsRedirects: followsRedirects)
         do {
             let (data, response): (Data, URLResponse)
             if let fileURL {

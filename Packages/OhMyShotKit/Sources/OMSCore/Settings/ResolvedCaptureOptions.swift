@@ -1,5 +1,3 @@
-import Foundation
-
 /// Concrete capture and export behavior for a single capture run, resolved by applying a
 /// `CustomCaptureShortcut`'s overrides over `SettingsStore`'s global defaults.
 public struct ResolvedCaptureOptions: Equatable, Sendable {
@@ -102,7 +100,7 @@ public struct ResolvedCaptureOptions: Equatable, Sendable {
         windowShadow = shortcut.capture.windowShadow ?? settings.windowShadow
         windowBackground = shortcut.capture.windowBackground ?? settings.windowBackground
 
-        output = Self.resolveOutput(shortcut.output, settings: settings)
+        output = settings.screenshotOutput(overrides: shortcut.output)
         background = shortcut.mode.supportsBackground
             ? shortcut.output.background
             : CustomCaptureShortcut.BackgroundOverride.none
@@ -114,35 +112,6 @@ public struct ResolvedCaptureOptions: Equatable, Sendable {
         shortcut: CustomCaptureShortcut, settings: SettingsStore, hasUploadDestination: Bool = true
     ) -> Self {
         Self(shortcut: shortcut, settings: settings, hasUploadDestination: hasUploadDestination)
-    }
-
-    @MainActor
-    private static func resolveOutput(
-        _ overrides: CustomCaptureShortcut.OutputOverrides,
-        settings: SettingsStore
-    ) -> ScreenshotOutput {
-        let format = overrides.format ?? settings.screenshotFormat
-        let quality = overrides.quality ?? settings.screenshotQuality
-        let retinaAtOneX = overrides.retinaAtOneX ?? settings.savesRetinaAtOneX
-        let convertsToSRGB = overrides.convertsToSRGB ?? settings.convertsToSRGB
-        let addsBorder = overrides.addsBorder ?? settings.addsBorder
-        let wantsWatermark = overrides.addsWatermark ?? settings.addsWatermark
-        let watermark: Watermark? = wantsWatermark
-            ? Watermark(
-                text: settings.watermarkText,
-                tone: settings.watermarkTone,
-                opacity: settings.watermarkOpacity,
-                size: settings.watermarkSize
-            )
-            : nil
-        return ScreenshotOutput(
-            format: format,
-            quality: quality,
-            retinaAtOneX: retinaAtOneX,
-            convertsToSRGB: convertsToSRGB,
-            addsBorder: addsBorder,
-            watermark: watermark
-        )
     }
 }
 

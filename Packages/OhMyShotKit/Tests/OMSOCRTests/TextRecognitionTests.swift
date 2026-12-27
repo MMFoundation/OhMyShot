@@ -99,6 +99,19 @@ struct SharedWorkTests {
         await #expect(throws: CancellationError.self) { try await asker.value }
         #expect(await runs.started == 0)
     }
+
+    @Test func aCancelledCallerCannotTakeOrEvictACachedValue() async throws {
+        let runs = Runs()
+        let work = doubling(runs, delay: .zero)
+        #expect(try await work.value(for: 21) == 42)
+        let asker = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await work.value(for: 21)
+        }
+        await #expect(throws: CancellationError.self) { try await asker.value }
+        #expect(try await work.value(for: 21) == 42)
+        #expect(await runs.started == 1)
+    }
 }
 
 struct TextRecognitionTests {
@@ -110,17 +123,10 @@ struct TextRecognitionTests {
 
     @Test func theSuggestionsAndTheLinesShareTheChineseReading() async throws {
         let size = CGSize(width: 640, height: 150)
-        let font = NSFont.systemFont(ofSize: 24)
-        let picture = NSImage(size: size, flipped: true) { rect in
-            NSColor.white.setFill()
-            rect.fill()
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
+        let image = try ocrTextImage(size: size, font: .systemFont(ofSize: 24)) { attributes in
             ("Mail: hello@example.com" as NSString).draw(at: CGPoint(x: 30, y: 30), withAttributes: attributes)
             ("截图完成后可以直接拖出" as NSString).draw(at: CGPoint(x: 30, y: 90), withAttributes: attributes)
-            return true
         }
-        var rect = CGRect(origin: .zero, size: size)
-        let image = try #require(picture.cgImage(forProposedRect: &rect, context: nil, hints: nil))
         let readings = Readings()
         let recognition = TextRecognition(image) { model in
             await readings.record(model)
@@ -136,19 +142,12 @@ struct TextRecognitionTests {
         #expect(try await TextLineReader().read(recognition) == placed)
         #expect(await readings.counts == [.latin: 1, .chinese: 1])
     }
-}
 
-extension TextRecognitionTests {
     @Test func suggestionsCarryOnWithOneReadingAndFailWithNeither() async throws {
         let size = CGSize(width: 520, height: 80)
-        let picture = NSImage(size: size, flipped: true) { rect in
-            NSColor.white.setFill()
-            rect.fill()
-            ("Mail: hello@example.com" as NSString).draw(at: CGPoint(x: 30, y: 24), withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black])
-            return true
+        let image = try ocrTextImage(size: size, font: .systemFont(ofSize: 24)) { attributes in
+            ("Mail: hello@example.com" as NSString).draw(at: CGPoint(x: 30, y: 24), withAttributes: attributes)
         }
-        var rect = CGRect(origin: .zero, size: size)
-        let image = try #require(picture.cgImage(forProposedRect: &rect, context: nil, hints: nil))
         // The Chinese reading failing leaves the Latin one's matches.
         let latinOnly = TextRecognition(image) { model in
             if model == .chinese { throw CocoaError(.fileReadUnknown) }

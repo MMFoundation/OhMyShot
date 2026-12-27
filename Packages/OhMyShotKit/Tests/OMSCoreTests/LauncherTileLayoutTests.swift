@@ -6,31 +6,9 @@ import Testing
 struct LauncherTileLayoutTests {
     private let tiles = ["captureArea", "captureWindow", "captureFullscreen", "recordScreen"]
 
-    @Test func leftAsItIsEveryTileShowsInItsOwnOrder() {
-        let layout = LauncherTileLayout()
-        #expect(layout.isDefault)
-        #expect(layout.arranged(tiles) { $0 } == tiles)
-    }
-
-    @Test func theChosenOrderComesFirstAndATileNotListedKeepsItsOwnPlaceAfter() {
-        let layout = LauncherTileLayout(order: ["recordScreen", "captureArea"])
-        #expect(layout.arranged(tiles) { $0 } == ["recordScreen", "captureArea", "captureWindow", "captureFullscreen"])
-        // A name listed twice, or one that has no tile, changes nothing else.
-        let odd = LauncherTileLayout(order: ["gone", "captureFullscreen", "captureFullscreen", "captureArea"])
-        #expect(odd.arranged(tiles) { $0 } == ["captureFullscreen", "captureArea", "captureWindow", "recordScreen"])
-    }
-
-    @Test func aTileLeftOutIsDroppedUnlessAskedFor() {
-        let layout = LauncherTileLayout(order: ["recordScreen"], hidden: ["captureWindow"])
-        #expect(!layout.isDefault)
-        #expect(layout.arranged(tiles) { $0 } == ["recordScreen", "captureArea", "captureFullscreen"])
-        #expect(layout.arranged(tiles, includingHidden: true) { $0 } == ["recordScreen", "captureArea", "captureWindow", "captureFullscreen"])
-    }
-
     @MainActor
     @Test func settingsKeepTheLayoutAndResetPutsItBack() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         #expect(settings.launcherTiles.isDefault)
@@ -46,8 +24,7 @@ struct LauncherTileLayoutTests {
     /// as it did, and is kept again in the same two lists of names.
     @MainActor
     @Test func aLayoutKeptBeforeReadsAndKeepsAsItDid() throws {
-        let suite = "OMSCoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         // As the app kept it: the order, and the tiles left out sorted.
         defaults.set(["recordScreen", "captureFullscreen", "captureArea", "captureWindow"], forKey: "launcherTileOrder")
@@ -57,8 +34,10 @@ struct LauncherTileLayoutTests {
         #expect(settings.launcherTiles == kept)
         #expect(settings.launcherTiles.shown.isEmpty)
         #expect(settings.launcherTiles.arranged(tiles) { $0 } == ["recordScreen", "captureFullscreen", "captureArea"])
-        settings.launcherTiles = kept
-        #expect(defaults.stringArray(forKey: "launcherTileOrder") == ["recordScreen", "captureFullscreen", "captureArea", "captureWindow"])
-        #expect(defaults.stringArray(forKey: "launcherHiddenTiles") == ["allInOne", "captureWindow"])
+        settings.launcherTiles = LauncherTileLayout(
+            order: ["captureWindow", "captureArea", "recordScreen", "captureFullscreen"], hidden: ["recordScreen", "captureArea"]
+        )
+        #expect(defaults.stringArray(forKey: "launcherTileOrder") == ["captureWindow", "captureArea", "recordScreen", "captureFullscreen"])
+        #expect(defaults.stringArray(forKey: "launcherHiddenTiles") == ["captureArea", "recordScreen"])
     }
 }

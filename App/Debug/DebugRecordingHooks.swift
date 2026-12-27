@@ -1,25 +1,34 @@
 #if DEBUG
-import AppIntents
 import AppKit
 import AVFoundation
 import CoreMedia
 import CoreGraphics
 import Foundation
-import ImageIO
-import OMSAnnotate
 import OMSCapture
 import OMSCore
-import OMSOCR
 import OMSRecording
 import OMSStudio
 import OMSStudioUI
 import OMSUI
 import OSLog
 import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 /// Endpoints for recording: the overlay's setup and the recording bar, the recording window, Studio, GIFs, and the replay.
 extension DebugHooks {
+    /// Only omitted parameters get defaults. A malformed or overflowing value rejects the request.
+    private static func demoInteger(_ name: String, in url: URL, fallback: Int, maximum: Int) -> Int? {
+        guard hasParameter(name, in: url) else { return fallback }
+        guard let value = intParameter(name, in: url), (1...maximum).contains(value) else { return nil }
+        return value
+    }
+
+    private static func demoSize(in url: URL, width: Int = 800, height: Int = 500) -> CGSize? {
+        guard let w = demoInteger("w", in: url, fallback: width, maximum: 8192),
+              let h = demoInteger("h", in: url, fallback: height, maximum: 8192),
+              w * h <= 4096 * 4096 else { return nil }
+        return CGSize(width: w, height: h)
+    }
+
     /// Returns true when `hook` was one of these.
     func handleRecordingHook(_ hook: String, _ url: URL) -> Bool {
         switch hook {
@@ -28,11 +37,15 @@ extension DebugHooks {
             // recorder, nothing shown and nothing of the user's read: seconds=, w=/h= (points), fps=, speed=
             // (points per second; 0 = still), hevc=1, audio=1 (what the Mac plays), keep=0 (else record-demo.mov
             // and .mp4 stay in the snapshot folder). Logs frames, drops, bitrate, CPU, and the finishing time.
-            let seconds = Self.intParameter("seconds", in: url) ?? 5
-            let size = CGSize(width: Self.intParameter("w", in: url) ?? 1280, height: Self.intParameter("h", in: url) ?? 720)
+            guard let seconds = Self.demoInteger("seconds", in: url, fallback: 5, maximum: 3600),
+                  let fps = Self.demoInteger("fps", in: url, fallback: 60, maximum: 240),
+                  let size = Self.demoSize(in: url, width: 1280, height: 720) else {
+                Log.app.error("debug.record-demo invalid duration, frame rate or window size")
+                break
+            }
             Task {
                 await DebugRecordingDemo.run(
-                    seconds: seconds, size: size, framesPerSecond: Self.intParameter("fps", in: url) ?? 60,
+                    seconds: seconds, size: size, framesPerSecond: fps,
                     speed: Double(Self.intParameter("speed", in: url) ?? 240), prefersHEVC: Self.intParameter("hevc", in: url) == 1,
                     keeps: Self.intParameter("keep", in: url) != 0, systemAudio: Self.intParameter("audio", in: url) == 1
                 )
@@ -43,11 +56,15 @@ extension DebugHooks {
             // seconds=, kept in the history with a card; gif=1 keeps it as a GIF. The clipboard is left alone.
             // The countdown and bar show on screen: ask first. Clean up with qa-dismiss-all and
             // history-delete-latest.
-            let seconds = Self.intParameter("seconds", in: url) ?? 3
+            guard let seconds = Self.demoInteger("seconds", in: url, fallback: 3, maximum: 3600),
+                  let size = Self.demoSize(in: url) else {
+                Log.app.error("debug.record-flow invalid duration or window size")
+                break
+            }
             Task {
                 await DebugRecordingDemo.runFlow(
                     recordings: recordings, displays: displays, seconds: seconds, countdown: settings.recordingCountdown,
-                    size: CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500),
+                    size: size,
                     output: Self.intParameter("gif", in: url) == 1 ? .gif : .video
                 )
             }
@@ -72,8 +89,10 @@ extension DebugHooks {
             Task { await runRecordingSetupDemo(CGRect(x: number("x", 240), y: number("y", 200), width: number("w", 800), height: number("h", 500))) }
         case "record-setup-act":
             // action=record|cancel|video|gif|systemAudio|microphone|clicks, or none to log what is framed.
+            guard overlay.debugDemoIsActive else { break }
             let action = Self.parameter("action", in: url)
-            Log.app.notice("debug.record-setup \(action ?? "state", privacy: .public): \(overlay.debugRecordingSetup(action) ?? "nothing framed", privacy: .public)")
+            let state = overlay.debugRecordingSetup(action)
+            Log.app.notice("debug.record-setup \(action ?? "state", privacy: .public): \(state ?? "nothing framed", privacy: .public)")
         case "record-choices-render":
             // The recording bar (before recording) alone behind the desktop picture, captured without showing
             // anything: output=video|gif, audio=1, mic=1, clicks=1, mode=light|dark. Writes
@@ -141,8 +160,11 @@ extension DebugHooks {
             // A Studio recording of the demo window behind the desktop picture, nothing shown: seconds=, w=, h=
             // (points; 800x500 unless given), with a pause in the middle. Writes studio-demo.mp4 and
             // studio-demo.json (telemetry) to the snapshot folder.
-            let seconds = Self.intParameter("seconds", in: url) ?? 4
-            let size = CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500)
+            guard let seconds = Self.demoInteger("seconds", in: url, fallback: 4, maximum: 3600),
+                  let size = Self.demoSize(in: url) else {
+                Log.app.error("debug.studio-demo invalid duration or window size")
+                break
+            }
             Task { await DebugRecordingDemo.runStudio(seconds: seconds, size: size) }
         case "studio-long-check":
             DebugRecordingDemo.startLongStudioCheck()
@@ -172,14 +194,25 @@ extension DebugHooks {
                     let dark = value("mode") == "dark"
                     let movie = Self.snapshotDirectory.appending(path: "studio-demo.mp4")
                     let asset = AVURLAsset(url: movie)
-                    let duration = (try? await asset.load(.duration).seconds) ?? 4
-                    let size = (try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)) ?? CGSize(width: 1600, height: 1000)
+                    guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0,
+                          let size = try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) else {
+                        Log.app.error("debug.studio-window missing or invalid studio-demo.mp4")
+                        return
+                    }
                     // telemetry=real takes what the demo wrote down (the user's pointer, wherever it was, and the
                     // demo's own clicks) instead of a made-up pointer.
-                    let written = value("telemetry") == "real"
-                        ? (try? Data(contentsOf: Self.snapshotDirectory.appending(path: "studio-demo.json"))).flatMap { try? JSONDecoder().decode(StudioTelemetry.self, from: $0) }
-                        : nil
-                    var telemetry = written ?? DebugRecordingDemo.syntheticTelemetry(size: CGSize(width: size.width / 2, height: size.height / 2), duration: duration)
+                    var telemetry: StudioTelemetry
+                    if value("telemetry") == "real" {
+                        do {
+                            let data = try Data(contentsOf: Self.snapshotDirectory.appending(path: "studio-demo.json"))
+                            telemetry = try JSONDecoder().decode(StudioTelemetry.self, from: data)
+                        } catch {
+                            Log.app.error("debug.studio-window telemetry=real needs a readable studio-demo.json")
+                            return
+                        }
+                    } else {
+                        telemetry = DebugRecordingDemo.syntheticTelemetry(size: CGSize(width: size.width / 2, height: size.height / 2), duration: duration)
+                    }
                     // cut=<from>-<to> leaves a stretch out; choose=<from>-<to> chooses one on the clip.
                     let range = { (name: String) -> ClosedRange<Double>? in
                         let ends = (value(name) ?? "").split(separator: "-").compactMap { Double($0) }
@@ -189,14 +222,23 @@ extension DebugHooks {
                     // camerafailed=1: the bubble showed but no movie of it was kept.
                     if value("camerafailed") == "1" { telemetry.cameraFailed = true }
                     if value("camera") == "1" {
-                        camera = await DebugRecordingDemo.syntheticCamera(seconds: duration)
+                        guard let generated = await DebugRecordingDemo.syntheticCamera(seconds: duration) else {
+                            Log.app.error("debug.studio-window could not generate the requested camera movie")
+                            return
+                        }
+                        camera = generated
                         var bubble = StudioProject.Camera()
                         if let corner = value("corner").flatMap(StudioProject.Camera.Corner.init(rawValue:)) { bubble.corner = corner }
                         if let shape = value("shape").flatMap(StudioProject.Camera.Shape.init(rawValue:)) { bubble.shape = shape }
                         if let side = value("size").flatMap(Double.init) { bubble.size = side }
                         telemetry.camera = StudioTelemetry.Camera(start: 0.3, fills: range("fill").map { [$0] } ?? [], bubble: bubble)
                     }
-                    if let window = await recordings.debugOpenStudioDemo(movie: movie, telemetry: telemetry, dark: dark, camera: camera) {
+                    let window: NSWindow?
+                    do {
+                        defer { if let camera { DebugRecordingDemo.removeOutput(camera) } }
+                        window = await recordings.debugOpenStudioDemo(movie: movie, telemetry: telemetry, dark: dark, camera: camera)
+                    }
+                    if let window {
                         let studio = recordings.debugStudioDemoWindow
                         if value("select") != "0" { studio?.debugSelectFirstZoom() }
                         if let cut = range("cut") { studio?.debugCut(cut) }
@@ -276,31 +318,30 @@ extension DebugHooks {
             // Instant Replay through the app's own coordinator, on the scrolling window behind the desktop picture
             // kept as if it were a display (nothing of the user's read): action=on (w=/h= points), save (writes
             // replay-saved.mp4 to the snapshot folder instead of the history; sound=all|system|microphone|none
-            // sets the replay's sound first, a real setting: put it back), off, overlay, state.
+            // applies only to this save), off, overlay, state.
             let value = { (name: String) in Self.parameter(name, in: url) }
             let action = value("action") ?? "state"
             Task {
                 guard let replay = replay() as? ReplayCoordinator else { return }
                 switch action {
                 case "on":
-                    let size = CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500)
-                    if let window = await DebugRecordingDemo.openReplayWindow(size: size) {
-                        do {
-                            try await replay.debugKeep(filter: window.filter, width: window.width, height: window.height, as: 0)
-                        } catch {
-                            Log.app.error("debug.replay couldn't start: \(String(describing: error), privacy: .public)")
-                        }
+                    guard let size = Self.demoSize(in: url) else {
+                        Log.app.error("debug.replay invalid window size")
+                        return
                     }
+                    await DebugRecordingDemo.startReplay(replay, size: size)
                 case "save":
-                    if let sound = value("sound").flatMap(ReplaySound.init(rawValue:)) { settings.replaySound = sound }
-                    replay.debugSaveFolder = Self.snapshotDirectory
-                    replay.save()
+                    do {
+                        let sound = value("sound").flatMap(ReplaySound.init(rawValue:))
+                        try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
+                        try await replay.debugSave(to: Self.snapshotDirectory.appending(path: "replay-saved.mp4"), sound: sound)
+                    } catch {
+                        Log.app.error("debug.replay couldn't save: \(String(describing: error), privacy: .public)")
+                    }
                 case "overlay":
                     replay.toggleOverlay()
                 case "off":
-                    await replay.debugStopAll()
-                    replay.debugSaveFolder = nil
-                    DebugRecordingDemo.closeReplayWindow()
+                    await DebugRecordingDemo.stopReplay(replay)
                 default:
                     break
                 }
@@ -312,11 +353,14 @@ extension DebugHooks {
             // clip= seconds to export (15), keep=1 keeps replay-demo.mov in the snapshot folder, frames=0 asks
             // the stream for no frames of its own (only the buffer).
             if #available(macOS 27, *) {
-                let seconds = Self.intParameter("seconds", in: url) ?? 20
-                let size = CGSize(width: Self.intParameter("w", in: url) ?? 800, height: Self.intParameter("h", in: url) ?? 500)
-                let fps = Self.intParameter("fps", in: url) ?? 60
+                guard let seconds = Self.demoInteger("seconds", in: url, fallback: 20, maximum: 3600),
+                      let size = Self.demoSize(in: url),
+                      let fps = Self.demoInteger("fps", in: url, fallback: 60, maximum: 240),
+                      let clip = Self.demoInteger("clip", in: url, fallback: 15, maximum: 15) else {
+                    Log.app.error("debug.replay-demo invalid duration, frame rate, clip length or window size")
+                    break
+                }
                 let speed = Double(Self.intParameter("speed", in: url) ?? 240)
-                let clip = Double(Self.intParameter("clip", in: url) ?? 15)
                 let keeps = Self.intParameter("keep", in: url) == 1
                 let takesFrames = Self.intParameter("frames", in: url) != 0
                 let audio = Self.intParameter("audio", in: url) == 1
@@ -327,7 +371,7 @@ extension DebugHooks {
                 let playsSilence = Self.intParameter("silence", in: url) != 0
                 Task {
                     await DebugRecordingDemo.runReplaySpike(
-                        seconds: seconds, size: size, framesPerSecond: fps, speed: speed, clip: clip, keeps: keeps && !microphone,
+                        seconds: seconds, size: size, framesPerSecond: fps, speed: speed, clip: Double(clip), keeps: keeps,
                         takesFrames: takesFrames, audio: audio, takesAudio: takesAudio, microphone: microphone, playsSilence: playsSilence
                     )
                 }
@@ -421,13 +465,19 @@ extension DebugHooks {
     /// The recording overlay over drawn screens with `rect` (display points from the top-left of the
     /// pointer's display) chosen: the recording bar shows; Record logs the outcome and records nothing.
     func runRecordingSetupDemo(_ rect: CGRect) async {
-        guard let display = injectToolsDemoFrames() else { return }
+        guard case .idle = recordings.phase, let display = injectToolsDemoFrames() else { return }
+        let freezesScreen = overlay.freezesScreen
+        let choices = overlay.recordingChoices
         overlay.freezesScreen = false
         overlay.recordingChoices = RecordingChoices(systemAudio: true, microphone: false, showsClicks: true)
-        overlay.begin(mode: .area, purpose: .record) { outcome in
+        overlay.begin(mode: .area, purpose: .record) { [weak overlay] outcome in
+            if let overlay, !overlay.isActive {
+                overlay.freezesScreen = freezesScreen
+                overlay.recordingChoices = choices
+            }
             Log.app.notice("debug.record-setup outcome \(String(describing: outcome), privacy: .public)")
         }
-        await waitForOverlayFrames()
+        guard await waitForOverlayFrames(), overlay.debugDemoIsActive else { return }
         overlay.simulateSelection(CGRect(x: display.frame.minX + rect.minX, y: display.frame.maxY - rect.maxY, width: rect.width, height: rect.height))
         Log.app.notice("debug.record-setup \(overlay.debugRecordingSetup(nil) ?? "nothing framed", privacy: .public)")
     }

@@ -4,29 +4,48 @@ import OMSDesign
 import Testing
 @testable import OMSCapture
 
+private typealias Fixtures = OverlayPanelTestFixtures
+
+private let exitKeys: [(code: UInt16, characters: String, target: AllInOneSetupView.ExitTarget)] = [
+    (51, "\u{7F}", .area), (117, "\u{F728}", .area), (49, " ", .window), (13, "w", .windowPicker),
+]
+
+/// Deliver only to the hidden window's current responder, including its field editor.
+private func send(_ keyCode: UInt16, _ characters: String, to window: NSWindow) throws {
+    let responder = try #require(window.firstResponder)
+    responder.keyDown(with: try Fixtures.key(keyCode, characters, windowNumber: window.windowNumber))
+}
+
 /// All-In-One's framed area: every way to take it by key, and the arrows that adjust it.
 @MainActor
 struct AllInOneSetupTests {
     /// A 2× display 800 × 600 points with its bottom-left corner at the origin.
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = Fixtures.retinaDisplay
     private static let area = CGRect(x: 100, y: 200, width: 300, height: 150)
 
-    /// What `actions` chose, in order, and whether one cancelled.
-    private func run(_ actions: [String], offersUpload: Bool = true) -> (chose: [(AllInOneChoice, CGRect, Bool)], cancelled: Bool, view: AllInOneSetupView) {
-        let view = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: offersUpload)
+    private func setup(offersUpload: Bool = true) -> AllInOneSetupView {
+        AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: offersUpload)
+    }
+
+    private func press(
+        _ code: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = [], offersUpload: Bool = true
+    ) throws -> (chose: [(AllInOneChoice, CGRect, Bool)], cancelled: Bool, view: AllInOneSetupView) {
+        let view = setup(offersUpload: offersUpload)
         var chose: [(AllInOneChoice, CGRect, Bool)] = []
         var cancelled = false
         view.onChoose = { chose.append(($0, $1, $2)) }
         view.onCancel = { cancelled = true }
-        for action in actions { _ = view.debugAct(action) }
+        let event = try Fixtures.key(code, characters, modifiers: modifiers)
+        if modifiers.contains(.command) {
+            #expect(view.performKeyEquivalent(with: event))
+        } else {
+            view.keyDown(with: event)
+        }
         return (chose, cancelled, view)
     }
 
-    @Test func returnCapturesTheArea() {
-        let result = run(["return"])
+    @Test func returnCapturesTheArea() throws {
+        let result = try press(36, "\r")
         #expect(result.chose.map(\.0) == [.screenshot(nil)])
         #expect(result.chose.first?.1 == Self.area)
     }
@@ -61,11 +80,11 @@ struct AllInOneSetupTests {
         #expect(view.area == moved)
     }
 
-    @Test func boundaryNudgeThatLeavesTheAreaUnchangedKeepsWindowChrome() {
+    @Test func boundaryNudgeThatLeavesTheAreaUnchangedKeepsWindowChrome() throws {
         let area = CGRect(x: Self.display.frame.minX, y: Self.area.minY, width: 300, height: 150)
         let view = AllInOneSetupView(display: Self.display, area: area, offersUpload: true, windowFrames: [area])
         #expect(view.chrome.selectionPath != nil)
-        _ = view.debugAct("left")
+        view.keyDown(with: try Fixtures.key(123))
         #expect(view.area.minX == Self.display.frame.minX)
         #expect(view.chrome.selectionPath != nil)
     }
@@ -89,69 +108,76 @@ struct AllInOneSetupTests {
         #expect(SelectionChromeView.unionPath([]) == nil)
     }
 
-    @Test func editingSelectedWindowsTurnsTheirOutlineIntoAnAreaFrame() {
+    @Test func editingSelectedWindowsTurnsTheirOutlineIntoAnAreaFrame() throws {
         let front = CGRect(x: 100, y: 200, width: 300, height: 150)
         let view = AllInOneSetupView(display: Self.display, area: front, offersUpload: true, windowFrames: [front])
         #expect(view.chrome.selectionPath != nil)
-        _ = view.debugAct("right")
+        view.keyDown(with: try Fixtures.key(124))
         #expect(view.chrome.selectionPath == nil)
         #expect(view.chrome.showsHandles)
     }
 
-    @Test func commandCCommandSAndCommandECopySaveAndOpenEditor() {
-        #expect(run(["cmd-c"]).chose.map(\.0) == [.screenshot(.copy)])
-        #expect(run(["cmd-s"]).chose.map(\.0) == [.screenshot(.save)])
-        #expect(run(["cmd-e"]).chose.map(\.0) == [.screenshot(.annotate)])
+    @Test func commandCCommandSAndCommandECopySaveAndOpenEditor() throws {
+        #expect(try press(8, "c", modifiers: .command).chose.map(\.0) == [.screenshot(.copy)])
+        #expect(try press(1, "s", modifiers: .command).chose.map(\.0) == [.screenshot(.save)])
+        #expect(try press(14, "e", modifiers: .command).chose.map(\.0) == [.screenshot(.annotate)])
     }
 
-    @Test func lettersTakeTheAreaEveryOtherWay() {
+    @Test func lettersTakeTheAreaEveryOtherWay() throws {
         let expected: [String: AllInOneChoice] = [
             "e": .markUp, "p": .screenshot(.pin), "u": .screenshot(.upload),
             "d": .selfTimer(nil), "o": .text, "t": .translate, "c": .color, "s": .scroll, "r": .record,
         ]
         for (letter, choice) in expected {
-            let result = run([letter])
+            let result = try press(0, letter)
             #expect(result.chose.map(\.0) == [choice], "\(letter)")
             #expect(result.chose.first?.1 == Self.area, "\(letter)")
         }
     }
 
-    @Test func fTakesTheWholeDisplay() {
-        let result = run(["f"])
+    @Test func fTakesTheWholeDisplay() throws {
+        let result = try press(3, "f")
         #expect(result.chose.map(\.0) == [.screenshot(nil)])
         #expect(result.chose.first?.1 == Self.display.frame)
         #expect(result.chose.first?.2 == true)
-        #expect(run(["return"]).chose.first?.2 == false)
+        #expect(try press(36, "\r").chose.first?.2 == false)
     }
 
-    @Test func withoutADestinationUploadIsNotOffered() {
-        #expect(run(["u"], offersUpload: false).chose.isEmpty)
+    @Test func withoutADestinationUploadIsNotOffered() throws {
+        #expect(try press(32, "u", offersUpload: false).chose.isEmpty)
     }
 
     /// The arrows move the area a point (y up in global space, so down lowers it), ten with Shift; with Option the
     /// right arrow widens it.
-    @Test func theArrowsMoveAndResizeTheArea() {
-        #expect(run(["right"]).view.area == Self.area.offsetBy(dx: 1, dy: 0))
-        #expect(run(["shift-down"]).view.area == Self.area.offsetBy(dx: 0, dy: -10))
-        let widened = run(["opt-right"]).view.area
+    @Test func theArrowsMoveAndResizeTheArea() throws {
+        #expect(try press(124).view.area == Self.area.offsetBy(dx: 1, dy: 0))
+        #expect(try press(125, modifiers: .shift).view.area == Self.area.offsetBy(dx: 0, dy: -10))
+        let widened = try press(124, modifiers: .option).view.area
         #expect(widened.minX == Self.area.minX && widened.width == Self.area.width + 1 && widened.maxY == Self.area.maxY)
     }
 
     /// A size typed in pixels (the display is 2×) keeps the area's top-left corner.
     @Test func aTypedSizeSetsTheAreaFromItsTopLeft() {
-        let view = run(["size=800x400"]).view
+        let view = setup()
+        view.bar.onSize?(800, 400)
         #expect(view.area == CGRect(x: 100, y: 150, width: 400, height: 200))
         #expect(view.barSummary == "800 × 400 any")
     }
 
     @Test func aShapeKeptReshapesTheAreaAndFollowsATypedWidth() {
-        let square = run(["ratio=1:1"]).view
+        let square = setup()
+        square.bar.onRatio?(.square)
         #expect(square.area == CGRect(x: 100, y: 125, width: 300, height: 300))
         #expect(square.barSummary == "600 × 600 1:1")
-        let wide = run(["ratio=16:9", "width=640"]).view
+        let wide = setup()
+        wide.bar.onRatio?(AspectRatio(width: 16, height: 9))
+        wide.bar.onSize?(640, nil)
         #expect(wide.area.width == 320 && wide.area.height == 180)
         #expect(wide.barSummary == "640 × 360 16:9")
-        let free = run(["ratio=16:9", "ratio=free"]).view
+        let free = setup()
+        free.bar.onRatio?(AspectRatio(width: 16, height: 9))
+        #expect(free.ratio == AspectRatio(width: 16, height: 9))
+        free.bar.onRatio?(nil)
         #expect(free.ratio == nil && free.barSummary.hasSuffix("any"))
     }
 
@@ -161,7 +187,7 @@ struct AllInOneSetupTests {
         #expect(view.barSummary == "600 × 400 any")
         #expect(view.chrome.selectionPath != nil)
 
-        _ = view.debugAct("ratio=3:2")
+        view.bar.onRatio?(AspectRatio(width: 3, height: 2))
 
         #expect(view.area == area)
         #expect(view.barSummary == "600 × 400 3:2")
@@ -188,32 +214,34 @@ struct AllInOneSetupTests {
 
     /// Larger than the display, a typed size is cut to it, and a shape kept stays kept.
     @Test func aTypedSizePastTheDisplayStaysOnItInShape() {
-        let view = run(["ratio=1:1", "width=4000"]).view
+        let view = setup()
+        view.bar.onRatio?(.square)
+        view.bar.onSize?(4000, nil)
         #expect(Self.display.frame.contains(view.area))
         #expect(view.area.width == view.area.height)
     }
 
     /// While a size is typed, Command-C is the field's: nothing is captured.
     @Test func commandCWhileTypingIsTheFields() throws {
-        let view = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: true)
+        let view = setup()
         var chose: [AllInOneChoice] = []
         view.onChoose = { choice, _, _ in chose.append(choice) }
         let window = NSWindow(contentRect: Self.display.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.contentView = view
         view.layoutSubtreeIfNeeded()
-        _ = view.debugAct("tab")
+        view.keyDown(with: try Fixtures.key(48, "\t"))
         #expect(window.firstResponder is NSText)
-        _ = view.debugAct("cmd-c")
+        _ = view.performKeyEquivalent(with: try Fixtures.key(8, "c", modifiers: .command, windowNumber: window.windowNumber))
         #expect(chose.isEmpty)
     }
 
     /// A view in an unshown window with a size typed in its width field, not yet set.
     private func typing(_ text: String) throws -> (view: AllInOneSetupView, window: NSWindow, editor: NSTextView) {
-        let view = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: true)
+        let view = setup()
         let window = NSWindow(contentRect: Self.display.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.contentView = view
         view.layoutSubtreeIfNeeded()
-        _ = view.debugAct("tab")
+        view.keyDown(with: try Fixtures.key(48, "\t"))
         let editor = try #require(window.firstResponder as? NSTextView)
         editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
         return (view, window, editor)
@@ -225,18 +253,18 @@ struct AllInOneSetupTests {
         let (view, window, _) = try typing("800")
         var taken: CGRect?
         view.onChoose = { _, area, _ in taken = area }
-        _ = view.debugAct("return")
+        try send(36, "\r", to: window)
         #expect(taken == nil)
         #expect(view.area.width == 400)
         #expect(window.firstResponder === view)
-        _ = view.debugAct("return")
+        try send(36, "\r", to: window)
         #expect(taken?.width == 400)
     }
 
     /// A width past the display is cut to it, and the field then shows what the area took.
     @Test func aTypedSizeTheAreaCannotTakeShowsWhatItTook() throws {
-        let (view, _, _) = try typing("9999")
-        _ = view.debugAct("return")
+        let (view, window, _) = try typing("9999")
+        try send(36, "\r", to: window)
         #expect(view.area.maxX <= Self.display.frame.maxX)
         #expect(view.barSummary.hasPrefix("1600 × "))
     }
@@ -245,29 +273,49 @@ struct AllInOneSetupTests {
         #expect(AreaSizeFields.digits(in: "１２０0px") == "1200")
     }
 
-    @Test func escapeCancels() {
-        let result = run(["escape"])
+    @Test func sizeFieldsCommitOnlyWhenLeavingThePairAndEscapeRestores() throws {
+        let fields = AreaSizeFields()
+        fields.show(CGSize(width: 640, height: 480))
+        let controls = fields.subviews.compactMap { $0 as? AreaSizeField }
+        let width = try #require(controls.first { $0.stringValue == "640" })
+        let height = try #require(controls.first { $0.stringValue == "480" })
+        let editor = NSTextView()
+        var edits: [String] = []
+        fields.onSize = { width, height in edits.append("\(width ?? 0)x\(height ?? 0)") }
+        fields.onDone = { edits.append("done") }
+        let tab = #selector(NSResponder.insertTab(_:)), back = #selector(NSResponder.insertBacktab(_:))
+        width.stringValue = "800"
+        #expect(!fields.control(width, textView: editor, doCommandBy: tab))
+        #expect(!fields.control(height, textView: editor, doCommandBy: back))
+        #expect(edits.isEmpty)
+        #expect(fields.control(width, textView: editor, doCommandBy: back))
+        height.stringValue = "600"
+        #expect(fields.control(height, textView: editor, doCommandBy: tab))
+        width.stringValue = "700"
+        #expect(fields.control(width, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        height.stringValue = "100"
+        #expect(fields.control(height, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(fields.shownText == "640 × 480")
+        #expect(edits == ["800x0", "done", "0x600", "done", "700x0", "done", "done"])
+    }
+
+    @Test func escapeCancels() throws {
+        let result = try press(53, "\u{1b}")
         #expect(result.cancelled && result.chose.isEmpty)
     }
 
-    @Test func deleteBackspaceSpaceAndWLeaveAreaSetup() {
-        let cases: [(String, AllInOneSetupView.ExitTarget)] = [
-            ("backspace", .area),
-            ("delete", .area),
-            ("space", .window),
-            ("w", .windowPicker),
-        ]
-        for (action, expected) in cases {
-            let view = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: true)
+    @Test func deleteBackspaceSpaceAndWLeaveAreaSetup() throws {
+        for (code, characters, expected) in exitKeys {
+            let view = setup()
             var chose: [AllInOneChoice] = []
             var exited: [AllInOneSetupView.ExitTarget] = []
             var cancelled = false
             view.onChoose = { choice, _, _ in chose.append(choice) }
             view.onReturnToSelection = { exited.append($0) }
             view.onCancel = { cancelled = true }
-            _ = view.debugAct(action)
-            #expect(exited == [expected], "\(action)")
-            #expect(chose.isEmpty && !cancelled, "\(action)")
+            view.keyDown(with: try Fixtures.key(code, characters))
+            #expect(exited == [expected], "key \(code)")
+            #expect(chose.isEmpty && !cancelled, "key \(code)")
         }
     }
 
@@ -277,9 +325,9 @@ struct AllInOneSetupTests {
         var exited: [AllInOneSetupView.ExitTarget] = []
         view.onReturnToSelection = { exited.append($0) }
         #expect(window.firstResponder is NSText)
-        _ = view.debugAct("backspace")
-        _ = view.debugAct("space")
-        _ = view.debugAct("w")
+        try send(51, "\u{7F}", to: window)
+        try send(49, " ", to: window)
+        try send(13, "w", to: window)
         #expect(exited.isEmpty)
     }
 }
@@ -287,10 +335,7 @@ struct AllInOneSetupTests {
 /// Capture Area's size control: All-In-One's frame with only Capture, the size, and the shape on its bar.
 @MainActor
 struct AreaSizeControlTests {
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = Fixtures.retinaDisplay
     private static let area = CGRect(x: 100, y: 200, width: 300, height: 150)
 
     /// Takes the keys the frame passes on, so none reaches the end of the chain and beeps.
@@ -318,28 +363,32 @@ struct AreaSizeControlTests {
         #expect(allInOne.barChoiceCount > 5)
     }
 
-    @Test func returnCapturesTheAreaAsItIs() {
+    @Test func returnCapturesTheAreaAsItIs() throws {
         let (view, chose, _) = control()
-        _ = view.debugAct("return")
+        view.keyDown(with: try Fixtures.key(36, "\r"))
         #expect(chose().map(\.0) == [.screenshot(nil)] && chose().first?.1 == Self.area)
     }
 
     /// The letters and Command-C, -S, and -E take an area every other way; here they do nothing but pass on.
-    @Test func allInOnesOtherKeysAreNotItsOwn() {
+    @Test func allInOnesOtherKeysAreNotItsOwn() throws {
         let (view, chose, passedOn) = control()
-        for key in ["e", "p", "u", "d", "o", "t", "c", "s", "r", "f", "cmd-c", "cmd-s", "cmd-e"] {
-            _ = view.debugAct(key)
+        for letter in ["e", "p", "u", "d", "o", "t", "c", "s", "r", "f"] {
+            view.keyDown(with: try Fixtures.key(0, letter))
+        }
+        for (code, letter) in [(UInt16(8), "c"), (1, "s"), (14, "e")] {
+            let event = try Fixtures.key(code, letter, modifiers: .command)
+            #expect(!view.performKeyEquivalent(with: event))
         }
         #expect(chose().isEmpty)
         #expect(passedOn.keys == 10)
         #expect(view.area == Self.area)
     }
 
-    @Test func theArrowsMoveAndResizeItAsAllInOnesDo() {
+    @Test func theArrowsMoveAndResizeItAsAllInOnesDo() throws {
         let (view, _, _) = control()
-        _ = view.debugAct("right")
+        view.keyDown(with: try Fixtures.key(124))
         #expect(view.area == Self.area.offsetBy(dx: 1, dy: 0))
-        _ = view.debugAct("opt-right")
+        view.keyDown(with: try Fixtures.key(124, modifiers: .option))
         #expect(view.area.width == Self.area.width + 1)
     }
 
@@ -349,7 +398,7 @@ struct AreaSizeControlTests {
         #expect(view.ratio == AspectRatio(width: 16, height: 9))
         #expect(view.area == Self.area)
         #expect(view.barSummary == "600 × 300 16:9")
-        _ = view.debugAct("width=640")
+        view.bar.onSize?(640, nil)
         #expect(view.barSummary == "640 × 360 16:9")
         #expect(view.area.width == 320 && view.area.height == 180)
     }
@@ -357,18 +406,9 @@ struct AreaSizeControlTests {
     @Test func aSizeTypedOnItsOwnLeavesTheShapeFree() {
         let (view, _, _) = control()
         #expect(view.barSummary == "600 × 300 any")
-        _ = view.debugAct("size=800x400")
+        view.bar.onSize?(800, 400)
         #expect(view.area.size == CGSize(width: 400, height: 200))
         #expect(view.ratio == nil)
-    }
-
-    /// A key as the window delivers it to its first responder.
-    private func send(_ keyCode: UInt16, _ characters: String, to window: NSWindow) throws {
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
-        try #require(window.firstResponder).keyDown(with: event)
     }
 
     /// The frame, in a window that is never shown, with the keyboard as Capture Area gives it.
@@ -415,31 +455,31 @@ struct AreaSizeControlTests {
         let (view, _, _) = control()
         var kept: [AspectRatio] = []
         view.onShapeKept = { kept.append($0) }
-        _ = view.debugAct("ratio=16:9")
-        _ = view.debugAct("ratio=any")
-        _ = view.debugAct("ratio=1:1")
+        view.bar.onRatio?(AspectRatio(width: 16, height: 9))
+        view.bar.onRatio?(nil)
+        view.bar.onRatio?(.square)
         #expect(kept == [AspectRatio(width: 16, height: 9), .square])
         // All-In-One's own chip keeps a shape for its area alone.
         let allInOne = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: false)
         allInOne.onShapeKept = { kept.append($0) }
-        _ = allInOne.debugAct("ratio=4:3")
+        allInOne.bar.onRatio?(AspectRatio(width: 4, height: 3))
         #expect(kept.count == 2)
     }
 
-    @Test func escapeCancels() {
+    @Test func escapeCancels() throws {
         let view = AllInOneSetupView(display: Self.display, area: Self.area, offersUpload: false, kind: .sizing)
         var cancelled = false
         view.onCancel = { cancelled = true }
-        _ = view.debugAct("escape")
+        view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(cancelled)
     }
 
-    @Test func sizingControlIgnoresAllInOneExitKeys() {
+    @Test func sizingControlIgnoresAllInOneExitKeys() throws {
         let (view, chose, passedOn) = control()
         var exited: [AllInOneSetupView.ExitTarget] = []
         view.onReturnToSelection = { exited.append($0) }
-        for key in ["backspace", "delete", "space", "w"] {
-            _ = view.debugAct(key)
+        for (code, characters, _) in exitKeys {
+            view.keyDown(with: try Fixtures.key(code, characters))
         }
         #expect(exited.isEmpty && chose().isEmpty && passedOn.keys == 4)
     }
@@ -455,18 +495,8 @@ struct AreaSizeControlTests {
 /// Shared `AreaSetupView` behaviors across All-In-One, Recording, and Scrolling setups (`U-05`, `M-04`, `U-23`).
 @MainActor
 struct AreaSetupSharedBehaviorTests {
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = Fixtures.retinaDisplay
     private static let area = CGRect(x: 100, y: 200, width: 300, height: 150)
-
-    private func keyEvent(_ keyCode: UInt16, characters: String = "", modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
-        ))
-    }
 
     private func mouseEvent(_ type: NSEvent.EventType, in view: NSView, atFlipped point: CGPoint) throws -> NSEvent {
         let location = view.convert(point, to: nil)
@@ -489,7 +519,7 @@ struct AreaSetupSharedBehaviorTests {
         view.mouseDown(with: try mouseEvent(.leftMouseDown, in: view, atFlipped: inside))
         view.mouseDragged(with: try mouseEvent(.leftMouseDragged, in: view, atFlipped: CGPoint(x: inside.x + 80, y: inside.y + 40)))
         #expect(view.adjustment != nil && view.area != Self.area)
-        view.keyDown(with: try keyEvent(53, characters: "\u{1b}"))
+        view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(view.adjustment == nil && view.area == Self.area && cancelled == 0)
 
         // Resize drag (bottom-right corner) cancelled with right-click restores `Self.area`.
@@ -515,11 +545,11 @@ struct AreaSetupSharedBehaviorTests {
         view.layoutSubtreeIfNeeded()
 
         // Arrow-key nudge and Shift/Option variants work via inherited AreaSetupView.nudge.
-        view.keyDown(with: try keyEvent(124)) // right (+1 pt)
+        view.keyDown(with: try Fixtures.key(124)) // right (+1 pt)
         #expect(view.target == .area(Self.area.offsetBy(dx: 1, dy: 0)))
-        view.keyDown(with: try keyEvent(125, modifiers: .shift)) // shift-down (-10 pt in y-up global space)
+        view.keyDown(with: try Fixtures.key(125, modifiers: .shift)) // shift-down (-10 pt in y-up global space)
         #expect(view.target == .area(Self.area.offsetBy(dx: 1, dy: -10)))
-        view.keyDown(with: try keyEvent(124, modifiers: .option)) // option-right (+1 pt width)
+        view.keyDown(with: try Fixtures.key(124, modifiers: .option)) // option-right (+1 pt width)
         if case .area(let resized) = view.target {
             #expect(resized.width == Self.area.width + 1)
         } else {
@@ -528,7 +558,7 @@ struct AreaSetupSharedBehaviorTests {
 
         // Tab opens on-demand pixel size capsule and typing sets the area size.
         #expect(!view.isEditingSize)
-        view.keyDown(with: try keyEvent(48, characters: "\t"))
+        view.keyDown(with: try Fixtures.key(48, "\t"))
         #expect(view.isEditingSize)
         let editor = try #require(window.firstResponder as? NSTextView)
         editor.insertText("800", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
@@ -544,10 +574,17 @@ struct AreaSetupSharedBehaviorTests {
         let winTarget = WindowTarget(id: 9, frame: CGRect(x: 100, y: 100, width: 200, height: 200), ownerName: "Safari", title: "Docs")
         let windowSetup = RecordingSetupView(display: Self.display, target: .window(winTarget), choices: RecordingChoices())
         #expect(windowSetup.bar.recordsWindow)
+        let displaySetup = RecordingSetupView(display: Self.display, target: .display, choices: RecordingChoices())
+        let fixedHelp = try #require(displaySetup.accessibilityHelp())
+        #expect(fixedHelp == windowSetup.accessibilityHelp())
+        #expect(!fixedHelp.contains("Tab") && !fixedHelp.contains("arrow"))
+        let areaHelp = try #require(view.accessibilityHelp())
+        #expect(areaHelp.contains("Tab") && areaHelp.contains("arrow"))
         windowSetup.mouseDown(with: try mouseEvent(.leftMouseDown, in: windowSetup, atFlipped: CGPoint(x: 450, y: 100)))
         windowSetup.mouseDragged(with: try mouseEvent(.leftMouseDragged, in: windowSetup, atFlipped: CGPoint(x: 650, y: 300)))
         windowSetup.mouseUp(with: try mouseEvent(.leftMouseUp, in: windowSetup, atFlipped: CGPoint(x: 650, y: 300)))
         #expect(!windowSetup.bar.recordsWindow)
+        #expect(windowSetup.accessibilityHelp() == areaHelp)
         if case .area = windowSetup.target {} else {
             Issue.record("Expected target to switch from .window to .area after dragging outside")
         }
@@ -561,17 +598,54 @@ struct AreaSetupSharedBehaviorTests {
         window.makeFirstResponder(view)
         view.layoutSubtreeIfNeeded()
 
-        view.keyDown(with: try keyEvent(124))
+        view.keyDown(with: try Fixtures.key(124))
         #expect(view.area == Self.area.offsetBy(dx: 1, dy: 0))
-        view.keyDown(with: try keyEvent(124, modifiers: .option))
+        view.keyDown(with: try Fixtures.key(124, modifiers: .option))
         #expect(view.area.width == Self.area.width + 1)
 
-        view.keyDown(with: try keyEvent(48, characters: "\t"))
+        view.keyDown(with: try Fixtures.key(48, "\t"))
         let editor = try #require(window.firstResponder as? NSTextView)
         editor.insertText("640", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         #expect(view.area.width == 320 && window.firstResponder === view)
-        #expect(view.barSizeSummary.hasPrefix("640 × "))
+        #expect(view.bar.shownText.hasPrefix("640 × "))
+    }
+
+    @Test func scrollingPixelFieldsKeepTheShapeThroughStart() {
+        let cases: [(AspectRatio?, Int?, Int?, CGSize)] = [
+            (.square, 300, nil, CGSize(width: 150, height: 150)),
+            (.square, nil, 300, CGSize(width: 150, height: 150)),
+            (AspectRatio(width: 16, height: 9), 640, nil, CGSize(width: 320, height: 180)),
+            (AspectRatio(width: 16, height: 9), nil, 360, CGSize(width: 320, height: 180)),
+            (.square, 4000, nil, CGSize(width: 600, height: 600)),
+            (nil, nil, 360, CGSize(width: 300, height: 180)),
+        ]
+        for (ratio, width, height, expected) in cases {
+            let view = ScrollingSetupView(display: Self.display, area: Self.area, ratio: ratio)
+            var started: CGRect?
+            view.onStart = { area, _, _ in started = area }
+            view.bar.onSize?(width, height)
+            view.bar.onStart?()
+            #expect(view.area.size == expected)
+            #expect(Self.display.frame.contains(view.area))
+            #expect(started == view.area)
+            #expect(view.bar.shownText == AreaFrame.pixelReading(expected, pixelsPerPoint: 2))
+        }
+    }
+
+    @Test func scrollingWindowIdentityFollowsCropsAndRestoredAreasOnly() {
+        let view = ScrollingSetupView(display: Self.display, area: Self.area, windowID: 42)
+        var selections: [CGWindowID?] = []
+        view.onStart = { _, _, windowID in selections.append(windowID) }
+        view.bar.onStart?()
+        let original = AreaFrame.local(Self.area, on: Self.display)
+        view.setArea(original.insetBy(dx: 10, dy: 10))
+        view.bar.onAutoScroll?()
+        view.setArea(CGRect(x: 500, y: 100, width: 200, height: 100))
+        view.bar.onStart?()
+        view.setArea(original)
+        view.bar.onStart?()
+        #expect(selections == [42, 42, nil, 42])
     }
 }
 
@@ -597,9 +671,9 @@ struct AllInOneBarTests {
     @Test func measureFollowsRecordAmongTheModes() {
         let bar = AllInOneBar()
         bar.showModes(true)
-        #expect(bar.shownChoices == [.auto, .area, .window, .fullscreen, .markUp, .text, .translate, .scroll, .record, .selfTimer, .color, .measure, .cancel])
+        #expect(bar.shownRuns.flatMap { $0 } == [.auto, .area, .window, .fullscreen, .markUp, .text, .translate, .scroll, .record, .selfTimer, .color, .measure, .cancel])
         bar.showModes(false)
-        #expect(bar.shownChoices == [.area, .window, .fullscreen, .cancel])
+        #expect(bar.shownRuns.flatMap { $0 } == [.area, .window, .fullscreen, .cancel])
     }
 
     /// Area, Window, and Screen name their letters as the modes do; A and F only in All-In-One, where they choose them.
@@ -650,6 +724,20 @@ struct AllInOneBarTests {
         #expect(!unnamed.showsHoverTag)
     }
 
+    @Test func barChipsRetainTrackingAreasOwnedByOtherViews() {
+        let bar = CapsuleBar()
+        for title: String? in ["Done", nil] {
+            let chip = bar.addChip(symbol: "checkmark", title: title, help: "Keep", target: nil, action: #selector(NSResponder.cancelOperation(_:)))
+            let other = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: bar)
+            chip.addTrackingArea(other)
+            chip.updateTrackingAreas()
+            chip.updateTrackingAreas()
+            #expect(chip.trackingAreas.contains { $0 === other })
+            #expect(chip.trackingAreas.filter { $0.owner === chip }.count == 1)
+            #expect(chip.showsHoverTag)
+        }
+    }
+
     @Test func aPurposeIsNeverHowAnAreaIsChosen() {
         let bar = AllInOneBar()
         bar.select(.area)
@@ -661,56 +749,45 @@ struct AllInOneBarTests {
     /// live screen, or Settings saying no, look for none.
     @Test func aFrozenFrameShowsChipsOverTheCodesInItsArea() async throws {
         // A 2× display 800 × 600 points, and an area on it 300 × 150 points.
-        let display = DisplayInfo(
-            id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-            backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = Fixtures.retinaDisplay
         let area = CGRect(x: 100, y: 200, width: 300, height: 150)
-        let context = try #require(CGContext(
-            data: nil, width: 1600, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
+        let context = try Fixtures.filledContext(width: 1600, height: 1200)
         let frame = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
         let asked = Asked()
-        let finder = CodeFinder(isOn: { true }, find: { picture in
-            await asked.note(CGSize(width: picture.width, height: picture.height))
-            return [FoundCode(payload: "https://example.com", isMatrix: true, box: CGRect(x: 40, y: 20, width: 100, height: 100))]
-        })
-        for frozen in [true, false] {
+        for (frozen, enabled) in [(true, true), (false, true), (true, false)] {
             let overlay = OverlayView(display: display)
             defer { overlay.clear() }
             overlay.show(frame, frozen: frozen)
             overlay.enterAnnotation()
             let view = AllInOneSetupView(display: display, area: area, offersUpload: true)
             overlay.addSubview(view)
-            view.codeFinder = finder
+            view.codeFinder = CodeFinder(isOn: { enabled }, find: { picture in
+                await asked.note(CGSize(width: picture.width, height: picture.height))
+                return [FoundCode(payload: "https://example.com", isMatrix: true, box: CGRect(x: 40, y: 20, width: 100, height: 100))]
+            })
             view.refreshCodes()
-            for _ in 0..<100 where view.codeChips.shownPayloads.isEmpty && frozen {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            if frozen {
+            if frozen && enabled {
+                let scan = try #require(view.codeScan)
+                await scan.value
                 #expect(view.codeChips.shownPayloads == ["https://example.com"])
                 // The area, 300 × 150 points at 2×, is what was looked at; the box comes back in the frame's points:
                 // the area's top-left (100, 250 from the display's top) plus half the box's pixels.
                 #expect(await asked.sizes.last == CGSize(width: 600, height: 300))
-                let chip = try #require(view.codeChips.debugChipFrames.first)
+                #expect(view.codeChips.chipCount == 1)
+                let chip = try #require(view.codeChips.subviews.first(where: { $0 is NSButton })).frame
                 #expect(chip.midX == 100 + 70 && chip.midY == 250 + 10)
             } else {
+                #expect(view.codeScan == nil)
                 #expect(view.codeChips.shownPayloads.isEmpty)
             }
         }
-        #expect(await asked.sizes.count >= 1)
+        #expect(await asked.sizes.count == 1)
     }
 
     /// ? in the framed area shows the frame's own keys on the overlay; Escape puts them away without cancelling, and an
     /// arrow puts them away and still moves the area.
-    @Test func questionMarkShowsTheFramesKeys() {
-        let display = DisplayInfo(
-            id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-            backingScale: 2, maximumPotentialEDR: 1
-        )
+    @Test func questionMarkShowsTheFramesKeys() throws {
+        let display = Fixtures.retinaDisplay
         let area = CGRect(x: 100, y: 200, width: 300, height: 150)
         let overlay = OverlayView(display: display)
         defer { overlay.clear() }
@@ -718,17 +795,17 @@ struct AllInOneBarTests {
         var cancelled = false
         view.onCancel = { cancelled = true }
         overlay.addSubview(view)
-        _ = view.debugAct("?")
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         #expect(overlay.showsKeys)
         #expect(overlay.debugKeys == Sentences.split(view.accessibilityHelp() ?? "").joined(separator: "\n"))
-        _ = view.debugAct("escape")
+        view.keyDown(with: try Fixtures.key(53, "\u{1b}"))
         #expect(!overlay.showsKeys && !cancelled)
-        _ = view.debugAct("?")
-        _ = view.debugAct("right")
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
+        view.keyDown(with: try Fixtures.key(124))
         #expect(!overlay.showsKeys)
         #expect(view.area == area.offsetBy(dx: 1, dy: 0))
         // Gone with the frame.
-        _ = view.debugAct("?")
+        view.keyDown(with: try Fixtures.key(44, "?", modifiers: .shift))
         view.removeFromSuperview()
         #expect(!overlay.showsKeys)
     }

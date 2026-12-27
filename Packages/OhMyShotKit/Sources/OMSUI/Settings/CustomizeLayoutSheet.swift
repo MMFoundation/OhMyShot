@@ -18,9 +18,34 @@ public struct LayoutChoice: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A Customize sheet in Settings (Customize Tiles…, Customize Toolbar…): which items a launcher or a toolbar shows, in the
-/// lists it groups them in, each item with a checkbox, dragged into the order wanted. Every change is kept at once; Done
-/// only closes.
+/// Visibility and accessible reordering for a single item or category in a layout.
+struct LayoutChoiceRow: View {
+    let item: LayoutChoice
+    @Binding var layout: ItemLayout
+    let move: (Int) -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { layout.shows(item.id, hiddenByDefault: item.hiddenByDefault) },
+            set: { layout.set(item.id, shown: $0, hiddenByDefault: item.hiddenByDefault) }
+        )) {
+            Label {
+                Text(verbatim: item.title)
+            } icon: {
+                // One width for every symbol, so the names line up.
+                Image(systemName: item.systemImage ?? "square.dashed")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+            }
+        }
+        // Dragging is out of VoiceOver's reach: move a place at a time instead.
+        .accessibilityAction(named: Text("Move Up", bundle: .module)) { move(-1) }
+        .accessibilityAction(named: Text("Move Down", bundle: .module)) { move(1) }
+    }
+}
+
+/// Customize All-In-One’s toolbar or the Quick Access card buttons by checking and dragging items.
+/// Every change is kept at once. Done only closes the sheet.
 struct CustomizeLayoutSheet: View {
     /// One of the sheet's lists: its header (none for a sheet of one list), and its items in their own order.
     struct ItemList {
@@ -90,31 +115,12 @@ struct CustomizeLayoutSheet: View {
 
     private func rows(_ list: Int) -> some View {
         ForEach(arranged[list]) { item in
-            Toggle(isOn: shown(item)) {
-                Label {
-                    Text(verbatim: item.title)
-                } icon: {
-                    // One width for every symbol, so the names line up.
-                    Image(systemName: item.systemImage ?? "square.dashed")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20)
-                }
-            }
-            // Dragging is out of VoiceOver's reach: the item moves a place at a time instead.
-            .accessibilityAction(named: Text("Move Up", bundle: .module)) { move(item, by: -1, in: list) }
-            .accessibilityAction(named: Text("Move Down", bundle: .module)) { move(item, by: 1, in: list) }
+            LayoutChoiceRow(item: item, layout: $layout) { move(item, by: $0, in: list) }
         }
         .onMove { from, to in
             arranged[list].move(fromOffsets: from, toOffset: to)
             keep()
         }
-    }
-
-    private func shown(_ item: LayoutChoice) -> Binding<Bool> {
-        Binding(
-            get: { layout.shows(item.id, hiddenByDefault: item.hiddenByDefault) },
-            set: { layout.set(item.id, shown: $0, hiddenByDefault: item.hiddenByDefault) }
-        )
     }
 
     private func move(_ item: LayoutChoice, by step: Int, in list: Int) {

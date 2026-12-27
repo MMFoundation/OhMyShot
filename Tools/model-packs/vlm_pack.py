@@ -19,11 +19,13 @@ The checks themselves are the Swift reader's (Packages/OhMyShotVLM's vlm-check a
 Run with the Python environment of Tools/l3-spike (its README), from outside the models' folder.
 """
 
-import hashlib
 import json
 import os
-import shutil
+from pathlib import Path
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pack_support import staged_pack  # noqa: E402
 
 # The model and the upstream revision the pack is made from (Hugging Face, PaddlePaddle organization, Apache-2.0).
 # Version 1 of the pack was PaddleOCR-VL-1.6 at c5630abae1d940eafe0697512a0325494b02ab42.
@@ -83,15 +85,14 @@ def versions():
 
 
 def assemble(out, pack, layout, license_file, checked):
-    checks = json.load(open(checked))
-    os.makedirs(pack, exist_ok=True)
-    assert not os.path.exists(os.path.join(pack, "Compiled")), f"{pack} was read from"
-    for name in ("config.json", "model.safetensors", "vocabulary.json", "prompts.json"):
-        shutil.copyfile(os.path.join(out, name), os.path.join(pack, name))
-    target = os.path.join(pack, "layout.mlpackage")
-    if os.path.exists(target):
-        shutil.rmtree(target)
-    shutil.copytree(layout, target)
+    checks = json.loads(Path(checked).read_text())
+    inputs = {name: Path(out) / name for name in ("config.json", "model.safetensors", "vocabulary.json", "prompts.json")}
+    inputs["layout.mlpackage"] = layout
+    with staged_pack(out, pack, inputs, [license_file, checked]) as stage:
+        write_pack(stage, license_file, checks)
+
+
+def write_pack(pack, license_file, checks):
     with open(os.path.join(pack, "layout.json"), "w") as f:
         json.dump({
             # The picture (a tile of a large one) scaled to size × size whatever its aspect (bicubic, antialiased), then
@@ -131,7 +132,7 @@ release {MODEL} came with; its model card names the same license, Apache-2.0, an
 
 """
     with open(os.path.join(pack, "LICENSE.txt"), "w", encoding="utf-8") as f:
-        f.write(notice + open(license_file, encoding="utf-8").read())
+        f.write(notice + Path(license_file).read_text(encoding="utf-8"))
 
     text, tables, charts = checks["text"], checks["tables"], checks["charts"]
     readme = f"""---
@@ -186,21 +187,6 @@ Recognition:", {charts["values"]} of the {charts["of"]} values written on them r
 """
     with open(os.path.join(pack, "README.md"), "w", encoding="utf-8") as f:
         f.write(readme)
-    listing = []
-    for root, _, files in os.walk(pack):
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            digest = hashlib.sha256()
-            with open(path, "rb") as file:
-                for block in iter(lambda: file.read(1 << 24), b""):
-                    digest.update(block)
-            listing.append({"path": os.path.relpath(path, pack), "size": os.path.getsize(path), "sha256": digest.hexdigest()})
-    listing.sort(key=lambda f: f["path"])
-    with open(os.path.join(out, "files.json"), "w") as f:
-        json.dump(listing, f, indent=2)
-    for item in listing:
-        print(f"{item['size']:>10}  {item['sha256']}  {item['path']}")
-    print(f"{sum(i['size'] for i in listing)} bytes in {len(listing)} files")
 
 
 def main():

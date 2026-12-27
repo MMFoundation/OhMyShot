@@ -9,10 +9,9 @@ import UniformTypeIdentifiers
 /// Translate Area's result: the area as it was captured, with the translation drawn over its text, in a
 /// panel exactly over the area, so the screen seems to change language where it was dragged over. It
 /// takes keys without bringing the app forward: Escape closes it, ⌘C copies the translation, Return
-/// opens it in the OCR panel, and Option held shows the original. While the pointer is over it, round
-/// buttons for the same (plus an optional compact target-language switcher chip) wait just outside its
-/// top right corner, never over the text. A click on it, or another window taking the keys, closes it
-/// unless Keep Open is toggled on; nothing runs while it waits.
+/// opens it in the OCR panel, and Option held shows the original. Hover controls, including the optional
+/// language switcher, sit above or below the image, or inside it when neither strip fits. A click on the
+/// image or another window taking the keys closes it unless Keep Open is on.
 public final class TranslationLens {
     /// Opens the area in the OCR panel, translated.
     public var onOpenInPanel: (() -> Void)?
@@ -32,7 +31,15 @@ public final class TranslationLens {
     private var isShowingMenu = false
     private var perShowChangeTargetLanguage: ((String) -> Void)?
 
-    public init() {}
+    private let pasteboard: any OCRPasteboard
+
+    public convenience init() {
+        self.init(pasteboard: NSPasteboard.general)
+    }
+
+    init(pasteboard: any OCRPasteboard) {
+        self.pasteboard = pasteboard
+    }
 
     /// Shows `image` (pixels, `scale` per point) over `frame`, in AppKit's global coordinates, with
     /// `original` beneath it for Option. `text` is the translation for Copy and VoiceOver, its
@@ -85,7 +92,8 @@ public final class TranslationLens {
         )
         configureActions(for: view, image: image, scale: scale, text: text)
         panel.contentView = view
-        panel.onResignKey = { [weak self, weak panel] in
+        panel.onResignKey = { [weak self, weak panel, weak view] in
+            view?.endOptionPreview()
             // Only this lens: one shown since has its own panel. Keep Open, Save panel, or language menu holds it.
             guard let self, self.panel === panel, !self.isPinned, !self.isSavingImage, !self.isShowingMenu else { return }
             self.close(animated: true)
@@ -125,13 +133,9 @@ public final class TranslationLens {
         view.onMenuVisibilityChanged = { [weak self] open in
             self?.isShowingMenu = open
         }
-        view.onChangeTargetLanguage = { [weak self] identifier in
-            guard let self else { return }
-            if let perShow = self.perShowChangeTargetLanguage {
-                perShow(identifier)
-            } else {
-                self.onChangeTargetLanguage?(identifier)
-            }
+        view.onChangeTargetLanguage = { [weak self, weak view] identifier in
+            guard let self, let view, panel?.contentView === view else { return }
+            (perShowChangeTargetLanguage ?? onChangeTargetLanguage)?(identifier)
         }
         view.onOpenInPanel = { [weak self] in
             let open = self?.onOpenInPanel
@@ -205,15 +209,7 @@ public final class TranslationLens {
         panel.onResignKey = nil
         let notifyClose = notify ? onClose : nil
         let duration = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.15 : 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-        }
-        Task { [weak self] in
-            if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
-            panel.orderOut(nil)
-            panel.contentView = nil
+        fadeOutTranslationPanel(panel, duration: duration) { [weak self] in
             if self?.panel == nil { self?.windowLease = nil }
         }
         notifyClose?()
@@ -227,22 +223,30 @@ public final class TranslationLens {
     #endif
 
     /// Copies the translation and keeps the lens: the button shows a checkmark, VoiceOver hears it.
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        (panel?.contentView as? LensView)?.showCopied()
-        VoiceOver.announce(String(localized: "Translation copied", bundle: .module))
+    @discardableResult
+    func copy(_ text: String) -> Bool {
+        let success = pasteboard.writeOCRText(text)
+        reportCopy(success, message: success
+            ? String(localized: "Translation copied", bundle: .module)
+            : String(localized: "Couldn’t copy", bundle: .module))
+        return success
     }
 
     /// Copies the rendered translated image to the clipboard.
-    private func copyImage(_ image: CGImage, scale: CGFloat) {
-        guard let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale)) else {
-            NSSound.beep()
-            return
-        }
-        PasteboardWriter.write(png: png, image: image)
-        (panel?.contentView as? LensView)?.showCopied()
-        VoiceOver.announce(String(localized: "Translated image copied", bundle: .module))
+    @discardableResult
+    func copyImage(_ image: CGImage, scale: CGFloat) -> Bool {
+        let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(scale))
+        let success = png.map { pasteboard.writeOCRImage(image, png: $0) } ?? false
+        reportCopy(success, message: success
+            ? String(localized: "Translated image copied", bundle: .module)
+            : String(localized: "Couldn’t copy the translated image.", bundle: .module))
+        return success
+    }
+
+    private func reportCopy(_ success: Bool, message: String) {
+        guard let view = panel?.contentView as? LensView else { return }
+        view.showCopied(success)
+        VoiceOver.announce(message)
     }
 
     /// Saves the rendered translated image through the system Save panel.
@@ -257,11 +261,7 @@ public final class TranslationLens {
             )
             self?.isSavingImage = false
             guard let url else { return }
-            let format: ImageExporter.Format = switch url.pathExtension.lowercased() {
-            case "jpg", "jpeg": .jpeg
-            case "heic", "heif": .heic
-            default: .png
-            }
+            let format = ImageExporter.Format(fileExtension: url.pathExtension) ?? .png
             do {
                 try await ImageExporter.write(image, to: url, format: format, pixelsPerPoint: Double(scale))
                 VoiceOver.announce(String(localized: "Translated image saved", bundle: .module))
@@ -355,6 +355,32 @@ private final class LensPanel: NSPanel {
     }
 }
 
+/// A pending switch can be superseded, including by choosing the language already on screen.
+struct LensTargetSelection {
+    let displayed: Locale.Language?
+    var pending: String?
+
+    mutating func choose(_ identifier: String) -> Bool {
+        if let pending {
+            guard identifier != pending else { return false }
+        } else if TranslationLens.matchesTarget(displayed, identifier: identifier) {
+            return false
+        }
+        pending = identifier
+        return true
+    }
+}
+
+struct LensOriginalDisplay {
+    var menuSelection = false
+    private var optionHeld = false
+    var showsOriginal: Bool { menuSelection || optionHeld }
+
+    mutating func update(_ modifiers: NSEvent.ModifierFlags) {
+        optionHeld = modifiers.intersection([.command, .shift, .option, .control]) == .option
+    }
+}
+
 /// The translated area and its buttons.
 private final class LensView: NSView {
     var onCopy: (() -> Void)?
@@ -370,7 +396,7 @@ private final class LensView: NSView {
     private let translated: CGImage
     private let original: CGImage
     private let layout: LensLayout
-    private let targetLanguage: Locale.Language?
+    private var targetSelection: LensTargetSelection
     private let availableTargetLanguages: [(id: String, name: String)]
     private let imageLayer = CALayer()
     /// A film too faint to see between the lens and its buttons, so the window keeps the pointer there:
@@ -384,12 +410,11 @@ private final class LensView: NSView {
     private let closeButton = CardButton(style: .round, title: String(localized: "Close", bundle: .module), symbolName: "xmark")
     private var badgeView: LensBadgeView?
     private var tracking: NSTrackingArea?
-    private var showsOriginal = false {
-        didSet { if showsOriginal != oldValue { swapImage() } }
+    private var originalDisplay = LensOriginalDisplay() {
+        didSet { if originalDisplay.showsOriginal != oldValue.showsOriginal { swapImage() } }
     }
     private var isPinned = false {
         didSet {
-            guard isPinned != oldValue else { return }
             // Its name stays: the filled pin, and the value VoiceOver hears, say that it is on.
             pinButton.symbolName = isPinned ? "pin.fill" : "pin"
             pinButton.setAccessibilityValue(NSNumber(value: isPinned))
@@ -397,7 +422,7 @@ private final class LensView: NSView {
         }
     }
     private var copiedReset: Task<Void, Never>?
-    private var displayOptions: NSObjectProtocol?
+    private let displayOptions = DisplayOptionsObserver()
     /// The translation for VoiceOver, its translated parts tagged with their language.
     private var spoken = NSAttributedString()
 
@@ -412,7 +437,7 @@ private final class LensView: NSView {
         translated = image
         self.original = original
         self.layout = layout
-        self.targetLanguage = targetLanguage
+        targetSelection = LensTargetSelection(displayed: targetLanguage)
         self.availableTargetLanguages = availableTargetLanguages
         self.isPinned = initiallyPinned
         super.init(frame: CGRect(origin: .zero, size: layout.window.size))
@@ -435,7 +460,7 @@ private final class LensView: NSView {
         }
         applyEdge()
 
-        if let languageChipTitle, !availableTargetLanguages.isEmpty {
+        if let languageChipTitle {
             let chip = LensLanguageButton(title: languageChipTitle)
             chip.target = self
             chip.action = #selector(languageChipClicked)
@@ -462,8 +487,7 @@ private final class LensView: NSView {
 
         if let badge, layout.lens.width >= 90, layout.lens.height >= 40 {
             let badgeView = LensBadgeView(text: badge)
-            let maxWidth = max(60, layout.lens.width - 12)
-            let size = badgeView.fittingSize(maxWidth: maxWidth)
+            let size = badgeView.fittingSize(maxWidth: layout.lens.width - 12)
             badgeView.frame = CGRect(
                 x: (layout.lens.midX - size.width / 2).rounded(),
                 y: (layout.lens.minY + 6).rounded(),
@@ -534,17 +558,10 @@ private final class LensView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        displayOptions = nil
-        guard window != nil else { return }
-        displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.applyEdge()
-                self?.badgeView?.applyAppearance()
-                self?.languageButton?.needsDisplay = true
-            }
+        displayOptions.update(attached: window != nil) { [weak self] in
+            self?.applyEdge()
+            self?.badgeView?.applyAppearance()
+            self?.languageButton?.needsDisplay = true
         }
     }
 
@@ -606,12 +623,14 @@ private final class LensView: NSView {
     }
 
     func setTranslating(_ translating: Bool) {
+        if !translating { targetSelection.pending = nil }
         languageButton?.isLoading = translating
     }
 
-    func showCopied() {
-        copyButton.symbolName = "checkmark"
+    func showCopied(_ success: Bool) {
         copiedReset?.cancel()
+        copyButton.symbolName = success ? "checkmark" : "doc.on.doc"
+        guard success else { return }
         copiedReset = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled else { return }
@@ -624,14 +643,18 @@ private final class LensView: NSView {
     private func swapImage() {
         CATransaction.begin()
         CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12)
-        imageLayer.contents = showsOriginal ? original : translated
+        imageLayer.contents = originalDisplay.showsOriginal ? original : translated
         CATransaction.commit()
     }
 
     /// Option held shows the original under the translation.
     override func flagsChanged(with event: NSEvent) {
-        showsOriginal = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .option
+        originalDisplay.update(event.modifierFlags)
         super.flagsChanged(with: event)
+    }
+
+    func endOptionPreview() {
+        originalDisplay.update([])
     }
 
     // MARK: Clicks and keys
@@ -670,7 +693,7 @@ private final class LensView: NSView {
         )
         automatic.target = self
         automatic.representedObject = ""
-        automatic.state = TranslationLens.matchesTarget(targetLanguage, identifier: "") ? .on : .off
+        automatic.state = TranslationLens.matchesTarget(targetSelection.displayed, identifier: "") ? .on : .off
         submenu.addItem(automatic)
         submenu.addItem(.separator())
         for option in availableTargetLanguages {
@@ -681,7 +704,7 @@ private final class LensView: NSView {
             )
             item.target = self
             item.representedObject = option.id
-            item.state = TranslationLens.matchesTarget(targetLanguage, identifier: option.id) ? .on : .off
+            item.state = TranslationLens.matchesTarget(targetSelection.displayed, identifier: option.id) ? .on : .off
             submenu.addItem(item)
         }
         return submenu
@@ -707,7 +730,7 @@ private final class LensView: NSView {
         pinned.state = isPinned ? .on : .off
         let original = menu.addItem(withTitle: String(localized: "Show Original", bundle: .module), action: #selector(toggleOriginal), keyEquivalent: "")
         original.target = self
-        original.state = showsOriginal ? .on : .off
+        original.state = originalDisplay.menuSelection ? .on : .off
         menu.addItem(withTitle: String(localized: "Open in Window", bundle: .module), action: #selector(panelClicked), keyEquivalent: "\r").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "Close", bundle: .module), action: #selector(closeClicked), keyEquivalent: "\u{1b}").target = self
@@ -715,20 +738,17 @@ private final class LensView: NSView {
     }
 
     @objc private func languageChipClicked() {
-        guard !availableTargetLanguages.isEmpty else { return }
+        guard let languageButton else { return }
         let menu = makeLanguageMenu()
-        let anchorView: NSView = languageButton ?? self
-        let origin = languageButton != nil
-            ? NSPoint(x: 0, y: -4)
-            : NSPoint(x: layout.lens.midX, y: layout.lens.maxY)
         onMenuVisibilityChanged?(true)
-        menu.popUp(positioning: nil, at: origin, in: anchorView)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: languageButton)
         onMenuVisibilityChanged?(false)
     }
 
     @objc private func languageMenuItemChosen(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
+        guard let identifier = sender.representedObject as? String, targetSelection.choose(identifier) else { return }
         onChangeTargetLanguage?(identifier)
+        if languageButton?.isLoading != true { targetSelection.pending = nil }
     }
 
     @objc private func copyClicked() { onCopy?() }
@@ -738,7 +758,7 @@ private final class LensView: NSView {
     @objc private func togglePinned() { isPinned.toggle() }
     @objc private func panelClicked() { onOpenInPanel?() }
     @objc private func closeClicked() { onClose?() }
-    @objc private func toggleOriginal() { showsOriginal.toggle() }
+    @objc private func toggleOriginal() { originalDisplay.menuSelection.toggle() }
 }
 
 /// Compact dark-translucent language picker chip matching the 24 pt round lens controls.

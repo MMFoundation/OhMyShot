@@ -168,6 +168,12 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
         public static let minimumDuration = 0.05
         public static let defaultTransitionDuration = 0.4
+        public static let transitionDurationRange = 0.15...1.5
+
+        /// Subtracting two timestamps can round a 50 ms trim down by a fraction of a nanosecond.
+        static func hasMinimumDuration(from start: Double, to end: Double) -> Bool {
+            start.isFinite && end.isFinite && end - start >= minimumDuration - 1e-9
+        }
 
         public init(
             id: UUID = UUID(), mediaAsset: String? = nil, sourceStart: Double, sourceEnd: Double,
@@ -196,7 +202,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
         public static func clampedTransitionDuration(_ value: Double) -> Double {
             guard value.isFinite else { return defaultTransitionDuration }
-            return min(max(value, 0.15), 1.5)
+            return min(max(value, transitionDurationRange.lowerBound), transitionDurationRange.upperBound)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -227,7 +233,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
             if mediaAsset == nil {
                 copy.sourceEnd = min(primaryDuration, sourceEnd)
             }
-            guard copy.sourceEnd - copy.sourceStart >= Self.minimumDuration else { return nil }
+            guard Self.hasMinimumDuration(from: copy.sourceStart, to: copy.sourceEnd) else { return nil }
             copy.speed = Self.clampedSpeed(speed)
             copy.volume = volume.isFinite ? min(max(volume, 0), 1) : 1.0
             copy.transitionDuration = Self.clampedTransitionDuration(transitionDuration)
@@ -304,21 +310,19 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(UUID.self, forKey: .id)
-            start = try container.decode(Double.self, forKey: .start)
-            end = try container.decode(Double.self, forKey: .end)
-            text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
-            let rx = try container.decodeIfPresent(Double.self, forKey: .x) ?? 0.5
-            let ry = try container.decodeIfPresent(Double.self, forKey: .y) ?? 0.14
-            let rf = try container.decodeIfPresent(Double.self, forKey: .fontSize) ?? 32
-            let rfade = try container.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? 0.2
-            x = min(max(rx.isFinite ? rx : 0.5, 0.05), 0.95)
-            y = min(max(ry.isFinite ? ry : 0.14, 0.05), 0.95)
-            fontSize = min(max(rf.isFinite ? rf : 32, 12), 120)
-            style = (try? container.decodeIfPresent(Style.self, forKey: .style)) ?? .pill
-            textColor = (try? container.decodeIfPresent(Color.self, forKey: .textColor)) ?? .white
-            backgroundColor = (try? container.decodeIfPresent(Color.self, forKey: .backgroundColor)) ?? .darkBackdrop
-            fadeDuration = min(max(rfade.isFinite ? rfade : 0.2, 0), 1.5)
+            try self.init(
+                id: container.decode(UUID.self, forKey: .id),
+                start: container.decode(Double.self, forKey: .start),
+                end: container.decode(Double.self, forKey: .end),
+                text: container.decodeIfPresent(String.self, forKey: .text) ?? "",
+                x: container.decodeIfPresent(Double.self, forKey: .x) ?? 0.5,
+                y: container.decodeIfPresent(Double.self, forKey: .y) ?? 0.14,
+                fontSize: container.decodeIfPresent(Double.self, forKey: .fontSize) ?? 32,
+                style: (try? container.decode(Style.self, forKey: .style)) ?? .pill,
+                textColor: (try? container.decode(Color.self, forKey: .textColor)) ?? .white,
+                backgroundColor: (try? container.decode(Color.self, forKey: .backgroundColor)) ?? .darkBackdrop,
+                fadeDuration: container.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? 0.2
+            )
         }
 
         func normalized(duration: Double) -> Self? {
@@ -365,9 +369,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
         func normalized(recordingDuration: Double) -> Self? {
             guard recordingDuration.isFinite, recordingDuration > 0, at.isFinite, duration.isFinite else { return nil }
-            let clampedAt = min(max(at, 0), recordingDuration)
-            let clampedDuration = min(max(duration, Self.minimumDuration), Self.maximumDuration)
-            return FreezeFrame(id: id, at: clampedAt, duration: clampedDuration)
+            return FreezeFrame(id: id, at: min(at, recordingDuration), duration: duration)
         }
     }
 
@@ -398,7 +400,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         /// Seconds in that asset, before cuts, speed changes, duplication or reordering.
         public var start: Double
         public var end: Double
-        /// Normalized source coordinates with the origin at the top left, before cropping or zooming.
+        /// Normalized encoded source coordinates from the top left, before display orientation, cropping or zooming.
         public var rect: CGRect
         public var style: Style
         public var strength: Double
@@ -438,7 +440,11 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
             return mask
         }
 
-        func isActive(at time: Double) -> Bool { start <= time && time < end }
+        /// Mask a frame if the edit and media clocks straddle either boundary. A nanosecond
+        /// at the inclusive start absorbs floating-point error when subtracting clip offsets.
+        func isActive(at frame: StudioComposition.FrameTime) -> Bool {
+            start <= max(frame.requestedSource, frame.source) + 1e-9 && min(frame.requestedSource, frame.source) < end
+        }
     }
 
     /// How a click shows: a ring that widens as it fades, or ripples that spread one after another.
@@ -535,8 +541,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         }
     }
 
-    /// How the camera recorded beside the recording is shown: in a bubble in a corner of the recording, never
-    /// zoomed with it, as it sat on screen.
+    /// Camera settings for picture in picture, side by side, camera only and screen only.
     public struct Camera: Codable, Equatable, Sendable {
         public enum Shape: String, Codable, CaseIterable, Sendable {
             case circle
@@ -980,8 +985,8 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         sharpTextZoom = try container.decodeIfPresent(Bool.self, forKey: .sharpTextZoom) ?? defaults.sharpTextZoom
         cuts = try container.decodeIfPresent([ClosedRange<Double>].self, forKey: .cuts) ?? []
         clips = try container.decodeIfPresent([TimelineClip].self, forKey: .clips) ?? []
-        textOverlays = (try? container.decodeIfPresent([TextOverlay].self, forKey: .textOverlays)) ?? []
-        freezeFrames = (try? container.decodeIfPresent([FreezeFrame].self, forKey: .freezeFrames)) ?? []
+        textOverlays = try container.decodeIfPresent([TextOverlay].self, forKey: .textOverlays) ?? []
+        freezeFrames = try container.decodeIfPresent([FreezeFrame].self, forKey: .freezeFrames) ?? []
         showsKeys = try container.decodeIfPresent(Bool.self, forKey: .showsKeys) ?? defaults.showsKeys
         keystrokeMode = try container.decodeIfPresent(KeystrokeMode.self, forKey: .keystrokeMode) ?? defaults.keystrokeMode
         automaticZooms = try container.decodeIfPresent(Bool.self, forKey: .automaticZooms) ?? defaults.automaticZooms
@@ -997,9 +1002,8 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         colorAdjustments = (try? container.decodeIfPresent(MediaColorAdjustments.self, forKey: .colorAdjustments)) ?? .identity
     }
 
-    /// Makes the times the camera filled what was recorded (`fills`, in the recording's seconds) stretches of
-    /// the timeline, camera only, so they can be moved and removed like any other; the movie is the same. Done
-    /// once: a project that has them as stretches already, or hides the camera (which kept them hidden), is left.
+    /// Converts recorded fills once, unless the camera is hidden. Uncovered portions at least
+    /// `shortestSegment` long become editable camera-only segments.
     public mutating func adoptRecordedFills(_ fills: [ClosedRange<Double>], duration: Double) {
         guard !camera.recordedFillsAreSegments, camera.layout != .screenOnly else { return }
         camera.recordedFillsAreSegments = true
@@ -1018,9 +1022,12 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     /// before being opened equals the same one opened and kept.
     public func opened(for telemetry: StudioTelemetry, duration: Double) -> StudioProject {
         var project = self
+        project.zooms = zooms.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }
+        project.cameraSegments = cameraSegments.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }
         project.cuts = Self.normalizedCuts(cuts, duration: duration)
         project.speeds = Self.normalizedSpeeds(speeds, duration: duration)
-        project.clips = clips.compactMap { $0.normalized(primaryDuration: duration) }
+        // Preserve an invalid timeline for repair. An empty list would play the entire source again.
+        project.clips = Self.normalizedClips(clips, primaryDuration: duration) ?? clips
         project.normalizeRedactions(primaryDuration: duration)
         let overlayLimit = project.clips.isEmpty ? duration : max(duration, project.clips.reduce(0) { $0 + $1.playedDuration })
         project.textOverlays = textOverlays.compactMap { $0.normalized(duration: overlayLimit) }
@@ -1028,6 +1035,17 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
         project.crop = Self.normalizedCrop(crop)
         if let camera = telemetry.camera { project.adoptRecordedFills(camera.fills, duration: duration) }
         return project
+    }
+
+    static func normalizedClips(_ clips: [TimelineClip], primaryDuration: Double) -> [TimelineClip]? {
+        var ids = Set<UUID>()
+        var result: [TimelineClip] = []
+        for clip in clips {
+            guard ids.insert(clip.id).inserted,
+                  let normalized = clip.normalized(primaryDuration: primaryDuration) else { return nil }
+            result.append(normalized)
+        }
+        return result
     }
 
     /// `cuts` as Studio keeps them: inside the recording's `duration`, none empty, in order, and those that overlap
@@ -1041,7 +1059,7 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
     static func normalizedCuts(_ cuts: [ClosedRange<Double>], duration: Double) -> [ClosedRange<Double>] {
         var budget = max(0, duration - minimumKeptDuration)
         if duration - budget < minimumKeptDuration { budget = budget.nextDown }
-        return mergedCuts(cuts, duration: duration).compactMap { cut in
+        return mergedRanges(cuts, from: 0, to: duration).compactMap { cut in
             guard budget > 0 else { return nil }
             let length = cut.upperBound - cut.lowerBound
             defer { budget -= length }
@@ -1051,10 +1069,10 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
     static let minimumKeptDuration = 0.05
 
-    static func mergedCuts(_ cuts: [ClosedRange<Double>], duration: Double) -> [ClosedRange<Double>] {
+    static func mergedRanges(_ ranges: [ClosedRange<Double>], from start: Double, to end: Double) -> [ClosedRange<Double>] {
         var kept: [ClosedRange<Double>] = []
-        for cut in cuts.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-            let lower = max(0, cut.lowerBound), upper = min(duration, cut.upperBound)
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            let lower = max(start, range.lowerBound), upper = min(end, range.upperBound)
             guard upper > lower else { continue }
             if let last = kept.last, lower <= last.upperBound {
                 kept[kept.count - 1] = last.lowerBound...max(last.upperBound, upper)

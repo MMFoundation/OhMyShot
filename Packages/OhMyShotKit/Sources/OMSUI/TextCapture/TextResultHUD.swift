@@ -153,7 +153,7 @@ public final class TextResultHUD {
         card?.show(state, note: note, canOpenInPanel: allowsOpenInPanel && onOpenInPanel != nil)
         place(panel)
         if isNew {
-            appear(panel)
+            FloatingCard.appear(panel, layer: card?.layer)
             if windowLease == nil { windowLease = ActiveResources.shared.acquire(.window) }
         }
         if state != self.state || note != self.note { announce(state, note: note) }
@@ -175,14 +175,7 @@ public final class TextResultHUD {
         card = nil
         state = nil
         note = nil
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.fade
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            panel.animator().alphaValue = 0
-        }
-        Task { [weak self] in
-            if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
-            panel.orderOut(nil)
+        FloatingCard.dismiss(panel) { [weak self] in
             if self?.panel == nil {
                 self?.windowLease = nil
                 MemoryRelief.returnFreedPages()
@@ -278,29 +271,6 @@ public final class TextResultHUD {
         panel.setFrame(Self.frame(size: size, near: anchor, position: position, visibleFrame: visible, avoiding: cardsInTheWay()), display: true)
     }
 
-    /// A short fade and rise, or nothing with Reduce Motion. The rise moves the card's layer, never the
-    /// window: the card can change size mid-animation (switching line breaks), and a window frame
-    /// animation would pull the new size back to the old one.
-    private func appear(_ panel: NSPanel) {
-        panel.orderFrontRegardless()
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            panel.alphaValue = 1
-            return
-        }
-        panel.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Theme.Motion.slide
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-        }
-        let rise = CABasicAnimation(keyPath: "transform.translation.y")
-        rise.fromValue = -6
-        rise.toValue = 0
-        rise.duration = Theme.Motion.slide
-        rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        card?.layer?.add(rise, forKey: "rise")
-    }
-
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// One sleeping task, none while hovered. Every result starts fresh; an old task cannot close a new one.
@@ -339,16 +309,10 @@ public final class TextResultHUD {
 final class TextResultPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        isOpaque = false
-        backgroundColor = .clear
+        PinnedWindow.configure(self)
         hasShadow = false
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         isMovable = false
-        isReleasedWhenClosed = false
-        animationBehavior = .none
     }
 
     @available(*, unavailable)
@@ -395,17 +359,7 @@ final class TextResultCard: NSView {
 
     init() {
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        background.cornerRadius = Theme.Radius.card
-        background.cornerCurve = .continuous
-        // The floating card's soft lift, as on Quick Access cards; the view is flipped, so a positive
-        // offset falls downward.
-        background.shadowColor = .black
-        background.shadowOpacity = Theme.Shadow.opacity
-        background.shadowRadius = Theme.Shadow.radius
-        background.shadowOffset = CGSize(width: 0, height: Theme.Shadow.drop)
-        layer?.addSublayer(background)
+        FloatingCard.installBackground(background, in: self)
 
         title.font = Theme.Typeface.label(size: 13, weight: .semibold)
         title.textColor = .labelColor
@@ -545,8 +499,9 @@ final class TextResultCard: NSView {
         if !preview.isHidden {
             height += 4 + previewHeight(width: inner)
         }
-        if !detail.isHidden { height += 4 + wrappedHeight(of: detail, width: inner) }
-        if !note.isHidden { height += 4 + wrappedHeight(of: note, width: inner) }
+        for field in [detail, note] where !field.isHidden {
+            height += 4 + wrappedHeight(of: field, width: inner)
+        }
         if !joinButton.isHidden || !openInPanelButton.isHidden {
             height += 10 + chipRowsHeight(width: inner)
         }
@@ -556,7 +511,6 @@ final class TextResultCard: NSView {
     private func chipRowsHeight(width: CGFloat) -> CGFloat {
         let joinVisible = !joinButton.isHidden
         let panelVisible = !openInPanelButton.isHidden
-        guard joinVisible || panelVisible else { return 0 }
         let joinSize = joinVisible ? joinButton.intrinsicContentSize : .zero
         let panelSize = panelVisible ? openInPanelButton.intrinsicContentSize : .zero
         if joinVisible && panelVisible && joinSize.width + 8 + panelSize.width > width {
@@ -591,16 +545,10 @@ final class TextResultCard: NSView {
             preview.frame = CGRect(x: column - 2, y: y, width: right - column + 2, height: height)
             y += height
         }
-        if !detail.isHidden {
+        for field in [detail, note] where !field.isHidden {
             y += 4
-            let height = wrappedHeight(of: detail, width: right - column)
-            detail.frame = CGRect(x: column - 2, y: y, width: right - column + 2, height: height)
-            y += height
-        }
-        if !note.isHidden {
-            y += 4
-            let height = wrappedHeight(of: note, width: right - column)
-            note.frame = CGRect(x: column - 2, y: y, width: right - column + 2, height: height)
+            let height = wrappedHeight(of: field, width: right - column)
+            field.frame = CGRect(x: column - 2, y: y, width: right - column + 2, height: height)
             y += height
         }
         if !joinButton.isHidden || !openInPanelButton.isHidden {

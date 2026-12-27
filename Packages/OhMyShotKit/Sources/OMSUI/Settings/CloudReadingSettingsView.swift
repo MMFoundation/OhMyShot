@@ -2,6 +2,59 @@ import AppKit
 import OMSCore
 import SwiftUI
 
+struct SavedCloudKeyControls: View {
+    @Binding var confirming: Bool
+
+    var body: some View {
+        Image(systemName: "lock.fill")
+            .foregroundStyle(.secondary)
+            .help(Text("Saved in the Keychain. Type a new key to replace it.", bundle: .module))
+            .accessibilityHidden(true)
+        Button {
+            confirming = true
+        } label: {
+            Text("Clear", bundle: .module)
+        }
+        .controlSize(.small)
+        .help(Text("Remove saved API key from the Keychain", bundle: .module))
+    }
+}
+
+extension View {
+    func confirmCloudKeyRemoval(_ presented: Binding<Bool>, service: String, clear: @escaping () -> Void) -> some View {
+        confirmationDialog(
+            Text("Remove saved API key?", bundle: .module),
+            isPresented: presented,
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive, action: clear) {
+                Text("Remove Key", bundle: .module)
+            }
+        } message: {
+            Text("The API key saved for \(service) will be deleted from the Keychain.", bundle: .module)
+        }
+    }
+}
+
+extension SettingsTestState {
+    static var keyRemovalFailed: Self {
+        .failed(String(localized: "Couldn’t remove the API key from the Keychain. Click Clear to try again.", bundle: .module))
+    }
+}
+
+struct CloudKeyWarning: View {
+    let issue: String?
+    let pending: Bool
+
+    var body: some View {
+        if issue != nil || pending {
+            SettingsWarning(issue.map { Text($0) } ?? Text("This key isn’t saved yet. Press Test to check it and save it.", bundle: .module))
+                .frame(maxWidth: 340, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// Settings › Text › Cloud reading: the service whose model reads pictures this Mac reads poorly, set up in place
 /// (model, address, key), where it reads by itself, and a Test. The menu lists the services in the cloud and the
 /// servers on this Mac under headings of their own. Switching services or turning Off preserves each service's Keychain
@@ -16,6 +69,9 @@ struct CloudReadingRow: View {
     @State private var testTask: Task<Void, Never>?
     @State private var testSequence: UInt64 = 0
     @State private var confirmingClearKey = false
+    #if DEBUG
+    @Environment(SettingsSearchTarget.self) private var debugTarget: SettingsSearchTarget?
+    #endif
 
     /// Its part of its group's help: what cloud reading is, and, with a model set up, what its switches and Test do.
     static func help(store: CloudModelStore) -> [HelpTopic] {
@@ -73,7 +129,8 @@ struct CloudReadingRow: View {
         }
         .onAppear { draft = store.model }
         #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: .debugOpenCloudSwitch)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .debugOpenCloudSwitch)) { note in
+            guard let debugTarget, note.object as? SettingsSearchTarget === debugTarget else { return }
             if store.hasKey { confirmingClearKey = true }
         }
         #endif
@@ -83,20 +140,10 @@ struct CloudReadingRow: View {
             key = ""
             cancelTest()
         }
-        .confirmationDialog(
-            Text("Remove saved API key?", bundle: .module),
-            isPresented: $confirmingClearKey,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) {
-                store.clearKey()
-                key = ""
-                cancelTest()
-            } label: {
-                Text("Remove Key", bundle: .module)
-            }
-        } message: {
-            Text("The API key saved for \(store.model?.displayName ?? "") will be deleted from the Keychain.", bundle: .module)
+        .confirmCloudKeyRemoval($confirmingClearKey, service: store.model?.displayName ?? "") {
+            cancelTest()
+            guard store.clearKey() else { test = .keyRemovalFailed; return }
+            key = ""
         }
         .onDisappear {
             cancelTest()
@@ -146,17 +193,7 @@ struct CloudReadingRow: View {
                         .help(Text(verbatim: String(localized: "Test the connection to save this key for this address.", bundle: .module)))
                         .onSubmit(runTest)
                     if store.hasKey {
-                        Image(systemName: "lock.fill")
-                            .foregroundStyle(.secondary)
-                            .help(Text("Saved in the Keychain. Type a new key to replace it.", bundle: .module))
-                            .accessibilityHidden(true)
-                        Button {
-                            confirmingClearKey = true
-                        } label: {
-                            Text("Clear", bundle: .module)
-                        }
-                        .controlSize(.small)
-                        .help(Text("Remove saved API key from the Keychain", bundle: .module))
+                        SavedCloudKeyControls(confirming: $confirmingClearKey)
                     }
                 }
             }
@@ -174,17 +211,7 @@ struct CloudReadingRow: View {
             }
         }
 
-        if let issue = model.issue(hasKey: store.hasKey || keyTyped) {
-            SettingsWarning(Text(issue))
-                .frame(maxWidth: 340, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if keyTyped {
-            // A key is kept only once it has read the test picture at this address, which nothing else here says.
-            SettingsWarning(Text("This key isn’t saved yet. Press Test to check it and save it.", bundle: .module))
-                .frame(maxWidth: 340, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
+        CloudKeyWarning(issue: model.issue(hasKey: store.hasKey || keyTyped), pending: keyTyped)
         SettingsTestRow(state: test, title: Text("Test", bundle: .module), cancel: cancelTest, run: runTest)
     }
 

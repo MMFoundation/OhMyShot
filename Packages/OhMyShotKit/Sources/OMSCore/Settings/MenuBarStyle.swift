@@ -1,5 +1,3 @@
-import Foundation
-
 /// How the menu bar icon opens on a left click: the four-column card launcher, a compact single-column list popover,
 /// or a native macOS pull-down menu.
 public enum MenuBarStyle: String, CaseIterable, Identifiable, Codable, Sendable {

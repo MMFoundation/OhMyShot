@@ -8,11 +8,20 @@ import Testing
 @MainActor
 struct ShortcutCaptureHoldsTests {
     private struct ReadFailed: Error {}
+    @MainActor private final class ReleaseLog { var ids: [UUID] = [] }
+
+    private let capture = UUID()
+    private let holds: ShortcutCaptureHolds
+    private let log: ReleaseLog
+    private var released: [UUID] { log.ids }
+
+    init() {
+        let log = ReleaseLog()
+        self.log = log
+        holds = ShortcutCaptureHolds { log.ids.append($0) }
+    }
 
     @Test func aKeptCaptureIsHeldUntilItsFileIsReadThenLetGo() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
-        let capture = UUID()
         let file = await holds.holding { hold in
             hold(capture)
             // What would let it go now (no card, Keep Captures at Never) finds it held, and leaves it.
@@ -26,9 +35,6 @@ struct ShortcutCaptureHoldsTests {
     }
 
     @Test func aFailedReadLetsTheCaptureGo() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
-        let capture = UUID()
         await #expect(throws: ReadFailed.self) {
             try await holds.holding { hold in
                 hold(capture)
@@ -39,53 +45,44 @@ struct ShortcutCaptureHoldsTests {
         #expect(released == [capture])
     }
 
-    @Test func aCancelledShortcutLetsTheCaptureGo() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
-        let capture = UUID()
+    @Test func aCancelledShortcutLetsTheCaptureGo() async throws {
         let shortcut = Task { @MainActor in
             try await holds.holding { hold in
                 hold(capture)
                 try await Task.sleep(for: .seconds(60))
             }
         }
-        while holds.heldIDs.isEmpty { await Task.yield() }
+        defer { shortcut.cancel() }
+        try await requireEventually { holds.heldIDs == [capture] }
         shortcut.cancel()
-        _ = await shortcut.result
+        await #expect(throws: CancellationError.self) { try await shortcut.value }
         #expect(holds.heldIDs.isEmpty)
         #expect(released == [capture])
     }
 
     /// The capture waits on the overlay, which a stopped shortcut doesn't end: the area chosen after the shortcut was
     /// stopped is still kept, held, and let go once the shortcut's work returns.
-    @Test func aShortcutStoppedWhileChoosingLetsTheCaptureGoOnceItIsKept() async {
-        @MainActor final class Overlay {
-            var chosen: CheckedContinuation<Void, Never>?
-        }
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
-        let capture = UUID(), overlay = Overlay()
+    @Test func aShortcutStoppedWhileChoosingLetsTheCaptureGoOnceItIsKept() async throws {
+        let overlay = TestGate()
         let shortcut = Task { @MainActor in
             await holds.holding { hold -> String? in
-                await withCheckedContinuation { overlay.chosen = $0 }
+                await overlay.wait()
                 hold(capture)
                 #expect(holds.heldIDs == [capture])
                 return Task.isCancelled ? nil : "read"
             }
         }
-        while overlay.chosen == nil { await Task.yield() }
+        defer { shortcut.cancel(); overlay.open() }
+        try await requireEventually { overlay.arrivals == 1 }
         shortcut.cancel()
         #expect(released.isEmpty)
-        overlay.chosen?.resume()
+        overlay.open()
         #expect(await shortcut.value == nil)
         #expect(holds.heldIDs.isEmpty)
         #expect(released == [capture])
     }
 
     @Test func aPinnedCaptureIsLeftAsAPinWithoutAShortcutLeavesIt() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
-        let capture = UUID()
         let file = await holds.holding(lettingGo: false) { hold in
             hold(capture)
             #expect(holds.heldIDs == [capture])
@@ -97,16 +94,12 @@ struct ShortcutCaptureHoldsTests {
     }
 
     @Test func aShortcutThatKeptNothingLetsNothingGo() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
         let file: String? = await holds.holding { _ in nil }
         #expect(file == nil)
         #expect(released.isEmpty)
     }
 
     @Test func aHoldAfterTheShortcutEndedHoldsNothing() async {
-        var released = [UUID]()
-        let holds = ShortcutCaptureHolds { released.append($0) }
         var late: ((UUID) -> Void)?
         await holds.holding { hold in late = hold }
         late?(UUID())

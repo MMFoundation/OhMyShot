@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Testing
 @testable import OMSCapture
@@ -105,6 +106,30 @@ struct ScrollingPanelTests {
         second.requestCancel()
         #expect(second.isConfirmingCancellation && cancelled == 0)
         second.close()
+    }
+
+    @MainActor
+    @Test func progressBeforePresentationPositionsThePanelAndLocksTheDirection() {
+        let panel = ScrollingPanel()
+        let area = CGRect(x: 150, y: 450, width: 480, height: 200)
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        var chosen: [AutoScroller.Direction] = []
+        panel.onDirectionChanged = { chosen.append($0) }
+        panel.update(.init(step: .scrolled(offset: 25), axis: .horizontal, pictureWidth: 985,
+                           pictureHeight: 400, lostInARow: 0, isFull: false, preview: nil, views: 2))
+        panel.prepareToShow(beside: area, displayFrame: display, doneKeys: nil)
+        #expect(!panel.isShowing)
+        #expect(panel.debugWindow.frame.maxY <= area.minY)
+        panel.debugSelectDirection(.down)
+        panel.debugSelectDirection(.right)
+        #expect(chosen == [.right])
+        panel.close()
+
+        panel.prepareToShow(beside: area, displayFrame: display, doneKeys: nil)
+        #expect(panel.debugWindow.frame.minX >= area.maxX)
+        panel.debugSelectDirection(.up)
+        #expect(chosen == [.right, .up])
+        panel.close()
     }
 
     @MainActor

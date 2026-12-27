@@ -29,15 +29,18 @@ public final class CustomCaptureShortcutStore {
     }
 
     /// Adds a new custom shortcut or replaces an existing one with the same `id`.
-    public func save(_ shortcut: CustomCaptureShortcut) {
+    /// Returns the stored version, or nil if encoding failed and the list stayed unchanged.
+    @discardableResult
+    public func save(_ shortcut: CustomCaptureShortcut) -> CustomCaptureShortcut? {
         var cleaned = shortcut
         cleaned.pruneInapplicableOverrides()
-        if let index = shortcuts.firstIndex(where: { $0.id == cleaned.id }) {
-            shortcuts[index] = cleaned
+        var updated = shortcuts
+        if let index = updated.firstIndex(where: { $0.id == cleaned.id }) {
+            updated[index] = cleaned
         } else {
-            shortcuts.append(cleaned)
+            updated.append(cleaned)
         }
-        persist()
+        return persist(updated) ? cleaned : nil
     }
 
     /// Creates a copy of the shortcut with a new identifier right after the original.
@@ -49,15 +52,14 @@ public final class CustomCaptureShortcutStore {
         copy.id = UUID()
         let baseName = source.displayTitle
         copy.name = String(localized: "\(baseName) Copy", bundle: .module)
-        shortcuts.insert(copy, at: index + 1)
-        persist()
-        return copy
+        var updated = shortcuts
+        updated.insert(copy, at: index + 1)
+        return persist(updated) ? copy : nil
     }
 
     public func remove(id: UUID) {
         guard shortcuts.contains(where: { $0.id == id }) else { return }
-        shortcuts.removeAll { $0.id == id }
-        persist()
+        persist(shortcuts.filter { $0.id != id })
     }
 
     @discardableResult
@@ -68,12 +70,16 @@ public final class CustomCaptureShortcutStore {
         case .down: index + 1
         }
         guard shortcuts.indices.contains(target) else { return false }
-        shortcuts.swapAt(index, target)
-        persist()
-        return true
+        var updated = shortcuts
+        updated.swapAt(index, target)
+        return persist(updated)
     }
 
-    private func persist() {
-        defaults.set(try? JSONEncoder().encode(shortcuts), forKey: Key.shortcuts)
+    @discardableResult
+    private func persist(_ updated: [CustomCaptureShortcut]) -> Bool {
+        guard let data = try? JSONEncoder().encode(updated) else { return false }
+        defaults.set(data, forKey: Key.shortcuts)
+        shortcuts = updated
+        return true
     }
 }

@@ -11,13 +11,10 @@ public enum AppLanguage {
 
     /// The codes of the languages the app is translated into ("en", "fr", "zh-Hans"…), English first, then by
     /// their names in their own language. Cached once so opening Settings never re-enumerates or re-sorts locales.
-    public static let available: [String] = {
-        let codes = Bundle.main.localizations.filter { $0 != "Base" }
-        return codes.sorted { a, b in
-            if a == "en" || b == "en" { return a == "en" }
-            return computeDisplayName(a).localizedStandardCompare(computeDisplayName(b)) == .orderedAscending
-        }
-    }()
+    public static let available: [String] = Bundle.main.localizations.filter { $0 != "Base" }.sorted { a, b in
+        if a == "en" || b == "en" { return a == "en" && a != b }
+        return displayName(a).localizedStandardCompare(displayName(b)) == .orderedAscending
+    }
 
     private static let cachedDisplayNames: [String: String] = {
         var map: [String: String] = [:]

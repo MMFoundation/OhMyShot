@@ -64,7 +64,6 @@ struct AnnotationProjectTests {
             Annotation(shape: .text(TextBlock(origin: CGPoint(x: 1, y: 2), string: "标注")), style: Style(color: .blue)),
         ]
         let file = folder.appending(path: "Capture.ohmyshot")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try AnnotationProject(capture: swatch(64, 48, gray: 1), document: document).write(to: file, pictures: here)
 
         // Opened on another Mac: its picture store has none of them.
@@ -79,11 +78,13 @@ struct AnnotationProjectTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    private func version(of document: AnnotationDocument) throws -> Int? {
+        let capture = swatch(Int(document.pixelSize.width), Int(document.pixelSize.height), gray: 1)
+        let data = try AnnotationProject(capture: capture, document: document).data()
+        return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])?["version"] as? Int
+    }
+
     @Test func aProjectIsWrittenInTheOldestFormatThatHoldsIt() throws {
-        func version(of document: AnnotationDocument) throws -> Int? {
-            let data = try AnnotationProject(capture: swatch(8, 4, gray: 1), document: document).data()
-            return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])?["version"] as? Int
-        }
         let plain = AnnotationDocument(pixelSize: CGSize(width: 8, height: 4), scale: 1)
         #expect(try version(of: plain) == 1)
         // A turned capture, or a highlight box, would be read wrongly or not at all by an earlier version.
@@ -107,10 +108,6 @@ struct AnnotationProjectTests {
     /// A bubble or a pointing counter needs format 3, and a project from a newer version whose marks this one
     /// cannot even decode is still told apart from a damaged file.
     @Test func bubblesAndPointersAreFormatThreeAndNewerMarksAreRefusedAsNewer() throws {
-        func version(of document: AnnotationDocument) throws -> Int? {
-            let data = try AnnotationProject(capture: swatch(8, 4, gray: 1), document: document).data()
-            return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])?["version"] as? Int
-        }
         var document = AnnotationDocument(pixelSize: CGSize(width: 80, height: 40), scale: 1)
         document.items = [Annotation(shape: .text(TextBlock(origin: .zero, string: "Hi", look: .bubble)), style: Style())]
         #expect(try version(of: document) == 3)

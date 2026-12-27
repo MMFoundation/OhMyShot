@@ -1,5 +1,4 @@
 import AppKit
-import CoreGraphics
 
 /// One key pressed anywhere, as the keystroke display shows it.
 public struct Keystroke: Equatable, Sendable {

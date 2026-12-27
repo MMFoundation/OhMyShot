@@ -60,7 +60,6 @@ public final class CloudModelStore {
         self.defaults = defaults
         self.secrets = secrets
         savedModels = defaults.data(forKey: Key.savedModels).flatMap { try? JSONDecoder().decode([String: CloudModel].self, from: $0) } ?? [:]
-        keyed = Set((defaults.stringArray(forKey: Key.keyed) ?? []).compactMap(UUID.init(uuidString:)))
         let active = defaults.data(forKey: Key.model).flatMap { try? JSONDecoder().decode(CloudModel.self, from: $0) }
         model = active
         readsInPanel = active?.origin.map { defaults.string(forKey: Key.readsInPanel) == $0 } ?? false
@@ -69,10 +68,14 @@ public final class CloudModelStore {
         if let model {
             savedModels[Self.presetKey(of: model)] = model
         }
-        hasKey = model.flatMap(savedKey) != nil
-        if defaults.stringArray(forKey: Key.keyed) == nil {
+        if let knownKeys = defaults.stringArray(forKey: Key.keyed) {
+            keyed = Set(knownKeys.compactMap(UUID.init(uuidString:)))
+            hasKey = model.flatMap(savedKey) != nil
+        } else {
             // Saved before which ones have a key was kept: each is looked up once.
-            keyed = Set(savedModels.values.filter { savedKey(for: $0) != nil }.map(\.id))
+            let withKey = savedModels.values.filter { savedKey(for: $0) != nil }
+            hasKey = withKey.contains { $0 == model }
+            keyed = Set(withKey.map(\.id))
             defaults.set(keyed.map(\.uuidString).sorted(), forKey: Key.keyed)
         }
         if let model { note(hasKey: hasKey, for: model) }
@@ -174,12 +177,10 @@ public final class CloudModelStore {
         note(hasKey: true, for: model)
     }
 
-    /// Removes the key of the model kept for `preset`'s service from the Keychain.
-    public func clearKey(for preset: CloudModel.Preset) {
-        guard let model = savedModels[preset.rawValue], let field = Self.keyField(for: model) else { return }
-        secrets.removeSecret(field, of: model.id)
-        if self.model?.id == model.id { hasKey = false }
-        note(hasKey: false, for: model)
+    /// Removes the saved service's key. Returns false when the Keychain refuses.
+    @discardableResult
+    public func clearKey(for preset: CloudModel.Preset) -> Bool {
+        clearKey(of: savedModels[preset.rawValue])
     }
 
     /// DeepL as it would be with `key`, at that kind of key's address (`Preset.deepLAddress(forKey:)`): what Settings'
@@ -207,10 +208,9 @@ public final class CloudModelStore {
     }
 
     /// Removes DeepL's key from the Keychain.
-    public func clearDeepLKey() {
-        guard let model = deepLModel, let field = Self.keyField(for: model) else { return }
-        secrets.removeSecret(field, of: model.id)
-        note(hasKey: false, for: model)
+    @discardableResult
+    public func clearDeepLKey() -> Bool {
+        clearKey(for: .deepL)
     }
 
     /// The model `choice` names, while it is one of `configuredModels` at the origin it was chosen at; nil otherwise,
@@ -272,13 +272,21 @@ public final class CloudModelStore {
         note(hasKey: true, for: model)
     }
 
-    /// Explicitly removes the active model's API key from the Keychain.
-    public func clearKey() {
-        guard let model, let field = Self.keyField(for: model) else { return }
-        secrets.removeSecret(field, of: model.id)
-        secrets.removeSecret(Self.keyField, of: model.id)
-        hasKey = false
+    /// Explicitly removes the active model's API key. A failed removal leaves Clear available.
+    @discardableResult
+    public func clearKey() -> Bool {
+        clearKey(of: model, includingLegacy: true)
+    }
+
+    private func clearKey(of model: CloudModel?, includingLegacy: Bool = false) -> Bool {
+        guard let model else { return true }
+        guard let field = Self.keyField(for: model) else { return false }
+        // Clear the obsolete field first so a failure never removes the usable key or its retry control.
+        if includingLegacy, !secrets.removeSecretIfPresent(Self.keyField, of: model.id) { return false }
+        guard secrets.removeSecretIfPresent(field, of: model.id) else { return false }
+        if self.model?.id == model.id { hasKey = false }
         note(hasKey: false, for: model)
+        return true
     }
 
     /// Keeps whether `model`'s key is in the Keychain, as just looked up, stored, or removed.

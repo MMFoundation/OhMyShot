@@ -7,6 +7,7 @@ import Testing
 /// presses are Carbon events sent through the dispatcher's handlers, as the window server's would be; nothing is typed.
 @MainActor
 struct EscapeHotKeyTests {
+    #if DEBUG
     @Test func aPressReachesItOnlyWhileArmed() throws {
         var presses = 0
         let escape = EscapeHotKey { presses += 1 }
@@ -28,21 +29,19 @@ struct EscapeHotKeyTests {
         let one = EscapeHotKey { first += 1 }
         let other = EscapeHotKey { second += 1 }
         try #require(one.arm())
-        // Escape alone can be one app's hot key once: the second registration is refused, and says so.
-        let otherArmed = other.arm()
         defer {
             one.disarm()
             other.disarm()
         }
+        try #require(other.arm())
         #expect(one.simulatePress())
         #expect(first == 1)
         #expect(second == 0)
-        if otherArmed {
-            #expect(other.simulatePress())
-            #expect(first == 1)
-            #expect(second == 1)
-        }
+        #expect(other.simulatePress())
+        #expect(first == 1)
+        #expect(second == 1)
     }
+    #endif
 
     @Test func goingAwayGivesEscapeBack() throws {
         var escape: EscapeHotKey? = EscapeHotKey {}
@@ -54,6 +53,7 @@ struct EscapeHotKeyTests {
         next.disarm()
     }
 
+    #if DEBUG
     @Test func sharedHardwarePressDispatchesLIFOAndFallsBackOnDisarm() throws {
         var first = 0, second = 0
         let bottom = EscapeHotKey { first += 1 }
@@ -70,4 +70,5 @@ struct EscapeHotKeyTests {
         #expect(EscapeHotKey.simulateHardwarePress())
         #expect(second == 1 && first == 1)
     }
+    #endif
 }

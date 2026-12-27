@@ -96,7 +96,12 @@ public struct FormulaConfiguration: Decodable, Sendable, Equatable {
             return "the picture's normalization is not three RGB channels"
         }
         guard picture.size > 0, (0...255).contains(picture.padding) else { return "the picture's size or padding is out of range" }
-        guard decoder.cache > 1, decoder.repeats.times > 1, decoder.repeats.longest > 0 else { return "the decoder's cache or repeats are out of range" }
+        guard decoder.cache > 1, decoder.cache <= Int32.max, decoder.repeats.times > 1, decoder.repeats.longest > 0 else {
+            return "the decoder's cache or repeats are out of range"
+        }
+        guard decoder.start >= 0, decoder.start <= Int32.max, decoder.end >= 0, decoder.end <= Int32.max else {
+            return "the decoder's start or end token is out of range"
+        }
         guard tokens.encoding == "byteLevel", tokens.special >= 0 else { return "tokens are not byte-level" }
         guard layout.size > 0, layout.classes["display"] != nil, layout.classes["inline"] != nil, (0...1).contains(layout.threshold) else {
             return "the layout model's size, classes, or threshold are out of range"

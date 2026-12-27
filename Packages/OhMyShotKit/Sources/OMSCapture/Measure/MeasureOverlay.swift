@@ -451,7 +451,7 @@ final class MeasureOverlay {
             ? String(localized: "Tolerance: \(tolerance.title)", bundle: .module)
             : String(localized: "Tab Unit · ⌘C Copy · T Tolerance: \(tolerance.title)", bundle: .module)
         let readingSize = toleranceReading.layer.bounds.size
-        toleranceReading.layer.frame.origin = clamped(CGPoint(x: (size.width - readingSize.width) / 2, y: 18), size: readingSize)
+        toleranceReading.layer.frame.origin = drawing.clamped(CGPoint(x: (size.width - readingSize.width) / 2, y: 18), size: readingSize)
         toleranceReading.layer.isHidden = false
     }
 
@@ -485,19 +485,5 @@ final class MeasureOverlay {
 
     private func deviceAligned(_ value: CGFloat) -> CGFloat {
         (value * display.backingScale).rounded() / display.backingScale
-    }
-
-    private func clamped(_ origin: CGPoint, size readingSize: CGSize) -> CGPoint {
-        CGPoint(
-            x: min(max(origin.x, 6), max(6, size.width - readingSize.width - 6)),
-            y: min(max(origin.y, 6), max(6, size.height - readingSize.height - 6))
-        )
-    }
-
-    private func withoutAnimation(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        body()
-        CATransaction.commit()
     }
 }

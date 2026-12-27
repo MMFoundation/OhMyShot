@@ -1,7 +1,6 @@
 import Accelerate
 import AVFoundation
 import CoreGraphics
-import CoreImage
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -32,7 +31,7 @@ public enum GIFMaker {
         public var adjustments: MediaColorAdjustments
 
         public init(
-            framesPerSecond: Int = 15, scale: Double = 1, maxPixelSide: Int = 1920, timeRange: CMTimeRange? = nil,
+            framesPerSecond: Int = 15, scale: Double = 1, maxPixelSide: Int = GIFPixelSize.defaultMaxPixelSide, timeRange: CMTimeRange? = nil,
             adjustments: MediaColorAdjustments = .identity
         ) {
             self.framesPerSecond = framesPerSecond
@@ -68,13 +67,21 @@ public enum GIFMaker {
     public static func make(
         from source: URL, to destination: URL, options: Options = Options(), progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> GIF {
+        try await make(from: source, to: destination, options: options, progress: progress, buffers: RecordingExportBuffers())
+    }
+
+    static func make(
+        from source: URL, to destination: URL, options: Options, progress: (@Sendable (Double) -> Void)? = nil,
+        buffers: RecordingExportBuffers
+    ) async throws -> GIF {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw GIFError.noVideo }
         let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
         let orientation = Orientation(transform)
         let whole = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
         let range = options.timeRange.map { $0.intersection(whole) } ?? whole
-        guard range.duration.seconds > 0 else { throw GIFError.empty }
+        guard range.duration.seconds.isFinite, range.duration.seconds > 0 else { throw GIFError.empty }
         let width = Int(natural.width.rounded()), height = Int(natural.height.rounded())
         let size = orientation.isSideways
             ? pixelSize(width: height, height: width, options: options)
@@ -91,11 +98,11 @@ public enum GIFMaker {
 
         let writer = try GIFFileWriter(url: destination, width: size.width, height: size.height)
         let timeline = Timeline(framesPerSecond: options.framesPerSecond, length: range.duration.seconds)
-        let assembler = try Assembler(
-            writer: writer, width: size.width, height: size.height, timeline: timeline, orientation: orientation,
-            adjustments: options.adjustments
-        )
         do {
+            let assembler = try Assembler(
+                writer: writer, width: size.width, height: size.height, timeline: timeline, orientation: orientation,
+                adjustments: options.adjustments, buffers: buffers
+            )
             // The newest frame read and its number: what shows from its time until the next one's.
             var shown: (pixels: CVPixelBuffer, number: Int)?
             var count = 0
@@ -140,10 +147,7 @@ public enum GIFMaker {
 
     /// The GIF's size for a recording `width` × `height` pixels: scaled, then made to fit the longest side.
     static func pixelSize(width: Int, height: Int, options: Options) -> (width: Int, height: Int) {
-        var scale = min(max(options.scale, 0.01), 1)
-        let longest = Double(max(width, height)) * scale
-        if longest > Double(options.maxPixelSide) { scale *= Double(options.maxPixelSide) / longest }
-        return (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
+        GIFPixelSize.fit(width: width, height: height, scale: options.scale, maxPixelSide: options.maxPixelSide)
     }
 }
 
@@ -184,8 +188,10 @@ struct Timeline {
     init(framesPerSecond: Int, length: Double) {
         self.framesPerSecond = Double(min(max(framesPerSecond, 1), 50))
         self.length = length
-        // Every tick begins at least two hundredths of a second before the end, so the last one shows.
-        tickCount = max(1, Int(((length - 0.02) * self.framesPerSecond).rounded(.up)))
+        // Include the final tick when it has at least two centiseconds after GIF rounding.
+        let last = Int(length * self.framesPerSecond)
+        let remaining = Self.centiseconds(length) - Self.centiseconds(Double(last) / self.framesPerSecond)
+        tickCount = max(1, remaining >= 2 ? last + 1 : last)
     }
 
     func time(of tick: Int) -> Double {
@@ -195,7 +201,11 @@ struct Timeline {
     /// Where `tick` begins in hundredths of a second, as GIF counts time; the tick after the last is the end.
     /// Rounding where frames begin, rather than how long each lasts, keeps the GIF as long as the recording.
     func centiseconds(at tick: Int) -> Int {
-        Int(((tick >= tickCount ? length : time(of: tick)) * 100).rounded())
+        Self.centiseconds(tick >= tickCount ? length : time(of: tick))
+    }
+
+    private static func centiseconds(_ time: Double) -> Int {
+        Int((time * 100).rounded())
     }
 }
 
@@ -209,6 +219,7 @@ private final class Assembler {
     private let orientation: Orientation
     private let adjustments: MediaColorAdjustments
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let buffers: RecordingExportBuffers
     private var filteredBuffer: CVPixelBuffer?
     /// The picture the GIF shows now, and the one being made, as BGRA pixels at the GIF's size; and room for
     /// the part of it a frame holds. Pages of their own, given back when the GIF is made: freed heap blocks
@@ -217,11 +228,10 @@ private final class Assembler {
     private var current: PageBuffer
     private let part: PageBuffer
     /// Scratch room for scaling, made for the recording's frame size at the first frame.
-    private var scaling: PageBuffer?
+    private var scaling: (width: vImagePixelCount, height: vImagePixelCount, scratch: PageBuffer?)?
     /// Room for a frame mirrored and for one turned as it is shown, made at the first frame of a movie that needs them.
     private var mirrored: PageBuffer?
     private var turned: PageBuffer?
-    private var hasPrevious = false
     /// The recording's frame shown last, by its number: the reader reuses pixel buffers, so they can't tell.
     private var lastNumber = -1
     /// The newest GIF frame, held until the next one says how long it shows.
@@ -229,7 +239,7 @@ private final class Assembler {
 
     init(
         writer: GIFFileWriter, width: Int, height: Int, timeline: Timeline, orientation: Orientation,
-        adjustments: MediaColorAdjustments = .identity
+        adjustments: MediaColorAdjustments, buffers: RecordingExportBuffers
     ) throws {
         self.writer = writer
         self.width = width
@@ -237,8 +247,11 @@ private final class Assembler {
         self.timeline = timeline
         self.orientation = orientation
         self.adjustments = adjustments
-        guard let previous = PageBuffer(byteCount: width * height * 4), let current = PageBuffer(byteCount: width * height * 4),
-              let part = PageBuffer(byteCount: width * height * 4) else { throw GIFMaker.GIFError.encodingFailed }
+        self.buffers = buffers
+        let bytes = width * height * 4
+        guard let previous = buffers.page(bytes), let current = buffers.page(bytes), let part = buffers.page(bytes) else {
+            throw GIFMaker.GIFError.encodingFailed
+        }
         self.previous = previous
         self.current = current
         self.part = part
@@ -248,13 +261,12 @@ private final class Assembler {
     func show(_ pixels: CVPixelBuffer, number: Int, at tick: Int) throws {
         guard number != lastNumber else { return }
         lastNumber = number
-        scale(pixels)
+        try scale(pixels)
         // The same picture as before after scaling: the frame before shows on.
         guard let frame = try makeFrame() else { return }
         try flush(at: tick)
         pending = (frame, tick)
         swap(&previous, &current)
-        hasPrevious = true
     }
 
     /// Writes the last frame and ends the file.
@@ -271,75 +283,71 @@ private final class Assembler {
         self.pending = nil
     }
 
-    private func scale(_ pixels: CVPixelBuffer) {
-        let activePixels = applyAdjustmentsIfNeeded(to: pixels)
-        CVPixelBufferLockBaseAddress(activePixels, .readOnly)
+    private func scale(_ pixels: CVPixelBuffer) throws {
+        let activePixels: CVPixelBuffer
+        if adjustments.isIdentity {
+            activePixels = pixels
+        } else {
+            guard let rendered = buffers.render(pixels, adjustments: adjustments, reusing: filteredBuffer) else {
+                throw GIFMaker.GIFError.encodingFailed
+            }
+            filteredBuffer = rendered
+            activePixels = rendered
+        }
+        guard CVPixelBufferLockBaseAddress(activePixels, .readOnly) == kCVReturnSuccess else { throw GIFMaker.GIFError.encodingFailed }
         defer { CVPixelBufferUnlockBaseAddress(activePixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(activePixels) else { throw GIFMaker.GIFError.encodingFailed }
         var source = vImage_Buffer(
-            data: CVPixelBufferGetBaseAddress(activePixels), height: vImagePixelCount(CVPixelBufferGetHeight(activePixels)),
+            data: base, height: vImagePixelCount(CVPixelBufferGetHeight(activePixels)),
             width: vImagePixelCount(CVPixelBufferGetWidth(activePixels)), rowBytes: CVPixelBufferGetBytesPerRow(activePixels)
         )
-        if orientation != .upright, let shown = orient(source) { source = shown }
+        if orientation != .upright { source = try orient(source) }
         var target = vImage_Buffer(data: current.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
         if source.width == target.width, source.height == target.height {
-            vImageCopyBuffer(&source, &target, 4, vImage_Flags(kvImageNoFlags))
+            guard vImageCopyBuffer(&source, &target, 4, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+                throw GIFMaker.GIFError.encodingFailed
+            }
             return
         }
         let flags = vImage_Flags(kvImageHighQualityResampling)
-        if scaling == nil {
-            // Without scratch room of its own, vImage takes and frees some for every frame.
+        if scaling?.width != source.width || scaling?.height != source.height {
+            // Scratch size depends on both the decoded picture and the GIF size.
             let size = vImageScale_ARGB8888(&source, &target, nil, flags | vImage_Flags(kvImageGetTempBufferSize))
-            scaling = size > 0 ? PageBuffer(byteCount: size) : nil
+            guard size >= 0 else { throw GIFMaker.GIFError.encodingFailed }
+            let scratch = size > 0 ? buffers.page(size) : nil
+            guard size == 0 || scratch != nil else { throw GIFMaker.GIFError.encodingFailed }
+            scaling = (source.width, source.height, scratch)
         }
-        vImageScale_ARGB8888(&source, &target, scaling?.baseAddress, flags)
+        guard vImageScale_ARGB8888(&source, &target, scaling?.scratch?.baseAddress, flags) == kvImageNoError else {
+            throw GIFMaker.GIFError.encodingFailed
+        }
     }
 
-    private func applyAdjustmentsIfNeeded(to pixels: CVPixelBuffer) -> CVPixelBuffer {
-        guard !adjustments.isIdentity else { return pixels }
-        let srcWidth = CVPixelBufferGetWidth(pixels)
-        let srcHeight = CVPixelBufferGetHeight(pixels)
-        if let existing = filteredBuffer,
-           CVPixelBufferGetWidth(existing) == srcWidth,
-           CVPixelBufferGetHeight(existing) == srcHeight {
-            let input = CIImage(cvPixelBuffer: pixels)
-            let output = adjustments.apply(to: input)
-            MediaColorAdjustments.sharedContext.render(output, to: existing, bounds: input.extent, colorSpace: colorSpace)
-            return existing
-        }
-        var created: CVPixelBuffer?
-        CVPixelBufferCreate(
-            kCFAllocatorDefault, srcWidth, srcHeight, kCVPixelFormatType_32BGRA,
-            [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &created
-        )
-        guard let buffer = created else { return pixels }
-        filteredBuffer = buffer
-        let input = CIImage(cvPixelBuffer: pixels)
-        let output = adjustments.apply(to: input)
-        MediaColorAdjustments.sharedContext.render(output, to: buffer, bounds: input.extent, colorSpace: colorSpace)
-        return buffer
-    }
-
-    /// `source` as the movie shows it, mirrored and turned into rooms of its own; nil when there is no room for them.
-    private func orient(_ source: vImage_Buffer) -> vImage_Buffer? {
+    /// `source` as the movie shows it, mirrored and turned into rooms of its own.
+    private func orient(_ source: vImage_Buffer) throws -> vImage_Buffer {
         var frame = source
         let bytes = Int(source.width * source.height) * 4
         if orientation.isMirrored {
-            if (mirrored?.byteCount ?? 0) < bytes { mirrored = PageBuffer(byteCount: bytes) }
-            guard let mirrored else { return nil }
+            if (mirrored?.byteCount ?? 0) < bytes { mirrored = buffers.page(bytes) }
+            guard let mirrored else { throw GIFMaker.GIFError.encodingFailed }
             var reflected = vImage_Buffer(data: mirrored.baseAddress, height: source.height, width: source.width, rowBytes: Int(source.width) * 4)
-            vImageHorizontalReflect_ARGB8888(&frame, &reflected, vImage_Flags(kvImageNoFlags))
+            guard vImageHorizontalReflect_ARGB8888(&frame, &reflected, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+                throw GIFMaker.GIFError.encodingFailed
+            }
             frame = reflected
         }
         guard orientation.quarterTurns != 0 else { return frame }
-        if (turned?.byteCount ?? 0) < bytes { turned = PageBuffer(byteCount: bytes) }
-        guard let turned else { return nil }
+        if (turned?.byteCount ?? 0) < bytes { turned = buffers.page(bytes) }
+        guard let turned else { throw GIFMaker.GIFError.encodingFailed }
         let width = orientation.isSideways ? frame.height : frame.width
         let height = orientation.isSideways ? frame.width : frame.height
         var result = vImage_Buffer(data: turned.baseAddress, height: height, width: width, rowBytes: Int(width) * 4)
         // vImage counts quarter turns anticlockwise.
         let rotation = UInt8((4 - orientation.quarterTurns) % 4)
         var background: [UInt8] = [0, 0, 0, 255]
-        vImageRotate90_ARGB8888(&frame, &result, rotation, &background, vImage_Flags(kvImageNoFlags))
+        guard vImageRotate90_ARGB8888(&frame, &result, rotation, &background, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+            throw GIFMaker.GIFError.encodingFailed
+        }
         return result
     }
 
@@ -348,7 +356,7 @@ private final class Assembler {
     private func makeFrame() throws -> GIFFileWriter.Frame? {
         var box = (x: 0, y: 0, width: width, height: height)
         var transparent = false
-        if hasPrevious {
+        if pending != nil {
             guard let difference = difference() else { return nil }
             box = (difference.x, difference.y, difference.width, difference.height)
             // Pixels left as they were are made transparent when they are most of the part: long runs of one

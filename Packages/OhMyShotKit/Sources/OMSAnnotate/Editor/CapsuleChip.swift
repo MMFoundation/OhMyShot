@@ -1,6 +1,18 @@
 import AppKit
 import OMSDesign
 
+extension NSStackView {
+    func addCapsuleDivider() {
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        if let last = arrangedSubviews.last { setCustomSpacing(6, after: last) }
+        addArrangedSubview(divider)
+        setCustomSpacing(6, after: divider)
+    }
+}
+
 /// A quiet status in the capsule where a chip will come: a small spinner and a few words, as the text
 /// panel shows its reading; without the spinner once there is nothing to wait for.
 final class CapsuleStatus: NSStackView {
@@ -69,52 +81,34 @@ final class CapsuleChip: HoverTagButton {
     /// and it must be the size the constraints give, or a symbol's chip fills the capsule's height as an oval.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
-    init(image: NSImage, action: @escaping () -> Void) {
+    init(image: NSImage, isSwatch: Bool = false, action: @escaping () -> Void) {
         handler = action
         prominent = false
-        isSwatch = false
+        self.isSwatch = isSwatch
         super.init(frame: .zero)
         self.image = image
         imagePosition = .imageOnly
-        configure(width: Self.side)
+        configure(width: isSwatch ? Self.swatchWidth : Self.side)
     }
 
-    init(swatch: NSImage, action: @escaping () -> Void) {
-        handler = action
-        prominent = false
-        isSwatch = true
-        super.init(frame: .zero)
-        image = swatch
-        imagePosition = .imageOnly
-        configure(width: Self.swatchWidth)
+    convenience init(swatch: NSImage, action: @escaping () -> Void) {
+        self.init(image: swatch, isSwatch: true, action: action)
     }
 
-    init(title: String, prominent: Bool, action: @escaping () -> Void) {
+    /// The optional leading glyph distinguishes a corner radius from the sizes beside it, both in points.
+    init(image: NSImage? = nil, title: String, prominent: Bool = false, action: @escaping () -> Void) {
         handler = action
         self.prominent = prominent
         isSwatch = false
         super.init(frame: .zero)
-        self.title = title
-        imagePosition = .noImage
-        font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let width = (title as NSString).size(withAttributes: [.font: font!]).width + 28
-        configure(width: width)
-    }
-
-    /// A titled chip with a glyph before its title, which tells its value apart from a neighbor's (the corner radius
-    /// beside the sizes, both in points).
-    init(image: NSImage, title: String, action: @escaping () -> Void) {
-        handler = action
-        prominent = false
-        isSwatch = false
-        super.init(frame: .zero)
         self.image = image
         self.title = title
-        imagePosition = .imageLeading
-        imageHugsTitle = true
-        font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let width = (title as NSString).size(withAttributes: [.font: font!]).width + image.size.width + 4 + 28
-        configure(width: width)
+        imagePosition = image == nil ? .noImage : .imageLeading
+        imageHugsTitle = image != nil
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        self.font = font
+        let width = (title as NSString).size(withAttributes: [.font: font]).width + 28
+        configure(width: width + (image.map { $0.size.width + 4 } ?? 0))
     }
 
     @available(*, unavailable)
@@ -131,7 +125,6 @@ final class CapsuleChip: HoverTagButton {
         let height = min(width, Self.side)
         wantsLayer = true
         layer?.cornerRadius = height / 2
-        contentTintColor = .labelColor
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: width).isActive = true
         heightAnchor.constraint(equalToConstant: height).isActive = true
@@ -181,16 +174,21 @@ final class CapsuleChip: HoverTagButton {
     private func popUpContextMenu(_ menu: NSMenu, with event: NSEvent) {
         (window?.firstResponder as? AnnotationCanvasView)?.cancelSpaceTap()
         HoverTag.shared.withdraw(from: self)
-        guard let window, window.level >= .popUpMenu else {
-            popUpMenu(menu, event, self)
-            return
-        }
-        // The overlay's panel floats above the pop-up menu level; it steps just below while the menu is open,
-        // or the menu would open under it.
+        withMenuLevel { popUpMenu(menu, event, self) }
+    }
+
+    func showMenu(_ menu: NSMenu) {
+        let point = CGPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : -4)
+        withMenuLevel { menu.popUp(positioning: nil, at: point, in: self) }
+    }
+
+    /// Keep even the capture overlay just below the menu while AppKit tracks it.
+    private func withMenuLevel(_ present: () -> Void) {
+        guard let window, window.level >= .popUpMenu else { return present() }
         let level = window.level
         window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
-        popUpMenu(menu, event, self)
-        window.level = level
+        defer { window.level = level }
+        present()
     }
 
     override func viewDidChangeEffectiveAppearance() {

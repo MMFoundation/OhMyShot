@@ -5,15 +5,17 @@ import CoreMedia
 /// How loud a buffer of sound is, for the microphone's meter while recording.
 public enum AudioLevel {
     /// The buffer's RMS as a fraction of full scale, all channels together; nil for audio that isn't linear
-    /// PCM in 32-bit floats or 16-bit integers.
+    /// PCM in native-endian 32-bit floats or signed 16-bit integers.
     public static func rms(of sample: CMSampleBuffer) -> Float? {
         guard
             let description = sample.formatDescription,
             let format = description.audioStreamBasicDescription,
-            format.mFormatID == kAudioFormatLinearPCM
+            format.mFormatID == kAudioFormatLinearPCM,
+            format.mFormatFlags & kAudioFormatFlagIsBigEndian == kAudioFormatFlagsNativeEndian
         else { return nil }
         let isFloat = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
-        guard (isFloat && format.mBitsPerChannel == 32) || (!isFloat && format.mBitsPerChannel == 16) else { return nil }
+        let isSigned = format.mFormatFlags & kAudioFormatFlagIsSignedInteger != 0
+        guard isFloat ? format.mBitsPerChannel == 32 : isSigned && format.mBitsPerChannel == 16 else { return nil }
         return try? sample.withAudioBufferList { list, _ in rms(of: list, isFloat: isFloat) }
     }
 

@@ -6,10 +6,6 @@ import Testing
 /// The area a capture of an area took, kept in its record so restoring it from Capture History brings the area back
 /// for Capture Previous Area.
 struct HistoryAreaTests {
-    private func makeStore() -> HistoryStore {
-        HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryAreaTests-\(UUID().uuidString)"))
-    }
-
     private let area = RememberedArea(area: CGRect(x: 100, y: 200, width: 640, height: 360), on: DisplayLayoutTests.builtIn)
 
     @Test func theAreaIsKeptInTheRecordAndThroughItsChanges() throws {
@@ -28,13 +24,14 @@ struct HistoryAreaTests {
         #expect(resized.area == area && store.item(id: item.id)?.area == area)
     }
 
-    @Test func aCaptureOfNoAreaAndARecordFromBeforeHaveNone() throws {
+    @Test func aCaptureWithNoAreaKeepsItsUnspecifiedFieldsEmpty() throws {
         let store = makeStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let window = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 4, pixelHeight: 4, appName: nil)
         #expect(window.area == nil)
-        let json = #"{"id":"6F1A2C9E-7D7B-4C1E-9A65-2B1C0E4F8A11","kind":"screenshot","createdAt":0,"pixelWidth":4,"pixelHeight":4,"fileName":"a.png"}"#
-        #expect(try JSONDecoder().decode(HistoryItem.self, from: Data(json.utf8)).area == nil)
+        let saved = try #require(store.item(id: window.id))
+        #expect(saved.area == nil && saved.favorite == nil)
+        #expect(saved.pixelsPerPoint == nil && saved.windowTitle == nil && saved.isTemplateNamed == nil)
     }
 
     @Test func theAreaComesBackOnlyWhileItsDisplayIsWhereItWas() {

@@ -1,45 +1,113 @@
-"""pfetch.py URL DEST SIZE SHA256 [PARTS]: finish a download from huggingface.co with parallel Range requests,
-keeping what DEST already holds as its first bytes, then check the SHA-256."""
-import hashlib, os, sys, time, urllib.request
+"""pfetch.py URL DEST SIZE SHA256 [PARTS]: finish a download with parallel Range requests.
+Keep DEST's existing prefix until the assembled file has the expected size and SHA-256."""
+import hashlib
+import http.client
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-url, dest, size, sha = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-parts = int(sys.argv[5]) if len(sys.argv) > 5 else 8
-have = os.path.getsize(dest) if os.path.exists(dest) else 0
-chunk = (size - have + parts - 1) // parts
-ranges = [(have + i * chunk, min(size, have + (i + 1) * chunk) - 1) for i in range(parts)]
-ranges = [r for r in ranges if r[0] <= r[1]]
 
-def fetch(i, a, b):
-    part = f"{dest}.part{i}"
+def fetch_part(url, part, start, end, size):
+    failures = 0
     while True:
-        got = os.path.getsize(part) if os.path.exists(part) else 0
-        if a + got > b:
+        if part.is_symlink():
+            raise ValueError(f"Unsafe partial file {part}")
+        got = part.stat().st_size if part.exists() else 0
+        first = start + got
+        if first == end + 1:
             return part
-        req = urllib.request.Request(url, headers={"Range": f"bytes={a + got}-{b}", "User-Agent": "pfetch"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r, open(part, "ab") as f:
-                while True:
-                    buf = r.read(1 << 20)
-                    if not buf:
-                        break
-                    f.write(buf)
-        except Exception as e:
-            print(f"part {i}: {type(e).__name__} {e}; retrying", flush=True)
-            time.sleep(2)
+        if first > end:
+            raise ValueError(f"Oversized partial file {part}")
+        request = urllib.request.Request(url, headers={"Range": f"bytes={first}-{end}", "User-Agent": "pfetch"})
+        with part.open("ab") as file:
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    expected = f"bytes {first}-{end}/{size}"
+                    length = response.headers.get("Content-Length")
+                    if (response.status != 206 or response.headers.get("Content-Range") != expected
+                            or (length is not None and int(length) != end - first + 1)):
+                        raise ValueError(f"Expected HTTP 206 with Content-Range {expected}")
+                    remaining = end - first + 1
+                    while block := response.read(min(1 << 20, remaining + 1)):
+                        if len(block) > remaining:
+                            file.truncate(got)
+                            raise ValueError(f"Received more than {expected}")
+                        file.write(block)
+                        remaining -= len(block)
+                    if remaining == 0:
+                        return part
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code not in (408, 429, 500, 502, 503, 504):
+                    raise
+            except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException):
+                pass  # A reset can leave a valid prefix. Local I/O errors must propagate.
+        failures = failures + 1 if part.stat().st_size == got else 0
+        if failures >= 5:
+            raise RuntimeError(f"No progress downloading {part}")
+        time.sleep(2)
 
-t = time.time()
-with ThreadPoolExecutor(len(ranges)) as ex:
-    files = list(ex.map(lambda r: fetch(*r), [(i, a, b) for i, (a, b) in enumerate(ranges)]))
-with open(dest, "ab") as out:
-    for p in files:
-        with open(p, "rb") as f:
-            while buf := f.read(1 << 24):
-                out.write(buf)
-        os.remove(p)
-h = hashlib.sha256()
-with open(dest, "rb") as f:
-    while buf := f.read(1 << 24):
-        h.update(buf)
-ok = os.path.getsize(dest) == size and h.hexdigest() == sha
-print(f"{'ok' if ok else 'BAD'} {dest}: {(size - have) / 1e6:.0f} MB in {time.time() - t:.0f} s")
+
+def verify(path, size, sha):
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            digest.update(block)
+    if path.stat().st_size != size or digest.hexdigest() != sha:
+        raise ValueError(f"BAD size or SHA-256 for {path}")
+
+
+def download(url, dest, size, sha, parts=8):
+    if parts <= 0 or size < 0 or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+        raise ValueError("Expected a nonnegative size, SHA-256 and a positive part count")
+    sha = sha.lower()
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+        raise ValueError(f"Expected a regular destination file {dest}")
+    have = dest.stat().st_size if dest.exists() else 0
+    if have > size:
+        raise ValueError(f"Oversized destination {dest}")
+    if have == size and dest.exists():
+        verify(dest, size, sha)
+        return 0
+
+    identity = hashlib.sha256(f"{url}\n{size}\n{sha}".encode()).hexdigest()
+    chunk = max(1, (size - have + parts - 1) // parts)
+
+    def fetch(start):
+        end = min(size, start + chunk) - 1
+        part = dest.with_name(f".{dest.name}.part-{identity}-{start}-{end}")
+        return fetch_part(url, part, start, end, size)
+
+    with ThreadPoolExecutor(max_workers=min(parts, 32)) as executor:
+        files = list(executor.map(fetch, range(have, size, chunk)))
+    with tempfile.TemporaryDirectory(dir=dest.parent) as directory:
+        joined = Path(directory) / "joined"
+        with joined.open("wb") as output:
+            for path in ([dest] if have else []) + files:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, output, 1 << 20)
+        verify(joined, size, sha)
+        os.replace(joined, dest)
+    for part in files:
+        part.unlink()
+    return size - have
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (5, 6):
+        raise SystemExit(__doc__)
+    started = time.monotonic()
+    try:
+        count = download(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], int(sys.argv[5]) if len(sys.argv) == 6 else 8)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(str(error))
+    print(f"ok {sys.argv[2]}: {count / 1e6:.0f} MB in {time.monotonic() - started:.0f} s")

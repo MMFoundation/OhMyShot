@@ -157,125 +157,71 @@ public struct FilenameTemplate: Equatable, Sendable {
             }.joined()
         }
 
-        // Collapse empty bracket pairs like `({window})` or `[{app}]` whose contents are all omitted/spaces.
-        var items = input
-        let bracketPairs: [(Character, Character)] = [("(", ")"), ("[", "]")]
-        var changed = true
-        while changed {
-            changed = false
-            var index = 0
-            while index < items.count {
-                if case .separator(let open) = items[index],
-                   let close = bracketPairs.first(where: { $0.0 == open })?.1 {
-                    var end = index + 1
-                    var sawOmitted = false
-                    var validEmpty = false
-                    while end < items.count {
-                        switch items[end] {
-                        case .omitted:
-                            sawOmitted = true
-                            end += 1
-                        case .separator(" "):
-                            end += 1
-                        case .separator(let c) where c == close:
-                            validEmpty = sawOmitted
-                            if validEmpty { end += 1 }
-                            else { end = items.count }
-                        default:
-                            end = items.count
-                        }
-                        if validEmpty { break }
-                    }
-                    if validEmpty {
-                        items.replaceSubrange(index..<end, with: [.omitted])
-                        changed = true
+        // Resolve each matched pair from the inside out. The enclosing run sees the surviving
+        // contents as one word, so its connector choices cannot discard half of the pair.
+        var items: [ResolvedPiece] = []
+        var groups: [(start: Int, close: Character)] = []
+        for piece in input {
+            if case .separator(let c) = piece {
+                if c == "(" || c == "[" {
+                    groups.append((items.count, c == "(" ? ")" : "]"))
+                } else if let group = groups.last, group.close == c {
+                    groups.removeLast()
+                    let start = group.start + 1
+                    let text = joinedRuns(items[start...])
+                    if text.isEmpty, items[start...].contains(where: \.isOmitted) {
+                        items.replaceSubrange(group.start..., with: [.omitted])
                         continue
                     }
+                    items.replaceSubrange(start..., with: [.text(text)])
                 }
-                index += 1
             }
+            items.append(piece)
         }
+        return joinedRuns(items[...])
+    }
 
-        let openers: Set<Character> = ["(", "["]
-        let closers: Set<Character> = [")", "]"]
+    private static func joinedRuns(_ items: ArraySlice<ResolvedPiece>) -> String {
         var output = ""
-        var index = 0
-        while index < items.count {
+        func appendSeparators(_ pieces: ArraySlice<ResolvedPiece>) {
+            for case .separator(let c) in pieces { output.append(c) }
+        }
+        var index = items.startIndex
+        while index < items.endIndex {
             if case .text(let text) = items[index] {
                 output += text
                 index += 1
                 continue
             }
             let start = index
-            while index < items.count, !items[index].isText { index += 1 }
-            let run = Array(items[start..<index])
-            let hasLeadingText = start > 0
-            let hasTrailingText = index < items.count
-
-            guard run.contains(where: \.isOmitted) else {
-                for piece in run {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
+            while index < items.endIndex, !items[index].isText { index += 1 }
+            let run = items[start..<index]
+            guard let first = run.firstIndex(where: \.isOmitted), let last = run.lastIndex(where: \.isOmitted) else {
+                appendSeparators(run)
                 continue
             }
 
-            if !hasLeadingText && !hasTrailingText {
-                continue
-            } else if !hasLeadingText {
-                // Keep only trailing opening brackets immediately preceding the next text piece.
-                let trailingOpeners = run.reversed().prefix {
-                    if case .separator(let c) = $0 { return openers.contains(c) }
-                    return false
-                }.reversed()
-                for piece in trailingOpeners {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
-            } else if !hasTrailingText {
-                // Keep only leading closing brackets immediately following the previous text piece.
-                let leadingClosers = run.prefix {
-                    if case .separator(let c) = $0 { return closers.contains(c) }
-                    return false
-                }
-                for piece in leadingClosers {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
-            } else {
-                let firstOmitted = run.firstIndex(where: \.isOmitted) ?? run.count
-                let lastOmitted = run.lastIndex(where: \.isOmitted) ?? 0
-                let left = Array(run[..<firstOmitted])
-                let right = Array(run[(lastOmitted + 1)...])
-
-                let leadingClosers = left.prefix {
-                    if case .separator(let c) = $0 { return closers.contains(c) }
-                    return false
-                }
-                let leftConnectors = left.dropFirst(leadingClosers.count)
-
-                let trailingOpeners = Array(right.reversed().prefix {
-                    if case .separator(let c) = $0 { return openers.contains(c) }
-                    return false
-                }.reversed())
-                let rightConnectors = right.dropLast(trailingOpeners.count)
-
-                let chosenConnectors: ArraySlice<ResolvedPiece>
-                if !trailingOpeners.isEmpty, !rightConnectors.isEmpty {
-                    chosenConnectors = rightConnectors
-                } else if !leftConnectors.isEmpty {
-                    chosenConnectors = leftConnectors
-                } else {
-                    chosenConnectors = rightConnectors
-                }
-
-                for piece in leadingClosers {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
-                for piece in chosenConnectors {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
-                for piece in trailingOpeners {
-                    if case .separator(let c) = piece { output.append(c) }
-                }
+            let left = run[..<first], right = run[(last + 1)...]
+            let closers = left.prefix {
+                if case .separator(let c) = $0 { return c == ")" || c == "]" }
+                return false
             }
+            let openers = right.suffix(right.reversed().prefix {
+                if case .separator(let c) = $0 { return c == "(" || c == "[" }
+                return false
+            }.count)
+
+            let hasLeadingText = start > items.startIndex
+            let hasTrailingText = index < items.endIndex
+            if hasLeadingText { appendSeparators(closers) }
+            if hasLeadingText && hasTrailingText {
+                let before = left.dropFirst(closers.count)
+                let after = right.dropLast(openers.count)
+                // Prefer the connector before a surviving bracket group, otherwise keep the left one.
+                let useRight = (!openers.isEmpty && !after.isEmpty) || before.isEmpty
+                appendSeparators(useRight ? after : before)
+            }
+            if hasTrailingText { appendSeparators(openers) }
         }
         return output
     }
@@ -286,9 +232,9 @@ public struct FilenameTemplate: Equatable, Sendable {
         let replaced = text
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: ".")
-        let printable = String(String.UnicodeScalarView(replaced.unicodeScalars.filter { !$0.properties.generalCategory.isControl }))
-        let trimmed = printable.trimmingCharacters(in: .whitespaces)
-        return String(trimmed.drop { $0 == "." }).trimmingCharacters(in: .whitespaces)
+        let printable = replaced.unicodeScalars.filter { !$0.properties.generalCategory.isControl }
+        let visible = printable.drop { $0 == "." || CharacterSet.whitespaces.contains($0) }
+        return String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespaces)
     }
 
     /// A name the person typed, as a file name: made valid, and without the extension of a picture if they typed one,

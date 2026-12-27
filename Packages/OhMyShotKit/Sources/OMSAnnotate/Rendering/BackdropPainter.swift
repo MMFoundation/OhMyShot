@@ -2,6 +2,7 @@ import Accelerate
 import CoreGraphics
 import Foundation
 import OMSDesign
+import OMSMedia
 
 /// Draws backgrounds: the fill behind everything, and the soft shadow under the capture. The canvas
 /// and exports both draw through here.
@@ -208,10 +209,7 @@ nonisolated enum BackdropPainter {
             // The redactions go on at the picture's own size, before it is made small: made small first, each small pixel
             // along a redaction's edge would keep some of what lies under it. No such picture, no blur, never one made
             // without them.
-            guard let context = AnnotationRenderer.bitmapContext(for: region.size, space: space) else { return nil }
-            context.translateBy(x: 0, y: region.height)
-            context.scaleBy(x: 1, y: -1)
-            context.translateBy(x: -region.minX, y: -region.minY)
+            guard let context = AnnotationRenderer.bitmapContext(in: region, space: space) else { return nil }
             AnnotationRenderer.drawImage(picture, in: region, context: context)
             for (item, coverage) in over {
                 AnnotationRenderer.draw(item, in: context, scale: scale, coverage: coverage, ground: .light)
@@ -236,18 +234,7 @@ nonisolated enum BackdropPainter {
             context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else { return nil }
-        var scratch = Bitmap(width: width, height: height, colorSpace: space)
-        let box: UInt32 = 5
-        for _ in 0..<3 {
-            let error = small.withBuffer { input in
-                scratch.withBuffer { output in
-                    vImageBoxConvolve_ARGB8888(&input, &output, nil, 0, 0, box, box, nil, vImage_Flags(kvImageEdgeExtend))
-                }
-            }
-            guard error == kvImageNoError else { return nil }
-            swap(&small, &scratch)
-        }
+        guard drawn, small.blur(box: 5) else { return nil }
         return small.makeImage()
     }
 
@@ -261,116 +248,19 @@ nonisolated enum BackdropPainter {
     }
 }
 
-/// How a built-in gradient is drawn: a soft linear blend corner to corner, and glows of light laid over
-/// it, as in a desktop picture.
-nonisolated struct GradientRecipe {
-    struct Glow {
-        /// In the rect's unit square, y down.
-        var center: CGPoint
-        /// As a fraction of the rect's longer side.
-        var radius: CGFloat
-        var color: RGBA
-    }
-
-    var from: RGBA
-    var to: RGBA
-    /// The blend runs from `start` to `end`, in the rect's unit square, y down.
-    var start = CGPoint(x: 0, y: 0)
-    var end = CGPoint(x: 1, y: 1)
-    var glows: [Glow] = []
-
-    func draw(in rect: CGRect, context: CGContext) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        func point(_ unit: CGPoint) -> CGPoint {
-            CGPoint(x: rect.minX + unit.x * rect.width, y: rect.minY + unit.y * rect.height)
-        }
-        if let gradient = CGGradient(colorsSpace: space, colors: [from.cgColor, to.cgColor] as CFArray, locations: [0, 1]) {
-            context.drawLinearGradient(gradient, start: point(start), end: point(end), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
-        let longest = max(rect.width, rect.height)
-        for glow in glows {
-            guard let gradient = CGGradient(
-                colorsSpace: space, colors: [glow.color.cgColor, glow.color.withAlpha(glow.color.alpha * 0.45).cgColor, glow.color.withAlpha(0).cgColor] as CFArray,
-                locations: [0, 0.45, 1]
-            ) else { continue }
-            let center = point(glow.center)
-            context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: glow.radius * longest, options: [])
-        }
-    }
+nonisolated extension MediaBackdropGradient.Recipe {
+    // The capsule uses both ends of the gradient to choose its outline.
+    var from: RGBA { RGBA(startColor) ?? .white }
+    var to: RGBA { RGBA(endColor) ?? .white }
 }
 
 nonisolated extension BackdropGradient {
-    var recipe: GradientRecipe {
-        func hex(_ value: UInt32, _ alpha: Double = 1) -> RGBA {
-            RGBA(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255, alpha: alpha)
-        }
-        switch self {
-        case .sky:
-            return GradientRecipe(from: hex(0x9CC8FA), to: hex(0xD9C6FA), glows: [
-                .init(center: CGPoint(x: 0.12, y: 0.08), radius: 0.62, color: hex(0xFFFFFF, 0.42)),
-                .init(center: CGPoint(x: 0.92, y: 0.95), radius: 0.7, color: hex(0xB4A2F7, 0.5)),
-            ])
-        case .lilac:
-            return GradientRecipe(from: hex(0xA996DC), to: hex(0xF6C5E6), glows: [
-                .init(center: CGPoint(x: 0.85, y: 0.12), radius: 0.6, color: hex(0xFFE0F0, 0.5)),
-                .init(center: CGPoint(x: 0.1, y: 0.9), radius: 0.65, color: hex(0x8E7CD6, 0.45)),
-            ])
-        case .rose:
-            return GradientRecipe(from: hex(0xFFA6A9), to: hex(0xFDD6EC), glows: [
-                .init(center: CGPoint(x: 0.1, y: 0.15), radius: 0.6, color: hex(0xFFD1B0, 0.5)),
-                .init(center: CGPoint(x: 0.9, y: 0.85), radius: 0.6, color: hex(0xF79CC4, 0.45)),
-            ])
-        case .peach:
-            return GradientRecipe(from: hex(0xFFE3C2), to: hex(0xFFA488), glows: [
-                .init(center: CGPoint(x: 0.88, y: 0.1), radius: 0.6, color: hex(0xFFF3DC, 0.55)),
-                .init(center: CGPoint(x: 0.15, y: 0.92), radius: 0.62, color: hex(0xFF8A80, 0.4)),
-            ])
-        case .citrus:
-            return GradientRecipe(from: hex(0xF9DB72), to: hex(0xFCA982), glows: [
-                .init(center: CGPoint(x: 0.1, y: 0.1), radius: 0.62, color: hex(0xFFF6C4, 0.55)),
-                .init(center: CGPoint(x: 0.92, y: 0.9), radius: 0.62, color: hex(0xFF9473, 0.42)),
-            ])
-        case .mint:
-            return GradientRecipe(from: hex(0xCFF5DE), to: hex(0x5ACFC2), glows: [
-                .init(center: CGPoint(x: 0.12, y: 0.1), radius: 0.62, color: hex(0xF4FFE6, 0.5)),
-                .init(center: CGPoint(x: 0.9, y: 0.92), radius: 0.6, color: hex(0x39B8B5, 0.4)),
-            ])
-        case .ocean:
-            // The app icon's ground too, so the two colors are kept in one place.
-            return GradientRecipe(from: hex(Theme.Brand.groundStart), to: hex(Theme.Brand.groundEnd), glows: [
-                .init(center: CGPoint(x: 0.88, y: 0.1), radius: 0.62, color: hex(0x9FD8FF, 0.45)),
-                .init(center: CGPoint(x: 0.12, y: 0.9), radius: 0.62, color: hex(0x3C63D9, 0.42)),
-            ])
-        case .dusk:
-            return GradientRecipe(from: hex(0x464FBF), to: hex(0xC07BE8), glows: [
-                .init(center: CGPoint(x: 0.9, y: 0.88), radius: 0.62, color: hex(0xF29AC8, 0.42)),
-                .init(center: CGPoint(x: 0.1, y: 0.1), radius: 0.6, color: hex(0x2E3591, 0.45)),
-            ])
-        case .graphite:
-            return GradientRecipe(from: hex(0x4A4E57), to: hex(0x1E2024), glows: [
-                .init(center: CGPoint(x: 0.15, y: 0.1), radius: 0.7, color: hex(0x7A808C, 0.35)),
-            ])
-        case .paper:
-            return GradientRecipe(from: hex(0xFBFBFC), to: hex(0xE6E7EC), glows: [
-                .init(center: CGPoint(x: 0.85, y: 0.1), radius: 0.6, color: hex(0xFFFFFF, 0.6)),
-            ])
-        }
-    }
+    private var gradient: MediaBackdropGradient { MediaBackdropGradient(rawValue: rawValue) ?? .sky }
 
-    /// The gradient as a picture `width` × `height` pixels in sRGB, for renderers outside the editor: Studio
-    /// films its recordings over the same backgrounds.
+    var recipe: MediaBackdropGradient.Recipe { gradient.recipe }
+
     public func image(width: Int, height: Int) -> CGImage? {
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return nil }
-        // Recipes are drawn y down, as the canvas draws them.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
-        recipe.draw(in: CGRect(x: 0, y: 0, width: width, height: height), context: context)
-        return context.makeImage()
+        gradient.image(width: width, height: height)
     }
 
     /// The gradient's name, as the editor's chips and Studio's inspector say it.

@@ -22,7 +22,7 @@ struct SettingsWindowReleaseTests {
         weak var shortcuts: NSViewController?
         let recorders = NSHashTable<ShortcutRecorderField>.weakObjects()
         do {
-            let opened = SettingsWindowController(dependencies: Self.dependencies(defaults: defaults))
+            let opened = SettingsWindowController(dependencies: settingsDependencies(defaults: defaults))
             controller = opened
             let window = try #require(opened.window)
             let root = try #require((window.contentViewController as? NSHostingController<SettingsRootView>)?.rootView)
@@ -31,11 +31,11 @@ struct SettingsWindowReleaseTests {
             root.navigator.start(at: .general)
             let first = root.pane(.general)
             general = first
-            #expect(try await Self.eventually(window) { first.view.window === window })
+            #expect(try await waitForSettingsLayout(window) { first.view.window === window })
             root.navigator.go(to: .shortcuts)
             let second = root.pane(.shortcuts)
             shortcuts = second
-            #expect(try await Self.eventually(window) {
+            #expect(try await waitForSettingsLayout(window) {
                 second.view.window === window && !Self.recorders(in: second.view).isEmpty
             })
             Self.recorders(in: second.view).forEach(recorders.add)
@@ -43,7 +43,7 @@ struct SettingsWindowReleaseTests {
         }
         // SwiftUI can release the panes' environment one pass after their view
         // controllers. Wait for every weak reference asserted below.
-        _ = try await Self.eventually(nil) {
+        _ = try await waitForSettingsLayout(nil) {
             controller == nil && navigator == nil && searchTarget == nil
                 && general == nil && shortcuts == nil && recorders.allObjects.isEmpty
         }
@@ -55,32 +55,8 @@ struct SettingsWindowReleaseTests {
         #expect(recorders.allObjects.isEmpty)
     }
 
-    /// Lays the window out until `condition` holds, for up to two seconds: SwiftUI puts a pane in, and lets go of a
-    /// closed window's views, on a later pass.
-    private static func eventually(_ window: NSWindow?, _ condition: () -> Bool) async throws -> Bool {
-        for _ in 0..<100 {
-            window?.layoutIfNeeded()
-            if condition() { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
-    }
-
     private static func recorders(in view: NSView) -> [ShortcutRecorderField] {
         if let field = view as? ShortcutRecorderField { return [field] }
         return view.subviews.flatMap(recorders(in:))
-    }
-
-    private static func dependencies(defaults: UserDefaults) -> SettingsDependencies {
-        SettingsDependencies(
-            settings: SettingsStore(defaults: defaults),
-            permissions: PermissionCenter(defaults: defaults),
-            urlScheme: "ohmyshot-tests",
-            relaunch: {},
-            openHistory: {},
-            retentionPreview: { _ in RetentionPreviewCounts(count: 0, favorites: 0) },
-            destinations: UploadDestinationStore(defaults: defaults, secrets: InMemorySecretStore()),
-            uploadRecords: UploadRecordStore(fileURL: nil)
-        )
     }
 }

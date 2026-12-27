@@ -77,7 +77,6 @@ extension CompositionRoot {
             toggleScreenDrawing()
             return
         case .screenGuides:
-            // Drawn over the screen, not taken from it: no Screen Recording needed.
             toggleScreenGuides()
             return
         case .toggleReplayOverlay:
@@ -235,24 +234,32 @@ extension CompositionRoot {
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
             return
         }
-        dispatchCustomShortcut(preset, options: options, launcherWindowID: launcherWindowID, allowsCloud: source != .automation)
+        dispatchCustomShortcut(preset, options: options, launcherWindowID: launcherWindowID, from: source)
     }
 
     func runAutomationPreset(_ selector: AutomationURLParser.Preset) {
+        if let message = Self.dispatchAutomationPreset(selector, in: customShortcuts.shortcuts, run: handleCustomShortcut) {
+            NSSound.beep()
+            openingNotice.show(message, near: NSEvent.mouseLocation)
+        }
+    }
+
+    /// URL commands and the Shortcuts action have the same unattended delivery policy.
+    static func dispatchAutomationPreset(
+        _ selector: AutomationURLParser.Preset, in shortcuts: [CustomCaptureShortcut], run: (UUID, UsageTelemetry.Source) -> Void
+    ) -> String? {
         let matches: [CustomCaptureShortcut]
         switch selector {
-        case .id(let id): matches = customShortcuts.shortcuts.filter { $0.id == id }
-        case .name(let title): matches = customShortcuts.shortcuts.filter { $0.displayTitle == title }
+        case .id(let id): matches = shortcuts.filter { $0.id == id }
+        case .name(let title): matches = shortcuts.filter { $0.displayTitle == title }
         }
         guard matches.count == 1, let preset = matches.first else {
-            NSSound.beep()
-            let message = matches.isEmpty
+            return matches.isEmpty
                 ? String(localized: "That custom capture shortcut wasn’t found.")
                 : String(localized: "More than one custom capture shortcut has that name. Use its ID instead.")
-            openingNotice.show(message, near: NSEvent.mouseLocation)
-            return
         }
-        handleCustomShortcut(id: preset.id, from: .automation)
+        run(preset.id, .automation)
+        return nil
     }
 
     private func canStartCustomShortcut(_ preset: CustomCaptureShortcut, options: ResolvedCaptureOptions) -> Bool {
@@ -273,9 +280,9 @@ extension CompositionRoot {
     }
 
     private func dispatchCustomShortcut(
-        _ preset: CustomCaptureShortcut, options: ResolvedCaptureOptions, launcherWindowID: CGWindowID?, allowsCloud: Bool
+        _ preset: CustomCaptureShortcut, options: ResolvedCaptureOptions, launcherWindowID: CGWindowID?, from source: UsageTelemetry.Source
     ) {
-        let followUp = CaptureFollowUp(options: options)
+        let followUp = CaptureFollowUp(preset: options, from: source)
         switch preset.mode {
         case .area:
             dispatchAreaCustomShortcut(options: options, followUp: followUp, launcherWindowID: launcherWindowID)
@@ -286,9 +293,9 @@ extension CompositionRoot {
         case .previousArea:
             captures.capturePreviousArea(followUp: followUp)
         case .scrolling:
-            scrolling.begin(options: options, doneKeys: hotkeys.keys(forCustomShortcut: preset.id))
+            scrolling.begin(followUp: followUp, doneKeys: hotkeys.keys(forCustomShortcut: preset.id))
         case .allInOne:
-            captures.allInOne(options: options, allowsCloud: allowsCloud)
+            captures.allInOne(followUp: followUp, allowsCloud: source != .automation)
         case .selfTimer:
             captures.selfTimer(cancelKeys: hotkeys.keys(forCustomShortcut: preset.id), followUp: followUp)
         }
@@ -298,7 +305,7 @@ extension CompositionRoot {
         options: ResolvedCaptureOptions, followUp: CaptureFollowUp, launcherWindowID: CGWindowID?
     ) {
         if options.annotate == .inPlace {
-            captures.annotateArea(options: options)
+            captures.annotateArea(options: options, asksForName: followUp.asksForName)
         } else {
             captures.captureArea(followUp: followUp, includingLauncherWindowID: launcherWindowID)
         }
@@ -324,22 +331,18 @@ extension CompositionRoot {
     }
 
     /// Cancels an active overlay when another shortcut fires; returns true if pressing the same shortcut toggled it off.
-    private func handleActiveOverlaySwitch(for trigger: OverlayShortcutTracker.Trigger, opensOverlay: Bool) -> Bool {
-        let trackerKey = ObjectIdentifier(self)
+    private func handleActiveOverlaySwitch(for trigger: OverlayShortcutTrigger, opensOverlay: Bool) -> Bool {
         if overlay.isActive || captures.preparingRequestID != nil {
-            let previous = OverlayShortcutTracker.active[trackerKey]
-            // Preserve unsaved marks when another capture hotkey fires during in-place annotation.
-            if overlay.annotationDisplay != nil {
-                captures.inPlaceView?.openInEditorIfMarked()
-            }
+            let previous = activeOverlayShortcut
+            guard captures.handOffAnnotation() else { return true }
             if let id = captures.preparingRequestID { captures.cancelRequest(id) }
             if overlay.isActive { overlay.cancel() }
-            OverlayShortcutTracker.active[trackerKey] = nil
+            activeOverlayShortcut = nil
             if previous == trigger {
                 return true
             }
         }
-        OverlayShortcutTracker.active[trackerKey] = opensOverlay ? trigger : nil
+        activeOverlayShortcut = opensOverlay ? trigger : nil
         return false
     }
 
@@ -394,7 +397,7 @@ extension CompositionRoot {
         guard canPerform(command) else { return }
         switch command {
         case .allInOne:
-            captures.allInOne(choosing: area, allowsCloud: false)
+            captures.allInOne(choosing: area, followUp: .init(asksForName: false), allowsCloud: false)
         case .captureArea(_, let action):
             guard let followUp = followUp(doing: action) else { return }
             if let area { captures.captureArea(at: area, followUp: followUp) } else { captures.captureArea(followUp: followUp) }
@@ -413,7 +416,7 @@ extension CompositionRoot {
             followUp.cursorOverride = cursor
             captures.selfTimer(delay: seconds, area: area, on: region.display == nil ? nil : target.display, followUp: followUp)
         case .scrollingCapture(_, let start, let autoScrolls):
-            scrolling.begin(autoScrolls: autoScrolls, area: area, starts: start)
+            scrolling.begin(autoScrolls: autoScrolls, area: area, starts: start, followUp: .init(asksForName: false))
         case .pin(let file):
             if let file { pin(fileAt: file) } else { choosePicturesToPin() }
         case .recordScreen:
@@ -445,7 +448,7 @@ extension CompositionRoot {
                 guard let followUp = followUp(doing: .annotate) else { return }
                 captures.captureArea(at: area, followUp: followUp)
             } else {
-                captures.annotateArea()
+                captures.annotateArea(asksForName: false)
             }
         case .translateArea:
             captures.cancelSelfTimer()
@@ -459,7 +462,7 @@ extension CompositionRoot {
             colorPicker.pickColor()
         case .measure:
             captures.cancelSelfTimer()
-            measurer.measure()
+            measurer.measure(asksForName: false)
         case .drawOnScreen:
             toggleScreenDrawing()
         case .screenGuides:
@@ -496,8 +499,7 @@ extension CompositionRoot {
     }
 
     private func canPerform(_ command: AutomationCommand) -> Bool {
-        if case .toggleReplay = command, replay?.isArmed == true { return true }
-        guard command.readsScreen else { return true }
+        guard command.requiresScreenRecording(replayArmed: replay?.isArmed == true) else { return true }
         quickAccess.dismissFirstCaptureHint()
         permissions.refresh([.screenRecording])
         if permissions.status(of: .screenRecording) == .granted { return true }
@@ -542,7 +544,7 @@ extension CompositionRoot {
     /// Open from Clipboard, a shortcut and the URL API's `open-from-clipboard`: the clipboard's picture in the editor,
     /// added to the history first. Beeps when the clipboard holds none.
     private func annotateClipboard() {
-        switch PasteboardImage.read(.general) {
+        switch PasteboardImage.read(files.pasteboard) {
         case .file(let url):
             Task { await annotateImage(at: url) }
         case .data(let data):
@@ -575,12 +577,13 @@ extension CompositionRoot {
             let entry = try await history.add(copyOf: url)
             let release = retention.acquireDeliveryLease(entry.id)
             defer { release() }
-            historyWindow?.reload()
-            if entry.kind == .screenshot { readTextSoon(entry) }
             guard let item = await quickAccessItem(for: entry) else {
                 history.delete(entry)
+                historyWindow?.reload()
                 throw CocoaError(.fileReadCorruptFile)
             }
+            historyWindow?.reload()
+            if entry.kind == .screenshot { readTextSoon(entry) }
             files.prepareHandOver(item.fileURL, scale: entry.pixelsPerPoint, output: outputProfile(for: entry)?.output)
             quickAccess.add(item)
             retention.removeExpired()
@@ -588,10 +591,6 @@ extension CompositionRoot {
             Log.automation.error("Could not add \(url.lastPathComponent, privacy: .private) to Quick Access: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             NSSound.beep()
         }
-    }
-
-    func clearActiveOverlayShortcut() {
-        OverlayShortcutTracker.active[ObjectIdentifier(self)] = nil
     }
 
     /// Record Screen, or Record Audio for sound alone; either stops a recording that runs.
@@ -614,14 +613,9 @@ extension CompositionRoot {
 
 /// Tracks which capture shortcut opened the currently active selection overlay so pressing the same shortcut
 /// toggles it off while pressing another capture shortcut switches directly to the new mode.
-@MainActor
-private enum OverlayShortcutTracker {
-    enum Trigger: Equatable {
-        case builtIn(CaptureShortcut)
-        case custom(UUID)
-    }
-
-    static var active: [ObjectIdentifier: Trigger] = [:]
+enum OverlayShortcutTrigger: Equatable {
+    case builtIn(CaptureShortcut)
+    case custom(UUID)
 }
 
 extension AutomationCommand {

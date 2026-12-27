@@ -225,17 +225,21 @@ public actor Translator {
         let target = target ?? Self.automaticTarget(for: zip(candidates, readings).map { (units[$0].text, $1.language) }, preferred: preferred)
         var outcome = Outcome(target: target)
         var texts: [Int: String] = [:]
-        // The language each unit that goes was read in; none for one read as the target only by a guess.
+        // Let the model identify unknown languages and check tentative guesses of the target language.
         var sources: [Int: Locale.Language] = [:]
         for (index, reading) in zip(candidates, readings) {
-            guard let source = reading.language else { continue }
             let text = units[index].text
-            if Self.isSurely(text, in: target, readAs: source, confident: reading.confident, preferred: preferred) {
-                outcome.inTarget.append(index)
+            if let source = reading.language {
+                if Self.isSurely(text, in: target, readAs: source, confident: reading.confident, preferred: preferred) {
+                    outcome.inTarget.append(index)
+                    continue
+                }
+                if !Self.isSame(source, target) { sources[index] = source }
+            } else if !text.contains(where: \.isLetter) {
+                // Edited paragraphs can reach us without a skip reason. Keep standalone numbers and symbols local.
                 continue
             }
             texts[index] = text
-            if !Self.isSame(source, target) { sources[index] = source }
         }
         guard !texts.isEmpty else { return outcome }
         let translated = try await cloud(texts, language.map(Self.identifier(of:)), Self.identifier(of: target))
@@ -258,9 +262,8 @@ public actor Translator {
         return isSame(source, target) && (confident || writtenLanguage(of: text, preferred: preferred) != nil)
     }
 
-    /// Puts a cloud model's translation of the unit at `index` in `outcome`. `source`: the language the unit was read
-    /// in, nil when it was read as the target only by a guess; such a unit given back as it was is in the target, and
-    /// one translated was in the language Natural Language finds likeliest after the target.
+    /// With no known source distinct from the target, an unchanged answer counts as already in the target.
+    /// For a translated unit, use the likeliest other language when Natural Language can identify one.
     private static func take(
         _ translation: String, of unit: TranslationUnit, at index: Int, from source: Locale.Language?, into outcome: inout Outcome
     ) {

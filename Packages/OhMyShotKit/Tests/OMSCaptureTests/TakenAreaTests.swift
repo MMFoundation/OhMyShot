@@ -7,10 +7,7 @@ import Testing
 /// leave the last one in place.
 struct TakenAreaTests {
     /// A 2× display 800 × 600 points with its bottom-left corner at the origin.
-    private static let display = DisplayInfo(
-        id: 1, name: "Test", frame: CGRect(x: 0, y: 0, width: 800, height: 600), pixelSize: CGSize(width: 1600, height: 1200),
-        backingScale: 2, maximumPotentialEDR: 1
-    )
+    private static let display = OverlayPanelTestFixtures.retinaDisplay
     private static let area = CGRect(x: 100, y: 200, width: 300, height: 150)
     private static let window = WindowTarget(id: 10, frame: CGRect(x: 50, y: 50, width: 400, height: 300), ownerName: "Notes", title: "Today")
 

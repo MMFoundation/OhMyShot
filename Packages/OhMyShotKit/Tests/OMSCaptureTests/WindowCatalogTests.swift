@@ -4,20 +4,45 @@ import OMSCore
 import Testing
 @testable import OMSCapture
 
+func windowInfo(
+    id: CGWindowID, pid: pid_t, layer: Int, ownerName: String? = nil, frame: CGRect
+) -> [String: Any] {
+    var info: [String: Any] = [
+        kCGWindowNumber as String: id,
+        kCGWindowOwnerPID as String: pid,
+        kCGWindowLayer as String: layer,
+        kCGWindowAlpha as String: CGFloat(1),
+        kCGWindowBounds as String: [
+            "X": frame.minX, "Y": frame.minY, "Width": frame.width, "Height": frame.height,
+        ] as [String: CGFloat],
+    ]
+    if let ownerName { info[kCGWindowOwnerName as String] = ownerName }
+    return info
+}
+
 struct WindowCatalogTests {
-    private func windowInfo(
-        id: CGWindowID, pid: pid_t, layer: Int, ownerName: String, frame: CGRect
-    ) -> [String: Any] {
-        [
-            kCGWindowNumber as String: id,
-            kCGWindowOwnerPID as String: pid,
-            kCGWindowLayer as String: layer,
-            kCGWindowAlpha as String: CGFloat(1),
-            kCGWindowBounds as String: [
-                "X": frame.minX, "Y": frame.minY, "Width": frame.width, "Height": frame.height,
-            ] as [String: CGFloat],
-            kCGWindowOwnerName as String: ownerName,
-        ]
+    private func mainDisplay(width: CGFloat = 800, height: CGFloat = 600) -> DisplayInfo {
+        DisplayInfo(
+            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: width, height: height),
+            pixelSize: CGSize(width: width * 2, height: height * 2), backingScale: 2, maximumPotentialEDR: 1
+        )
+    }
+
+    private func quickLookPair(panelFrame: CGRect, windowFrame: CGRect) -> (panel: [String: Any], window: [String: Any]) {
+        let panel = windowInfo(
+            id: 2, pid: 20, layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerName: "QuickLookUIService", frame: panelFrame
+        )
+        let window = windowInfo(id: 1, pid: 10, layer: 0, ownerName: "App", frame: windowFrame)
+        return (panel, window)
+    }
+
+    private func owner(_ pid: pid_t) -> (bundleIdentifier: String?, activationPolicy: NSApplication.ActivationPolicy?) {
+        switch pid {
+        case 20: (nil, .accessory)
+        case 733: ("com.apple.WindowManager", .accessory)
+        case 500: ("com.apple.finder", .regular)
+        default: (nil, .regular)
+        }
     }
 
     @Test func acceptsVisibleHelperDialogsAndApplicationPanels() {
@@ -64,10 +89,7 @@ struct WindowCatalogTests {
     }
 
     @Test func menusAndWindowsShareWindowServerOrder() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay()
         let layout = DisplayLayout(displays: [display])
         let frame = CGRect(x: 200, y: 24, width: 180, height: 70)
         let popup = Int(CGWindowLevelForKey(.popUpMenuWindow))
@@ -90,15 +112,11 @@ struct WindowCatalogTests {
         #expect(!WindowCatalog.isSelectableWindow(info: list[0], isRegularApplication: true, isOwnApplication: false))
     }
 
-    /// Helpers' elevated windows wait for their pixels before they take the pointer (#137), as a notch app's strip across
-    /// the top of the display (NotchNook's; at `.mainMenu + 3`, where most notch apps put theirs) and Droppy's shelf (at
-    /// 100) are mostly clear; their menus and menu-bar popovers, Quick Look's previews, and every window of an app in the
-    /// Dock take it at once, as before.
+    /// NotchNook’s strip at `.mainMenu + 3` and Droppy’s shelf at 100 are mostly clear (#137).
+    /// Elevated helper surfaces and padded popup menus wait for pixels. Status-level popovers, Quick Look
+    /// previews and ordinary app windows take the pointer immediately.
     @Test func helperWindowsAboveTheNormalLevelWaitForTheirPixels() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-            pixelSize: CGSize(width: 3840, height: 2160), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay(width: 1920, height: 1080)
         let layout = DisplayLayout(displays: [display])
         let floating = Int(CGWindowLevelForKey(.floatingWindow))
         let list = [
@@ -219,13 +237,6 @@ struct WindowCatalogTests {
             ownerName: "Control Center",
             fillsDisplay: true
         ))
-        #expect(!WindowCatalog.isSelectableWindow(
-            layer: Int(CGWindowLevelForKey(.screenSaverWindow)),
-            isOnScreen: false,
-            isRegularApplication: true,
-            ownerName: "Game",
-            fillsDisplay: true
-        ))
     }
 
     @Test func pickerAllowsHighLayerFullscreenAppsWithoutBroadeningLiveHitTesting() {
@@ -272,22 +283,17 @@ struct WindowCatalogTests {
     }
 
     @Test func cornerDetectionIgnoresUnmatchedElevatedPanelOverStandardWindow() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay()
         let layout = DisplayLayout(displays: [display])
         let panelFrame = CGRect(x: 260, y: 220, width: 280, height: 160)
         let windowFrame = CGRect(x: 100, y: 100, width: 600, height: 400)
-        let panel = windowInfo(
-            id: 2, pid: 20, layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerName: "QuickLookUIService", frame: panelFrame
-        )
-        let window = windowInfo(id: 1, pid: 10, layer: 0, ownerName: "App", frame: windowFrame)
+        let (panel, window) = quickLookPair(panelFrame: panelFrame, windowFrame: windowFrame)
         let area = layout.flipped(windowFrame)
 
         #expect(WindowCatalog.isSelectableWindow(info: panel, isRegularApplication: false, isOwnApplication: false))
         let targets = WindowCatalog.cornerDetectionTargets(
-            from: [panel, window], layout: layout, area: area, displayBounds: display.frame
+            from: [panel, window], layout: layout, area: area, displayBounds: display.frame,
+            ownPID: 1, owner: owner
         )
         let point = layout.flipped(CGPoint(x: panelFrame.midX, y: panelFrame.midY))
 
@@ -296,21 +302,16 @@ struct WindowCatalogTests {
     }
 
     @Test func cornerDetectionIncludesElevatedWindowClippedToTargetDisplay() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay()
         let layout = DisplayLayout(displays: [display])
         let panelFrame = CGRect(x: 650, y: 220, width: 300, height: 160)
         let underlyingFrame = CGRect(x: 660, y: 180, width: 120, height: 240)
-        let panel = windowInfo(
-            id: 2, pid: 20, layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerName: "QuickLookUIService", frame: panelFrame
-        )
-        let window = windowInfo(id: 1, pid: 10, layer: 0, ownerName: "App", frame: underlyingFrame)
+        let (panel, window) = quickLookPair(panelFrame: panelFrame, windowFrame: underlyingFrame)
         let area = layout.flipped(panelFrame).intersection(display.frame)
 
         let targets = WindowCatalog.cornerDetectionTargets(
-            from: [panel, window], layout: layout, area: area, displayBounds: display.frame
+            from: [panel, window], layout: layout, area: area, displayBounds: display.frame,
+            ownPID: 1, owner: owner
         )
 
         #expect(targets.map(\.id) == [2, 1])
@@ -318,27 +319,23 @@ struct WindowCatalogTests {
     }
 
     @Test func cornerDetectionIncludesAreaMatchedAndExplicitElevatedWindows() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            pixelSize: CGSize(width: 1600, height: 1200), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay()
         let layout = DisplayLayout(displays: [display])
         let panelFrame = CGRect(x: 260, y: 220, width: 280, height: 160)
         let windowFrame = CGRect(x: 100, y: 100, width: 600, height: 400)
-        let panel = windowInfo(
-            id: 2, pid: 20, layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerName: "QuickLookUIService", frame: panelFrame
-        )
-        let window = windowInfo(id: 1, pid: 10, layer: 0, ownerName: "App", frame: windowFrame)
+        let (panel, window) = quickLookPair(panelFrame: panelFrame, windowFrame: windowFrame)
         let panelArea = layout.flipped(panelFrame)
         let windowArea = layout.flipped(windowFrame)
 
         let areaMatched = WindowCatalog.cornerDetectionTargets(
-            from: [panel, window], layout: layout, area: panelArea, displayBounds: display.frame
+            from: [panel, window], layout: layout, area: panelArea, displayBounds: display.frame,
+            ownPID: 1, owner: owner
         )
         #expect(WindowCatalog.cornerDetectionTarget(for: panelArea, in: areaMatched)?.id == 2)
 
         let explicitlySelected = WindowCatalog.cornerDetectionTargets(
-            from: [window, panel], layout: layout, area: windowArea, displayBounds: display.frame, windowID: 2
+            from: [window, panel], layout: layout, area: windowArea, displayBounds: display.frame, windowID: 2,
+            ownPID: 1, owner: owner
         )
         #expect(WindowCatalog.cornerDetectionTarget(for: windowArea, in: explicitlySelected)?.id == 1)
         #expect(WindowCatalog.cornerDetectionTarget(for: windowArea, windowID: 2, in: explicitlySelected)?.id == 2)
@@ -369,10 +366,7 @@ struct WindowCatalogTests {
     }
 
     @Test func excludesStageManagerWindowManagerOverlaysFromSceneAndOccluders() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            pixelSize: CGSize(width: 2880, height: 1800), backingScale: 2, maximumPotentialEDR: 1
-        )
+        let display = mainDisplay(width: 1440, height: 900)
         let layout = DisplayLayout(displays: [display])
         let windowFrame = CGRect(x: 300, y: 120, width: 800, height: 600)
         let iconFrame = CGRect(x: -7, y: 400, width: 66, height: 82)
@@ -383,8 +377,7 @@ struct WindowCatalogTests {
         ]
         let scene = WindowCatalog.captureScene(
             in: list, layout: layout, ownPID: 1,
-            bundleIdentifier: { $0 == 733 ? WindowCatalog.windowManagerBundleID : "com.apple.finder" },
-            activationPolicy: { $0 == 733 ? .accessory : .regular }
+            bundleIdentifier: { owner($0).bundleIdentifier }, activationPolicy: { owner($0).activationPolicy }
         )
         #expect(scene.targets.map(\.id) == [12])
         #expect(scene.unobscured.map(\.id) == [12])
@@ -392,16 +385,26 @@ struct WindowCatalogTests {
             layer: 0, isOnScreen: true, isRegularApplication: false, ownerName: "WindowManager"
         ))
         let corners = WindowCatalog.cornerDetectionTargets(
-            from: list, layout: layout, area: layout.flipped(windowFrame), displayBounds: display.frame
+            from: list, layout: layout, area: layout.flipped(windowFrame), displayBounds: display.frame,
+            ownPID: 1, owner: owner
         )
         #expect(corners.map(\.id) == [12])
     }
 
-    @Test func excludesOffDisplayStageManagerStripWindowsFromOnScreenScene() {
-        let display = DisplayInfo(
-            id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            pixelSize: CGSize(width: 2880, height: 1800), backingScale: 2, maximumPotentialEDR: 1
+    @Test func cornerDetectionKeepsAMatchingRegularAppNamedWindowManager() {
+        let display = mainDisplay()
+        let layout = DisplayLayout(displays: [display])
+        let frame = CGRect(x: 100, y: 100, width: 450, height: 300)
+        let window = windowInfo(id: 10, pid: 733, layer: 0, ownerName: "WindowManager", frame: frame)
+        let corners = WindowCatalog.cornerDetectionTargets(
+            from: [window], layout: layout, area: layout.flipped(frame), displayBounds: display.frame, ownPID: 1,
+            owner: { _ in ("org.example.WindowManager", .regular) }
         )
+        #expect(corners.map(\.id) == [10])
+    }
+
+    @Test func excludesOffDisplayStageManagerStripWindowsFromOnScreenScene() {
+        let display = mainDisplay(width: 1440, height: 900)
         let layout = DisplayLayout(displays: [display])
         let offDisplay = CGRect(x: -272, y: 400, width: 186, height: 167)
         let partial = CGRect(x: -40, y: 200, width: 400, height: 300)

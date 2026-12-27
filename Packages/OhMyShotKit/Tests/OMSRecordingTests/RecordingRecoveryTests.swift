@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import OMSCore
+import OMSStudio
 import Testing
 @testable import OMSRecording
 
@@ -59,10 +60,161 @@ struct RecordingRecoveryTests {
         let asset = AVURLAsset(url: copy)
         let duration = try await asset.load(.duration).seconds
         #expect(duration >= 2, "only \(duration) s readable")
+        let orphan = RecordingDrafts.Draft(id: UUID(), movieURL: copy, info: nil)
+        #expect(await orphan.resolvedOutput() == .video)
         let movie = try await RecordingFinisher.finish(copy, to: finished)
         #expect(movie.duration >= 2)
         #expect(movie.hasAudio)
         #expect(try await TestMedia.frameCount(of: finished) >= 60)
+    }
+
+    private func cameraDraft(in drafts: RecordingDrafts) async throws -> (RecordingDrafts.Draft, Data) {
+        let draft = try drafts.create(.init(startedAt: .now, appName: nil, output: .studio))
+        let screen = try await TestMedia.movie(of: TestMedia.frame(at: 0, gray: 32))
+        defer { try? FileManager.default.removeItem(at: screen) }
+        let camera = try await TestMedia.movie(of: TestMedia.frame(at: 0, gray: 192))
+        defer { try? FileManager.default.removeItem(at: camera) }
+        try FileManager.default.copyItem(at: screen, to: draft.movieURL)
+        try FileManager.default.copyItem(at: camera, to: draft.cameraURL)
+        return (draft, try Data(contentsOf: camera))
+    }
+
+    @Test func aSurvivingCameraRecoversAsStudioEvenWhenBothRecordsAreGone() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let drafts = RecordingDrafts(directory: root)
+        let (draft, cameraBytes) = try await cameraDraft(in: drafts)
+        let record = draft.movieURL.deletingPathExtension().appendingPathExtension("json")
+        try FileManager.default.removeItem(at: record)
+        let orphan = try #require(drafts.leftovers().first)
+        #expect(orphan.info == nil)
+        let output = await orphan.resolvedOutput()
+        try #require(output == .studio)
+        let recovered = try #require(try await orphan.recoveredTelemetry(for: output, pixelWidth: 320, pixelHeight: 240, duration: 1))
+        #expect(recovered.telemetry.camera?.start == 0)
+        #expect(recovered.telemetry.width == 320 && recovered.telemetry.height == 240)
+        #expect(!recovered.checkpoint.showsClicks && !recovered.checkpoint.showsKeystrokes && recovered.checkpoint.showsCursor == false)
+        #expect(try JSONDecoder().decode(StudioDraftTelemetry.self, from: Data(contentsOf: draft.telemetryURL)) == recovered.checkpoint)
+
+        let history = HistoryStore(directory: root.appending(path: "History"))
+        let screen = root.appending(path: "screen.mov")
+        try FileManager.default.copyItem(at: draft.movieURL, to: screen)
+        let entry = try history.add(
+            movingFileAt: screen, name: "Recovered", kind: .recording, pixelWidth: 320, pixelHeight: 240, appName: nil, duration: 1
+        )
+        let linked = try drafts.markKeptInHistory(orphan, historyID: entry.id, removingMovie: false)
+        let folder = history.studioURL(for: entry)
+        let omitted = StudioProjectStorage.save(
+            telemetry: recovered.telemetry, project: StudioProject(), cameraURL: nil, to: folder
+        )
+        #expect(!omitted.isComplete && omitted.expectedCamera && !omitted.savedCamera)
+        let partial = StudioProjectStorage.save(
+            telemetry: recovered.telemetry, project: StudioProject(), cameraURL: linked.cameraURL, to: folder,
+            copyCamera: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        )
+        #expect(!partial.isComplete && partial.expectedCamera && !partial.savedCamera)
+        #expect(try Data(contentsOf: linked.cameraURL) == cameraBytes)
+        let outcome = await StudioProjectStorage.recoverMissingAssets(
+            forHistoryID: entry.id, telemetryURL: linked.telemetryURL, cameraURL: linked.cameraURL,
+            in: history, draftInfo: linked.info, hasReadableVideo: RecordingDrafts.hasReadableVideo(at:)
+        )
+        guard case .completed(let result) = outcome, result.savedCamera else {
+            Issue.record("Retry did not preserve both recordings")
+            return
+        }
+        drafts.remove(linked)
+        #expect(try Data(contentsOf: folder.appending(path: StudioFiles.camera)) == cameraBytes)
+        #expect(try JSONDecoder().decode(StudioTelemetry.self, from: Data(contentsOf: folder.appending(path: StudioFiles.telemetry))) == recovered.telemetry)
+    }
+
+    @Test func aDamagedRecordKeepsTheRetimedPointerAndRestoresCameraTiming() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let drafts = RecordingDrafts(directory: root)
+        let (draft, cameraBytes) = try await cameraDraft(in: drafts)
+        try Data("{".utf8).write(to: draft.movieURL.deletingPathExtension().appendingPathExtension("json"))
+        var telemetry = StudioTelemetry(width: 160, height: 120, pixelsPerPoint: 2, samples: [.init(time: 0.25, x: 30, y: 60, cursor: 0)])
+        telemetry.cameraFailed = true
+        let checkpoint = StudioDraftTelemetry(
+            telemetry: telemetry, isRetimed: true, movieStart: 100, pauses: [.init(start: 100.25, end: 102.25)],
+            cameraStart: 99.875, cameraFills: [.init(time: 102.5, fills: true)],
+            cameraBubble: .init(corner: .bottomLeft), cameraWanted: true, showsKeystrokes: false
+        )
+        let bytes = try JSONEncoder().encode(checkpoint)
+        try bytes.write(to: draft.telemetryURL)
+        let orphan = try #require(drafts.leftovers().first)
+        let output = await orphan.resolvedOutput()
+        #expect(output == .studio)
+        let recovered = try #require(try await orphan.recoveredTelemetry(for: output, pixelWidth: 320, pixelHeight: 240, duration: 1))
+        #expect(recovered.telemetry.samples == telemetry.samples && recovered.telemetry.cameraFailed != true)
+        #expect(recovered.telemetry.camera == .init(start: -0.125, fills: [0.5...1], bubble: .init(corner: .bottomLeft)))
+        #expect(try Data(contentsOf: draft.telemetryURL) == bytes)
+
+        let damaged = Data("{".utf8)
+        try damaged.write(to: draft.telemetryURL)
+        await #expect(throws: DecodingError.self) {
+            try await orphan.recoveredTelemetry(for: output, pixelWidth: 320, pixelHeight: 240, duration: 1)
+        }
+        #expect(try Data(contentsOf: draft.telemetryURL) == damaged)
+        #expect(try Data(contentsOf: draft.cameraURL) == cameraBytes)
+        try FileManager.default.removeItem(at: draft.movieURL)
+        #expect(drafts.leftovers().isEmpty)
+        #expect(try Data(contentsOf: draft.cameraURL) == cameraBytes)
+    }
+
+    @Test func onlyAUsableCameraCanReplaceAMissingCheckpointAndLivePointerDataSurvives() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let drafts = RecordingDrafts(directory: root)
+        let draft = try drafts.create(.init(startedAt: .now, appName: nil, output: .studio, pixelsPerPoint: 2))
+        let movie = try await TestMedia.movie(of: TestMedia.frame(at: 0))
+        defer { try? FileManager.default.removeItem(at: movie) }
+        try FileManager.default.copyItem(at: movie, to: draft.movieURL)
+        let damaged = Data("unreadable camera".utf8)
+        try damaged.write(to: draft.cameraURL)
+        await #expect(throws: CocoaError.self) {
+            try await draft.recoveredTelemetry(for: .studio, pixelWidth: 320, pixelHeight: 240, duration: 1)
+        }
+        #expect(!FileManager.default.fileExists(atPath: draft.telemetryURL.path))
+        #expect(try Data(contentsOf: draft.cameraURL) == damaged)
+        try FileManager.default.removeItem(at: draft.cameraURL)
+        try FileManager.default.copyItem(at: movie, to: draft.cameraURL)
+        var live = StudioTelemetry(width: 160, height: 120, pixelsPerPoint: 2, samples: [.init(time: 0.25, x: 5, y: 8, cursor: 0)])
+        live.cameraFailed = true
+        let recovery = try #require(try await draft.recoveredTelemetry(
+            for: .studio, pixelWidth: 320, pixelHeight: 240, duration: 1, live: live
+        ))
+        #expect(recovery.telemetry.camera != nil && recovery.telemetry.cameraFailed != true)
+        #expect(recovery.telemetry.samples == live.samples && recovery.checkpoint.telemetry.samples == live.samples)
+
+        // A Video that only records cursor movement doesn't have a camera movie.
+        let plain = try drafts.create(.init(startedAt: .now, appName: nil, output: .video))
+        try Data().write(to: plain.cameraURL)
+        let pointer = StudioDraftTelemetry(telemetry: .init(width: 160, height: 120, pixelsPerPoint: 2), isRetimed: true, showsKeystrokes: false)
+        try JSONEncoder().encode(pointer).write(to: plain.telemetryURL)
+        let video = try #require(try await plain.recoveredTelemetry(for: .video, pixelWidth: 320, pixelHeight: 240, duration: 1))
+        #expect(video.telemetry == pointer.telemetry && video.checkpoint == pointer)
+    }
+
+    @Test func cameraRecoveryNeverChangesAnExplicitOutputOrPrunesTheOnlySurvivingMovie() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let drafts = RecordingDrafts(directory: root)
+        let movie = try await TestMedia.movie(of: TestMedia.frame(at: 0))
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let old = Date.now.addingTimeInterval(-10 * 86_400)
+        for output in RecordingOutput.allCases {
+            let draft = try drafts.create(.init(startedAt: old, appName: nil, output: output))
+            try FileManager.default.copyItem(at: movie, to: draft.cameraURL)
+            try Data([0]).write(to: draft.movieURL)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: draft.movieURL.path)
+            #expect(await draft.resolvedOutput() == output)
+            #expect(!(await drafts.pruneIfExpiredAndUnreadable(draft, isReadable: { _ in false })))
+            try FileManager.default.removeItem(at: draft.movieURL)
+            if output == .video { try FileManager.default.removeItem(at: draft.movieURL.deletingPathExtension().appendingPathExtension("json")) }
+            #expect(drafts.leftovers().isEmpty)
+            #expect(try Data(contentsOf: draft.cameraURL) == Data(contentsOf: movie))
+        }
     }
 
     /// The movie written again with its voice isolated is no recording of its own: it stays beside its draft, and one a
@@ -98,8 +250,7 @@ struct RecordingRecoveryTests {
         try Data("{\"telemetry\":true}".utf8).write(to: draft.telemetryURL)
 
         let found = drafts.leftovers()
-        #expect(found.count == 1)
-        #expect(found[0].id == draft.id)
+        #expect(found.map(\.id) == [draft.id])
         #expect(draft.telemetryURL.lastPathComponent == "\(draft.id.uuidString).telemetry.json")
 
         drafts.remove(draft)
@@ -109,7 +260,7 @@ struct RecordingRecoveryTests {
         #expect(drafts.leftovers().isEmpty)
     }
 
-    @Test func diskSpaceChecksEnforceStartAndRecordingThresholds() {
+    @Test func diskSpaceChecksEnforceStartAndRecordingThresholds() throws {
         let nonExistent = FileManager.default.temporaryDirectory.appending(path: "Missing-\(UUID().uuidString)/Drafts")
         let drafts = RecordingDrafts(directory: nonExistent)
         var probedURL: URL?
@@ -117,8 +268,8 @@ struct RecordingRecoveryTests {
             probedURL = url
             return RecordingDrafts.minimumFreeBytesToStart - 1
         }
-        #expect(probedURL != nil)
-        #expect(FileManager.default.fileExists(atPath: probedURL!.path(percentEncoded: false)))
+        let probe = try #require(probedURL)
+        #expect(FileManager.default.fileExists(atPath: probe.path(percentEncoded: false)))
         #expect(lowToStart == .insufficient(
             availableBytes: RecordingDrafts.minimumFreeBytesToStart - 1,
             requiredBytes: RecordingDrafts.minimumFreeBytesToStart
@@ -228,6 +379,68 @@ struct RecordingRecoveryTests {
         #expect(kept.info?.keptHistoryID == historyID)
         #expect(FileManager.default.fileExists(atPath: kept.movieURL.path(percentEncoded: false)))
         #expect(drafts.leftovers().first?.info?.keptHistoryID == historyID)
+    }
+
+    @Test func failedRemovalAndALinkWrittenDuringProbeBothKeepTheDraftRecord() async throws {
+        let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())"))
+        defer { try? FileManager.default.removeItem(at: drafts.directory) }
+        let old = Date.now.addingTimeInterval(-8 * 86_400)
+        let draft = try drafts.create(.init(startedAt: old, appName: "Notes", output: .studio))
+        try Data([1]).write(to: draft.movieURL)
+        try Data([2]).write(to: draft.cameraURL)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: draft.movieURL.path(percentEncoded: false))
+        var tried = false
+        let pruned = await drafts.pruneIfExpiredAndUnreadable(draft, removeMovie: { url in
+            #expect(url == draft.movieURL)
+            tried = true
+            throw CocoaError(.fileWriteNoPermission)
+        }, isReadable: { _ in false })
+        #expect(tried && !pruned)
+        #expect(drafts.leftovers().first?.info?.appName == "Notes")
+        #expect(try Data(contentsOf: draft.cameraURL) == Data([2]))
+
+        let historyID = UUID()
+        let linked = await drafts.pruneIfExpiredAndUnreadable(draft, isReadable: { _ in
+            do { try drafts.markKeptInHistory(draft, historyID: historyID, removingMovie: false) }
+            catch { Issue.record(error) }
+            return false
+        })
+        #expect(!linked)
+        #expect(drafts.leftovers().first?.info?.keptHistoryID == historyID)
+        #expect(try Data(contentsOf: draft.movieURL) == Data([1]))
+    }
+
+    @Test func missingMovieWithUnreadableLinkDoesNotLoseCameraOrTelemetry() throws {
+        let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())"))
+        defer { try? FileManager.default.removeItem(at: drafts.directory) }
+        let draft = try drafts.create(.init(startedAt: .now, appName: nil, output: .studio))
+        try Data([1]).write(to: draft.cameraURL)
+        try Data([2]).write(to: draft.telemetryURL)
+        let historyID = UUID()
+        try drafts.markKeptInHistory(draft, historyID: historyID)
+        let record = draft.movieURL.deletingPathExtension().appendingPathExtension("json")
+        let link = try Data(contentsOf: record)
+        try Data("{".utf8).write(to: record)
+        #expect(drafts.leftovers().isEmpty)
+        #expect(try Data(contentsOf: draft.cameraURL) == Data([1]))
+        #expect(try Data(contentsOf: draft.telemetryURL) == Data([2]))
+        try link.write(to: record)
+        #expect(drafts.leftovers().first?.info?.keptHistoryID == historyID)
+    }
+
+    @Test func explicitDiscardSurvivesInterruptedWriterShutdownAndRetriesCleanup() throws {
+        let drafts = RecordingDrafts(directory: FileManager.default.temporaryDirectory.appending(path: "RecordingDrafts-\(UUID())"))
+        defer { try? FileManager.default.removeItem(at: drafts.directory) }
+        let draft = try drafts.create(.init(startedAt: .now, appName: nil))
+        try Data([1]).write(to: draft.cameraURL)
+        try drafts.markDiscarded(draft)
+        // Unlink cannot remove a directory. The marker must survive this cleanup failure.
+        try FileManager.default.createDirectory(at: draft.movieURL, withIntermediateDirectories: false)
+        #expect(drafts.leftovers().isEmpty)
+        try FileManager.default.removeItem(at: draft.movieURL)
+        try Data([1]).write(to: draft.movieURL)
+        #expect(drafts.leftovers().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: drafts.directory.path(percentEncoded: false)).isEmpty)
     }
 
     @Test func markKeptInHistoryKeepsDraftMovieWhenLinkWriteFails() throws {

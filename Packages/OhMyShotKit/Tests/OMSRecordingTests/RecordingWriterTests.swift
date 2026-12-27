@@ -256,16 +256,7 @@ struct RecordingWriterTests {
         }
         // Feeding a DepthFloat32 video frame to an H.264 writer causes AVAssetWriterInput.append to fail
         // and transition AVAssetWriter to .failed without throwing an Objective-C exception.
-        var badPixels: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_DepthFloat32, nil, &badPixels)
-        var badDescription: CMVideoFormatDescription?
-        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: badPixels!, formatDescriptionOut: &badDescription)
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: TestMedia.time(0.5), decodeTimeStamp: .invalid)
-        var badSample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(
-            allocator: nil, imageBuffer: badPixels!, formatDescription: badDescription!, sampleTiming: &timing, sampleBufferOut: &badSample
-        )
-        try await TestMedia.append(badSample!, to: writer)
+        try await TestMedia.append(TestMedia.failingVideoFrame(at: 0.5), to: writer)
         // AVAssetWriter may transition to .failed synchronously on append or asynchronously while encoding.
         var deadline = 0
         while recorder.snapshot().1.isEmpty, deadline < 200 {
@@ -282,7 +273,7 @@ struct RecordingWriterTests {
         }
 
         let (recordedFirstFrames, recordedFailures) = recorder.snapshot()
-        #expect(recordedFirstFrames.count == 1)
+        try #require(recordedFirstFrames.count == 1)
         #expect(abs(recordedFirstFrames[0].seconds - TestMedia.origin) < 0.001)
         #expect(recordedFailures.count == 1)
         #expect((recordedFailures.first?.writtenDuration.seconds ?? 0) > 0.25)
@@ -310,23 +301,23 @@ struct RecordingWriterTests {
         let writer = try TestMedia.writer(url: url, audio: RecordingAudio(system: true, microphone: .systemDefault))
         try await TestMedia.append(TestMedia.frame(at: 0), to: writer)
 
-        var seconds = 0.0
-        while seconds < 2.0 {
-            writer.isMicrophoneMuted = seconds >= 1.0
-            await writer.appendAudio(TestMedia.audio(at: seconds, channels: 2), to: .systemAudio)
-            await writer.appendAudio(TestMedia.audio(at: seconds, channels: 1), to: .microphone)
-            seconds += 0.02
+        for index in 0..<100 {
+            let seconds = Double(index) / 50
+            writer.isMicrophoneMuted = index >= 50
+            try await TestMedia.append(TestMedia.audio(at: seconds, channels: 2), to: .systemAudio, of: writer)
+            try await TestMedia.append(TestMedia.audio(at: seconds, channels: 1), to: .microphone, of: writer)
         }
         let statistics = try await writer.finish(at: TestMedia.time(2))
         #expect(abs(statistics.duration.seconds - 2) < 0.001)
+        #expect(statistics.microphoneBuffersWritten == 100)
+        #expect(statistics.audioBuffersDropped == 0)
 
         // Read back decoded PCM from both tracks in the muted second [1.2, 1.8) and unmuted [0.1, 0.8).
         let asset = AVURLAsset(url: url)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        #expect(audioTracks.count == 2)
-        func peakRMS(of track: AVAssetTrack, in range: ClosedRange<Double>) async throws -> Float {
-            let reader = try AVAssetReader(asset: asset)
-            reader.timeRange = CMTimeRange(
+        try #require(audioTracks.count == 2)
+        func peakRMS(of track: AVAssetTrack, in range: ClosedRange<Double>) throws -> Float {
+            let interval = CMTimeRange(
                 start: CMTime(seconds: range.lowerBound, preferredTimescale: 48_000),
                 end: CMTime(seconds: range.upperBound, preferredTimescale: 48_000)
             )
@@ -338,17 +329,23 @@ struct RecordingWriterTests {
                 AVLinearPCMIsNonInterleaved: false,
                 AVLinearPCMIsBigEndianKey: false,
             ])
-            reader.add(output)
-            #expect(reader.startReading())
             var peak: Float = 0
-            while let buffer = output.copyNextSampleBuffer() {
-                if let rms = AudioLevel.rms(of: buffer) { peak = max(peak, rms) }
+            var coveredUntil = interval.start
+            let tick = CMTime(value: 1, timescale: 48_000)
+            try TestMedia.readSamples(of: asset, from: output, in: interval) { buffer, _ in
+                let start = buffer.presentationTimeStamp
+                try #require(start.isNumeric && start <= coveredUntil + tick)
+                coveredUntil = max(coveredUntil, start + CMTime(value: Int64(buffer.numSamples), timescale: 48_000))
+                let rms = try #require(AudioLevel.rms(of: buffer))
+                try #require(rms.isFinite)
+                peak = max(peak, rms)
             }
+            try #require(coveredUntil >= interval.end - tick)
             return peak
         }
-        let systemMutedWindow = try await peakRMS(of: audioTracks[0], in: 1.2...1.8)
-        let micUnmutedWindow = try await peakRMS(of: audioTracks[1], in: 0.1...0.8)
-        let micMutedWindow = try await peakRMS(of: audioTracks[1], in: 1.2...1.8)
+        let systemMutedWindow = try peakRMS(of: audioTracks[0], in: 1.2...1.8)
+        let micUnmutedWindow = try peakRMS(of: audioTracks[1], in: 0.1...0.8)
+        let micMutedWindow = try peakRMS(of: audioTracks[1], in: 1.2...1.8)
         #expect(systemMutedWindow > 0.01)
         #expect(micUnmutedWindow > 0.01)
         #expect(micMutedWindow < 0.001)

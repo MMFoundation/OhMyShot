@@ -26,27 +26,12 @@ struct AnnotationBackdropTests {
         return context.makeImage()!
     }
 
-    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) {
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let context = CGContext(
-            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-        return (bytes[0], bytes[1], bytes[2], bytes[3])
-    }
-
     /// The most opaque pixel of the picture's outermost ring.
     private func outerRingAlpha(_ image: CGImage) -> UInt8 {
-        let width = image.width, height = image.height
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let context = CGContext(
-            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = Pixels(image)
+        let width = pixels.width, height = pixels.height
         let ring = (0..<width).flatMap { [($0, 0), ($0, height - 1)] } + (0..<height).flatMap { [(0, $0), (width - 1, $0)] }
-        return ring.map { bytes[($0.1 * width + $0.0) * 4 + 3] }.max() ?? 0
+        return UInt8(ring.lazy.map { pixels[$0.0, $0.1].a }.max() ?? 0)
     }
 
     private let opaqueEdge = EdgeAnalysis(opaque: true, edgeColor: nil, content: nil)
@@ -217,15 +202,20 @@ struct AnnotationBackdropTests {
     }
 
     @Test func aSliderDragIsOneUndoStep() {
-        let session = AnnotationSession(image: page(width: 40, height: 40, content: nil), scale: 1)
+        let scratch = ScratchDefaults()
+        let session = AnnotationSession(image: page(width: 40, height: 40, content: nil), scale: 1, defaults: scratch.make())
         session.undoManager.groupsByEvent = false
-        session.undoManager.beginUndoGrouping()
-        session.beginLiveChange()
-        for step in 1...5 {
-            session.changeBackdrop("Padding") { $0.padding = CGFloat(step) / 50 }
+        var histories = 0
+        session.observe { event in if event == .history { histories += 1 } }
+        step(session) {
+            session.beginLiveChange()
+            for value in 1...5 {
+                session.changeBackdrop("Padding") { $0.padding = CGFloat(value) / 50 }
+                #expect(histories == 0)
+            }
+            session.endLiveChange(actionName: "Padding")
         }
-        session.endLiveChange(actionName: "Padding")
-        session.undoManager.endUndoGrouping()
+        #expect(histories == 1)
         #expect(session.document.backdrop?.padding == 0.1)
         #expect(session.undoManager.undoActionName == "Padding")
         session.undo()

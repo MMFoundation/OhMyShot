@@ -7,14 +7,32 @@ architecture=arm64
 project=OhMyShot
 build="$PWD/build/Build"
 builder=Scripts/build.sh
-if [[ "${1:-}" == --intel ]]; then
-    shift
-    architecture=x86_64
-    project=OhMyShotIntel
-    build="$PWD/build/Intel/Build"
-    builder=Scripts/build-intel.sh
-fi
-if [[ "${1:-}" != --no-build ]]; then "$builder" Debug; fi
+check=Scripts/tests/CaptureDeliveryChecks.swift
+buildFirst=true
+for option in "$@"; do
+    case "$option" in
+        --intel)
+            architecture=x86_64
+            project=OhMyShotIntel
+            build="$PWD/build/Intel/Build"
+            builder=Scripts/build-intel.sh
+            ;;
+        --recording) check=Scripts/tests/RecordingCoordinatorChecks.swift ;;
+        --files) check=Scripts/tests/ScreenshotFilesChecks.swift ;;
+        --pdf-reading) check=Scripts/tests/PDFReadingChecks.swift ;;
+        --upload) check=Scripts/tests/UploadCoordinatorChecks.swift ;;
+        --debug-capture) check=Scripts/tests/DebugCaptureChecks.swift ;;
+        --debug-overlay) check=Scripts/tests/DebugOverlayChecks.swift ;;
+        --debug-tools) check=Scripts/tests/DebugToolsChecks.swift ;;
+        --debug-scrolling) check=Scripts/tests/DebugScrollingChecks.swift ;;
+        --text) check=Scripts/tests/TextCaptureChecks.swift ;;
+        --capture-routing) check=Scripts/tests/CaptureRoutingChecks.swift ;;
+        --capture-settings) check=Scripts/tests/CaptureSettingsChecks.swift ;;
+        --no-build) buildFirst=false ;;
+        *) echo "Usage: $0 [--intel] [--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings] [--no-build]" >&2; exit 2 ;;
+    esac
+done
+if "$buildFirst"; then "$builder" Debug; fi
 
 products="$build/Products/Debug"
 objects="$build/Intermediates.noindex/$project.build/Debug/OhMyShot.build/Objects-normal/$architecture"
@@ -31,8 +49,9 @@ done
 xcrun swiftc -parse-as-library -target "$architecture-apple-macos15.0" -I "$products" -F "$products" \
     -F "$products/PackageFrameworks" "${libraries[@]}" -Xlinker -rpath -Xlinker "$embedded" \
     -Xlinker -rpath -Xlinker "$products" -Xlinker -filelist -Xlinker "$work/objects" \
-    Scripts/tests/CaptureDeliveryChecks.swift -o "$work/check"
+    "$check" -o "$work/check"
 for bundle in "$products"/OhMyShotKit_*.bundle "$products"/OhMyShotRuntime_*.bundle "$products"/KeyboardShortcuts_*.bundle; do
     ln -s "$bundle" "$work/"
 done
-"$work/check"
+mkdir "$work/home"
+HOME="$work/home" CFFIXED_USER_HOME="$work/home" "$work/check"

@@ -1,21 +1,12 @@
 #if DEBUG
-import AppIntents
 import AppKit
-import AVFoundation
-import CoreMedia
 import CoreGraphics
 import Foundation
-import ImageIO
 import OMSAnnotate
 import OMSCapture
 import OMSCore
-import OMSOCR
-import OMSRecording
-import OMSStudio
 import OMSUI
 import OSLog
-import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 /// Endpoints for pins, Measure, Pick Color, and Draw on Screen.
 extension DebugHooks {
@@ -108,20 +99,14 @@ extension DebugHooks {
         case "color-card":
             // The color card behind the desktop picture, captured alone, nothing shown: hex=RRGGBB (default
             // 3366FF), against=RRGGBB for the contrast, mode=light|dark. Writes color-card-<mode>.png.
-            let value = { (name: String) in Self.parameter(name, in: url) }
-            let mode = value("mode") ?? "light"
-            NSApp.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-            // p3=r,g,b (0...1) for a Display P3 color, which a hex cannot name.
-            let p3 = value("p3")?.split(separator: ",").compactMap { Double($0) }
-            let color = p3.flatMap { $0.count == 3 ? CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, components: $0.map { CGFloat($0) } + [1]) : nil }
-                .flatMap(ScreenColor.init) ?? PinColor.parse("#" + (value("hex") ?? "3366FF")).flatMap { ScreenColor($0.original) }
-            let other = value("against").flatMap { PinColor.parse("#" + $0) }.flatMap { ScreenColor($0.original) }
-            guard let color, let window = colorPicker.debugHiddenCard(color, against: other) else { return true }
-            let name = value("name") ?? "color-card-\(mode)"
+            guard let card = Self.colorCard(in: url) else {
+                Log.app.error("debug.color-card invalid color")
+                return true
+            }
+            let window = ColorCardHUD.debugHiddenWindow(card.color, against: card.against, format: settings.colorFormat, dark: card.dark)
             Task {
-                await captureHiddenWindow(window, name: name)
-                colorPicker.debugDismissCard()
-                NSApp.appearance = nil
+                defer { window.orderOut(nil) }
+                await captureHiddenWindow(window, name: card.name)
             }
         case "pin-read":
             // Reads the drawn page's text with Live Text in a pin behind the desktop picture, nothing shown or
@@ -165,6 +150,26 @@ extension DebugHooks {
         return true
     }
 
+    static func colorCard(in url: URL) -> (color: ScreenColor, against: ScreenColor?, dark: Bool, name: String)? {
+        func value(_ key: String) -> String? { parameter(key, in: url) }
+        let color: ScreenColor?
+        if hasParameter("p3", in: url) {
+            // A Display P3 color outside sRGB needs three channels instead of hex.
+            let parts = (value("p3") ?? "").split(separator: ",", omittingEmptySubsequences: false)
+            let channels = parts.compactMap { Double($0) }
+            guard parts.count == 3, channels.count == 3, channels.allSatisfy({ (0...1).contains($0) }),
+                  let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+            color = CGColor(colorSpace: space, components: channels.map { CGFloat($0) } + [1]).flatMap(ScreenColor.init)
+        } else {
+            let hex = hasParameter("hex", in: url) ? value("hex") ?? "" : "3366FF"
+            color = PinColor.parse("#" + hex)?.screenColor
+        }
+        let other = value("against").flatMap { PinColor.parse("#" + $0)?.screenColor }
+        guard let color, other != nil || !hasParameter("against", in: url) else { return nil }
+        let dark = value("mode") == "dark"
+        return (color, other, dark, value("name") ?? "color-card-\(dark ? "dark" : "light")")
+    }
+
     /// Opens a pin of `content` behind the desktop picture, captures its window alone as the window server
     /// draws it, and closes it.
     func renderPin(_ content: PinController.Content, name: String, zoom: CGFloat, dark: Bool, controls: Bool, selectAll: Bool, selectPart: Bool = false) async {
@@ -181,13 +186,14 @@ extension DebugHooks {
     /// Measure over the drawn tools screen: a reading inside the button, then a box around the square.
     func runMeasureDemo(drawsBox: Bool = true) async {
         guard let display = injectToolsDemoFrames() else { return }
-        measurer.measure(copiesToClipboard: false)
-        await waitForOverlayFrames()
+        measurer.measure(copiesToClipboard: false, options: checkOptions)
+        guard await waitForOverlayFrames(), let session = overlay.debugSessionID else { return }
         let button = DebugToolsDemo.button
         overlay.simulatePointer(DebugToolsDemo.global(CGPoint(x: button.midX, y: button.midY), on: display))
         // The ruler copies the frame's pixels off the main thread first.
         for _ in 0..<40 where overlay.debugMeasurement == nil {
             try? await Task.sleep(for: .milliseconds(25))
+            guard overlay.debugSessionID == session, !Task.isCancelled else { return }
         }
         let hover = overlay.debugMeasurement ?? "none"
         // box=0 leaves the lines for a snapshot.
@@ -203,7 +209,7 @@ extension DebugHooks {
     func openColorDemo(at target: CGRect) async {
         guard let display = injectToolsDemoFrames() else { return }
         colorPicker.pickColor(copiesToClipboard: false)
-        await waitForOverlayFrames()
+        guard await waitForOverlayFrames() else { return }
         overlay.simulatePointer(DebugToolsDemo.global(CGPoint(x: target.midX, y: target.midY), on: display))
         Log.app.notice("debug.color-demo crosshair at \(NSStringFromRect(target), privacy: .public) on display \(display.id, privacy: .public)")
     }
