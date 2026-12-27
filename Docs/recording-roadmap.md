@@ -80,6 +80,24 @@ The regular app does not bundle or activate a camera driver. See [Virtual camera
 for the optional signed build and acceptance checks. The [performance measurements](perf.md) for
 ordinary recording do not establish the cost of Live Production.
 
+## End-to-end checks on Apple silicon
+
+On macOS 27.4, a test process captured one generated AppKit window with ScreenCaptureKit and combined
+it with a still image. The filter was checked against the child process, window ID and unique test title.
+All 129 frames of the 640 × 360, 24 fps MOV decoded. No private-preview color appeared in the 25 frames
+before the cut. The dissolve produced 22 distinct intermediate levels. All 30 frames after source loss
+showed a placeholder with no retained window pixels. This test covered one window and a still image on
+one Mac. It bypassed the general source picker.
+
+A local RTMP receiver decoded simultaneous video and stereo audio. Interrupting its connection left
+a playable movie. Separate tests limited the writer process's file size to trigger a real write failure
+without filling a disk. The stream encoder continued to produce decodable media. Under sustained load the
+bounded queues can discard frames. Look at the drop counters during rehearsal.
+
+The system TLS client established encrypted connections to the YouTube and Twitch presets without
+sending application data. This only checks transport. Neither service received a stream key or media,
+and authenticated end-to-end broadcasts remain unverified.
+
 ## Reproduce the offline checks
 
 Run these from the repository root. The application check uses a temporary home, generated images and
