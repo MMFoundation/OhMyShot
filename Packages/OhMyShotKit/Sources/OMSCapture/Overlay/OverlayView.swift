@@ -46,8 +46,8 @@ final class OverlayView: NSView {
     /// The least time between two reads of an app as the pointer moves.
     static let elementReadSpacing = Duration.milliseconds(30)
     /// How long a still pointer goes on being read after an app was asked for its parts, and how often: it puts them
-    /// together a few at a time.
-    static let elementArrival = Duration.seconds(2)
+    /// together a few at a time. Tests on a busy Mac wait longer.
+    var elementArrival = Duration.seconds(2)
     static let elementArrivalSpacing = Duration.milliseconds(100)
     /// Every display, for turning points between AppKit's space and the one Accessibility uses.
     var displayLayout = DisplayLayout(displays: [])
@@ -973,7 +973,7 @@ final class OverlayView: NSView {
                 }.value
                 guard !Task.isCancelled else { return }
                 self?.snap(to: chain, of: next.window)
-                if asked { arriving = .now + Self.elementArrival }
+                if asked { arriving = .now + (self?.elementArrival ?? .zero) }
                 if let end = arriving, .now >= end { arriving = nil }
                 try? await Task.sleep(for: arriving == nil ? Self.elementReadSpacing : Self.elementArrivalSpacing)
                 guard !Task.isCancelled else { return }
