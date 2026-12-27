@@ -90,6 +90,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
     @Test func aStillPointerPicksAPartThatArrivesOnceItsAppWasAsked() async throws {
         let session = try begin()
         defer { session.controller.cancel() }
+        session.view.elementArrival = .seconds(30)
         let asked = Mutex(false), reads = Mutex(0), chain = [button, sidebar]
         session.view.askForElements = { _ in asked.withLock { let first = !$0; $0 = true; return first } }
         session.view.readElements = { _, _, _, _ in reads.withLock { $0 += 1; return $0 > 2 ? chain : [] } }
