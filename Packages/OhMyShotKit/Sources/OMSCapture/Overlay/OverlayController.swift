@@ -255,6 +255,9 @@ public final class OverlayController {
     /// While an area is chosen, the window or part of one under the pointer is highlighted, and a click takes it
     /// (Settings › Capture › Selecting); a drag chooses freely as ever.
     public var snapsToElements = false
+    /// Asks apps for their parts, and puts each back as the session ends; tests put in their own.
+    var partSharing = PartSharing.shared
+    private var partSession: PartSharing.Session?
     /// Finds the QR codes and barcodes in a selection that stays on a frozen screen (in-place annotation, All-In-One's
     /// frame), for chips over them; set once by whoever has a decoder.
     public var codes: CodeFinder?
@@ -744,6 +747,7 @@ public final class OverlayController {
                 snapsToElements: snapsAreas
             )
             entry.view.displayLayout = layout
+            entry.view.askForElements = partAsker()
             if !handoff.isEmpty { showPreservedTransientWindows(on: entry.view) }
         }
         startSessionFrameLoading(
@@ -975,6 +979,7 @@ public final class OverlayController {
                 snapsToElements: snapsAreas
             )
             entry.view.displayLayout = layout
+            entry.view.askForElements = partAsker()
         }
     }
 
@@ -1174,6 +1179,14 @@ public final class OverlayController {
         case .record: String(localized: "Drag over an area to record it, click to record the whole screen, or press Space to choose a window.", bundle: .module)
         case .scroll: String(localized: "Drag over the part that scrolls, or press Space to choose a window.", bundle: .module)
         }
+    }
+
+    /// Asks an app for its parts as this session's.
+    private func partAsker() -> @Sendable (pid_t) -> Bool {
+        guard snapsAreas else { return { _ in false } }
+        let session = partSession ?? PartSharing.Session()
+        partSession = session
+        return { [partSharing] in partSharing.ask($0, for: session) }
     }
 
     /// Whether this session's areas snap to what is under the pointer. A shape or size held to leaves nothing to snap to.
@@ -2506,7 +2519,6 @@ public final class OverlayController {
     func end(_ outcome: Outcome, scrollingWindowID: CGWindowID? = nil) {
         guard isActive else { return }
         options.startup?.mark(.cancelled)
-        let snapped = snapsAreas
         // Pictures still being taken of windows to mark up are let go: marking up never began.
         annotatedWindowPictures?.cancel()
         annotatedWindowPictures = nil
@@ -2520,7 +2532,10 @@ public final class OverlayController {
         let completion = self.completion
         let endedSession = session
         self.completion = nil
-        if snapped, AppText.isAllowed { Task.detached { PartSharing.restore() } }
+        if let partSession {
+            self.partSession = nil
+            Task.detached { [partSharing] in partSharing.restore(partSession) }
+        }
         onDidEnd?()
         completion?(outcome, scrollingWindowID)
         if session == endedSession { clearEndedSessionData() }
@@ -3577,6 +3592,11 @@ extension OverlayController: OverlayViewDelegate {
         selection.drag(to: drag.point, modifiers: selectionModifiers(modifiers), snapping: dragSnap)
         commitRegionDragIfNeeded()
         showSelection()
+    }
+
+    /// Told to every display: keys and moves go to the key panel, wherever the pointer is.
+    func overlayView(_ view: OverlayView, didSeeShiftHeld held: Bool) {
+        for entry in entries.values { entry.view.holdShift(held) }
     }
 
     func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {

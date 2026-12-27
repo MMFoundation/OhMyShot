@@ -66,8 +66,8 @@ final class OverlayView: NSView {
         ElementChain.elements(at: point, window: window, pid: pid, layout: layout)
     }
     /// Asks an app that shares its parts only on request for them (`PartSharing`), off the main thread; true when it was
-    /// asked just now. Tests put in their own.
-    var askForElements: @Sendable (pid_t) -> Bool = { PartSharing.ask($0) }
+    /// asked just now. Set by the controller for each session; tests put in their own.
+    var askForElements: @Sendable (pid_t) -> Bool = { _ in false }
     /// Whether Accessibility lets OhMyShot read other apps' windows; tests say.
     var canReadElements: () -> Bool = { AppText.isAllowed }
     /// The part of the hovered window the wheel has gone into; nil at the window itself.
@@ -956,7 +956,7 @@ final class OverlayView: NSView {
     private func followElements() {
         guard let request = elementRequest, canReadElements() else { return }
         if steppedElements {
-            if (pickedElement ?? elementChain.first)?.frame.contains(request.point) == true { return }
+            if (pickedElement?.frame ?? request.window.frame).contains(request.point) { return }
             steppedElements = false
         }
         guard elementLookup == nil else { return }
@@ -1134,6 +1134,7 @@ final class OverlayView: NSView {
     override func mouseMoved(with event: NSEvent) {
         if purpose == .text, !showsHand { NSCursor.crosshair.set() }
         guard !isSimulated, !isAnnotating, !isKeyboardFraming else { return }
+        delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
         delegate?.overlayView(self, didMovePointerTo: global(convert(event.locationInWindow, from: nil)))
     }
 
@@ -1141,6 +1142,7 @@ final class OverlayView: NSView {
         // Cursor rects only work in the key panel; on other displays the crosshair is set here.
         if purpose == .text { NSCursor.crosshair.set() }
         guard !isSimulated, !isAnnotating, !isKeyboardFraming else { return }
+        delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
         delegate?.overlayView(self, didMovePointerTo: global(convert(event.locationInWindow, from: nil)))
     }
 
@@ -1290,10 +1292,16 @@ final class OverlayView: NSView {
         }
     }
 
+    /// Shift is about to choose windows in All-In-One: the highlight goes out to the whole window, and back.
+    func holdShift(_ held: Bool) {
+        guard held != shiftHeld else { return }
+        shiftHeld = held
+        if isAllInOne, pickedElement != nil { withoutAnimation { updateSelectionLayers() } }
+    }
+
     override func flagsChanged(with event: NSEvent) {
         guard !isAnnotating, !isKeyboardFraming else { return }
-        shiftHeld = event.modifierFlags.contains(.shift)
-        if isAllInOne, pickedElement != nil { withoutAnimation { updateSelectionLayers() } }
+        delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
         delegate?.overlayView(self, didChangeModifiers: event.modifierFlags)
     }
 

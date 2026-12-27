@@ -342,6 +342,75 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(session.view.snappedElement == button)
     }
 
+    /// Apps as `PartSharing` finds them: what each has on, by attribute, nil where one doesn't answer.
+    private final class Apps: Sendable {
+        let on = Mutex<[String: Bool?]>(["parts": false])
+        var sharing: PartSharing {
+            PartSharing(access: .init(
+                isAllowed: { true }, attributes: { _ in ["parts"] },
+                isOn: { attribute, _ in self.on.withLock { $0[attribute] ?? nil } },
+                set: { attribute, isOn, _ in self.on.withLock { $0[attribute] = isOn } }
+            ))
+        }
+        var isSharing: Bool? { on.withLock { $0["parts"] ?? nil } }
+    }
+
+    @Test func anAppAskedForItsPartsIsPutBackAndNotAskedForAnOverlayThatIsGone() {
+        let apps = Apps(), sharing = apps.sharing, session = PartSharing.Session()
+        #expect(sharing.ask(42, for: session) && apps.isSharing == true)
+        #expect(!sharing.ask(42, for: session))
+        sharing.restore(session)
+        #expect(apps.isSharing == false)
+        #expect(!sharing.ask(42, for: session) && apps.isSharing == false)
+    }
+
+    @Test func anAppTheNextOverlayUsesIsPutBackWithThatOne() {
+        let apps = Apps(), sharing = apps.sharing, first = PartSharing.Session(), next = PartSharing.Session()
+        #expect(sharing.ask(42, for: first))
+        #expect(!sharing.ask(42, for: next))
+        sharing.restore(first)
+        #expect(apps.isSharing == true)
+        sharing.restore(next)
+        #expect(apps.isSharing == false)
+    }
+
+    @Test(arguments: [true, nil])
+    func anAppThatSharesAlreadyOrGivesNoAnswerIsLeftAsItIs(state: Bool?) {
+        let apps = Apps(), sharing = apps.sharing, session = PartSharing.Session()
+        apps.on.withLock { $0["parts"] = .some(state) }
+        #expect(!sharing.ask(42, for: session) && apps.isSharing == state)
+        sharing.restore(session)
+        #expect(apps.isSharing == state)
+    }
+
+    @Test func endingAnotherWayThanItBeganPutsAppsBack() async throws {
+        let apps = Apps(), controller = try makeController()
+        controller.freezesScreen = false
+        controller.snapsToElements = true
+        controller.partSharing = apps.sharing
+        controller.begin(purpose: .screenshot, options: .init(allInOne: .init())) { _ in }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        #expect(view.askForElements(42) && apps.isSharing == true)
+        // As All-In-One does for Pick Color and Measure, which snap to nothing.
+        controller.snapsToElements = false
+        controller.cancel()
+        try await waitUntil(2000, interval: .milliseconds(5)) { apps.isSharing == false }
+        #expect(apps.isSharing == false)
+    }
+
+    @Test func shiftReachesEveryDisplayInAllInOne() async throws {
+        let session = try begin(allInOne: true)
+        defer { session.controller.cancel() }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        // The key panel hears it, whichever display it is on.
+        let other = try #require(session.controller.overlayView(for: Self.displayB.id))
+        session.controller.overlayView(other, didSeeShiftHeld: true)
+        #expect(session.view.snappedElement == nil)
+        session.controller.overlayView(other, didSeeShiftHeld: false)
+        #expect(session.view.snappedElement == button)
+    }
+
     @Test func appsBuiltOnChromiumAreToldByTheirHelpers() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "PartSharing-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -465,6 +534,11 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(session.view.snappedElement == sidebar)
         session.view.scrollWheel(with: try notch(out))
         #expect(session.view.snappedElement == nil)
+        // Out at the window, a move anywhere in it keeps the window.
+        hover(session, at: CGPoint(x: 100_550, y: 450))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(session.view.snappedElement == nil)
+        hover(session)
         for _ in 0..<3 { session.view.scrollWheel(with: try notch(-out)) }
         #expect(session.view.snappedElement == label)
         // A move within the part chosen keeps it.
