@@ -421,7 +421,10 @@ and [the OCR notes](ocr.md). Run
 private pasteboard and a temporary history directory.
 
 On Apple silicon, run `Scripts/test-pin-annotation.sh` to check the Annotate menu on clipboard,
-file and capture pins, plus opening a shared picture. It uses Release optimizations and a temporary
+file and capture pins, plus opening a shared picture. It also runs the Annotate from Clipboard
+shortcut handler directly with PNG data, a second picture as TIFF and a file URL. The check keeps
+the editor open past the crash interval reported in [#165](https://github.com/MMFoundation/OhMyShot/issues/165)
+and verifies the picture and scale. It uses Release optimizations, a private pasteboard and a temporary
 home for each case. Pass `--no-build` to reuse a current local Release build.
 
 The package tests were tried on GitHub's
