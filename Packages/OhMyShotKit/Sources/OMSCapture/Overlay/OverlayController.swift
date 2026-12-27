@@ -381,6 +381,112 @@ public final class OverlayController {
     var pressedWindow: HoveredWindow?
     /// The part of that window the press was on, where areas snap to parts.
     private var pressedElement: CGRect?
+    /// What was highlighted when an adjustment key went down, and the size pulled out of it.
+    private struct Adjustment {
+        enum Sides { case all, pair, one }
+
+        /// The way the pointer set off, which stays the way until the keys change: the axis, and the side it takes hold of.
+        private struct Pull {
+            let isHorizontal: Bool
+            /// The right or the top side, whose way out is up the axis.
+            let isUpper: Bool
+        }
+
+        /// How far the pointer goes before it has set off in a direction, in points.
+        static let slop: CGFloat = 3
+        /// The least a side is brought in to, as small as the parts of a window go.
+        static let smallest: CGFloat = 8
+
+        let window: HoveredWindow
+        private(set) var rect: CGRect
+        /// The pointer has set off with a key or the hand holding it, so the highlight stays once that is let go.
+        private(set) var isKept = false
+        /// The keys held since the last were let go have changed the size.
+        var changed = false
+        private var start: CGPoint
+        private var startRect: CGRect
+        private var pull: Pull?
+
+        init(window: HoveredWindow, rect: CGRect, at point: CGPoint) {
+            self.window = window
+            self.rect = rect
+            start = point
+            startRect = rect
+        }
+
+        /// The keys held changed with the pointer at `point`: the next move sets off anew, from the size there is.
+        mutating func grip(at point: CGPoint) {
+            start = point
+            startRect = rect
+            pull = nil
+        }
+
+        /// Moves `sides` with the pointer, one point for one: out the way it set off, and in as it comes back, past
+        /// where it began too.
+        mutating func drag(to point: CGPoint, moving sides: Sides) {
+            let moved = CGVector(dx: point.x - start.x, dy: point.y - start.y)
+            if pull == nil, hypot(moved.dx, moved.dy) > Self.slop { pull = setOff(moved) }
+            guard let pull else { return }
+            isKept = true
+            let along = (pull.isHorizontal ? moved.dx : moved.dy) * (pull.isUpper ? 1 : -1)
+            let size = pull.isHorizontal ? startRect.width : startRect.height
+            let room: CGFloat = switch sides {
+            case .all: (min(startRect.width, startRect.height) - Self.smallest) / 2
+            case .pair: (size - Self.smallest) / 2
+            case .one: size - Self.smallest
+            }
+            let out = max(along.rounded(), min(0, -room))
+            var next = startRect
+            switch sides {
+            case .all: next = next.insetBy(dx: -out, dy: -out)
+            case .pair: next = next.insetBy(dx: pull.isHorizontal ? -out : 0, dy: pull.isHorizontal ? 0 : -out)
+            case .one where pull.isHorizontal:
+                next.size.width += out
+                if !pull.isUpper { next.origin.x -= out }
+            case .one:
+                next.size.height += out
+                if !pull.isUpper { next.origin.y -= out }
+            }
+            next = next.intersection(window.display.frame)
+            if next != rect { changed = true }
+            rect = next
+        }
+
+        /// Carries the whole of it with the pointer, no further than the display's edges. What is highlighted still is
+        /// picked up once the pointer has set off, so a tap of Space moves nothing.
+        mutating func carry(to point: CGPoint) {
+            guard isKept || hypot(point.x - start.x, point.y - start.y) > Self.slop else { return }
+            let bounds = window.display.frame
+            let next = CGRect(
+                x: min(max(startRect.minX + (point.x - start.x).rounded(), bounds.minX), bounds.maxX - startRect.width),
+                y: min(max(startRect.minY + (point.y - start.y).rounded(), bounds.minY), bounds.maxY - startRect.height),
+                width: startRect.width, height: startRect.height
+            )
+            isKept = true
+            if next != rect { changed = true }
+            rect = next
+        }
+
+        /// Beyond a side, the pointer takes hold of that one, to bring it in or out; anywhere else, of the one it goes toward.
+        private func setOff(_ moved: CGVector) -> Pull {
+            let isHorizontal = abs(moved.dx) >= abs(moved.dy)
+            let at = isHorizontal ? start.x : start.y
+            let low = isHorizontal ? startRect.minX : startRect.minY, high = isHorizontal ? startRect.maxX : startRect.maxY
+            return Pull(isHorizontal: isHorizontal, isUpper: at >= high || (at > low && (isHorizontal ? moved.dx : moved.dy) > 0))
+        }
+    }
+    private static let modifierKeys: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+    private static let adjustmentKeys: NSEvent.ModifierFlags = [.shift, .option, .command]
+    private var adjustment: Adjustment?
+    /// The hand that carries it: Space is held, and the mouse button with it.
+    private var hand = (space: false, button: false)
+    /// Space took hold of the highlight and has done nothing with it: let go now, it chooses a window.
+    private var spaceIsTap = false
+    private var cursorIsHand = false
+    private var isCarrying: Bool { hand.space || hand.button }
+    /// The press took a highlight whose size the keys held changed, so on its release they say nothing more.
+    private var pressedAdjusted = false
+    private var heldModifiers: NSEvent.ModifierFlags = []
     /// Windows selected with Shift while All-In-One stays in its live, area-mode hover picker.
     var allInOneSelectedWindows: [WindowTarget] = []
     /// The selected windows carried through All-In-One's frozen setup bar, until its final action is chosen.
@@ -911,6 +1017,11 @@ public final class OverlayController {
         hoverCatalogRequested = false
         hoverCatalogRequestID = UUID()
         hovered = nil
+        hand = (false, false)
+        spaceIsTap = false
+        cursorIsHand = false
+        adjustment = nil
+        heldModifiers = NSEvent.modifierFlags.intersection(Self.modifierKeys)
         pressedWindow = nil
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
@@ -1119,6 +1230,13 @@ public final class OverlayController {
 
     private func updateCursorVisibility(at point: CGPoint) {
         cursorVisibility.update(overControls: wantsSystemCursor(at: point))
+        if isCarrying {
+            (hand.button ? NSCursor.closedHand : NSCursor.openHand).set()
+        } else if cursorIsHand {
+            (purpose == .text ? NSCursor.crosshair : NSCursor.arrow).set()
+            cursorVisibility.update(overControls: wantsSystemCursor(at: point))
+        }
+        cursorIsHand = isCarrying
     }
 
     /// Ends in-place annotation: the overlay goes away and the previous app gets the keyboard back.
@@ -3120,10 +3238,87 @@ extension OverlayController {
 
     /// Highlights the window under `point`, while windows are highlighted, on the display under it.
     private func updateHover(at point: CGPoint) {
+        if adjustment != nil {
+            if canHighlightWindows { return adjust(to: point) }
+            endAdjustment()
+        }
         hovered = highlightsWindows(at: point)
             ? currentLayout.display(at: point).flatMap { Self.hoveredWindow(at: point, in: hoverWindows, on: $0, hits: pointerHitsWindow) }
             : nil
         showHover()
+    }
+
+    /// Shift, Option, or Command pressed alone holds what is highlighted, to change its size as the pointer moves: every
+    /// side with Shift, two opposite ones with Option, one with Command. Once changed it stays with the keys let go,
+    /// each key pressed again going on from there, until a click takes it or Escape goes back to what is under the
+    /// pointer. The keys of the shortcut that opened the overlay are no press of their own. All-In-One's Shift chooses
+    /// several windows instead.
+    private func changeAdjustment(with modifiers: NSEvent.ModifierFlags) {
+        let held = modifiers.intersection(Self.modifierKeys)
+        let before = heldModifiers
+        heldModifiers = held
+        let point = pointer ?? NSEvent.mouseLocation
+        if adjustment != nil {
+            if before.isEmpty { adjustment?.changed = false }
+            adjustment?.grip(at: point)
+            if !held.isEmpty { spaceIsTap = false }
+            return releaseUnchanged(at: point)
+        }
+        guard before.isEmpty, !held.isEmpty, held.isSubset(of: Self.adjustmentKeys), holdHighlight(at: point) else { return }
+        updateHover(at: point)
+    }
+
+    /// Holds what is highlighted, to change its size or carry it; false where areas don't snap or nothing is.
+    private func holdHighlight(at point: CGPoint) -> Bool {
+        guard snapsAreas, !isAllInOne, canHighlightWindows, let hovered, let view = entries[hovered.display.id]?.view else { return false }
+        adjustment = Adjustment(window: hovered, rect: view.snappedElement?.frame ?? hovered.area, at: point)
+        return true
+    }
+
+    /// Follows the pointer again once neither a key nor the hand holds a highlight that was left as it was.
+    private func releaseUnchanged(at point: CGPoint) {
+        guard let adjustment, !adjustment.isKept, !isCarrying, heldModifiers.isDisjoint(with: Self.adjustmentKeys) else { return }
+        endAdjustment()
+        updateHover(at: point)
+    }
+
+    /// Takes hold of what is held with Space or lets go of it, the pointer a hand meanwhile. Pressed with Space down, the
+    /// mouse button goes on carrying it after Space is let go.
+    private func setHand(space: Bool, button: Bool) {
+        guard adjustment != nil, hand != (space, button) else { return }
+        let wasCarrying = isCarrying, point = pointer ?? NSEvent.mouseLocation
+        hand = (space, button)
+        if isCarrying != wasCarrying { adjustment?.grip(at: point) }
+        for entry in entries.values {
+            entry.view.showsHand = isCarrying
+            entry.view.movePointer(to: point)
+        }
+        updateCursorVisibility(at: point)
+    }
+
+    /// Draws what is held, carried with the hand or its sides moved with the pointer while a key is.
+    private func adjust(to point: CGPoint) {
+        if isCarrying {
+            adjustment?.carry(to: point)
+        } else if !heldModifiers.isDisjoint(with: Self.adjustmentKeys) {
+            adjustment?.drag(to: point, moving: heldModifiers.contains(.shift) ? .all : heldModifiers.contains(.option) ? .pair : .one)
+        }
+        guard let adjustment else { return }
+        entries[adjustment.window.display.id]?.view.adjusted = adjustment.rect
+    }
+
+    /// Takes the highlight whose size was changed, as a click would; false when there is none.
+    func takeAdjusted() -> Bool {
+        guard drag == nil, let adjustment, adjustment.isKept else { return false }
+        takeSnapped(adjustment.rect, of: adjustment.window, modifiers: [])
+        return true
+    }
+
+    private func endAdjustment() {
+        spaceIsTap = false
+        setHand(space: false, button: false)
+        adjustment = nil
+        for entry in entries.values { entry.view.adjusted = nil }
     }
 
     /// Draws the window highlighted (during a press, the one pressed on while the press is a click) on its display alone.
@@ -3176,6 +3371,7 @@ extension OverlayController {
     func takeSnapped(_ element: CGRect?, of clicked: HoveredWindow, modifiers: NSEvent.ModifierFlags) {
         guard validateLiveTargets([clicked.window]) else { return }
         hovered = nil
+        endAdjustment()
         showHover()
         place(element?.intersection(clicked.display.frame) ?? clicked.area, startingOn: clicked.display)
         guard let rect = selection.rect, !selection.isTooSmall else { return }
@@ -3245,6 +3441,10 @@ extension OverlayController {
 
 extension OverlayController: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didPressAt point: CGPoint) {
+        if hand.space, adjustment != nil {
+            spaceIsTap = false
+            return setHand(space: true, button: true)
+        }
         beginSelection(on: view, at: point, usingKeyboard: false)
     }
 
@@ -3259,7 +3459,10 @@ extension OverlayController: OverlayViewDelegate {
     private func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
         Log.capture.notice("Selection began at \(NSStringFromPoint(point), privacy: .public) on display \(view.display.id, privacy: .public)")
         // A corner set from the keyboard is no click on what is highlighted.
-        if highlightsWindows(at: point), !usingKeyboard || isAllInOne {
+        let adjusted = usingKeyboard ? nil : adjustment?.rect
+        if let adjustment, adjusted != nil {
+            pressedWindow = adjustment.window
+        } else if highlightsWindows(at: point), !usingKeyboard || isAllInOne {
             if pointer == point, let hovered, hovered.display.id == view.display.id, hovered.area.contains(point) {
                 pressedWindow = hovered
             } else {
@@ -3268,7 +3471,9 @@ extension OverlayController: OverlayViewDelegate {
         } else {
             pressedWindow = nil
         }
-        pressedElement = pressedWindow.flatMap { view.pressElement(of: $0.window, at: point) }
+        pressedElement = adjusted ?? pressedWindow.flatMap { view.pressElement(of: $0.window, at: point) }
+        pressedAdjusted = adjusted != nil && adjustment?.changed == true
+        if usingKeyboard { endAdjustment() } else { adjustment = nil }
         startSelection(on: view.display)
         selection.begin(at: point, usingKeyboard: usingKeyboard)
         drag = Drag(point: point, top: point.y)
@@ -3280,6 +3485,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) {
+        if hand.button { return overlayView(view, didMovePointerTo: point) }
         guard var drag else { return }
         drag.modifiers = modifiers
         if drag.spaceHeld {
@@ -3299,6 +3505,7 @@ extension OverlayController: OverlayViewDelegate {
         guard isAllInOne || pressedWindow != nil, drag?.crossedSelectionThreshold == false, !selection.isTooSmall else { return }
         drag?.crossedSelectionThreshold = true
         pressedWindow = nil
+        endAdjustment()
         guard isAllInOne else { return showHover() }
         cancelStartupSnapshots()
         allInOneSelectedWindows = []
@@ -3320,6 +3527,10 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {
+        if hand.button {
+            setHand(space: hand.space, button: false)
+            return releaseUnchanged(at: pointer ?? NSEvent.mouseLocation)
+        }
         guard let drag, let display = dragDisplay else { return }
         self.drag = nil
         let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: selection)
@@ -3340,7 +3551,9 @@ extension OverlayController: OverlayViewDelegate {
                     return
                 }
                 // What the area snapped to is taken as a drag over it would be.
-                if pressedElement != nil || !isAllInOne { return takeSnapped(pressedElement, of: clicked, modifiers: modifiers) }
+                if pressedElement != nil || !isAllInOne {
+                    return takeSnapped(pressedElement, of: clicked, modifiers: pressedAdjusted ? modifiers.subtracting(Self.adjustmentKeys) : modifiers)
+                }
                 // A click on the window All-In-One highlights frames that window.
                 return frameWindow(clicked, modifiers: modifiers)
             }
@@ -3358,6 +3571,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {
+        if drag == nil { changeAdjustment(with: modifiers) } else { heldModifiers = modifiers.intersection(Self.modifierKeys) }
         guard let drag, !drag.spaceHeld else { return }
         self.drag?.modifiers = modifiers
         selection.drag(to: drag.point, modifiers: selectionModifiers(modifiers), snapping: dragSnap)
@@ -3619,6 +3833,11 @@ extension OverlayController: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) {
         if drag != nil {
             drag?.spaceHeld = true
+        } else if adjustment != nil {
+            if !isRepeat { setHand(space: true, button: hand.button) }
+        } else if !isRepeat, holdHighlight(at: pointer ?? NSEvent.mouseLocation) {
+            spaceIsTap = true
+            setHand(space: true, button: false)
         } else if !isRepeat {
             if isAllInOne, view.mode == .area {
                 setAllInOneSelection(areaOnly: !allInOneAreaOnly, purpose: allInOneMode, from: view)
@@ -3630,6 +3849,11 @@ extension OverlayController: OverlayViewDelegate {
 
     func overlayViewDidReleaseSpace(_ view: OverlayView) {
         drag?.spaceHeld = false
+        let isTap = spaceIsTap && adjustment?.isKept == false
+        setHand(space: false, button: hand.button)
+        spaceIsTap = false
+        releaseUnchanged(at: pointer ?? NSEvent.mouseLocation)
+        if isTap { overlayView(view, didSwitchTo: .window) }
     }
 
     func overlayViewDidRequestDisplayCapture(_ view: OverlayView) {
@@ -4053,6 +4277,11 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayViewDidCancel(_ view: OverlayView) {
+        // Out of the highlight whose size was changed first, back to what is under the pointer.
+        if drag == nil, adjustment != nil {
+            endAdjustment()
+            return updateHover(at: pointer ?? NSEvent.mouseLocation)
+        }
         Log.capture.notice("Overlay cancelled with Escape\(self.drag == nil ? "" : " during a drag", privacy: .public)")
         end(.cancelled)
     }

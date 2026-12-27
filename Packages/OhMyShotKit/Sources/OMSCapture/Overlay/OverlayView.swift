@@ -75,10 +75,17 @@ final class OverlayView: NSView {
         guard elementDepth > 0, elementDepth <= elementChain.count else { return nil }
         return elementChain[elementChain.count - elementDepth]
     }
+    /// What is highlighted at the size Shift, Option, or Command gave it, in its place; nil until one is held.
+    var adjusted: CGRect? {
+        didSet { if adjusted != oldValue { withoutAnimation { updateSelectionLayers() } } }
+    }
+    /// The pointer is a hand carrying the highlight, the system's own, so the crosshair and magnifier go.
+    var showsHand = false
     /// The part a click would take while an area is chosen; nil for the whole window, as with windows chosen with
     /// Shift, or about to be in All-In-One.
     var snappedElement: WindowElement? {
         guard mode == .area, highlightedWindow != nil, selectedWindows.isEmpty, !(isAllInOne && shiftHeld) else { return nil }
+        if let adjusted { return WindowElement(frame: adjusted, name: nil) }
         return pickedElement
     }
     /// The controller's selection, of which this display draws its part.
@@ -234,6 +241,8 @@ final class OverlayView: NSView {
         selectedWindows = []
         highlightedWindow = nil
         leaveElements()
+        adjusted = nil
+        showsHand = false
         self.snapsToElements = snapsToElements
         shiftHeld = false
         selection.reset()
@@ -937,7 +946,7 @@ final class OverlayView: NSView {
     /// The window, app, and point to read parts for now; nil when there is nothing to read.
     private var elementRequest: (window: WindowTarget, pid: pid_t, point: CGPoint)? {
         // OhMyShot's own windows are never asked: Accessibility would answer them off the main thread.
-        guard snapsToElements, followsElements, mode == .area, !isDraggingSelection, !isAnnotating,
+        guard snapsToElements, followsElements, adjusted == nil, mode == .area, !isDraggingSelection, !isAnnotating,
               let window = highlightedWindow?.window, let pid = window.pid, pid != getpid(), let pointer else { return nil }
         return (window, pid, global(pointer))
     }
@@ -1047,6 +1056,7 @@ final class OverlayView: NSView {
     /// don't: the bar would cover them, and the pointer would be nowhere to be seen.
     func wantsSystemCursor(at globalPoint: CGPoint) -> Bool {
         guard !isAnnotating else { return false }
+        if showsHand { return true }
         let point = local(globalPoint)
         if !toolbar.isHidden && toolbar.alphaValue > 0 && toolbar.frame.contains(point) { return true }
         if !selfTimerBar.isHidden && selfTimerBar.alphaValue > 0 && selfTimerBar.frame.contains(point) { return true }
@@ -1122,7 +1132,7 @@ final class OverlayView: NSView {
     // Pointer moves go to the controller, which passes them to every display: the key panel hears moves
     // over other displays too, and drawing them here left a stray magnifier at this display's edge.
     override func mouseMoved(with event: NSEvent) {
-        if purpose == .text { NSCursor.crosshair.set() }
+        if purpose == .text, !showsHand { NSCursor.crosshair.set() }
         guard !isSimulated, !isAnnotating, !isKeyboardFraming else { return }
         delegate?.overlayView(self, didMovePointerTo: global(convert(event.locationInWindow, from: nil)))
     }
