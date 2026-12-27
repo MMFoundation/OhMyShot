@@ -315,7 +315,9 @@ struct HistoryView: View {
             } label: {
                 Text(retentionLabel)
             }
-            .help(Text("How long captures stay in the history. Favorites stay until you take them out, unless History is off.", bundle: .module))
+            .help(model.settings.historyRetention == .forever
+                ? HistoryRetention.foreverNotice
+                : Text("How long captures stay in the history. Favorites stay until you take them out, unless History is off.", bundle: .module))
         }
         ToolbarItem(placement: .primaryAction) {
             // Every capture shown: under the Show filter or a search, only those.
@@ -354,9 +356,11 @@ struct HistoryView: View {
 
     private var retentionLabel: String {
         let retention = model.settings.historyRetention
-        return retention == .never
-            ? String(localized: "History Off", bundle: .module)
-            : String(localized: "Keep for \(retention.title)", bundle: .module)
+        return switch retention {
+        case .never: String(localized: "History Off", bundle: .module)
+        case .forever: String(localized: "Keep Forever", bundle: .module)
+        default: String(localized: "Keep for \(retention.title)", bundle: .module)
+        }
     }
 
     private var emptyState: some View {
@@ -455,9 +459,11 @@ struct HistoryView: View {
     }
 
     private var emptyHint: String {
-        let keep = model.settings.historyRetention == .never
-            ? String(localized: "History is off, so captures are removed when their card closes.", bundle: .module)
-            : String(localized: "Captures stay here for \(model.settings.historyRetention.duration).", bundle: .module)
+        let keep = switch model.settings.historyRetention {
+        case .never: String(localized: "History is off, so captures are removed when their card closes.", bundle: .module)
+        case .forever: String(localized: "Captures stay here until you delete them.", bundle: .module)
+        default: String(localized: "Captures stay here for \(model.settings.historyRetention.duration).", bundle: .module)
+        }
         let assigned = HotkeyCenter.assignedShortcut(for: CaptureShortcut.captureArea.name)
         return Sentences.joined(keep, Self.areaHint(for: assigned, hotKeys: SystemScreenshotKeys.readHotKeys()))
     }

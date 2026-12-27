@@ -232,6 +232,14 @@ Development 团队（免费的个人团队即可）。
 `www.ohmyshot.org` 获取附在 GitHub Releases 上未经修改的 EdDSA 签名 appcast（传输失败时自动回退直连 GitHub）。
 在你确认前绝不会下载或安装任何更新；Debug 版从不检查更新。发布、签名和公证的流程见 [Docs/release.md](Docs/release.md)。
 
+### 截图历史
+
+「设置 › 通用 › 保留截图」默认为「1 周」。选择「永久」后，截图和录屏会一直保留，直到你手动删除或缩短保留时间。
+「截图历史」窗口底部会显示磁盘占用。
+
+打开旧版 OhMyShot 前，请先退出应用并备份 `~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`。
+0.12.2 及更早版本会把「永久」当成「1 周」，启动时可能会永久删除超过一周的截图和录屏。
+
 <a id="optional-usage-data"></a>
 
 ### 可选的使用数据

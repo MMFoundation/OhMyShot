@@ -49,6 +49,8 @@ struct SettingsSearchTests {
         ("hotkey", .shortcuts, nil),
         ("retention", .general, "Keep captures"),
         ("retention ", .general, "Keep captures"),
+        ("forever", .general, "Keep captures"),
+        ("Keep Forever", .general, "Keep captures"),
         ("delay", .capture, "Self-Timer"),
         ("JPG", .screenshots, "Format"),
         ("HEIC", .screenshots, "Format"),

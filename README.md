@@ -272,6 +272,15 @@ Updates), fetching the EdDSA-signed appcast via `www.ohmyshot.org` (which stream
 unchanged, with a direct GitHub fallback on transport failure). Nothing downloads or installs before you confirm it;
 Debug builds never check. How releases are made, signed, and notarized is in [Docs/release.md](Docs/release.md).
 
+### Capture History
+
+**Settings › General › Keep captures** defaults to **1 Week**. Choose **Forever** to keep screenshots and recordings
+until you delete them or shorten the retention period. Check disk usage at the bottom of Capture History.
+
+Before opening an older version of OhMyShot, quit the app and back up
+`~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`. Versions up to 0.12.2 read **Forever** as **1 Week**
+and can permanently delete older captures on startup.
+
 ### Optional usage data
 
 Settings › General › Usage Data is on by default since v0.3.0 and can be turned off there at any time; Reset to Default Settings keeps that choice. See the full [Privacy Notice](https://www.ohmyshot.org/privacy/) for retention details. While it is on, OhMyShot sends `www.ohmyshot.org`

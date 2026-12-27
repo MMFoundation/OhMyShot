@@ -39,6 +39,36 @@ struct RetentionSelectionTests {
         }
     }
 
+    @Test func foreverCancelsAnOldDeletionAndShorteningItStillAsks() async throws {
+        try await withSettings { settings in
+            let delayed = SuspendedPreview()
+            let first = RetentionSelection(settings: settings, preview: delayed.read)
+            let second = RetentionSelection(settings: settings) { retention in
+                #expect(retention == .oneMonth)
+                return RetentionPreviewCounts(count: 2, favorites: 0)
+            }
+            first.select(.never)
+            let stale = try #require(first.scan)
+            await delayed.waitForStart()
+            second.binding.wrappedValue = .forever
+            #expect(settings.historyRetention == .forever && second.scan == nil && second.request == nil)
+            delayed.finish(expired: 0)
+            await stale.value
+            #expect(stale.isCancelled && first.request == nil && settings.historyRetention == .forever)
+
+            second.select(.oneMonth)
+            await second.scan?.value
+            let change = try #require(second.request)
+            #expect(change.count == 2 && settings.historyRetention == .forever)
+            second.dismiss(change)
+            #expect(settings.historyRetention == .forever)
+            second.select(.oneMonth)
+            await second.scan?.value
+            second.confirm(try #require(second.request))
+            #expect(settings.historyRetention == .oneMonth)
+        }
+    }
+
     enum Interruption: CaseIterable { case chooseCurrent, close, changeSettingAndRestore }
 
     @Test(arguments: Interruption.allCases, [0, 2])

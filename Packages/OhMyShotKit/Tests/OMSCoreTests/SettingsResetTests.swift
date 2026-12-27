@@ -39,6 +39,20 @@ struct SettingsResetTests {
         }
     }
 
+    @Test func foreverIsOptInAndNeverRemainsOffAcrossLaunchesAndResets() throws {
+        let (settings, defaults, cleanUp) = try makeSettings()
+        defer { cleanUp() }
+        #expect(settings.historyRetention == .oneWeek)
+        for retention in [HistoryRetention.never, .oneDay, .threeDays, .oneWeek, .oneMonth, .forever, .never] {
+            settings.historyRetention = retention
+            let relaunched = SettingsStore(defaults: defaults)
+            #expect(relaunched.historyRetention == retention)
+            relaunched.resetToDefaults()
+            #expect(defaults.string(forKey: "historyRetention") == retention.rawValue)
+            #expect(SettingsStore(defaults: defaults).historyRetention == retention)
+        }
+    }
+
     /// Every setting the store keeps is either reset or deliberately kept, so one added later is not forgotten: the
     /// store's source is read for the settings it has and the ones `resetToDefaults` sets.
     @Test func everySettingIsResetOrKept() throws {

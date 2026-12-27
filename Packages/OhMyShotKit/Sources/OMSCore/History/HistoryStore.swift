@@ -13,9 +13,10 @@ public enum HistoryRetention: String, CaseIterable, Sendable {
     case threeDays
     case oneWeek
     case oneMonth
+    case forever
 
     /// How long an item is kept, or nil for "never": items are removed once their Quick Access card
-    /// closes.
+    /// closes. Infinite for `forever`: no capture grows old enough to go.
     public var interval: TimeInterval? {
         switch self {
         case .never: nil
@@ -23,6 +24,7 @@ public enum HistoryRetention: String, CaseIterable, Sendable {
         case .threeDays: 3 * 86_400
         case .oneWeek: 7 * 86_400
         case .oneMonth: 30 * 86_400
+        case .forever: .infinity
         }
     }
 }
@@ -999,20 +1001,39 @@ public final class HistoryStore: Sendable {
     /// The items older than the retention allows, except those in `keeping` (captures still on screen as
     /// Quick Access cards) and favorites. With history off, that is everything else, favorites too.
     public func expired(retention: HistoryRetention, keeping: Set<UUID> = [], now: Date = .now) -> [HistoryItem] {
-        Self.expired((try? readItems(checkCancellation: {}, sweepingOrphansExcept: keeping)) ?? [], retention: retention, keeping: keeping, now: now)
+        readExpired(retention: retention, keeping: keeping, now: now, checkCancellation: {})
     }
 
     /// `expired(retention:keeping:now:)`, listed off the caller's actor: after every capture, where a listing on the
     /// main actor took 17 ms with 300 captures and 280 ms with 5,000 (Docs/perf.md). The caller deletes; what it lists
     /// may have changed by then (see `CaptureRetention.removeExpired`).
     @concurrent public func loadExpired(retention: HistoryRetention, keeping: Set<UUID> = [], now: Date = .now) async -> [HistoryItem] {
-        Self.expired((try? readItems(sweepingOrphansExcept: keeping)) ?? [], retention: retention, keeping: keeping, now: now)
+        readExpired(retention: retention, keeping: keeping, now: now, checkCancellation: Task.checkCancellation)
+    }
+
+    private func readExpired(
+        retention: HistoryRetention, keeping: Set<UUID>, now: Date, checkCancellation: () throws -> Void
+    ) -> [HistoryItem] {
+        // Forever still cleans up orphaned sidecars. Avoid decoding and sorting an unbounded history after each capture.
+        do {
+            if retention == .forever {
+                try checkCancellation()
+                let names = try listDirectory(directory.path(percentEncoded: false))
+                try sweepOrphans(in: names, keeping: keeping, checkCancellation: checkCancellation)
+                return []
+            }
+            let items = try readItems(checkCancellation: checkCancellation, sweepingOrphansExcept: keeping)
+            return Self.expired(items, retention: retention, keeping: keeping, now: now)
+        } catch {
+            return []
+        }
     }
 
     /// A zero applies without confirmation, so discard it if a hold was released or a record was written during the scan.
     @MainActor public func loadRetentionPreview(
         retention: HistoryRetention, keeping: @MainActor () -> Set<UUID> = { [] }, now: Date = .now
     ) async -> RetentionPreviewCounts? {
+        if retention == .forever { return Task.isCancelled ? nil : RetentionPreviewCounts(count: 0, favorites: 0) }
         let held = keeping(), revision = stableRecordRevision
         guard let counts = await countExpired(retention: retention, keeping: held, now: now), !Task.isCancelled else { return nil }
         if counts.count == 0 {
@@ -1047,6 +1068,7 @@ public final class HistoryStore: Sendable {
     /// Of the captures listed as expired at `now`, those still expired as their records are now: one deleted since, one
     /// whose file another capture has taken, and one added to Favorites since stay.
     public func stillExpired(_ listed: [HistoryItem], retention: HistoryRetention, now: Date) -> [HistoryItem] {
+        guard retention != .forever else { return [] }
         let current = listed.compactMap { listed in item(forFileAt: fileURL(for: listed)).flatMap { $0.id == listed.id ? $0 : nil } }
         return Self.expired(current, retention: retention, keeping: [], now: now)
     }

@@ -41,6 +41,12 @@ final class RetentionSelection: HistoryRetentionProposal {
             settings.replaceRetentionProposal(with: nil)
             return
         }
+        // Nothing can expire. Withdraw any pending deletion before it can apply, even if the folder is unreadable.
+        if retention == .forever {
+            if previewOnly { settings.replaceRetentionProposal(with: nil) }
+            else { settings.historyRetention = .forever }
+            return
+        }
         settings.replaceRetentionProposal(with: self)
         counting = retention
         scan = Task { [weak self, preview] in
@@ -125,6 +131,10 @@ extension View {
 }
 
 extension HistoryRetention {
+    static var foreverNotice: Text {
+        Text("History can fill your disk. Back it up before opening an older version of OhMyShot, which may delete captures older than a week.", bundle: .module)
+    }
+
     var title: String {
         switch self {
         case .never: String(localized: "Never", bundle: .module)
@@ -132,23 +142,25 @@ extension HistoryRetention {
         case .threeDays: String(localized: "3 Days", bundle: .module)
         case .oneWeek: String(localized: "1 Week", bundle: .module)
         case .oneMonth: String(localized: "1 Month", bundle: .module)
+        case .forever: String(localized: "Forever", bundle: .module)
         }
     }
 
     /// The retention as it reads inside a sentence, in the system's own words for the language: "1 day", "3 jours",
-    /// "1周"… Never a title lowercased, which only some languages write that way. Empty for `never`.
+    /// "1周"… Never a title lowercased, which only some languages write that way. Empty for `never` and
+    /// `forever`, which have sentences of their own.
     var duration: String {
         let formatter = DateComponentsFormatter()
         formatter.unitsStyle = .full
         formatter.maximumUnitCount = 1
         let parts = switch self {
-        case .never: DateComponents()
+        case .never, .forever: DateComponents()
         case .oneDay: DateComponents(day: 1)
         case .threeDays: DateComponents(day: 3)
         case .oneWeek: DateComponents(weekOfMonth: 1)
         case .oneMonth: DateComponents(month: 1)
         }
         formatter.allowedUnits = [.day, .weekOfMonth, .month]
-        return self == .never ? "" : formatter.string(from: parts) ?? title
+        return self == .never || self == .forever ? "" : formatter.string(from: parts) ?? title
     }
 }

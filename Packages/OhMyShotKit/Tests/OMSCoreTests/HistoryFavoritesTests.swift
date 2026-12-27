@@ -59,6 +59,36 @@ struct HistoryFavoritesTests {
         #expect(store.stillExpired(listed, retention: .never, now: now).map(\.id) == [starred.id])
     }
 
+    @Test @MainActor func foreverExpiresNothingAndNeverStillKeepsNothing() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let old = try add(store, age: 3650 * 86_400, now: .now)
+        #expect(HistoryRetention(rawValue: "forever") == .forever && HistoryRetention.never.interval == nil)
+        #expect(store.expired(retention: .forever).isEmpty)
+        #expect(store.stillExpired([old], retention: .forever, now: .now).isEmpty)
+        #expect(store.removeExpired(retention: .forever) == 0)
+        // What the confirmation goes by: nothing to delete on the way to Forever, the old capture on the way back.
+        #expect(await store.loadRetentionPreview(retention: .forever)?.count == 0)
+        #expect(await store.loadRetentionPreview(retention: .oneMonth)?.count == 1)
+        #expect(store.expired(retention: .never).map(\.id) == [old.id])
+    }
+
+    @Test func foreverCleansOrphansWithoutRemovingHeldOrSearchableCaptures() async throws {
+        let store = makeStore(), manager = FileManager.default
+        defer { try? manager.removeItem(at: store.directory) }
+        let active = try add(store, age: 3650 * 86_400, now: .now)
+        let held = try add(store, age: 0, now: .now)
+        let orphan = try add(store, age: 0, now: .now)
+        try store.setText("kept", of: active, readFrom: #require(store.stamp(of: active)))
+        try manager.removeItem(at: store.fileURL(for: held))
+        try manager.removeItem(at: store.fileURL(for: orphan))
+        #expect(await store.loadExpired(retention: .forever, keeping: [held.id]).isEmpty)
+        #expect(store.item(fileName: held.fileName)?.id == held.id)
+        #expect(store.item(fileName: orphan.fileName) == nil)
+        #expect(store.items().map(\.id) == [active.id])
+        #expect(store.text(of: active) == "kept")
+    }
+
     /// With History off nothing is kept past its card, a favorite included.
     @Test func historyOffKeepsNoFavorite() throws {
         let store = makeStore()
@@ -83,6 +113,7 @@ struct HistoryFavoritesTests {
         _ = try add(store, age: 86_400, now: now)
         _ = try add(store, age: 0, now: now)
         try store.setFavorite(true, of: try add(store, age: 90_000, now: now))
+        #expect(await store.loadRetentionPreview(retention: .forever) == RetentionPreviewCounts(count: 0, favorites: 0))
         let timed = await store.loadRetentionPreview(retention: .oneDay, keeping: { keeping }, now: now)
         let off = await store.loadRetentionPreview(retention: .never, keeping: { keeping }, now: now)
         #expect(timed == RetentionPreviewCounts(count: 1, favorites: 0))
