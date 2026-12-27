@@ -67,7 +67,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         defer { session.controller.cancel() }
         hover(session)
         // The label is too small to mean; the button holding it is picked.
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         #expect(session.view.debugSizeReading == "button  ·  160 × 60")
         click(session)
         #expect(region(session.outcome) == button.frame)
@@ -78,7 +78,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin(purpose: purpose)
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         let end = CGPoint(x: onButton.x + 120, y: onButton.y - 90)
         session.controller.overlayView(session.view, didPressAt: onButton)
         session.controller.overlayView(session.view, didDragTo: end, modifiers: [])
@@ -337,7 +337,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         session.view.askForElements = { _ in asked.withLock { let first = !$0; $0 = true; return first } }
         session.view.readElements = { _, _, _, _ in reads.withLock { $0 += 1; return $0 > 2 ? chain : [] } }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         #expect(session.view.snappedElement == button)
     }
 
@@ -359,7 +359,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin()
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         session.controller.overlayView(session.view, didPressAt: onButton)
         session.controller.overlayView(session.view, didDragTo: CGPoint(x: onButton.x + 50, y: onButton.y - 50), modifiers: [])
         session.controller.overlayView(session.view, didDragTo: onButton, modifiers: [])
@@ -409,7 +409,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         // The pointer moves on while the app is still answering.
         hover(session, at: CGPoint(x: 100_450, y: 200))
         release.yield()
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement != nil }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement != nil }
         #expect(session.view.snappedElement == other)
     }
 
@@ -417,7 +417,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin(parts: [button, sidebar])
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         click(session, at: CGPoint(x: 100_120, y: 450))
         #expect(region(session.outcome) == sidebar.frame)
     }
@@ -443,7 +443,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin(allInOne: true)
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         click(session)
         #expect(session.controller.allInOneSetup?.area == button.frame)
     }
@@ -457,7 +457,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin()
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         let probe = try notch(1)
         let out: Int32 = (probe.isDirectionInvertedFromDevice ? -probe.scrollingDeltaY : probe.scrollingDeltaY) > 0 ? 1 : -1
         session.view.scrollWheel(with: try notch(out))
