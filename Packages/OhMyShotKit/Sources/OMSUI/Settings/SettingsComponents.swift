@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import OMSCore
 import SwiftUI
 
 /// The narrowest a settings pane gets, in points: room for its rows in English. A translation whose rows run longer
@@ -371,5 +373,55 @@ private struct SettingsWell: ViewModifier {
                 lineWidth: contrast == .increased ? 1 : 0.5
             )
         )
+    }
+}
+
+/// A line under a setting that needs Accessibility while OhMyShot doesn't have it, with the way to it.
+struct AccessibilityWarning: View {
+    let text: Text
+    let permissions: PermissionCenter
+    /// Whether macOS was asked isn't observed, so the button's name is read again after it was.
+    @State private var askRevision = 0
+
+    init(_ text: Text, permissions: PermissionCenter) {
+        self.text = text
+        self.permissions = permissions
+    }
+
+    var body: some View {
+        let _ = askRevision
+        VStack(spacing: 0) {
+            if permissions.status(of: .accessibility) != .granted {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    SettingsWarning(text)
+                    Button {
+                        Task {
+                            await permissions.allowAccessibility()
+                            askRevision += 1
+                        }
+                    } label: {
+                        permissions.hasAsked(.accessibility) ? Text("Open System Settings", bundle: .module) : Text("Allow…", bundle: .module)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .onAppear { permissions.refresh([.accessibility]) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh([.accessibility])
+        }
+    }
+}
+
+extension PermissionCenter {
+    /// macOS asks once; after that, System Settings.
+    func allowAccessibility() async {
+        refresh([.accessibility])
+        guard status(of: .accessibility) != .granted else { return }
+        if hasAsked(.accessibility) {
+            openSystemSettings(for: .accessibility)
+        } else {
+            await request(.accessibility)
+        }
     }
 }

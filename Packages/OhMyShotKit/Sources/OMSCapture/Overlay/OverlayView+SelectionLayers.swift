@@ -68,12 +68,16 @@ extension OverlayView {
         hideLockedVisuals()
         let roomPath = CGMutablePath()
         roomPath.addRect(bounds)
-        let element = mode == .window ? pickedElement : nil
-        let preview = windowPreview
+        // A part an area snaps to is drawn as itself, cut to the display, in the window's place.
+        let element = mode == .window ? pickedElement : snappedElement.flatMap { element -> WindowElement? in
+            let part = element.frame.intersection(display.frame)
+            return selection.isTooSmall && !part.isEmpty ? WindowElement(frame: part, name: element.name) : nil
+        }
+        let preview = element == nil ? windowPreview : WindowPreview()
         let selectedBounds = preview.rects.dropFirst().reduce(preview.rects.first) { $0?.union($1) }
         let target = mode == .window
             ? (element?.frame ?? hoveredWindow?.frame)?.intersection(display.frame)
-            : (selection.isTooSmall ? selectedBounds : selection.rect)
+            : (element?.frame ?? (selection.isTooSmall ? selectedBounds : selection.rect))
         guard let globalRect = target, !globalRect.isNull, !globalRect.isEmpty else {
             room.path = roomPath
             outline.path = nil
@@ -88,7 +92,7 @@ extension OverlayView {
         drawSelectionEdges(in: rect, windowPreview: preview, roomPath: roomPath)
         let text = selectionReading(globalRect, element: element, preview: preview)
         sizePill.text = text
-        sizePill.layer.isHidden = purpose == .text || (mode == .area && !showsReading && preview.rects.isEmpty)
+        sizePill.layer.isHidden = purpose == .text || (mode == .area && !showsReading && preview.rects.isEmpty && element == nil && !showsElementHint)
         // Text mode has no readings; a hovered window is named, without its size.
         if isDraggingSelection, selection.usesKeyboard {
             setAccessibilityValue(keyboardAreaReading)
@@ -138,7 +142,7 @@ extension OverlayView {
     }
 
     private func selectionReading(_ globalRect: CGRect, element: WindowElement?, preview: WindowPreview) -> String {
-        if mode == .window, let text = windowReading(for: element) { return text }
+        if mode == .window || element != nil || showsElementHint, let text = windowReading(for: element) { return text }
         if mode == .area, selection.isTooSmall, !preview.rects.isEmpty {
             return areaWindowReading(globalRect, areaWindows: preview.windows)
         }

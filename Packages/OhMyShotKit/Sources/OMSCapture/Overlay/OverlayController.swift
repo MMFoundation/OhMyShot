@@ -252,6 +252,9 @@ public final class OverlayController {
     /// Snaps a selection's edges to the blocks of text on a frozen screen when its `isOn` says so as a session
     /// begins; set once by whoever has a text detector.
     public var textBlocks: TextBlockFinder?
+    /// While an area is chosen, the window or part of one under the pointer is highlighted, and a click takes it
+    /// (Settings › Capture › Selecting); a drag chooses freely as ever.
+    public var snapsToElements = false
     /// Finds the QR codes and barcodes in a selection that stays on a frozen screen (in-place annotation, All-In-One's
     /// frame), for chips over them; set once by whoever has a decoder.
     public var codes: CodeFinder?
@@ -376,6 +379,8 @@ public final class OverlayController {
     var hovered: HoveredWindow?
     /// The window under the press, which the release frames while the press stays a click.
     var pressedWindow: HoveredWindow?
+    /// The part of that window the press was on, where areas snap to parts.
+    private var pressedElement: CGRect?
     /// Windows selected with Shift while All-In-One stays in its live, area-mode hover picker.
     var allInOneSelectedWindows: [WindowTarget] = []
     /// The selected windows carried through All-In-One's frozen setup bar, until its final action is chosen.
@@ -629,7 +634,8 @@ public final class OverlayController {
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay,
-                shortcutHints: shortcutHints
+                shortcutHints: shortcutHints,
+                snapsToElements: snapsAreas
             )
             entry.view.displayLayout = layout
             if !handoff.isEmpty { showPreservedTransientWindows(on: entry.view) }
@@ -859,7 +865,8 @@ public final class OverlayController {
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay,
-                shortcutHints: shortcutHints
+                shortcutHints: shortcutHints,
+                snapsToElements: snapsAreas
             )
             entry.view.displayLayout = layout
         }
@@ -998,7 +1005,7 @@ public final class OverlayController {
         // All-In-One highlights the window under the pointer until something is chosen; an area given to `begin` is chosen now.
         if chosenAhead == nil {
             loadHoverWindows(prefetchingOn: currentLayout.display(at: pointer), near: pointer)
-            if isAllInOne { updateHover(at: pointer) }
+            if isAllInOne || snapsAreas { updateHover(at: pointer) }
         }
         // An area given to `begin` is framed now: its bar takes the keyboard and pointer from the overlay.
         if let chosen = chosenAhead {
@@ -1052,14 +1059,26 @@ public final class OverlayController {
             Sentences.joined(String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module), OverlayView.adjustAreaHelp)
         case .color: String(localized: "Click or press Return to copy the color under the crosshair. The arrow keys move it a pixel.", bundle: .module)
         case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement.", bundle: .module)
+        case .record where snapsAreas: String(localized: "Drag over an area to record it, click to record what is highlighted or, on the desktop, the whole screen, or press Space to choose a window.", bundle: .module)
         case .record: String(localized: "Drag over an area to record it, click to record the whole screen, or press Space to choose a window.", bundle: .module)
         case .scroll: String(localized: "Drag over the part that scrolls, or press Space to choose a window.", bundle: .module)
         }
     }
 
-    /// Reads the windows All-In-One highlights, off the main thread, then highlights the one under the pointer.
+    /// Whether this session's areas snap to what is under the pointer. A shape or size held to leaves nothing to snap to.
+    private var snapsAreas: Bool {
+        snapsToElements && purpose.snapsToElements && !options.overrides.isFixedSize && options.overrides.lockedAspectRatio == nil
+    }
+
+    /// Whether the window under the pointer is highlighted before an area is chosen: All-In-One's Auto, and wherever
+    /// areas snap.
+    private var highlightsHoverWindows: Bool {
+        isAllInOne ? !allInOneAreaOnly : snapsAreas
+    }
+
+    /// Reads the windows highlighted, off the main thread, then highlights the one under the pointer.
     private func loadHoverWindows(prefetchingOn display: DisplayInfo? = nil, near start: CGPoint? = nil) {
-        guard isAllInOne, !allInOneAreaOnly, !hoverCatalogRequested, windowPicker == nil,
+        guard highlightsHoverWindows, !hoverCatalogRequested, windowPicker == nil,
               entries.values.allSatisfy({ $0.view.mode == .area }) else { return }
         hoverCatalogRequested = true
         let requestID = UUID()
@@ -2369,6 +2388,7 @@ public final class OverlayController {
     func end(_ outcome: Outcome, scrollingWindowID: CGWindowID? = nil) {
         guard isActive else { return }
         options.startup?.mark(.cancelled)
+        let snapped = snapsAreas
         // Pictures still being taken of windows to mark up are let go: marking up never began.
         annotatedWindowPictures?.cancel()
         annotatedWindowPictures = nil
@@ -2382,6 +2402,7 @@ public final class OverlayController {
         let completion = self.completion
         let endedSession = session
         self.completion = nil
+        if snapped, AppText.isAllowed { Task.detached { PartSharing.restore() } }
         onDidEnd?()
         completion?(outcome, scrollingWindowID)
         if session == endedSession { clearEndedSessionData() }
@@ -3084,16 +3105,20 @@ extension OverlayController {
 
     /// Whether Auto can select windows in the current overlay state.
     var canSelectAutomaticWindow: Bool {
-        isActive && isAllInOne && !allInOneAreaOnly && hasInput && drag == nil && windowPicker == nil
-            && setup?.superview == nil && !isAnnotating
+        isAllInOne && canHighlightWindows
+    }
+
+    private var canHighlightWindows: Bool {
+        isActive && highlightsHoverWindows && hasInput && drag == nil && windowPicker == nil
+            && setup?.superview == nil && !isAnnotating && pendingAnnotation == nil
             && entries.values.allSatisfy { $0.view.mode == .area }
     }
 
     private func highlightsWindows(at point: CGPoint) -> Bool {
-        canSelectAutomaticWindow && !wantsSystemCursor(at: point)
+        canHighlightWindows && !wantsSystemCursor(at: point)
     }
 
-    /// Highlights the window under `point`, while All-In-One highlights windows, on the display under it.
+    /// Highlights the window under `point`, while windows are highlighted, on the display under it.
     private func updateHover(at point: CGPoint) {
         hovered = highlightsWindows(at: point)
             ? currentLayout.display(at: point).flatMap { Self.hoveredWindow(at: point, in: hoverWindows, on: $0, hits: pointerHitsWindow) }
@@ -3107,7 +3132,7 @@ extension OverlayController {
         let syncSelection = isAllInOne && allInOneMode == nil && entries.values.allSatisfy { $0.view.mode == .area }
         let pointsAtWindow = shown != nil || (syncSelection && !allInOneSelectedWindows.isEmpty)
         updateHoverHighlights(shown: shown, pointsAtWindow: pointsAtWindow, syncingSelection: syncSelection)
-        updateHoverSnapshot(for: allInOneMode == nil && windowPicker == nil ? shown?.window : nil)
+        updateHoverSnapshot(for: isAllInOne && allInOneMode == nil && windowPicker == nil ? shown?.window : nil)
     }
 
     private func updateHoverHighlights(
@@ -3115,7 +3140,7 @@ extension OverlayController {
     ) {
         for (id, entry) in entries {
             if syncingSelection { entry.view.setSelectedWindows(allInOneSelectedWindows) }
-            entry.view.highlight(id == shown?.display.id ? shown : nil)
+            entry.view.highlight(id == shown?.display.id ? shown : nil, followingElements: !pointerSelectionWasCycled)
             if isAllInOne {
                 entry.view.markSelection(window: pointsAtWindow, areaOnly: allInOneAreaOnly)
             }
@@ -3145,6 +3170,17 @@ extension OverlayController {
         framed = (clicked.window, rect)
         Log.capture.notice("All-In-One window \(clicked.window.id, privacy: .public) clicked: \(NSStringFromRect(rect), privacy: .public) on display \(clicked.display.id, privacy: .public)")
         select(rect, startingOn: clicked.display, modifiers: modifiers, targets: [clicked.window])
+    }
+
+    /// Takes what an area snapped to under a click, the part or (`element` nil) the window, as a drag over it would.
+    func takeSnapped(_ element: CGRect?, of clicked: HoveredWindow, modifiers: NSEvent.ModifierFlags) {
+        guard validateLiveTargets([clicked.window]) else { return }
+        hovered = nil
+        showHover()
+        place(element?.intersection(clicked.display.frame) ?? clicked.area, startingOn: clicked.display)
+        guard let rect = selection.rect, !selection.isTooSmall else { return }
+        Log.capture.notice("Snapped area \(NSStringFromRect(rect), privacy: .public) clicked on display \(clicked.display.id, privacy: .public)")
+        select(rect, startingOn: clicked.display, modifiers: modifiers, scrollingWindowID: clicked.window.id)
     }
 
     /// Ends the session with an area: handed to in-place annotation, or kept as it was frozen on screen,
@@ -3222,7 +3258,8 @@ extension OverlayController: OverlayViewDelegate {
 
     private func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
         Log.capture.notice("Selection began at \(NSStringFromPoint(point), privacy: .public) on display \(view.display.id, privacy: .public)")
-        if highlightsWindows(at: point) {
+        // A corner set from the keyboard is no click on what is highlighted.
+        if highlightsWindows(at: point), !usingKeyboard || isAllInOne {
             if pointer == point, let hovered, hovered.display.id == view.display.id, hovered.area.contains(point) {
                 pressedWindow = hovered
             } else {
@@ -3231,6 +3268,7 @@ extension OverlayController: OverlayViewDelegate {
         } else {
             pressedWindow = nil
         }
+        pressedElement = pressedWindow.flatMap { view.pressElement(of: $0.window, at: point) }
         startSelection(on: view.display)
         selection.begin(at: point, usingKeyboard: usingKeyboard)
         drag = Drag(point: point, top: point.y)
@@ -3258,10 +3296,11 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     private func commitRegionDragIfNeeded() {
-        guard isAllInOne, drag?.crossedSelectionThreshold == false, !selection.isTooSmall else { return }
+        guard isAllInOne || pressedWindow != nil, drag?.crossedSelectionThreshold == false, !selection.isTooSmall else { return }
         drag?.crossedSelectionThreshold = true
-        cancelStartupSnapshots()
         pressedWindow = nil
+        guard isAllInOne else { return showHover() }
+        cancelStartupSnapshots()
         allInOneSelectedWindows = []
         clearSelectionSnapshots()
         showHover()
@@ -3300,6 +3339,8 @@ extension OverlayController: OverlayViewDelegate {
                     overlayView(view, didSelectWindows: targets, modifiers: modifiers)
                     return
                 }
+                // What the area snapped to is taken as a drag over it would be.
+                if pressedElement != nil || !isAllInOne { return takeSnapped(pressedElement, of: clicked, modifiers: modifiers) }
                 // A click on the window All-In-One highlights frames that window.
                 return frameWindow(clicked, modifiers: modifiers)
             }

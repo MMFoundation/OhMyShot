@@ -30,7 +30,25 @@ final class OverlayView: NSView {
     private(set) var selectedWindows: [WindowTarget] = []
     /// The window All-In-One highlights under the pointer before anything is chosen, when it is on this display: drawn
     /// as window mode draws its window, until a drag makes a selection.
-    private(set) var highlightedWindow: OverlayController.HoveredWindow?
+    private(set) var highlightedWindow: OverlayController.HoveredWindow? {
+        didSet { if highlightedWindow?.window != oldValue?.window { leaveElements() } }
+    }
+    /// An area being chosen snaps to the part of the highlighted window under the pointer (Settings › Capture).
+    private(set) var snapsToElements = false
+    /// The highlight came from the pointer: a window Tab went to is taken whole.
+    private var followsElements = true
+    /// The wheel chose how far in to go, which holds while the pointer stays on that part.
+    private var steppedElements = false
+    private var shiftHeld = false
+    /// The smallest side, in points, of a part picked without the wheel: past a line of text (16) and its glyphs and
+    /// icons, up to a button or a list row (20 and more). The wheel still goes into the smaller ones.
+    static let snapSide: CGFloat = 20
+    /// The least time between two reads of an app as the pointer moves.
+    static let elementReadSpacing = Duration.milliseconds(30)
+    /// How long a still pointer goes on being read after an app was asked for its parts, and how often: it puts them
+    /// together a few at a time.
+    static let elementArrival = Duration.seconds(2)
+    static let elementArrivalSpacing = Duration.milliseconds(100)
     /// Every display, for turning points between AppKit's space and the one Accessibility uses.
     var displayLayout = DisplayLayout(displays: [])
 
@@ -47,12 +65,21 @@ final class OverlayView: NSView {
     var readElements: @Sendable (CGPoint, CGRect, pid_t, DisplayLayout) -> [WindowElement] = { point, window, pid, layout in
         ElementChain.elements(at: point, window: window, pid: pid, layout: layout)
     }
+    /// Asks an app that shares its parts only on request for them (`PartSharing`), off the main thread; true when it was
+    /// asked just now. Tests put in their own.
+    var askForElements: @Sendable (pid_t) -> Bool = { PartSharing.ask($0) }
     /// Whether Accessibility lets OhMyShot read other apps' windows; tests say.
     var canReadElements: () -> Bool = { AppText.isAllowed }
     /// The part of the hovered window the wheel has gone into; nil at the window itself.
     var pickedElement: WindowElement? {
         guard elementDepth > 0, elementDepth <= elementChain.count else { return nil }
         return elementChain[elementChain.count - elementDepth]
+    }
+    /// The part a click would take while an area is chosen; nil for the whole window, as with windows chosen with
+    /// Shift, or about to be in All-In-One.
+    var snappedElement: WindowElement? {
+        guard mode == .area, highlightedWindow != nil, selectedWindows.isEmpty, !(isAllInOne && shiftHeld) else { return nil }
+        return pickedElement
     }
     /// The controller's selection, of which this display draws its part.
     private(set) var selection: SelectionModel
@@ -191,7 +218,7 @@ final class OverlayView: NSView {
         captureLoupeStyle: CaptureLoupeStyle = .magnified, captureLoupeSize: CaptureLoupeSize = .small, measureUnit: MeasureUnit = .points,
         measureTolerance: MeasureTolerance = .medium, measureSnapsToContent: Bool = true,
         allInOne: Bool = false, modes: ItemLayout = ItemLayout(), snapsToText: Bool = false, selfTimerDelay: Int? = nil,
-        shortcutHints: ShortcutHints = .off
+        shortcutHints: ShortcutHints = .off, snapsToElements: Bool = false
     ) {
         isResetting = true
         self.shortcutHints = shortcutHints
@@ -206,6 +233,9 @@ final class OverlayView: NSView {
         hoveredWindow = nil
         selectedWindows = []
         highlightedWindow = nil
+        leaveElements()
+        self.snapsToElements = snapsToElements
+        shiftHeld = false
         selection.reset()
         hasStartedAreaSelection = false
         showsReading = false
@@ -841,9 +871,13 @@ final class OverlayView: NSView {
     /// In window mode, the wheel turned toward you goes into the part of the hovered window under the pointer, one
     /// level at a time (a panel, then the list in it, then a button), and turned away comes back out to the window. A
     /// click then takes that part as an area. The parts are read through Accessibility on the first turn in, for the
-    /// window and point at hand; with the permission off the reading says how to give it.
+    /// window and point at hand; with the permission off the reading says how to give it. While an area is chosen and
+    /// snaps to parts, the wheel steps through the highlighted window's, read already as the pointer moved.
     override func scrollWheel(with event: NSEvent) {
-        guard mode == .window, !isAnnotating, purpose.takesPicture, selectedWindows.isEmpty, let window = hoveredWindow, let pid = window.pid else {
+        let target = mode == .window
+            ? (purpose.takesPicture ? hoveredWindow : nil)
+            : (snapsToElements && followsElements && !isDraggingSelection ? highlightedWindow?.window : nil)
+        guard !isAnnotating, selectedWindows.isEmpty, let window = target, let pid = window.pid else {
             return super.scrollWheel(with: event)
         }
         // Up (away from you, as the device moves) is out; a flick's momentum steps nothing.
@@ -864,7 +898,7 @@ final class OverlayView: NSView {
             withoutAnimation { updateSelectionLayers() }
             return
         }
-        if inward > 0, elementChain.isEmpty {
+        if mode == .window, inward > 0, elementChain.isEmpty {
             lookUpElements(in: window, pid: pid, going: inward)
             return
         }
@@ -893,8 +927,70 @@ final class OverlayView: NSView {
         let depth = min(max(elementDepth + steps, 0), elementChain.count)
         guard depth != elementDepth else { return }
         elementDepth = depth
+        steppedElements = mode == .area
         withoutAnimation { updateSelectionLayers() }
         announceValue()
+    }
+
+    // MARK: Snapping to parts
+
+    /// The window, app, and point to read parts for now; nil when there is nothing to read.
+    private var elementRequest: (window: WindowTarget, pid: pid_t, point: CGPoint)? {
+        // OhMyShot's own windows are never asked: Accessibility would answer them off the main thread.
+        guard snapsToElements, followsElements, mode == .area, !isDraggingSelection, !isAnnotating,
+              let window = highlightedWindow?.window, let pid = window.pid, pid != getpid(), let pointer else { return nil }
+        return (window, pid, global(pointer))
+    }
+
+    /// Reads the parts under the pointer off the main thread, one read at a time: moves made meanwhile are read
+    /// together by the next one, from where the pointer is then.
+    private func followElements() {
+        guard let request = elementRequest, canReadElements() else { return }
+        if steppedElements {
+            if (pickedElement ?? elementChain.first)?.frame.contains(request.point) == true { return }
+            steppedElements = false
+        }
+        guard elementLookup == nil else { return }
+        let layout = displayLayout
+        let read = readElements
+        let ask = askForElements
+        elementLookup = Task { [weak self] in
+            var last: CGPoint?
+            var arriving: ContinuousClock.Instant?
+            while let next = self?.elementRequest, next.point != last || arriving != nil, self?.steppedElements == false {
+                last = next.point
+                let (asked, chain) = await Task.detached(priority: .userInitiated) {
+                    (ask(next.pid), read(next.point, next.window.frame, next.pid, layout))
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.snap(to: chain, of: next.window)
+                if asked { arriving = .now + Self.elementArrival }
+                if let end = arriving, .now >= end { arriving = nil }
+                try? await Task.sleep(for: arriving == nil ? Self.elementReadSpacing : Self.elementArrivalSpacing)
+                guard !Task.isCancelled else { return }
+            }
+            self?.elementLookup = nil
+        }
+    }
+
+    /// Picks the smallest part of `chain` large enough to mean, unless the pointer has left it for another since.
+    private func snap(to chain: [WindowElement], of window: WindowTarget) {
+        guard let now = elementRequest, now.window == window, !steppedElements else { return }
+        let depth = chain.firstIndex { min($0.frame.width, $0.frame.height) >= Self.snapSide }.map { chain.count - $0 } ?? 0
+        if depth > 0, !chain[chain.count - depth].frame.contains(now.point) { return }
+        let before = pickedElement
+        elementChain = chain
+        elementDepth = depth
+        if pickedElement != before { withoutAnimation { updateSelectionLayers() } }
+    }
+
+    /// The part of `window` a press at `point` takes, for a click to frame; nil for the whole window. Where the
+    /// pointer has left the drawn part and the next is still being read, what holds that part is taken, and drawn.
+    func pressElement(of window: WindowTarget, at point: CGPoint) -> CGRect? {
+        guard highlightedWindow?.window == window, snappedElement != nil else { return nil }
+        while let element = pickedElement, !element.frame.contains(point) { elementDepth -= 1 }
+        withoutAnimation { updateSelectionLayers() }
+        return snappedElement?.frame
     }
 
     /// Back to the window itself, the parts read for another window or point forgotten.
@@ -904,6 +1000,7 @@ final class OverlayView: NSView {
         elementChain = []
         elementDepth = 0
         wheelTravel = 0
+        steppedElements = false
         showsElementHint = false
     }
 
@@ -1185,6 +1282,8 @@ final class OverlayView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         guard !isAnnotating, !isKeyboardFraming else { return }
+        shiftHeld = event.modifierFlags.contains(.shift)
+        if isAllInOne, pickedElement != nil { withoutAnimation { updateSelectionLayers() } }
         delegate?.overlayView(self, didChangeModifiers: event.modifierFlags)
     }
 
@@ -1257,11 +1356,15 @@ final class OverlayView: NSView {
         }
     }
 
-    /// Highlights All-In-One's window under the pointer on this display, or nil for none.
-    func highlight(_ window: OverlayController.HoveredWindow?) {
-        guard window != highlightedWindow else { return }
+    /// Highlights the window under the pointer on this display, or nil for none; with `followingElements`, the
+    /// highlight goes on into its parts where areas snap to them.
+    func highlight(_ window: OverlayController.HoveredWindow?, followingElements: Bool = true) {
+        let changed = window != highlightedWindow || followingElements != followsElements
+        followsElements = followingElements
+        if !followingElements, mode == .area { leaveElements() }
         highlightedWindow = window
-        withoutAnimation { updateSelectionLayers() }
+        if changed { withoutAnimation { updateSelectionLayers() } }
+        followElements()
     }
 
     /// Keeps multi-window selections (All-In-One area-mode Shift-clicks or window-mode cross-display
@@ -1566,6 +1669,7 @@ final class OverlayView: NSView {
             pointerLayers.forEach { $0.isHidden = true }
             return
         }
+        followElements()
         guard let point, purpose != .text else {
             pointerLayers.forEach { $0.isHidden = true }
             measure?.movePointer(to: nil)

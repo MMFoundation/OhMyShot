@@ -391,7 +391,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
                 launcherTiles: dependencies.launcherTiles
             ))
         case .capture:
-            host(CaptureSettingsView(settings: dependencies.settings, allInOneToolbar: dependencies.allInOneToolbar))
+            host(CaptureSettingsView(settings: dependencies.settings, permissions: dependencies.permissions, allInOneToolbar: dependencies.allInOneToolbar))
         case .screenshots:
             host(ScreenshotsSettingsView(
                 settings: dependencies.settings,

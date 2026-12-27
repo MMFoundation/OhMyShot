@@ -196,7 +196,11 @@ extension OverlayController {
 
     func overlayView(_ view: OverlayView, confirmAutomaticWindowWith modifiers: NSEvent.ModifierFlags) -> Bool {
         guard canSelectAutomaticWindow, let hovered, hovered.display.id == view.display.id else { return false }
-        frameWindow(hovered, modifiers: modifiers)
+        if let element = view.snappedElement {
+            takeSnapped(element.frame, of: hovered, modifiers: modifiers)
+        } else {
+            frameWindow(hovered, modifiers: modifiers)
+        }
         return true
     }
 
