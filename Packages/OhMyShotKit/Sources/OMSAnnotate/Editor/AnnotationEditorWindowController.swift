@@ -133,7 +133,6 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         window.center()
         window.delegate = self
 
-        content.canvas.openingTool = session.tool
         content.canvas.onCopy = { [weak self] in self?.copy() }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }
         content.canvas.onSave = { [weak self] in self?.save() }
@@ -141,6 +140,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         if actions.saveAs != nil {
             content.canvas.onSaveAs = { [weak self] in self?.saveAs() }
         }
+        content.canvas.openingTool = session.tool
         content.canvas.onPrint = { [weak self] in self?.printCapture() }
         content.canvas.onImageSize = { [weak self] in self?.presentImageSize() }
         content.canvas.onUndoStateChange = { [weak self] in self?.undoChanged() }
