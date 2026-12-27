@@ -7,7 +7,11 @@ extension AnnotationCanvasView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // While dragging or in an active live change, ignore editing keys other than Escape so
         // mid-drag delete/nudge/tool/style keys cannot corrupt the Undo stack.
-        if event.keyCode == 53 { return handleEscape() }
+        if event.keyCode == 53 {
+            // One press backs out one step, even if the key repeats after text editing ends.
+            if !isInPlace, event.isARepeat { return true }
+            return handleEscape()
+        }
         if isDragging || session.isInLiveChange { return true }
         if let delta = arrowDelta(for: event, flags: flags) {
             nudge(by: delta)
@@ -59,7 +63,7 @@ extension AnnotationCanvasView {
             session.leavePictureMode()
         } else if !session.selection.isEmpty {
             session.select([])
-        } else if !isInPlace, session.tool != .select {
+        } else if !isInPlace, session.tool != .select, session.tool != openingTool {
             // In place, the view around the canvas puts the tool down in its own order (InPlaceAnnotationView.keyDown).
             session.putToolDownToSelect()
         } else {
@@ -146,6 +150,7 @@ extension AnnotationCanvasView {
     private func chooseTool(_ tool: AnnotationTool) -> Bool {
         guard !isInPlace || tool.isOfferedInPlace else { return false }
         cancelColorPicker()
+        toolChosen(tool)
         session.tool = tool
         if canInsertMark {
             keyboardPlacement = defaultPlacement

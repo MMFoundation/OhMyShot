@@ -108,6 +108,7 @@ extension SettingsTab {
                     String(localized: "Start with", bundle: .module),
                     String(localized: "Last tool used", bundle: .module),
                     String(localized: "Keep tools in hand", bundle: .module),
+                    String(localized: "Close after Copy or Save", bundle: .module),
                 ], keywords: String(
                     localized: "SEARCH_KEYWORDS_MARK_UP",
                     defaultValue: "annotate, annotation, default tool, first tool, starting tool, continuous, sticky tool, keep tool selected, lock tool, repeat",

@@ -21,7 +21,7 @@ struct EditorShortcutsGroup: View {
             ),
             HelpTopic(
                 EditorShortcut.copy.title,
-                Text("In the editor’s window, copies the picture without closing it; Return copies and closes. In place, copies and finishes, as Return does.", bundle: .module)
+                Text("In the editor, Copy keeps the window open unless Close after Copy or Save is on. Return copies and closes. In place, both copy and finish.", bundle: .module)
             ),
         ], topPadding: 2)
         ForEach(EditorShortcut.allCases, id: \.self) { action in

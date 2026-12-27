@@ -103,7 +103,7 @@ public enum EditorShortcut: String, CaseIterable, Codable, Sendable {
     case smaller
     /// A step up them.
     case larger
-    /// The picture copied as it is now: in the editor's window without closing it, in place as the outcome.
+    /// Copies the current picture. In-place Mark Up finishes, and the editor closes if requested in Settings.
     case copy
     /// The picture saved to the export folder.
     case save

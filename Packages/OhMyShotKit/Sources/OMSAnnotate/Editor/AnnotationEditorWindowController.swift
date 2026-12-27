@@ -72,21 +72,24 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     var currentThumbnail: CGImage? { model.thumbnail }
 
     private let model: EditorModel
-    private let content: EditorContentView
+    let content: EditorContentView
     private let actions: Actions
     private var fileURL: URL?
     private var previewDocument: AnnotationDocument?
     private var pendingKeep: Task<Void, Never>?
     /// Keeping the History picture finishes before Save has converted and written its copy.
     /// With History off, closing the editor can remove the only source for that write.
-    private var pendingSaves: [UUID: Task<Void, Never>] = [:]
-    private var saveFailedDuringClose = false
-    private var pendingWork: Task<Void, Never>? { pendingKeep ?? pendingSaves.values.first }
+    private var pendingOutputs: [UUID: Task<Void, Never>] = [:]
+    private var outputFailedDuringClose = false
+    /// The most recent Copy or Save chooses whether to close. A failure or cancellation from any
+    /// overlapping request vetoes that close, and later edits stay in the editor.
+    private var closeAfterOutputRevision: UInt64?
+    private var pendingWork: Task<Void, Never>? { pendingKeep ?? pendingOutputs.values.first }
     private var keepSequence: UInt64 = 0
     /// AppKit asks for a drag synchronously; a copy already rendering must not overwrite the drag's newer keep.
     private var supersededKeepsThrough: UInt64 = 0
     private var windowLease: ActiveResources.Lease?
-    private var closing: Task<Bool, Never>?
+    private(set) var closing: Task<Bool, Never>?
     public private(set) var didClose = false
     /// The Image Size sheet, while it is down.
     private var imageSizeSheet: NSWindow?
@@ -102,15 +105,20 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     ///   - fileURL: the capture's file, which holds the marked-up picture once edits are kept. Nil for a capture in no file
     ///     yet (History couldn't take it): the picture and its marks start unkept, so nothing that needs the file goes
     ///     without them, and closing asks before they are lost, until `keep` gives a file.
-    public init(image: CGImage, scale: CGFloat, document: AnnotationDocument?, title: String, fileURL: URL?, actions: Actions) {
-        session = AnnotationSession(image: image, scale: scale, document: document, isKept: fileURL != nil)
+    public convenience init(image: CGImage, scale: CGFloat, document: AnnotationDocument?, title: String, fileURL: URL?, actions: Actions) {
+        let session = AnnotationSession(image: image, scale: scale, document: document, isKept: fileURL != nil)
+        self.init(session: session, title: title, fileURL: fileURL, actions: actions)
+    }
+
+    init(session editingSession: AnnotationSession, title: String, fileURL: URL?, actions: Actions) {
+        session = editingSession
         content = EditorContentView(session: session)
         model = EditorModel()
         colorAdjustments = ColorAdjustmentsModel(session: session)
         self.actions = actions
         self.fileURL = fileURL
         let size = Self.preferredSize(for: session.document.pictureSize, scale: session.document.scale)
-        let window = NSWindow(
+        let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -136,13 +144,17 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         window.center()
         window.delegate = self
 
-        content.canvas.onCopy = { [weak self] in self?.copy() }
+        content.canvas.onCopy = { [weak self] in
+            guard let self else { return }
+            copy(thenClose: session.toolPreferences.closesAfterCopyOrSave)
+        }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }
         content.canvas.onSave = { [weak self] in self?.save() }
         content.canvas.onSaveProject = { [weak self] in self?.saveProject() }
         if actions.saveAs != nil {
             content.canvas.onSaveAs = { [weak self] in self?.saveAs() }
         }
+        content.canvas.openingTool = session.tool
         content.canvas.onPrint = { [weak self] in self?.printCapture() }
         content.canvas.onImageSize = { [weak self] in self?.presentImageSize() }
         session.onImageTooLarge = { [weak self] in
@@ -379,20 +391,24 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         return await startClosing().value
     }
 
+    func waitForPendingWork() async {
+        while let pendingWork { await pendingWork.value }
+    }
+
     private func startClosing() -> Task<Bool, Never> {
         if let closing { return closing }
         let task = Task { () -> Bool in
             defer {
                 closing = nil
-                saveFailedDuringClose = false
+                outputFailedDuringClose = false
             }
-            while let pendingWork { await pendingWork.value }
+            await waitForPendingWork()
             if didClose { return true }
-            guard !saveFailedDuringClose, let window, window.attachedSheet == nil else { return false }
+            guard !outputFailedDuringClose, let window, window.attachedSheet == nil else { return false }
             content.canvas.commitPendingEdits()
             if session.hasUnkeptChanges, !(await resolveEditsBeforeClosing(window)) { return false }
             // A new save may have started during a sheet or the final render.
-            guard !saveFailedDuringClose, pendingWork == nil, window.attachedSheet == nil else { return false }
+            guard !outputFailedDuringClose, pendingWork == nil, window.attachedSheet == nil else { return false }
             window.close()
             return true
         }
@@ -517,7 +533,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     }
 
     /// Copies the picture as it is now; the toolbar and Return close only after a successful clipboard write.
-    /// Command-C keeps the window open. A picture that couldn't be copied leaves the window open and says so.
+    /// Command-C keeps the window open unless Settings close it. A picture that couldn't be copied leaves the window open and says so.
     @discardableResult
     func copy(thenClose: Bool = false) -> Task<Void, Never> {
         content.canvas.commitPendingEdits()
@@ -540,32 +556,53 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
             if !thenClose { model.flashCopied() }
             // When closing immediately, post from the app so tearing down the window does not cut off VoiceOver.
             VoiceOver.announce(String(localized: "Copied", bundle: .module), from: thenClose ? nil : content.canvas)
-            if !confirmsSaveOnClose {
-                _ = keep(rendered, sequence: sequence)
+            if !confirmsSaveOnClose, keep(rendered, sequence: sequence) == nil, session.document == document {
+                sayCouldNot(String(localized: "Your edits couldn’t be saved.", bundle: .module))
+                return false
             }
             return true
         }
-        return Task {
-            if await copied.value, thenClose { window?.performClose(nil) }
-        }
+        return startOutput(thenClose: thenClose) { await copied.value }
     }
 
     func save() {
         save(using: actions.save)
     }
 
-    private func startSave(_ operation: @escaping @MainActor () async -> Bool) {
+    @discardableResult
+    private func startOutput(thenClose: Bool = false, _ operation: @escaping @MainActor () async -> Bool) -> Task<Void, Never> {
         let id = UUID()
-        pendingSaves[id] = Task {
-            defer { pendingSaves[id] = nil }
-            // Remember even a save that finishes while Close is waiting for a different operation.
-            if !(await operation()), closing != nil { saveFailedDuringClose = true }
+        closeAfterOutputRevision = thenClose ? session.documentRevision : nil
+        let task = Task {
+            let succeeded = await operation()
+            pendingOutputs[id] = nil
+            guard succeeded, !Task.isCancelled else {
+                closeAfterOutputRevision = nil
+                if closing != nil { outputFailedDuringClose = true }
+                return
+            }
+            if pendingOutputs.isEmpty { closeAfterOutputIfNeeded() }
         }
+        pendingOutputs[id] = task
+        return task
+    }
+
+    /// Only the editor and revision that requested the output may close. A crop or drag in
+    /// progress may not have changed the document yet. Leave it for the user to finish.
+    private func closeAfterOutputIfNeeded() {
+        guard let revision = closeAfterOutputRevision else { return }
+        closeAfterOutputRevision = nil
+        guard session.documentRevision == revision, !session.isInLiveChange, session.tool != .crop else { return }
+        guard !content.canvas.isDragging, !content.canvas.isEditingText else { return }
+        guard !didClose, closing == nil, pendingKeep == nil else { return }
+        guard let window, window.attachedSheet == nil else { return }
+        if let selected = window.tabGroup?.selectedWindow, selected !== window { return }
+        window.performClose(nil)
     }
 
     private func save(using saveFile: @escaping (URL) async -> URL?) {
         content.canvas.commitPendingEdits()
-        startSave { [self] in
+        startOutput(thenClose: session.toolPreferences.closesAfterCopyOrSave) { [self] in
             guard let file = await prepareFileForHandOver(applyFormat: false) else {
                 sayCouldNot(String(localized: "The picture couldn’t be saved.", bundle: .module))
                 return false
@@ -668,7 +705,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     /// Saves a copy of the capture as it was taken and every mark as a project file, which the editor
     /// opens again with the marks editable. The window goes on editing what it edited before.
     func saveProject() {
-        startSave { [self] in await saveProjectCopy() != nil }
+        startOutput { [self] in await saveProjectCopy() != nil }
     }
 
     private func saveProjectCopy() async -> AnnotationDocument? {
@@ -1001,9 +1038,14 @@ struct EditorView: View {
 
     static var copyActionTitle: String { String(localized: "Copy & Close", bundle: .module) }
     /// Copy & Close's tag, naming the key that copies without closing as Settings › Shortcuts has it.
-    static var copyActionHelp: String { copyActionHelp(copyKey: EditorShortcuts.shared.key(for: .copy)) }
-    static var copyWithoutClosingTitle: String { copyWithoutClosingTitle(copyKey: EditorShortcuts.shared.key(for: .copy)) }
+    static var copyActionHelp: String { copyActionHelp(copyKey: keyCopyingWithoutClosing()) }
+    static var copyWithoutClosingTitle: String { copyWithoutClosingTitle(copyKey: keyCopyingWithoutClosing()) }
     static var saveActionHelp: String { saveActionHelp(saveKey: EditorShortcuts.shared.key(for: .save)) }
+
+    /// Copy's key while it leaves the window open; none once Settings have it close the window.
+    static func keyCopyingWithoutClosing(_ preferences: EditorToolPreferences = .shared) -> EditorKey? {
+        preferences.closesAfterCopyOrSave ? nil : EditorShortcuts.shared.key(for: .copy)
+    }
 
     static func copyActionHelp(copyKey: EditorKey?) -> String {
         copyKey.map { String(localized: "Copy the edited capture and close this window (Return). Press \($0.displayString) to copy without closing.", bundle: .module) }
@@ -1331,5 +1373,20 @@ final class DragOutView: NSView, NSDraggingSource, CaptureDragSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy] : []
+    }
+}
+
+/// The editor's window: Escape closes it, as ⌘W does, once nothing in it has a use for the key.
+private final class EditorWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        guard event.keyCode == 53, flags.isEmpty else { return super.keyDown(with: event) }
+        guard !event.isARepeat, attachedSheet == nil, !(firstResponder is NSText),
+              let canvas = (windowController as? AnnotationEditorWindowController)?.content.canvas else { return }
+        // Tool and crop controls can have focus. Give the canvas its usual chance to cancel a draft
+        // before performClose commits pending edits in the window delegate.
+        if firstResponder !== canvas, canvas.handleKey(event) { return }
+        guard !canvas.isDragging, !canvas.isEditingText, !canvas.session.isInLiveChange else { return }
+        performClose(nil)
     }
 }

@@ -1,0 +1,179 @@
+import AppKit
+import OMSCore
+import Testing
+@testable import OMSAnnotate
+
+/// Wait for the same work that Close and Quit drain. Nothing touches the general pasteboard or a real image file.
+@MainActor
+struct EditorOutputCloseTests {
+    private let scratch = ScratchDefaults()
+    private let kept = URL.temporaryDirectory.appending(path: "Kept.png")
+
+    enum Output: CaseIterable {
+        case copy, save, saveAs
+
+        func perform(in controller: AnnotationEditorWindowController) {
+            let canvas = controller.content.canvas
+            switch self {
+            case .copy: canvas.copy(nil)
+            case .save: canvas.save(nil)
+            case .saveAs: canvas.saveScreenshotAs(nil)
+            }
+        }
+    }
+
+    private func edit(_ editor: AnnotationEditorWindowController) {
+        step(editor.session) { editor.session.crop(to: CGRect(x: 10, y: 10, width: 120, height: 70)) }
+    }
+
+    private func editor(
+        closes: Bool = true, keepSucceeds: Bool = true, deliver: @escaping (Output) -> Bool
+    ) throws -> AnnotationEditorWindowController {
+        var actions = AnnotationEditorWindowController.Actions(
+            keep: { [kept] _, _, _ in keepSucceeds ? kept : nil },
+            save: { file in deliver(.save) ? file : nil }
+        )
+        actions.copy = { _, _, _ in deliver(.copy) }
+        actions.saveAs = { file in deliver(.saveAs) ? file : nil }
+        actions.tell = { _ in }
+        let editor = try makeIsolatedEditor(defaults: scratch.make(), actions: actions)
+        editor.session.toolPreferences.closesAfterCopyOrSave = closes
+        return editor
+    }
+
+    @Test(arguments: Output.allCases, [false, true])
+    func successfulOutputFollowsSettings(_ output: Output, closes: Bool) async throws {
+        var delivered: [Output] = []
+        let controller = try editor(closes: closes) { delivered.append($0); return true }
+        defer { controller.close() }
+        edit(controller)
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(delivered == [output])
+        #expect(!controller.session.hasUnkeptChanges)
+        #expect(controller.didClose == closes)
+        let key = EditorView.keyCopyingWithoutClosing(controller.session.toolPreferences)
+        #expect(key == (closes ? nil : EditorShortcuts.shared.key(for: .copy)))
+    }
+
+    @Test(arguments: Output.allCases)
+    func failedOrCancelledOutputLeavesTheEditorOpen(_ output: Output) async throws {
+        var delivered: [Output] = []
+        let controller = try editor { delivered.append($0); return false }
+        defer { controller.close() }
+        edit(controller)
+        let document = controller.session.document
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(delivered == [output])
+        #expect(!controller.didClose && controller.session.document == document)
+        #expect(controller.session.hasUnkeptChanges == (output == .copy))
+    }
+
+    @Test(arguments: Output.allCases)
+    func failingToKeepEditsOnDiskVetoesAutomaticClose(_ output: Output) async throws {
+        var delivered: [Output] = []
+        let controller = try editor(keepSucceeds: false) { delivered.append($0); return true }
+        defer { controller.close() }
+        edit(controller)
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(delivered == (output == .copy ? [.copy] : []))
+        #expect(!controller.didClose && controller.session.hasUnkeptChanges)
+    }
+
+    @Test(arguments: Output.allCases)
+    func editingBeforeOutputFinishesKeepsTheNewerRevisionOpen(_ output: Output) async throws {
+        weak var active: AnnotationEditorWindowController?
+        let controller = try editor { _ in
+            if let active { edit(active) }
+            return true
+        }
+        active = controller
+        defer { controller.close() }
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(controller.session.hasUnkeptChanges && !controller.didClose)
+        #expect(controller.session.document.canvas.width == 120)
+    }
+
+    @Test func aNewCropDraftCannotBeCommittedByAnEarlierSave() async throws {
+        weak var active: AnnotationEditorWindowController?
+        let controller = try editor { _ in
+            active?.session.tool = .crop
+            active?.content.canvas.chooseCropRatio(.fixed(1, 1))
+            return true
+        }
+        active = controller
+        defer { controller.close() }
+        let original = controller.session.document
+        controller.save()
+        await controller.waitForPendingWork()
+        #expect(controller.content.canvas.pendingCrop?.width == 100)
+        #expect(controller.session.document == original && !controller.didClose)
+    }
+
+    @Test func explicitCopyWithoutClosingStillKeepsTheWindow() async throws {
+        let controller = try editor { $0 == .copy }
+        defer { controller.close() }
+        edit(controller)
+        await controller.copy(thenClose: false).value
+        #expect(!controller.didClose && !controller.session.hasUnkeptChanges)
+    }
+
+    @Test func overlappingCancellationVetoesCloseUntilTheNextSuccessfulRequest() async throws {
+        let controller = try editor { $0 == .save }
+        defer { controller.close() }
+        controller.save()
+        controller.saveAs()
+        await controller.waitForPendingWork()
+        #expect(!controller.didClose)
+        controller.save()
+        await controller.waitForPendingWork()
+        #expect(controller.didClose)
+    }
+
+    @Test func aLaterCopyWithoutClosingSupersedesAnEarlierCloseRequest() async throws {
+        let controller = try editor { $0 == .copy }
+        defer { controller.close() }
+        controller.content.canvas.copy(nil)
+        await controller.copy(thenClose: false).value
+        await controller.waitForPendingWork()
+        #expect(!controller.didClose)
+    }
+
+    @Test func customCopyShortcutFollowsTheSamePreference() async throws {
+        let controller = try editor { $0 == .copy }
+        defer { controller.close() }
+        let canvas = controller.content.canvas
+        _ = canvas.shortcuts.setKey(EditorKey("j", modifiers: .command), for: .copy)
+        let event = try key("j", modifiers: .command)
+        try #require(canvas.performKeyEquivalent(with: event))
+        await controller.waitForPendingWork()
+        #expect(controller.didClose)
+    }
+
+    @Test func copyFailureWhileEscapeIsClosingVetoesThatClose() async throws {
+        let controller = try editor { _ in false }
+        defer { controller.close() }
+        controller.content.canvas.copy(nil)
+        controller.content.canvas.keyDown(with: try key("\u{1b}", keyCode: 53))
+        let closing = try #require(controller.closing)
+        #expect(await !closing.value)
+        #expect(!controller.didClose)
+        #expect(await controller.closeBeforeQuitting())
+    }
+
+    @Test func copyingFromAProjectStillAsksBeforeOverwritingIt() async throws {
+        let controller = try editor { $0 == .copy }
+        defer { controller.close() }
+        controller.confirmsSaveOnClose = true
+        var asked = false
+        controller.confirmSaveOnClose = { _, reply in asked = true; reply(.cancel) }
+        edit(controller)
+        controller.content.canvas.copy(nil)
+        await controller.waitForPendingWork()
+        if let closing = controller.closing { #expect(await !closing.value) }
+        #expect(asked && !controller.didClose && controller.session.hasUnkeptChanges)
+    }
+}

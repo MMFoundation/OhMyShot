@@ -30,6 +30,15 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     /// Drawing in place over the capture overlay: the picture at the screen's own size under the frozen
     /// screen's pixels, no zoom, no window chrome, the drawing tools only. Set by `configureInPlace`.
     public private(set) var isInPlace = false
+    /// The tool the editor's window opened with, which nobody picked up: Escape doesn't stop to put it down.
+    var openingTool: AnnotationTool?
+
+    /// A tool chosen by hand, the one already in hand included, is one for Escape to put down. Crop and Background
+    /// are passing modes, which go back to the tool in hand before them.
+    func toolChosen(_ tool: AnnotationTool) {
+        if !tool.isPictureMode { openingTool = nil }
+    }
+
     /// In place: a right-click on the canvas away from every mark, for the host to back out a step.
     public var onRightClickAway: (() -> Void)?
 
@@ -1227,6 +1236,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     func toggleToolLock(_ tool: AnnotationTool, trigger: ToolLockTrigger, from source: NSView) {
         guard tool.isPutDownAfterMark else { return }
         cancelSpaceTap()
+        toolChosen(tool)
         let unlock: Bool
         if trigger == .doubleClick, let firstClick, firstClick.tool == tool,
            firstClick.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) {
@@ -2294,6 +2304,15 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             drag = nil
             selectionLayer.marqueeRect = nil
             session.select(initialSelection)
+        } else if case .panning(_, let originalFocus) = drag {
+            drag = nil
+            if userZoom != nil {
+                focus = originalFocus
+                updateViewport()
+            } else {
+                onViewportChange?()
+            }
+            refreshCursorAtPointer()
         } else if drag?.editsMarks == true, session.isInLiveChange {
             // Cleared before the document goes back, so the suggestions a redaction drawn by hand set
             // aside show again as it goes.
@@ -2390,8 +2409,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         }
     }
 
-    /// ⌘C always copies the rendered capture without closing, matching the toolbar tooltip and macOS screenshot
-    /// muscle memory even when a newly drawn mark is still selected. Use ⌥⌘C (`copyAnnotations:`) to copy marks.
+    /// ⌘C always copies the rendered capture, without closing unless Settings say so, matching the toolbar tooltip and
+    /// macOS screenshot muscle memory even when a newly drawn mark is still selected. Use ⌥⌘C (`copyAnnotations:`) to copy marks.
     @objc public func copy(_ sender: Any?) {
         onCopy?()
     }

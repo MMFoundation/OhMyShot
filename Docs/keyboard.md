@@ -319,10 +319,10 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Command-Return | With a drawing tool active and nothing selected, inserts a mark at the placement cursor or the center of the visible picture. To position it first, choose the tool by its key, move the cursor with arrows (ten points with Shift), then press Return. |
 | 1–9 | With a mark selected or a tool in hand, choose the style capsule's colors in order. |
 | `[`, `]` | With a mark selected or a tool in hand, one size down or up: a line's width, or a text's type size. |
-| Command-C | Copies the picture and keeps the window open. |
+| Command-C | Copies the picture. |
 | Option-Command-C | Copies the selected marks to paste into another editor. |
 | Command-S | Saves a copy to the export folder. |
-| Shift-Command-S | Save As: saves a copy where you choose. |
+| Shift-Command-S | Saves a copy where you choose. |
 | Option-Shift-Command-S | Saves a copy as a project, with its marks still editable. |
 | Command-P | Prints. |
 | Shift-Command-P, Shift-Command-U | Pin to Screen, Upload to the default destination. |
@@ -336,7 +336,11 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Option-Command-I | Image Size. |
 | Command-L, Command-R | Rotate left, rotate right. |
 | Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go with no click, scroll, or zoom in between does that action. |
-| Escape | Cancels a drag, resets a crop, leaves Background, clears the selection, then puts the tool in hand down. |
+| Escape | Backs out one step per press. It finishes text, cancels a drag, resets or leaves Crop, leaves Background, clears the selection, or puts down a tool chosen since opening. With nothing left to cancel, it closes the window like Command-W. |
+
+Turn on **Settings › Capture › Mark Up › Close after Copy or Save** to close the editor after a successful
+Copy, Save, or Save As. This setting is off by default. Cancelling, an error, or further edits keep the window
+open. **Copy Without Closing** and **Save a Copy as Project…** always leave it open.
 
 ## Quick Access card
 
