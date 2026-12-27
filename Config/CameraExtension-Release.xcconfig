@@ -1,0 +1,4 @@
+#include "CameraExtension.xcconfig"
+#include "HelperRelease.xcconfig"
+
+OMS_APP_NAME = OhMyShot

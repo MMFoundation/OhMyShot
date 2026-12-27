@@ -1,0 +1,4 @@
+#include "CameraExtension.xcconfig"
+#include "DebugFlags.xcconfig"
+
+OMS_APP_NAME = OhMyShot Dev

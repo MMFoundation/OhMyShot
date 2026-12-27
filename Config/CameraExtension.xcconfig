@@ -1,0 +1,12 @@
+// Camera-enabled source builds only. The extension has no physical camera or audio access.
+#include "Base.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(OMS_HOST_BUNDLE_IDENTIFIER).camera
+PRODUCT_NAME = $(PRODUCT_BUNDLE_IDENTIFIER)
+PRODUCT_MODULE_NAME = OhMyShotCamera
+INFOPLIST_FILE = Config/CameraExtension-Info.plist
+CODE_SIGN_ENTITLEMENTS = Config/CameraExtension.entitlements
+ENABLE_APP_SANDBOX = YES
+SKIP_INSTALL = YES
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated
+ASSETCATALOG_COMPILER_APPICON_NAME =
