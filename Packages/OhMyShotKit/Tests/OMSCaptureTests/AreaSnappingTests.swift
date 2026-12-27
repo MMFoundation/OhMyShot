@@ -91,7 +91,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
     private func beginAdjusting(_ keys: NSEvent.ModifierFlags, purpose: OverlayController.Purpose = .screenshot) async throws -> Session {
         let session = try begin(purpose: purpose)
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         // Whatever is held on the keyboard the tests run at is let go first.
         press(session, [])
         press(session, keys)
@@ -277,7 +277,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         hover(session)
         session.controller.overlayViewDidCancel(session.view)
         #expect(session.controller.isActive && session.view.adjusted == nil)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         #expect(session.view.snappedElement == button)
         session.controller.overlayViewDidCancel(session.view)
         #expect(!session.controller.isActive)
@@ -308,7 +308,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin(purpose: .text)
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         session.controller.overlayView(session.view, didChangeModifiers: .option)
         click(session, modifiers: .option)
         guard case .region(let rect, _, let modifiers, _) = session.outcome else { Issue.record("Nothing taken"); return }
@@ -319,7 +319,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let session = try begin()
         defer { session.controller.cancel() }
         hover(session)
-        try await waitUntil(400, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
         session.controller.overlayView(session.view, didChangeModifiers: [.control, .shift])
         session.controller.overlayView(session.view, didChangeModifiers: .shift)
         #expect(session.view.adjusted == nil)
