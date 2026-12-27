@@ -6,10 +6,8 @@ import VideoToolbox
 /// hardware goes (H.264 while the movie fits it, HEVC beyond 4096 pixels) at the project's quality, and the
 /// sounds mixed into one AAC track, each as loud as the project sets it; with every sound silent, no sound at all.
 ///
-/// A frame the compositor handed back again unchanged is not encoded again: the one before it shows on until
-/// the next that differs, as the recording held its own frames, and the encoder, which sets how fast an export
-/// goes, does a third less on a recording a third of whose frames hold still. The last frame is written again
-/// a frame before the end when it was one of those, so the video lasts as long as the movie.
+/// A single repeated frame keeps the cadence when a 30 fps source is exported at 60 fps. Longer still
+/// stretches skip the remaining repeats, except for the final frame so video reaches the end of the movie.
 nonisolated public enum StudioExporter {
     public struct Movie: Equatable, Sendable {
         public let url: URL
@@ -241,14 +239,15 @@ nonisolated final class Pump: @unchecked Sendable {
     private let input: AVAssetWriterInput
     private let queue: DispatchQueue
     private let onSample: ((Double) -> Void)?
-    /// Frames whose picture is the very buffer appended before are left out.
+    /// Collapse long runs of the same picture, preserving one-frame repeats.
     private let skipsRepeatedFrames: Bool
     /// Touched only on `queue`.
     private var isDone = false
     private var continuation: CheckedContinuation<Void, Never>?
-    /// The picture appended last, held so no one can fill the same buffer with another, and the newest frame
-    /// left out since: the one to write at the end, if the movie ends on it.
+    /// Keep the appended picture alive so its buffer cannot be filled with a different image.
     private var lastPicture: CVImageBuffer?
+    private var keptRepeat = false
+    /// The newest skipped sample extends a final still picture to the movie's end.
     private var leftOut: CMSampleBuffer?
 
     init(
@@ -279,12 +278,17 @@ nonisolated final class Pump: @unchecked Sendable {
                         let picture = CMSampleBufferGetImageBuffer(sample)
                         guard CMSampleBufferGetDataBuffer(sample) != nil || picture != nil else { continue }
                         if skipsRepeatedFrames, let picture {
-                            if picture === lastPicture {
+                            // At twice the source frame rate, GPU timing determines whether the compositor
+                            // redraws the second copy of each picture. Dropping just some of those copies
+                            // makes an irregular timeline, with extra keyframes and unpredictable file sizes.
+                            let same = picture === lastPicture
+                            if same && keptRepeat {
                                 leftOut = sample
                                 onSample?(sample.presentationTimeStamp.seconds)
                                 continue
                             }
                             lastPicture = picture
+                            keptRepeat = same
                             leftOut = nil
                         }
                         guard input.append(sample) else { return finish() }

@@ -222,6 +222,49 @@ extension StudioExportTests {
             print("StudioCompositorTests: \(counts.reused) of 360 frames handed back, \(counts.mostInFlight) at once at most")
         }
 
+        @Test func anExportKeepsSingleRepeatsAndShortensOnlyTheLongHolds() async throws {
+            // Two runs of 30 fps motion, each followed by a still hold of 72 output ticks.
+            // A 60 fps export should have a regular cadence while moving, including after the first hold.
+            let ticks = Array(stride(from: 0, through: 48, by: 2)) + Array(stride(from: 120, through: 168, by: 2))
+            let source = try await StudioTestMedia.movie(
+                width: 320, height: 200, frames: ticks,
+                time: { CMTime(value: CMTimeValue($0), timescale: 60) }, end: CMTime(value: 4, timescale: 1)
+            ) { tick, base, row in
+                memset(base, Int32(40 + tick), row * 200)
+            }
+            let output = FileManager.default.temporaryDirectory.appending(path: "OMSStudioCadence-\(UUID()).mp4")
+            defer { [source, output].forEach { try? FileManager.default.removeItem(at: $0) } }
+            let renderer = StudioRenderer(
+                telemetry: .init(width: 160, height: 100, pixelsPerPoint: 2),
+                project: .init(framesPerSecond: 60, showsCursor: false), duration: 4,
+                recordingSize: CGSize(width: 320, height: 200), background: nil
+            )
+            let composition = try await StudioComposition.make(source: AVURLAsset(url: source), renderer: renderer, cuts: [])
+            _ = try await StudioExporter.export(composition, to: output)
+            let movie = AVURLAsset(url: output)
+            let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+            let reader = try AVAssetReader(asset: movie)
+            let packets = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(packets)
+            try #require(reader.startReading())
+            var encoded: [Int] = []
+            while let packet = packets.copyNextSampleBuffer() {
+                guard packet.numSamples > 0 else { continue } // Ignore AVAssetReader's empty boundary markers.
+                let time = packet.presentationTimeStamp.convertScale(60, method: .roundHalfAwayFromZero)
+                try #require(time.isNumeric)
+                encoded.append(Int(time.value))
+            }
+            try #require(reader.status == .completed)
+            #expect(encoded.filter { $0 < 48 } == Array(0..<48))
+            #expect(encoded.filter { (120..<168).contains($0) } == Array(120..<168))
+            for start in [48, 168] {
+                let hold = encoded.filter { (start..<(start + 72)).contains($0) }
+                #expect(hold.first == start && hold.count < 72)
+            }
+            #expect(encoded.last == 239)
+            #expect(abs(try await track.load(.timeRange).end.seconds - 4) < 0.001)
+        }
+
         @Test func aMovieExportedWithFramesHandedBackShowsWhatOneWithEveryFrameShows() async throws {
             let source = try await Self.movie()
             let outputs = (0..<2).map { _ in FileManager.default.temporaryDirectory.appending(path: "OMSStudioCompositor-\(UUID().uuidString).mp4") }
@@ -252,7 +295,7 @@ extension StudioExportTests {
             }
             let held = try await decoded(outputs[0])
             let every = try await decoded(outputs[1])
-            // Each frame handed back was left out, but the last: it is written again, so the video reaches the end.
+            // A long hold saves frames while the first repeat and the final picture keep their timestamps.
             try #require(every.count == 360 && !held.isEmpty && held.count < 360 && held.count >= 360 - reused, "\(held.count) and \(every.count) frames, \(reused) handed back")
             #expect(held.first?.time == every.first?.time && held.last?.time == every.last?.time, "\(String(describing: held.last?.time.seconds))")
             for url in outputs {

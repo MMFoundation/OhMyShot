@@ -3135,6 +3135,23 @@ export session saw three luma bytes there one level apart. In `StudioCompositorT
 every 1/60 s the picture the movie made of every frame shows, to a mean difference of at most 0.28. A long
 recording whose pointer never rests is no faster: it has no frames to hand back.
 
+### Keeping isolated repeats in Studio exports (2026-12-28)
+
+A 60 fps timeline requests every frame of a 30 fps recording twice. The second request may reuse the first
+picture or draw it again, depending on when the GPU finishes. Skipping each reused picture gave a different
+sequence of timestamps on all 40 Standard exports of the four-second scrolling page above. The exporter now
+keeps the first repeat, skips further repeats in a still stretch, and keeps the final frame.
+
+With the same 252,672-byte input, the Standard estimate was 285,419 bytes. In 40 runs per quality, the median
+Standard export went from 349,340 to 285,164 bytes. All three qualities kept the same 240 timestamps after the
+change. The encoder could still insert extra keyframes, with the largest Standard movie reaching 334,303 bytes.
+
+On the 30-second mixed benchmark above, three interleaved Debug runs per version gave medians of 876 → 890
+encoded frames out of 1,800, 12.83 → 12.84 MB, 3.92 → 3.88 s of process CPU time and 7.08 → 7.87 s elapsed.
+Other builds were running, and the elapsed ranges overlapped. These timings are observations only.
+The source-based estimate still misses work added to a mostly still recording. The mixed benchmark's zooms,
+cursor and overlays produced a 12.84 MB movie from a 1.82 MB source for which the estimate was 2.05 MB.
+
 ## OCR — Vision's first reading after its cache is emptied (2026-11-07)
 
 Capture Text sometimes waited 16–30+ s and copied nothing. Vision's text models had lost their Neural Engine
