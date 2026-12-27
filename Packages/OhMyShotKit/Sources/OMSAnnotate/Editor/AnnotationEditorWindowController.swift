@@ -1348,7 +1348,7 @@ private final class EditorWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
         guard event.keyCode == 53, flags.isEmpty else { return super.keyDown(with: event) }
-        // Held down, the key that put something down goes no further than that.
+        // Held down, the key that backed out of something never goes on to close the window.
         if !event.isARepeat { performClose(nil) }
     }
 }

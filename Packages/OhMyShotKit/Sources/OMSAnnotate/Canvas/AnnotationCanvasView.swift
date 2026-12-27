@@ -32,6 +32,13 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     public private(set) var isInPlace = false
     /// The tool the editor's window opened with, which nobody picked up: Escape doesn't stop to put it down.
     var openingTool: AnnotationTool?
+
+    /// A tool chosen by hand, the one already in hand included, is one for Escape to put down. Crop and Background
+    /// are passing modes, which go back to the tool in hand before them.
+    func toolChosen(_ tool: AnnotationTool) {
+        if !tool.isPictureMode { openingTool = nil }
+    }
+
     /// In place: a right-click on the canvas away from every mark, for the host to back out a step.
     public var onRightClickAway: (() -> Void)?
 
@@ -2271,6 +2278,13 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             drag = nil
             selectionLayer.marqueeRect = nil
             session.select(initialSelection)
+        } else if case .panning(_, let originalFocus) = drag {
+            drag = nil
+            if userZoom != nil {
+                focus = originalFocus
+                updateViewport()
+            }
+            refreshCursorAtPointer()
         } else if session.isInLiveChange {
             // Cleared before the document goes back, so the suggestions a redaction drawn by hand set
             // aside show again as it goes.

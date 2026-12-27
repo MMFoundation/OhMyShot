@@ -148,6 +148,7 @@ extension AnnotationCanvasView {
     private func chooseTool(_ tool: AnnotationTool) -> Bool {
         guard !isInPlace || tool.isOfferedInPlace else { return false }
         cancelColorPicker()
+        toolChosen(tool)
         session.tool = tool
         if canInsertMark {
             keyboardPlacement = defaultPlacement

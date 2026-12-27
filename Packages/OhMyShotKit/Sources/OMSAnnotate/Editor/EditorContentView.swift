@@ -79,6 +79,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     /// A locked tool's chip takes the lock off: the tool goes down after its next mark.
     private func choose(_ tool: AnnotationTool) {
         canvas.cancelSpaceTap()
+        canvas.toolChosen(tool)
         let unlocks = session.tool == tool && session.isToolLocked
         if unlocks {
             session.isToolLocked = false
@@ -94,6 +95,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
     private func lock(_ tool: AnnotationTool) {
         guard tool.isPutDownAfterMark else { return }
         canvas.cancelSpaceTap()
+        canvas.toolChosen(tool)
         let recent = firstClick.flatMap { $0.tool == tool && $0.at.duration(to: .now) <= .seconds(NSEvent.doubleClickInterval) ? $0 : nil }
         firstClick = nil
         if recent?.unlocked ?? (session.tool == tool && session.isToolLocked) {

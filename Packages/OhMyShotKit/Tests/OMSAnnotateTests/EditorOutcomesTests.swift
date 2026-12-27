@@ -53,6 +53,53 @@ struct EditorOutcomesTests {
         #expect(!window.isVisible && controller.didClose)
     }
 
+    /// Choosing the tool the window opened with picks it up, so Escape puts it down before it closes the window.
+    @Test func escapePutsDownTheOpeningToolOnceItIsChosen() throws {
+        let controller = makeEditor(actions: .init(keep: { [kept] _, _, _ in kept }, save: { _ in nil }))
+        let window = try #require(controller.window), canvas = controller.content.canvas
+        defer { window.delegate = nil; controller.close() }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(canvas)
+        func press(_ characters: String, keyCode: UInt16) throws {
+            canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            )))
+        }
+        controller.session.tool = .arrow
+        canvas.openingTool = .arrow
+        try press("a", keyCode: 0)
+        #expect(controller.session.tool == .arrow && canvas.openingTool == nil)
+        // The mark its key offered to place with the arrow keys goes first.
+        try press("\u{1B}", keyCode: 53)
+        #expect(controller.session.tool == .arrow && window.isVisible)
+        try press("\u{1B}", keyCode: 53)
+        #expect(controller.session.tool == .select && window.isVisible)
+    }
+
+    /// Escape while Space moves the picture stops moving it, and the window stays.
+    @Test func escapeStopsMovingThePictureBeforeItClosesTheWindow() throws {
+        let controller = makeEditor(actions: .init(keep: { [kept] _, _, _ in kept }, save: { _ in nil }))
+        let window = try #require(controller.window), canvas = controller.content.canvas
+        defer { window.delegate = nil; controller.close() }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(canvas)
+        func key(_ characters: String, _ keyCode: UInt16) throws {
+            canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            )))
+        }
+        try key(" ", 49)
+        canvas.mouseDown(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: canvas.convert(CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: nil), modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        )))
+        #expect(canvas.isDragging)
+        try key("\u{1B}", 53)
+        #expect(!canvas.isDragging && window.isVisible)
+    }
+
     /// Copy hands on the scale of the picture it copies, which it renders before keeping: after a kept resize is undone,
     /// the restored picture's, not the resized one's.
     @Test func copyHandsOnThePicturesOwnScale() async {
