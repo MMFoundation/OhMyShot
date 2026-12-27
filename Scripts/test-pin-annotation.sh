@@ -1,5 +1,5 @@
 #!/bin/bash
-# Reproduce #162 with Release optimizations. The app's pin actions live outside OhMyShotKit.
+# Exercise pins (#162) and the direct clipboard shortcut (#165) with Release optimizations.
 set -euo pipefail
 cd -P "$(dirname "$0")/.."
 if [[ "${1:-}" != --no-build ]]; then Scripts/build.sh Release; fi

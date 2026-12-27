@@ -22,13 +22,17 @@ enum PinAnnotationChecks {
         root.files.pasteboard = board
         defer { board.releaseGlobally() }
         let context = CGContext(data: nil, width: 240, height: 144, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let bounds = CGRect(x: 0, y: 0, width: context.width, height: context.height)
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(bounds)
         let image = context.makeImage()!
         let data = try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2)
         let output: ScreenshotOutput? = source == "file" ? ScreenshotOutput(format: .jpeg, addsBorder: true) : nil
         var originalID: UUID?
         var pinID: UUID?
-        if source == "clipboard-data" || source == "clipboard-file" {
+        let direct = source == "clipboard-data" || source == "clipboard-file"
+        if direct {
             root.settings.fileNamePattern = "Clipboard-{counter}"
             if source == "clipboard-data" {
                 precondition(board.setData(data, forType: .png))
@@ -54,8 +58,10 @@ enum PinAnnotationChecks {
                 let file = home.appending(path: "Picture.png")
                 try data.write(to: file)
                 origin = .file(file)
-            default:
+            case "clipboard":
                 origin = .clipboard
+            default:
+                preconditionFailure("Unknown annotation source: \(source)")
             }
             pinID = root.pins.pin(image, scale: 2, origin: origin, output: output, clipboardFormat: .fileAndPicture)
             let ids = root.pins.capturedWindowIDs
@@ -67,19 +73,50 @@ enum PinAnnotationChecks {
             menu.performActionForItem(at: menu.items.firstIndex { $0.keyEquivalent == "e" }!)
         }
 
-        let deadline = ContinuousClock.now + .seconds(5)
-        while root.annotations.openEditors.isEmpty || !root.openingShareBatches.isEmpty {
-            precondition(ContinuousClock.now < deadline, "Editor did not open for \(source)")
-            try await Task.sleep(for: .milliseconds(20))
+        func openedEditor(excluding previous: AnnotationEditorWindowController? = nil) async throws -> AnnotationEditorWindowController {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                if root.openingShareBatches.isEmpty, let editor = root.annotations.openEditors.first(where: { $0 !== previous }) {
+                    // #165 crashed on async cleanup 0.99–1.12 s after the shortcut. Let the main actor keep running.
+                    if direct { try await Task.sleep(for: .milliseconds(1500)) }
+                    precondition(editor.window?.isVisible == true)
+                    return editor
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            preconditionFailure("Editor did not open for \(source)")
         }
-        let editor = root.annotations.openEditors.first!
+        func checkPicture(_ editor: AnnotationEditorWindowController, red: CGFloat, blue: CGFloat) {
+            let picture = editor.session.base
+            precondition(picture.width == image.width && picture.height == image.height)
+            let rep = NSBitmapImageRep(cgImage: picture)
+            let pixel = rep.colorAt(x: picture.width / 2, y: picture.height / 2)!.usingColorSpace(.sRGB)!
+            precondition(abs(pixel.redComponent - red) < 0.05 && abs(pixel.blueComponent - blue) < 0.05)
+        }
+        let editor = try await openedEditor()
         defer { editor.window?.close(); root.pins.closeAll() }
-        precondition(editor.window?.isVisible == true && editor.session.document.scale == 2)
-        precondition(editor.session.base.width == image.width && editor.session.base.height == image.height)
+        precondition(editor.session.document.scale == 2)
+        checkPicture(editor, red: 1, blue: 0)
         let items = root.history.items()
         precondition(items.count == 1 && items[0].pixelsPerPoint == 2 && items[0].output == output)
+        if direct { precondition(root.pins.isEmpty && root.annotations.openCaptureIDs == [items[0].id]) }
         if source == "clipboard-data" {
             precondition(items[0].fileName.hasPrefix("Clipboard-") && items[0].isTemplateNamed == true)
+            // Repeat with a different picture while the original editor is still open.
+            context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+            context.fill(bounds)
+            let tiff = NSBitmapImageRep(cgImage: context.makeImage()!).tiffRepresentation!
+            board.clearContents()
+            precondition(board.setData(tiff, forType: .tiff))
+            root.handle(.openFromClipboard, from: .hotkey)
+            let second = try await openedEditor(excluding: editor)
+            defer { second.window?.close() }
+            precondition(second.session.document.scale == 1 && editor.window?.isVisible == true)
+            checkPicture(second, red: 0, blue: 1)
+            checkPicture(editor, red: 1, blue: 0)
+            let ids = root.history.items().map(\.id)
+            precondition(ids.count == 2 && root.annotations.openCaptureIDs == Set(ids) && root.pins.isEmpty)
+            print("Repeated Annotate from Clipboard opened the TIFF in its own editor and left the PNG intact.")
         } else if source == "clipboard-file" {
             precondition(items[0].fileName == "From Finder.png" && items[0].isTemplateNamed != true)
         }
