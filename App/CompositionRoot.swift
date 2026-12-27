@@ -322,6 +322,7 @@ final class CompositionRoot {
     /// The invitation to support OhMyShot on Open Collective after sustained use, shown when idle.
     private let donationInvite = DonationInvite()
     private var donationInviteWindow: DonationInviteWindowController?
+    var liveStudio: LiveStudioWindow?
     var historyWindow: HistoryWindowController?
     /// Combine into Collage's window, while it is open.
     var collageWindow: CollageWindowController?
@@ -978,6 +979,13 @@ final class CompositionRoot {
     /// Stops a recording and keeps it before the app quits, and the replay's buffers once the clips being
     /// saved are kept; `done` runs once all of it is. False when nothing needed waiting for.
     func finishRecordingBeforeQuitting(_ done: @escaping (Bool) -> Void) -> Bool {
+        if let liveStudio {
+            liveStudio.requestClose(confirm: true) { [self] success in
+                guard success else { return done(false) }
+                if !finishRecordingBeforeQuitting(done) { done(true) }
+            }
+            return true
+        }
         // Recording windows can veto Quit. Leave uploads and replay running until that decision is final.
         if recordings.finishBeforeQuitting({ [self] saved in
             guard saved, !captures.hasInPlaceWork, !annotations.isEditing else { return done(false) }

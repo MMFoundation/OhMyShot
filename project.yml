@@ -16,6 +16,8 @@ packages:
     path: Packages/OhMyShotSupport
   OhMyShotRuntime:
     path: Packages/OhMyShotKit/Sources
+  OhMyShotLive:
+    path: Packages/OhMyShotLive
   OhMyShotKit:
     path: Packages/OhMyShotKit
   # The model in TextReader uses one local copy of MLX.
@@ -71,6 +73,8 @@ targets:
         product: OMSAnnotate
       - package: OhMyShotKit
         product: OMSRecording
+      - package: OhMyShotLive
+        product: OMSLive
       - package: Sparkle
       - target: TextReader
         embed: true

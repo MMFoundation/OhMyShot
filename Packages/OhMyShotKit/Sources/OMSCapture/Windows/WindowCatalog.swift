@@ -84,11 +84,26 @@ nonisolated struct OnScreenWindowOwner: Equatable, Sendable {
 ///
 /// Standard windows and eligible elevated surfaces from other apps appear here; this app's own elevated panels do not.
 public enum WindowCatalog {
+    /// Live Production contains a private preview and credential controls. Exclude the entire window
+    /// family from our capture, replay and recording exceptions, including sheets opened after launch.
+    public static let privateMonitorID = NSUserInterfaceItemIdentifier("OhMyShot.PrivateLiveMonitor")
+
+    static func belongsToPrivateMonitor(_ window: NSWindow) -> Bool {
+        var candidate: NSWindow? = window
+        var visited = Set<ObjectIdentifier>()
+        while let current = candidate, visited.insert(ObjectIdentifier(current)).inserted {
+            if current.identifier == privateMonitorID { return true }
+            candidate = current.sheetParent ?? current.parent
+        }
+        return false
+    }
+
     /// Use the same allowlist for display pixels and for the windows Auto can select.
     /// Settings, History and the editor have titles. Capture panels and cards are borderless.
     public static func standardWindowIDs() -> Set<CGWindowID> {
         Set((NSApp?.windows ?? []).compactMap { window in
-            guard window.isVisible, window.styleMask.contains(.titled), window.windowNumber > 0 else { return nil }
+            guard window.isVisible, window.styleMask.contains(.titled), window.windowNumber > 0,
+                  !belongsToPrivateMonitor(window) else { return nil }
             return CGWindowID(window.windowNumber)
         })
     }

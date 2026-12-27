@@ -65,6 +65,15 @@ extension CompositionRoot {
             },
             recordScreenEntry(),
             recordAudioEntry(),
+            .init(
+                id: "liveProduction", title: String(localized: "Live Production…"), systemImage: "video.badge.waveform",
+                isActiveStatus: { [weak self] in self?.liveStudio?.model.active == true }
+            ) { [weak self] in self?.presentLiveStudio() },
+            .init(
+                title: String(localized: "Stop Streaming"), systemImage: "stop.circle",
+                isHidden: { [weak self] in self?.liveStudio?.model.streaming != true },
+                isActiveStatus: { [weak self] in self?.liveStudio?.model.streaming == true }
+            ) { [weak self] in self?.liveStudio?.model.endStream() },
             // While a Studio movie is exported after its window closed, it can be stopped from here.
             .init(
                 title: String(localized: "Cancel Studio Export"),

@@ -8,37 +8,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot shows your camera in a screen recording when you turn it on."
+            "value" : "OhMyShot uses your camera in recordings and live scenes when you select it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot muestra tu cámara en una grabación de pantalla cuando la activas."
+            "value" : "OhMyShot usa la cámara en grabaciones y escenas en directo cuando la seleccionas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot affiche votre caméra dans un enregistrement de l’écran lorsque vous l’activez."
+            "value" : "OhMyShot utilise votre caméra dans les enregistrements et les scènes en direct lorsque vous la sélectionnez."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オンにすると、OhMyShotは画面収録にカメラの映像を表示します。"
+            "value" : "OhMyShotは、カメラを選択したときに収録やライブ制作のシーンでカメラを使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你打开摄像头时，OhMyShot 会在录屏中显示你的摄像头画面。"
+            "value" : "当你选取摄像头时，OhMyShot 会在录制和直播场景中使用它。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "當你開啟相機時，OhMyShot 會在螢幕錄影中顯示你的相機畫面。"
+            "value" : "當你選取相機時，OhMyShot 會在錄製和直播場景中使用它。"
           }
         }
       }
@@ -92,37 +92,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot uploads a capture to storage on your network when you share it to a server there."
+            "value" : "OhMyShot connects to servers on your local network when you explicitly share or stream to them."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot sube una captura a un almacenamiento de tu red cuando la compartes con un servidor de esa red."
+            "value" : "OhMyShot se conecta a servidores de tu red local cuando eliges compartir contenido o emitir en directo a través de ellos."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot téléverse une capture vers un stockage de votre réseau lorsque vous la partagez vers un serveur qui s’y trouve."
+            "value" : "OhMyShot se connecte aux serveurs de votre réseau local lorsque vous choisissez d’y partager du contenu ou d’y diffuser en direct."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ネットワーク上のサーバに共有すると、OhMyShotはそのストレージにキャプチャをアップロードします。"
+            "value" : "OhMyShotは、ユーザが共有先や配信先として指定したローカルネットワーク上のサーバに接続します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你将截图共享到本地网络中的服务器时，OhMyShot 会将其上传到该存储。"
+            "value" : "当你主动向本地网络上的服务器分享内容或推流时，OhMyShot 会连接到这些服务器。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "當你將擷取內容分享到區域網路上的伺服器時，OhMyShot 會將其上傳到該儲存空間。"
+            "value" : "當你主動向區域網路上的伺服器分享內容或串流時，OhMyShot 會連接這些伺服器。"
           }
         }
       }
@@ -134,37 +134,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot records the microphone with a screen recording when you turn it on."
+            "value" : "OhMyShot uses your microphone for recording and streaming when you turn it on."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot graba el micrófono junto con una grabación de pantalla cuando lo activas."
+            "value" : "OhMyShot usa el micrófono para grabar y emitir en directo cuando lo activas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot enregistre le micro avec un enregistrement de l’écran lorsque vous l’activez."
+            "value" : "OhMyShot utilise votre micro pour enregistrer et diffuser en direct lorsque vous l’activez."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オンにすると、OhMyShotは画面収録と一緒にマイクの音声を録音します。"
+            "value" : "OhMyShotは、マイクをオンにしたときに収録や配信でマイクを使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你打开麦克风时，OhMyShot 会在录屏时录制麦克风声音。"
+            "value" : "当你打开麦克风时，OhMyShot 会将它用于录制和直播。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "當你開啟麥克風時，OhMyShot 會在螢幕錄影時一併錄製麥克風聲音。"
+            "value" : "當你開啟麥克風時，OhMyShot 會將它用於錄製和直播。"
           }
         }
       }
