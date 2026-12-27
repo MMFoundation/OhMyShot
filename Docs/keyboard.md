@@ -327,7 +327,8 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 ## Quick Access card
 
 A card takes the keys when its picture is clicked, or with the Control Quick Access shortcut (Settings ›
-Shortcuts). The app in front stays in front.
+Shortcuts). The app in front stays in front. Dragged toward its own edge of the screen, a card comes along and
+closes when tossed that way; dragged any other way, it hands out its file.
 
 | Key | What it does |
 | --- | --- |
