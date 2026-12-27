@@ -79,6 +79,7 @@ struct WindowPartsTests {
             func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) {}
             func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) {}
             func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {}
+            func overlayView(_ view: OverlayView, didSeeShiftHeld held: Bool) {}
             func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint) {}
             func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) {}
             func overlayViewDidReleaseSpace(_ view: OverlayView) {}
