@@ -104,6 +104,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
     /// Keeps each trackpad swipe on the card it began on.
     let swipeLatch = CardSwipeLatch()
     private var generation = 0
+    /// A later layout can finish before the previous toss would clear the edge.
+    private var flightDeadline = ContinuousClock.now
     private var edgeTuckOffsetX: CGFloat = 0
     private var stackTrackingArea: NSTrackingArea?
     private let overflowHandle = OverflowStackHandle(frame: .zero)
@@ -145,19 +147,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         let leaving = takeDepartingCards(keeping: Set(items.map(\.id)))
         let tucking = leaving.filter { folding.contains($0.item.id) }
 
-        // From the bottom up: the newest card is the last item. For top corners while shrinking,
-        // offset the stack up to the panel's top edge so staying cards glide straight to their final
-        // screen position before the panel shrinks from the bottom.
-        let neededHeight = Self.height(for: items, size: size)
-        let baseOffset = corner.isTop ? max(0, bounds.height - neededHeight) : 0
-        var frames: [UUID: CGRect] = [:]
-        var y = Self.margin + baseOffset
-        for item in items.reversed() {
-            let height = CaptureCardView.preferredHeight(for: item, size: size)
-            frames[item.id] = CGRect(x: Self.margin + edgeTuckOffsetX, y: y, width: size.cardWidth, height: height)
-            y += height + Self.gap
-        }
-
+        let frames = cardFrames(for: items)
         var staying: [(CaptureCardView, CGRect)] = []
         var unfolding: [CaptureCardView] = []
         for item in items {
@@ -189,17 +179,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
             }
         }
 
-        // A tossed card flies on past its edge at the speed it had; the others that close leave toward theirs, fading.
-        var settled = duration
-        var tossed: Set<CaptureCardView> = []
-        if duration > 0 {
-            for card in leaving where !tucking.contains(card) {
-                let distance = (corner.slidesFromLeft ? card.frame.maxX : bounds.width - card.frame.minX) + Self.margin
-                guard let flight = card.flyOff(over: distance) else { continue }
-                tossed.insert(card)
-                settled = max(settled, flight)
-            }
-        }
+        let tossed = startFlights(for: leaving, folding: folding, animated: duration > 0)
         let departure: CGFloat = corner.slidesFromLeft ? -40 : 40
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
@@ -216,23 +196,57 @@ final class CardStackView: NSView, NSPopoverDelegate {
                     card.animator().setFrameOrigin(CGPoint(x: card.frame.minX + departure, y: card.frame.minY))
                 }
             }
-            if let oldest = items.first.flatMap({ frames[$0.id] }) {
-                let header = Self.overflowHandleFrame(above: oldest)
-                if overflowHandle.alphaValue == 0 || overflowHandle.isHidden {
-                    overflowHandle.frame = header
-                } else {
-                    overflowHandle.animator().frame = header
-                }
-            }
+            if let oldest = items.first.flatMap({ frames[$0.id] }) { positionOverflowHandle(above: oldest) }
         }
         if overflowPickerIsPresented { overflowPopover?.positioningRect = overflowPickerAnchor }
+        let deadline = max(flightDeadline, ContinuousClock.now + .seconds(duration))
         Task { [weak self] in
-            if settled > 0 { try? await Task.sleep(for: .seconds(settled)) }
+            if deadline > .now { try? await Task.sleep(until: deadline, clock: .continuous) }
             leaving.forEach { $0.removeFromSuperview() }
             guard let self, generation == self.generation else { return }
             completion?()
             self.updatePointerHover()
         }
+    }
+
+    private func cardFrames(for items: [QuickAccessItem]) -> [UUID: CGRect] {
+        // From the bottom up: the newest card is the last item. For top corners while shrinking,
+        // offset the stack up to the panel's top edge so staying cards glide straight to their final
+        // screen position before the panel shrinks from the bottom.
+        let neededHeight = Self.height(for: items, size: size)
+        let baseOffset = corner.isTop ? max(0, bounds.height - neededHeight) : 0
+        var frames: [UUID: CGRect] = [:]
+        var y = Self.margin + baseOffset
+        for item in items.reversed() {
+            let height = CaptureCardView.preferredHeight(for: item, size: size)
+            frames[item.id] = CGRect(x: Self.margin + edgeTuckOffsetX, y: y, width: size.cardWidth, height: height)
+            y += height + Self.gap
+        }
+        return frames
+    }
+
+    private func positionOverflowHandle(above oldest: CGRect) {
+        let header = Self.overflowHandleFrame(above: oldest)
+        if overflowHandle.alphaValue == 0 || overflowHandle.isHidden {
+            overflowHandle.frame = header
+        } else {
+            overflowHandle.animator().frame = header
+        }
+    }
+
+    /// A tossed card flies off at its own speed, without the ordinary fade or the overflow fold.
+    private func startFlights(
+        for leaving: [CaptureCardView], folding: Set<UUID>, animated: Bool
+    ) -> Set<CaptureCardView> {
+        guard animated else { return [] }
+        var tossed: Set<CaptureCardView> = []
+        for card in leaving where !folding.contains(card.item.id) {
+            let distance = (corner.slidesFromLeft ? card.frame.maxX : bounds.width - card.frame.minX) + Self.margin
+            guard let flight = card.flyOff(over: distance) else { continue }
+            tossed.insert(card)
+            flightDeadline = max(flightDeadline, ContinuousClock.now + .seconds(flight))
+        }
+        return tossed
     }
 
     private func takeDepartingCards(keeping ids: Set<UUID>) -> [CaptureCardView] {
