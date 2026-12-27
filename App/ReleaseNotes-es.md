@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-28
+
+### Cámara virtual y capturas de pantalla
+
+- **La versión firmada incluye OhMyShot Camera.** Abre **Producción en directo… → Cámara virtual… → Instalar cámara…** y autoriza la extensión en Ajustes del Sistema. Pon una escena en Programa, inicia la cámara virtual y elige **OhMyShot Camera** en la aplicación de videollamadas. Selecciona el micrófono por separado. [Instalación y eliminación](https://github.com/MMFoundation/OhMyShot/blob/v0.13.1/Docs/virtual-camera.md)
+- Las capturas manuales conservan la ventana de producción y el diálogo de la cámara. Los ajustes del servidor y de la clave de transmisión siguen ocultos. Las grabaciones, las repeticiones instantáneas y las capturas automáticas siguen excluyendo la ventana de producción.
+- El selector muestra las ventanas de OhMyShot aunque la pantalla no se congele. Para incluir el panel de la barra de menús, pulsa un atajo de captura mientras esté abierto.
+
 ## [0.13.0] - 2026-12-28
 
 ### Producción en directo en versión preliminar

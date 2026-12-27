@@ -9,6 +9,16 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-28
+
+### Virtual camera and screenshots
+
+- **OhMyShot Camera is included in the signed release.** Open **Live Production… → Virtual Camera… → Install Camera…** and approve the extension in System Settings. Send a scene to Program, start the virtual camera and select **OhMyShot Camera** in your meeting app. Audio stays separate. [Setup and removal](https://github.com/MMFoundation/OhMyShot/blob/v0.13.1/Docs/virtual-camera.md)
+- Manual screenshots now keep the live desk and its camera dialog visible. The stream key and server dialogs remain excluded. Recording, Instant Replay and automated screenshots still omit the live desk.
+- Capture Window can find OhMyShot windows even with screen freezing off. Use a screenshot shortcut while the menu bar launcher is open to include it.
+
+[Changes in this release][0.13.1 changes]
+
 ## [0.13.0] - 2026-12-28
 
 ### Live Production preview
@@ -812,7 +822,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.1
+[0.13.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.0
 [0.13.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.12.2...v0.13.0
 [29145dc]: https://github.com/MMFoundation/OhMyShot/commit/29145dc5ad19bbdd944417e817612d386713ae38

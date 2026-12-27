@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-28
+
+### Caméra virtuelle et captures d’écran
+
+- **La version signée inclut OhMyShot Camera.** Choisissez **Production en direct… → Caméra virtuelle… → Installer la caméra…** et autorisez l’extension dans Réglages Système. Passez une scène à l’antenne, démarrez la caméra virtuelle, puis sélectionnez **OhMyShot Camera** dans votre application de visioconférence. Choisissez le micro séparément. [Installation et suppression](https://github.com/MMFoundation/OhMyShot/blob/v0.13.1/Docs/virtual-camera.md)
+- Les captures manuelles conservent la fenêtre de production et sa boîte de dialogue de caméra. Les réglages du serveur et de la clé de diffusion restent masqués. Les enregistrements, les relectures instantanées et les captures automatisées excluent toujours la fenêtre de production.
+- Le sélecteur affiche les fenêtres d’OhMyShot même si l’écran reste animé. Pour capturer le panneau de la barre des menus, utilisez un raccourci de capture pendant qu’il est ouvert.
+
 ## [0.13.0] - 2026-12-28
 
 ### Production en direct en avant-première
