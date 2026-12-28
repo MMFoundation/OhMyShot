@@ -76,6 +76,7 @@ struct AutomationSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.appAccess, first: true)
             SettingsRow(String(localized: "URL scheme", bundle: .module), help: [
                 HelpTopic(String(localized: "Allow other apps to control OhMyShot", bundle: .module), Text("Apps and scripts send commands such as \(urlScheme)://capture-area, with the same names and parameters as CleanShot X. Each app needs your approval the first time.", bundle: .module)),
             ]) {
@@ -146,7 +147,7 @@ struct AutomationSettingsView: View {
                     }
                 }
             }
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.videoEditing)
 
             SettingsRow(String(localized: "AI video editing (MCP)", bundle: .module), help: [
                 HelpTopic(String(localized: "Enable local MCP server", bundle: .module), Text("Let AI tools inspect and edit Studio projects using a local MCP server for your account. Each batch in an open window has one Undo step. Edits made by package path are saved directly and cannot be undone. The server is off by default.", bundle: .module)),
@@ -166,10 +167,10 @@ struct AutomationSettingsView: View {
                             .textSelection(.enabled)
                             .lineLimit(2)
                             .truncationMode(.middle)
+                        Text("Copy setup:", bundle: .module)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                         HStack(spacing: 6) {
-                            Text("Copy setup:", bundle: .module)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
                             copySnippetButton(
                                 id: "claude",
                                 title: "Claude Code",

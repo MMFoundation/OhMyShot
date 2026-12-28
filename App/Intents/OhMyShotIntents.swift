@@ -131,7 +131,7 @@ nonisolated enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertibl
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .needsScreenRecording: "OhMyShot needs Screen Recording permission. Turn it on in System Settings › Privacy & Security, then try again."
-        case .noUploadDestination: "No upload destination is set up. Add one in OhMyShot’s Settings › Sharing."
+        case .noUploadDestination: "No upload destination is set up. Add one in OhMyShot’s Settings › Uploads & Sharing."
         case .unreadableImage: "The image couldn’t be read."
         case .needsFormulaPack(let issue): issue.message
         case .missingCustomShortcut: "This custom capture shortcut no longer exists. Choose another one in Shortcuts."

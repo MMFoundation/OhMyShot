@@ -251,7 +251,7 @@ extension ResolvedCaptureOptions {
 
     func shortcutOutputWarning(hasDestination: Bool, keepsHistory: Bool) -> String? {
         if explicitlyUploads, !hasDestination {
-            return String(localized: "This shortcut requires an upload destination. Add one in Settings › Sharing or turn off Upload.", bundle: .module)
+            return String(localized: "This shortcut requires an upload destination. Add one in Settings › Uploads & Sharing or turn off Upload.", bundle: .module)
         }
         if !copies, !saves, !uploads, !pins, !showsQuickAccess, annotate == .none {
             if keepsHistory { return String(localized: "Captures go only to History.", bundle: .module) }

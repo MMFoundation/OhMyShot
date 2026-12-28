@@ -8,6 +8,7 @@ struct ToolsSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.measurement, first: true)
             SettingsRow(String(localized: "Copy colors as", bundle: .module), help: [
                 HelpTopic(String(localized: "Copy colors as", bundle: .module), Text("For Pick Color, and C while capturing or measuring.", bundle: .module)),
                 HelpTopic(String(localized: "Measure in", bundle: .module), Text("Tab switches between them while measuring.", bundle: .module)),
@@ -53,7 +54,7 @@ struct ToolsSettingsView: View {
                 .fixedSize()
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.pins)
 
             SettingsRow(String(localized: "Pins", bundle: .module), help: [
                 HelpTopic(String(localized: "Border", bundle: .module), Text("A hairline, so a white picture still reads against a white window.", bundle: .module)),
@@ -103,7 +104,7 @@ struct ToolsSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.guides)
 
             SettingsRow(String(localized: "Guides & Layout", bundle: .module), help: [
                 HelpTopic(

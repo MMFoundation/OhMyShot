@@ -38,11 +38,11 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
         case .notSetUp(let reason):
             String(localized: "This model isn’t set up yet: \(reason)", bundle: .module)
         case .keyMissing:
-            String(localized: "The API key is missing from the Keychain. Open the model in Settings › Text and enter it again.", bundle: .module)
+            String(localized: "The API key is missing from the Keychain. Open the model in Settings › Text & Translation and enter it again.", bundle: .module)
         case .keyRejected(let detail):
             Self.withDetail(String(localized: "The service didn’t accept the API key.", bundle: .module), detail)
         case .notFound(let detail):
-            Self.withDetail(String(localized: "The service doesn’t know this address or model. Check both in Settings › Text.", bundle: .module), detail)
+            Self.withDetail(String(localized: "The service doesn’t know this address or model. Check both in Settings › Text & Translation.", bundle: .module), detail)
         case .rateLimited(let detail):
             Self.withDetail(String(localized: "The service is turning requests away for now: too many, or the account’s limit or credit ran out.", bundle: .module), detail)
         case .overloaded(let detail):
@@ -58,7 +58,7 @@ public enum CloudReadingError: Error, LocalizedError, Equatable, Sendable {
         case .translationRefused(let detail):
             Self.withDetail(String(localized: "The model declined to translate this text.", bundle: .module), detail)
         case .noTranslation:
-            String(localized: "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text.", bundle: .module)
+            String(localized: "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text & Translation.", bundle: .module)
         case .unreachable(let host):
             String(localized: "Couldn’t reach \(host). Check the address and your network connection.", bundle: .module)
         case .certificateRejected(let host):

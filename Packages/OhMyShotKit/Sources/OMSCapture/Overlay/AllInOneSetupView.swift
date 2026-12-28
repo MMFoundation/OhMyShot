@@ -358,7 +358,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     private func choose(_ choice: AllInOneChoice, area: CGRect? = nil, wholeDisplay: Bool = false) {
         if case .screenshot(.upload) = choice, !offersUpload {
             NSSound.beep()
-            onNotice?(String(localized: "No upload destination is set up. Add one in Settings › Sharing.", bundle: .module))
+            onNotice?(String(localized: "No upload destination is set up. Add one in Settings › Uploads & Sharing.", bundle: .module))
             return
         }
         // A size being typed is set first: what is taken is what the fields say.

@@ -17,9 +17,9 @@ nonisolated enum FormulaPackIssue: Sendable {
 
     var message: LocalizedStringResource {
         switch self {
-        case .missing: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs."
-        case .disabled: "Enable the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs."
-        case .repair: "Repair the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs."
+        case .missing: "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text & Translation › Model packs."
+        case .disabled: "Enable the Math Formulas model pack in OhMyShot’s Settings › Text & Translation › Model packs."
+        case .repair: "Repair the Math Formulas model pack in OhMyShot’s Settings › Text & Translation › Model packs."
         }
     }
 }

@@ -32,6 +32,7 @@ struct SharingSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.upload, first: true)
             SettingsRow(String(localized: "Destinations", bundle: .module), help: [
                 HelpTopic(String(localized: "Destinations", bundle: .module), Text("Add storage you own, such as an S3 bucket, a WebDAV folder, or your own server. Captures go from this Mac straight to it; OhMyShot has no server of its own.", bundle: .module)),
             ]) {
@@ -54,8 +55,6 @@ struct SharingSettingsView: View {
                 }
             }
 
-            SettingsDivider()
-
             SettingsRow(String(localized: "After upload", bundle: .module), help: [
                 HelpTopic(String(localized: "Copy link after upload", bundle: .module), Text("With this off, the link waits in the capture’s menu: choose Copy Link on its card.", bundle: .module)),
             ]) {
@@ -65,7 +64,7 @@ struct SharingSettingsView: View {
             }
 
             if !records.records.isEmpty {
-                SettingsDivider()
+                SettingsHeading(title: SettingsSections.uploadHistory)
 
                 SettingsRow(String(localized: "Recent uploads", bundle: .module), help: [
                     HelpTopic(String(localized: "Recent uploads", bundle: .module), Text("Forgetting an upload only takes it off this list. The file stays where it is, and its link keeps working.", bundle: .module)),

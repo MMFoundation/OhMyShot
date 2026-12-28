@@ -66,9 +66,7 @@ struct ShortcutsSettingsView: View {
     /// cleared.
     static func groups(hasDestination: Bool, hasFormulaPack: Bool = false, hasKey: (CaptureShortcut) -> Bool) -> [[CaptureShortcut]] {
         let listed = Self.listed(hasDestination: hasDestination, hasFormulaPack: hasFormulaPack, hasKey: hasKey)
-        return Dictionary(grouping: listed, by: \.group)
-            .sorted { $0.key < $1.key }
-            .map(\.value)
+        return CaptureShortcut.settingsGroups(listed)
     }
 
     static func listed(hasDestination: Bool, hasFormulaPack: Bool, hasKey: (CaptureShortcut) -> Bool) -> [CaptureShortcut] {
@@ -253,14 +251,12 @@ struct ShortcutsSettingsView: View {
             }
             if let groupTitle = groups[index].first?.groupTitle {
                 GridRow {
-                    Text(verbatim: groupTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
+                    SettingsSectionLabel(title: groupTitle)
                         .gridCellColumns(2)
                         .gridColumnAlignment(.leading)
                         .padding(.top, index == 0 ? 0 : 2)
                         .padding(.bottom, 2)
+                        .settingsSection(groupTitle)
                 }
             }
             ForEach(groups[index], id: \.self) { shortcut in
@@ -418,15 +414,11 @@ struct ShortcutGroupHeading: View {
     let title: String
     let topics: [HelpTopic]
     var topPadding: CGFloat = 0
-    @Environment(SettingsSearchTarget.self) private var searchTarget: SettingsSearchTarget?
 
     var body: some View {
         GridRow {
             HStack(spacing: 6) {
-                Text(verbatim: title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(searchTarget?.request(for: .shortcuts)?.row == title ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .accessibilityAddTraits(.isHeader)
+                SettingsSectionLabel(title: title, isSearchRow: true)
                     .id(title)
                 Spacer()
                 GroupHelp(topics)
@@ -435,6 +427,7 @@ struct ShortcutGroupHeading: View {
             .gridColumnAlignment(.leading)
             .padding(.top, topPadding)
             .padding(.bottom, 2)
+            .settingsSection(title)
         }
     }
 }
@@ -523,6 +516,12 @@ private struct CustomShortcutRow: View {
 }
 
 extension CaptureShortcut {
+    static func settingsGroups(_ shortcuts: [CaptureShortcut]) -> [[CaptureShortcut]] {
+        Dictionary(grouping: shortcuts, by: \.group)
+            .sorted { $0.key < $1.key }
+            .map(\.value)
+    }
+
     /// Which group of the Shortcuts pane the shortcut is listed in.
     fileprivate var group: Int {
         switch self {
@@ -540,7 +539,7 @@ extension CaptureShortcut {
         }
     }
 
-    fileprivate var groupTitle: String {
+    var groupTitle: String {
         switch group {
         case 0: String(localized: "Capture", bundle: .module)
         case 1: String(localized: "Recording", bundle: .module)

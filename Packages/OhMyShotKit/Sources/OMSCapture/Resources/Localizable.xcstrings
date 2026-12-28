@@ -7532,36 +7532,36 @@
         }
       }
     },
-    "No upload destination is set up. Add one in Settings › Sharing." : {
+    "No upload destination is set up. Add one in Settings › Uploads & Sharing." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No hay ningún destino de subida configurado. Añade uno en Ajustes › Compartir."
+            "value" : "No hay ningún destino de subida configurado. Añade uno en Ajustes › Subir y compartir."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune destination de téléversement n’est configurée. Ajoutez-en une dans Réglages › Partage."
+            "value" : "Aucune destination de téléversement n’est configurée. Ajoutez-en une dans Réglages › Envoi et partage."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アップロード先が設定されていません。「設定」›「共有」で追加してください。"
+            "value" : "アップロード先が設定されていません。「設定」›「アップロードと共有」で追加してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未设置上传目标。请在“设置 › 共享”中添加一个。"
+            "value" : "尚未设置上传目标。请在“设置 › 上传与共享”中添加一个。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未設定上傳目的地。請在「設定」›「分享」中加入一個。"
+            "value" : "尚未設定上傳目的地。請在「設定」›「上傳與分享」中加入一個。"
           }
         }
       }

@@ -14,6 +14,7 @@ struct TextSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.textCapture, first: true)
             SettingsRow(String(localized: "Capture Text", bundle: .module), help: [
                 HelpTopic(String(localized: "Open in Recognized Text window", bundle: .module), Text("Opens the full Recognized Text window directly after selecting an area, instead of copying straight to the clipboard. Hold Option while selecting to do the opposite.", bundle: .module)),
                 HelpTopic(String(localized: "Animate the selection", bundle: .module), Text("The selection stays highlighted while its text is read, breathes slowly when that takes a while, and fades once the text is copied. Turn this off to keep it still and have it go as soon as the text is copied or none is found. With Reduce Motion on, it keeps still either way.", bundle: .module)),
@@ -51,16 +52,14 @@ struct TextSettingsView: View {
                 .disabled(!settings.showTextResult)
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.textRecognition)
 
             SettingsRow(String(localized: "Image line breaks", bundle: .module), help: [
                 HelpTopic(String(localized: "Image line breaks", bundle: .module), Text("Keep the detected lines from the image, or join wrapped lines within each paragraph. Sets the default for Capture Text and new Recognized Text windows; the window’s Line Breaks menu changes only that window.", bundle: .module)),
                 HelpTopic(String(localized: "Wrap text to window", bundle: .module), Text("Sets the default for new Recognized Text windows. You can change wrapping in each window without changing this setting. Wrapping only changes the display.", bundle: .module)),
                 HelpTopic(String(localized: "Recognition languages", bundle: .module), Text("Automatic uses your macOS preferred languages. Choose a language preset or enter comma-separated BCP-47 tags (such as ko-KR, ru-RU, ar-SA, fr-FR) to read scripts Vision does not run by default.", bundle: .module)),
                 AppTextSetting.help,
-                HelpTopic(String(localized: "Translate into", bundle: .module), Text("Automatic chooses the first preferred language different from the source. On-device translation downloads languages as needed. If you select a translation service, it can receive text from this Mac.", bundle: .module)),
-                HelpTopic(String(localized: "Live Translate", bundle: .module), Text("Live Translate repeatedly reads the selected area and sends recognized text to your chosen translation service when enabled. Place translations over or beside the original text. You can include them in OhMyShot area and display recordings.", bundle: .module)),
-            ] + (cloudModels == nil ? [] : [CloudTranslationSetting.help])) {
+            ]) {
                 Picker(selection: $settings.textRecognitionKeepsLineBreaks) {
                     Text("Keep line breaks", bundle: .module).tag(true)
                     Text("Join lines", bundle: .module).tag(false)
@@ -81,7 +80,12 @@ struct TextSettingsView: View {
             SettingsRow(String(localized: "Text from apps", bundle: .module)) {
                 AppTextSetting(settings: settings, permissions: permissions)
             }
-            SettingsRow(String(localized: "Translate into", bundle: .module)) {
+
+            SettingsHeading(title: SettingsSections.translation)
+            SettingsRow(String(localized: "Translate into", bundle: .module), help: [
+                HelpTopic(String(localized: "Translate into", bundle: .module), Text("Automatic chooses the first preferred language different from the source. On-device translation downloads languages as needed. If you select a translation service, it can receive text from this Mac.", bundle: .module)),
+                HelpTopic(String(localized: "Live Translate", bundle: .module), Text("Live Translate repeatedly reads the selected area and sends recognized text to your chosen translation service when enabled. Place translations over or beside the original text. You can include them in OhMyShot area and display recordings.", bundle: .module)),
+            ] + (cloudModels == nil ? [] : [CloudTranslationSetting.help])) {
                 TranslationTargetPicker(selection: $settings.translationTarget, targets: translationTargets) {
                     Text("Automatic", bundle: .module)
                 } label: {
@@ -114,7 +118,7 @@ struct TextSettingsView: View {
             }
             // The last group is headed by whichever of its rows the build shows first.
             if let modelPacks, !modelPacks.isEmpty {
-                SettingsDivider()
+                SettingsHeading(title: SettingsSections.models)
                 ModelPacksRow(
                     center: modelPacks,
                     settings: settings,
@@ -141,7 +145,7 @@ struct TextSettingsView: View {
                     CloudReadingRow(store: cloudModels)
                 }
             } else if let cloudModels {
-                SettingsDivider()
+                SettingsHeading(title: SettingsSections.cloud)
                 CloudReadingRow(store: cloudModels, help: CloudReadingRow.help(store: cloudModels))
             }
         }

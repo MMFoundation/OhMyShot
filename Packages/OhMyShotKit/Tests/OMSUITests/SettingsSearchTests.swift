@@ -85,7 +85,8 @@ struct SettingsSearchTests {
     /// landed on.
     @Test func aRowThePaneHidesIsNotFound() {
         #expect(SettingsTab.found("upload history").first?.tab == .sharing)
-        #expect(SettingsTab.sharing.row(matching: "upload history") == "Recent uploads")
+        #expect(SettingsTab.sharing.anchor(matching: "upload history") == .section("Upload History"))
+        #expect(SettingsTab.sharing.row(matching: "uploaded files") == "Recent uploads")
         let hidden: Set = ["Recent uploads"]
         #expect(SettingsTab.sharing.matches("upload history", hiding: hidden) == nil)
         #expect(SettingsTab.sharing.matches("Forget All", hiding: hidden) == nil)
@@ -139,8 +140,8 @@ struct SettingsSearchTests {
     @Test func searchFindsControlLabelsAndRelatedTerms() {
         #expect(SettingsTab.screenshots.row(matching: "Reset Counter") == "File name")
         #expect(SettingsTab.capture.row(matching: "QR") == "Selecting")
-        #expect(SettingsTab.capture.row(matching: "Hide desktop icons while capturing") == "Selecting")
-        #expect(SettingsTab.capture.row(matching: "desktop icons") == "Selecting")
+        #expect(SettingsTab.capture.row(matching: "Hide desktop icons while capturing") == "On Screen")
+        #expect(SettingsTab.capture.row(matching: "desktop icons") == "On Screen")
         #expect(SettingsTab.quickAccess.row(matching: "Top Left") == "Position")
         #expect(SettingsTab.quickAccess.row(matching: "Close card after action") == "Close cards")
         #expect(SettingsTab.text.row(matching: "Recognition languages") == "Recognition languages")
@@ -257,7 +258,7 @@ struct SettingsSearchNewRowsTests {
         #expect(SettingsTab.general.row(matching: "permanently") == "Deleting")
         #expect(SettingsTab.screenshots.row(matching: "dock") == "Hide")
         #expect(SettingsTab.recording.row(matching: "dock") == "Hide")
-        #expect(SettingsTab.capture.row(matching: "remembers area or window") == "Selecting")
+        #expect(SettingsTab.capture.row(matching: "remembers area or window") == "Previous Selection")
     }
 
     @Test func theTranslationServicesAndTheServersOnThisMacAreFound() {

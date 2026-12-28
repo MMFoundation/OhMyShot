@@ -12,17 +12,18 @@ import Sparkle
 final class UpdateController: NSObject {
     let status = UpdateStatus()
 
-    private var controller: SPUStandardUpdaterController!
+    private let driver = UpdateUserDriver()
+    private lazy var updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+    private let history: UpdateHistory
+    private var approvedDownload: UpdateArchive?
+    private var checksEnabled = true
     private var activity: NSBackgroundActivityScheduler?
     var canPresentReminder: () -> Bool = { true }
     private var releaseWindow: ReleaseNotesWindowController?
-    private var reminder: NSAlert?
     private var usingFallback = false
     private var userInitiated = false
     private var fallbackTask: Task<Void, Never>?
-    private static let pendingKey = "updates.pending"
     private static let seenBuildKey = "updates.seenBuild"
-    private static let skippedVersionKey = "updates.skippedVersion"
     private var canCheckObservation: NSKeyValueObservation?
     /// The feed a debug hook points the updater at, in place of the build's.
     private let feedOverride: URL?
@@ -42,21 +43,26 @@ final class UpdateController: NSObject {
     init(feedOverride: URL?, alwaysGentle: Bool) {
         self.feedOverride = feedOverride
         self.alwaysGentle = alwaysGentle
+        history = UpdateHistory(defaults: feedOverride == nil ? .standard : nil)
         super.init()
-        controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
-        status.checkNow = { [weak self] in self?.checkNow() }
-        if feedOverride == nil, let pending = UserDefaults.standard.dictionary(forKey: Self.pendingKey),
-           let build = pending["build"] as? String, let version = pending["version"] as? String,
-           build.compare(currentBuild, options: .numeric) == .orderedDescending {
-            if UserDefaults.standard.string(forKey: Self.skippedVersionKey) != version {
-                status.waiting = version
-            }
-        } else if feedOverride == nil {
-            UserDefaults.standard.removeObject(forKey: Self.pendingKey)
+        driver.canPresent = { [weak self] in self?.canPresentReminder() == true }
+        driver.shouldOffer = { [weak self] item in self?.shouldOffer(item) == true }
+        driver.onReminded = { [weak self] item in
+            self?.history.remindTomorrow(version: item.displayVersionString, build: item.versionString)
         }
+        driver.onUserDownload = { [weak self] item in
+            self?.userInitiated = true
+            self?.approvedDownload = UpdateArchive(item)
+        }
+        driver.canResume = { [weak self] item in
+            guard let self, self.usingFallback, let approval = self.approvedDownload else { return false }
+            return UpdateArchive(item) == approval
+        }
+        driver.willRetry = { [weak self] error in self?.shouldRetry(error) == true }
+        driver.onActivity = { [weak self] message in self?.status.activity = message }
+        status.checkNow = { [weak self] in self?.checkNow() }
+        status.waiting = history.restore(installedBuild: currentBuild)
     }
-
-    private var updater: SPUUpdater { controller.updater }
 
     /// Starts the updater, without looking yet. Returns false, and logs why, when Sparkle finds the setup wrong.
     @discardableResult
@@ -78,6 +84,8 @@ final class UpdateController: NSObject {
 
     /// Looks by itself about every six hours while `on`, through the system's background activity scheduler.
     func setChecksAutomatically(_ on: Bool) {
+        checksEnabled = on
+        if !on { driver.discardPendingOffer() }
         if on, activity == nil {
             let activity = NSBackgroundActivityScheduler(identifier: (Bundle.main.bundleIdentifier ?? "ohmyshot") + ".update-check")
             activity.repeats = true
@@ -100,31 +108,45 @@ final class UpdateController: NSObject {
 
     /// The person asked: Sparkle's windows say what it found, or bring back the version waiting in the menu.
     func checkNow() {
+        guard updater.canCheckForUpdates else { return }
+        if updater.sessionInProgress {
+            // Sparkle will focus the existing offer or transfer. Keep its transport and consent intact.
+            updater.checkForUpdates()
+            return
+        }
         fallbackTask?.cancel()
         fallbackTask = nil
         userInitiated = true
         usingFallback = false
+        approvedDownload = nil
         updater.checkForUpdates()
     }
 
     /// A look of the app's own: nothing shows unless a newer version is found. `skippingRecent` leaves it when the
     /// last look, by whoever, was less than most of six hours ago.
     func checkInBackground(skippingRecent: Bool) {
-        presentReminderIfNeeded()
         if skippingRecent, let last = updater.lastUpdateCheckDate, Date.now.timeIntervalSince(last) < Self.interval * 0.75 {
             Log.updates.notice("updates.background skipped: looked \(Int(Date.now.timeIntervalSince(last)), privacy: .public) s ago")
             return
         }
         guard !updater.sessionInProgress else {
+            presentReminderIfNeeded()
             Log.updates.notice("updates.background skipped: a session is in progress")
             return
         }
         fallbackTask?.cancel()
         fallbackTask = nil
         usingFallback = false
+        approvedDownload = nil
         userInitiated = false
         Log.updates.notice("updates.background checking")
-        updater.checkForUpdateInformation()
+        requestBackgroundCheck()
+    }
+
+    private func requestBackgroundCheck() {
+        // The debug probe intentionally has no interactive session.
+        if alwaysGentle { updater.checkForUpdateInformation() }
+        else { updater.checkForUpdatesInBackground() }
     }
 
     private var currentBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0" }
@@ -185,36 +207,21 @@ final class UpdateController: NSObject {
         }
     }
 
-    /// Called when an update arrives and when the person returns to the app. Snooze for a day, or skip this version.
+    /// Only a validated, live offer can display a download button. A cached version
+    /// is a menu hint until a new Sparkle session has revalidated the feed.
     func presentReminderIfNeeded(preview: Bool = false) {
-        guard (!alwaysGentle || preview), let version = status.waiting, reminder == nil, canPresentReminder() else { return }
-        if !preview, UserDefaults.standard.string(forKey: Self.skippedVersionKey) == version { return }
-        let key = "updates.reminded." + version
-        if !preview, let last = UserDefaults.standard.object(forKey: key) as? Date, Date.now.timeIntervalSince(last) < 86400 { return }
-        if !preview { UserDefaults.standard.set(Date.now, forKey: key) }
-        let alert = NSAlert()
-        // A statement, not the menu command's title: the alert asks nothing more after its buttons.
-        alert.messageText = String(localized: "OhMyShot \(version) Is Available")
-        alert.informativeText = String(localized: "A newer OhMyShot is ready. Update now for the latest improvements and fixes. Your captures will stay safe.")
-        alert.addButton(withTitle: String(localized: "Update Now"))
-        alert.addButton(withTitle: String(localized: "Remind Me Tomorrow"))
-        alert.addButton(withTitle: String(localized: "Skip This Version"))
-        reminder = alert
-        NSApp.activate(ignoringOtherApps: true)
-        let answer = alert.runModal()
-        reminder = nil
-        switch answer {
-        case .alertFirstButtonReturn:
-            checkNow()
-        case .alertThirdButtonReturn:
-            if !preview {
-                UserDefaults.standard.set(version, forKey: Self.skippedVersionKey)
-                status.waiting = nil
-                if feedOverride == nil { UserDefaults.standard.removeObject(forKey: Self.pendingKey) }
-            }
-        default:
-            break
+        #if DEBUG
+        if preview {
+            if let version = status.waiting { driver.showPreview(version: version) }
+            return
         }
+        #endif
+        driver.presentIfPossible()
+    }
+
+    private func shouldOffer(_ item: SUAppcastItem) -> Bool {
+        guard checksEnabled, !alwaysGentle, status.waiting == item.displayVersionString else { return false }
+        return history.isDue(version: item.displayVersionString, build: item.versionString)
     }
 
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
@@ -225,7 +232,9 @@ final class UpdateController: NSObject {
 
     /// The title for the menu bar menu's entry: a waiting version by name.
     var menuTitle: String {
-        if let waiting = status.waiting {
+        if let activity = status.activity {
+            activity
+        } else if let waiting = status.waiting {
             String(localized: "Update to Version \(waiting)…")
         } else {
             String(localized: "Check for Updates…")
@@ -240,34 +249,25 @@ extension UpdateController: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         status.lastCheck = updater.lastUpdateCheckDate
-        let skipped = UserDefaults.standard.string(forKey: Self.skippedVersionKey) == item.displayVersionString
+        let skipped = history.isSkipped(version: item.displayVersionString, build: item.versionString)
         if userInitiated || !skipped {
             status.waiting = item.displayVersionString
-            if feedOverride == nil, !skipped {
-                UserDefaults.standard.set(["build": item.versionString, "version": item.displayVersionString], forKey: Self.pendingKey)
-            }
+            if !skipped { history.remember(version: item.displayVersionString, build: item.versionString) }
         }
         Log.updates.notice("updates.found \(item.displayVersionString, privacy: .public) (\(item.versionString, privacy: .public))")
-        if !userInitiated, !skipped {
-            Task { @MainActor [weak self] in
-                self?.presentReminderIfNeeded()
-            }
-        }
     }
 
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem, state: SPUUserUpdateState) {
         switch choice {
         case .skip:
-            if feedOverride == nil {
-                UserDefaults.standard.set(updateItem.displayVersionString, forKey: Self.skippedVersionKey)
-                UserDefaults.standard.removeObject(forKey: Self.pendingKey)
-            }
+            history.skip(version: updateItem.displayVersionString, build: updateItem.versionString)
             if status.waiting == updateItem.displayVersionString {
                 status.waiting = nil
             }
         case .dismiss:
-            if feedOverride == nil {
-                UserDefaults.standard.set(Date.now, forKey: "updates.reminded." + updateItem.displayVersionString)
+            // A manual check may reveal a previously skipped version.
+            if history.isSkipped(version: updateItem.displayVersionString, build: updateItem.versionString) {
+                status.waiting = nil
             }
         case .install:
             break
@@ -280,9 +280,8 @@ extension UpdateController: SPUUpdaterDelegate {
         status.lastCheck = updater.lastUpdateCheckDate
         if fallbackTask == nil {
             status.waiting = nil
-            if feedOverride == nil {
-                UserDefaults.standard.removeObject(forKey: Self.pendingKey)
-            }
+            status.activity = nil
+            history.clear()
         }
         Log.updates.notice("updates.none newer")
     }
@@ -290,30 +289,36 @@ extension UpdateController: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         status.lastCheck = updater.lastUpdateCheckDate
         if let error = error as NSError?, error.domain != SUSparkleErrorDomain || error.code != Int(SUError.noUpdateError.rawValue) {
-            // Retry transport failures only, and skip switching mirrors when offline (switching hosts
-            // cannot fix being disconnected and would trigger a duplicate error alert for manual checks).
-            if feedOverride == nil, !usingFallback, !Self.isOfflineError(error),
-               Self.isURLTransportError(error) || (error.domain == SUSparkleErrorDomain && [Int(SUError.appcastError.rawValue), Int(SUError.downloadError.rawValue)].contains(error.code)) {
+            if shouldRetry(error) {
                 usingFallback = true
                 fallbackTask = Task { @MainActor [weak self] in
-                    defer { self?.fallbackTask = nil }
                     await Task.yield()
                     guard let self, !Task.isCancelled else { return }
+                    self.fallbackTask = nil
+                    guard !self.updater.sessionInProgress else { return }
                     if self.userInitiated { self.updater.checkForUpdates() }
-                    else { self.updater.checkForUpdateInformation() }
+                    else if self.checksEnabled { self.requestBackgroundCheck() }
                 }
             }
             Log.updates.error("updates.cycle ended: \(error.domain, privacy: .public) \(error.code, privacy: .public) \(error.localizedDescription, privacy: .public)")
         }
     }
 
+    private func shouldRetry(_ error: NSError) -> Bool {
+        guard feedOverride == nil, !usingFallback, !Self.shouldStopRetrying(error) else { return false }
+        if Self.isURLTransportError(error) { return true }
+        return error.domain == SUSparkleErrorDomain
+            && [SUError.appcastError, .downloadError].contains { Int($0.rawValue) == error.code }
+    }
+
     private static func isURLTransportError(_ error: NSError) -> Bool {
         error.domain == NSURLErrorDomain || error.domain == (kCFErrorDomainCFNetwork as String)
     }
 
-    /// Walks `NSUnderlyingErrorKey` because Sparkle wraps URL transport errors inside `SUError.appcastError` / `.downloadError`.
-    private static func isOfflineError(_ error: NSError) -> Bool {
+    /// Sparkle can wrap a cancellation, loss of connectivity, or validation failure in a transport error.
+    private static func shouldStopRetrying(_ error: NSError) -> Bool {
         let offlineCodes: Set<Int> = [
+            URLError.cancelled.rawValue,
             URLError.notConnectedToInternet.rawValue,
             URLError.networkConnectionLost.rawValue,
             URLError.dataNotAllowed.rawValue,
@@ -323,29 +328,11 @@ extension UpdateController: SPUUpdaterDelegate {
         var depth = 0
         while let err = current, depth < 5 {
             if isURLTransportError(err), offlineCodes.contains(err.code) { return true }
+            if err.domain == SUSparkleErrorDomain,
+               [SUError.signatureError, .validationError].contains(where: { Int($0.rawValue) == err.code }) { return true }
             current = err.userInfo[NSUnderlyingErrorKey] as? NSError
             depth += 1
         }
         return false
     }
-}
-
-extension UpdateController: SPUStandardUserDriverDelegate {
-    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
-
-    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool) -> Bool {
-        false // Our reminder waits until captures and recordings have finished.
-    }
-
-    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-        if state.userInitiated {
-            status.waiting = update.displayVersionString
-        } else if UserDefaults.standard.string(forKey: Self.skippedVersionKey) != update.displayVersionString {
-            status.waiting = update.displayVersionString
-            presentReminderIfNeeded()
-        }
-    }
-
-    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {}
-    func standardUserDriverWillFinishUpdateSession() {}
 }

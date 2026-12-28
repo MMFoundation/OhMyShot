@@ -381,40 +381,6 @@
         }
       }
     },
-    "A newer OhMyShot is ready. Update now for the latest improvements and fixes. Your captures will stay safe." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hay una nueva versión de OhMyShot. Actualiza para disfrutar de las últimas mejoras y correcciones. Tus capturas se conservarán."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une nouvelle version d’OhMyShot est disponible. Profitez des dernières améliorations et corrections. Vos captures seront conservées."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しい OhMyShot が利用できます。アップデートして、最新の改善と修正をご利用ください。キャプチャはそのまま保持されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新版 OhMyShot 已就绪。立即更新，体验最新改进与修复。你的截图将安全保留。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新版 OhMyShot 已就緒。立即更新，體驗最新改進與修正。你的截圖將安全保留。"
-          }
-        }
-      }
-    },
     "A script wants to control OhMyShot" : {
       "localizations" : {
         "es" : {
@@ -5369,6 +5335,40 @@
         }
       }
     },
+    "Current version: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versión actual %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version actuelle %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のバージョン %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前版本 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前版本 %@"
+          }
+        }
+      }
+    },
     "Custom Capture Shortcut" : {
       "localizations" : {
         "es" : {
@@ -6159,6 +6159,74 @@
         }
       }
     },
+    "Download Update" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Télécharger"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載更新"
+          }
+        }
+      }
+    },
+    "Downloading OhMyShot %@…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargando OhMyShot %@…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargement d’OhMyShot %@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ をダウンロード中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载 OhMyShot %@…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載 OhMyShot %@…"
+          }
+        }
+      }
+    },
     "Drag over a formula on screen to copy it as LaTeX. The LaTeX is passed to the next action. Needs the Math Formulas model pack." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6704,36 +6772,36 @@
         }
       }
     },
-    "Enable the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs." : {
+    "Enable the Math Formulas model pack in OhMyShot’s Settings › Text & Translation › Model packs." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activa el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto › Paquetes de modelos."
+            "value" : "Activa el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto y traducción › Paquetes de modelos."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte › Packs de modèles."
+            "value" : "Activez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte et traduction › Packs de modèles."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShotの「設定」›「テキスト」›「モデルパック」で「数式」を有効にしてください。"
+            "value" : "OhMyShotの「設定」›「テキストと翻訳」›「モデルパック」で「数式」を有効にしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在 OhMyShot 的“设置 › 文字 › 模型包”中启用“数学公式”模型包。"
+            "value" : "请在 OhMyShot 的“设置 › 文字与翻译 › 模型包”中启用“数学公式”模型包。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請在 OhMyShot 的「設定 › 文字 › 模型套件」中啟用「數學公式」模型套件。"
+            "value" : "請在 OhMyShot 的「設定 › 文字與翻譯 › 模型套件」中啟用「數學公式」模型套件。"
           }
         }
       }
@@ -7142,6 +7210,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先完成編輯，再上傳目前的版本。"
+          }
+        }
+      }
+    },
+    "Finish the current task before restarting OhMyShot, or install when you quit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la tarea actual antes de reiniciar OhMyShot o instala la actualización al salir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez la tâche en cours avant de relancer OhMyShot ou installez la mise à jour à la fermeture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の作業を終えてから OhMyShot を再起動するか、終了時にインストールしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先完成当前操作再重启 OhMyShot，或选择退出时安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先完成目前的操作再重新啟動 OhMyShot，或選擇結束時安裝。"
           }
         }
       }
@@ -8032,6 +8134,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "身分證號碼"
+          }
+        }
+      }
+    },
+    "Install and Relaunch" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar y reiniciar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer et relancer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールして再起動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装并重启应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝並重新啟動"
+          }
+        }
+      }
+    },
+    "Install on Quit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar al salir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer à la fermeture"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了時にインストール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出时安装"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束時安裝"
           }
         }
       }
@@ -10779,36 +10949,36 @@
         }
       }
     },
-    "No upload destination is set up. Add one in OhMyShot’s Settings › Sharing." : {
+    "No upload destination is set up. Add one in OhMyShot’s Settings › Uploads & Sharing." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No hay ningún destino de subida configurado. Añade uno en Ajustes › Compartir de OhMyShot."
+            "value" : "No hay ningún destino de subida configurado. Añade uno en Ajustes › Subir y compartir de OhMyShot."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune destination de téléversement n’est configurée. Ajoutez-en une dans Réglages › Partage d’OhMyShot."
+            "value" : "Aucune destination de téléversement n’est configurée. Ajoutez-en une dans Réglages › Envoi et partage d’OhMyShot."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アップロード先が設定されていません。OhMyShotの「設定」›「共有」で追加してください。"
+            "value" : "アップロード先が設定されていません。OhMyShotの「設定」›「アップロードと共有」で追加してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未设置上传目标。请在 OhMyShot 的“设置 › 共享”中添加一个。"
+            "value" : "尚未设置上传目标。请在 OhMyShot 的“设置 › 上传与共享”中添加一个。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未設定上傳目的地。請在 OhMyShot 的「設定」›「分享」中加入一個。"
+            "value" : "尚未設定上傳目的地。請在 OhMyShot 的「設定」›「上傳與分享」中加入一個。"
           }
         }
       }
@@ -11081,6 +11251,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前還沒有可儲存的回放畫面。"
+          }
+        }
+      }
+    },
+    "OhMyShot %@ Is Ready to Install" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ está listo para instalarse"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ est prêt à être installé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ のインストール準備ができました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ 已准备好安装"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ 已可安裝"
+          }
+        }
+      }
+    },
+    "OhMyShot %@ will be installed when you quit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ se instalará al salir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ sera installé à la fermeture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了時に OhMyShot %@ をインストールします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将于退出时安装 OhMyShot %@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束時將安裝 OhMyShot %@。"
           }
         }
       }
@@ -12609,6 +12847,74 @@
         }
       }
     },
+    "Prepare Update" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparar actualización"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparer la mise à jour"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールの準備"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备安装"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備安裝"
+          }
+        }
+      }
+    },
+    "Preparing Update…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando la actualización…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation de la mise à jour…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートを準備中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备更新…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備更新…"
+          }
+        }
+      }
+    },
     "Preparing…" : {
       "localizations" : {
         "es" : {
@@ -13154,36 +13460,36 @@
         }
       }
     },
-    "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text › Model packs." : {
+    "Reading formulas needs the Math Formulas model pack. Download it in OhMyShot’s Settings › Text & Translation › Model packs." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para leer fórmulas se necesita el paquete de modelos “Fórmulas matemáticas”. Descárgalo en Ajustes › Texto › Paquetes de modelos de OhMyShot."
+            "value" : "Para leer fórmulas se necesita el paquete de modelos “Fórmulas matemáticas”. Descárgalo en Ajustes › Texto y traducción › Paquetes de modelos de OhMyShot."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La lecture des formules nécessite le pack de modèles Formules mathématiques. Téléchargez-le dans Réglages › Texte › Packs de modèles d’OhMyShot."
+            "value" : "La lecture des formules nécessite le pack de modèles Formules mathématiques. Téléchargez-le dans Réglages › Texte et traduction › Packs de modèles d’OhMyShot."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "数式を読み取るには「数式」モデルパックが必要です。OhMyShotの「設定」›「テキスト」›「モデルパック」でダウンロードしてください。"
+            "value" : "数式を読み取るには「数式」モデルパックが必要です。OhMyShotの「設定」›「テキストと翻訳」›「モデルパック」でダウンロードしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "读取公式需要“数学公式”模型包。请在 OhMyShot 的“设置 › 文字 › 模型包”中下载。"
+            "value" : "读取公式需要“数学公式”模型包。请在 OhMyShot 的“设置 › 文字与翻译 › 模型包”中下载。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "讀取公式需要「數學公式」模型套件。請在 OhMyShot 的「設定」›「文字」›「模型套件」中下載。"
+            "value" : "讀取公式需要「數學公式」模型套件。請在 OhMyShot 的「設定」›「文字與翻譯」›「模型套件」中下載。"
           }
         }
       }
@@ -14740,6 +15046,40 @@
         }
       }
     },
+    "Release Notes" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novedades"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notes de version"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新內容"
+          }
+        }
+      }
+    },
     "Remind Me Tomorrow" : {
       "localizations" : {
         "es" : {
@@ -14910,36 +15250,36 @@
         }
       }
     },
-    "Repair the Math Formulas model pack in OhMyShot’s Settings › Text › Model packs." : {
+    "Repair the Math Formulas model pack in OhMyShot’s Settings › Text & Translation › Model packs." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Repara el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto › Paquetes de modelos."
+            "value" : "Repara el paquete de modelos Fórmulas matemáticas en OhMyShot, en Ajustes › Texto y traducción › Paquetes de modelos."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Réparez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte › Packs de modèles."
+            "value" : "Réparez le pack de modèles Formules mathématiques dans OhMyShot, sous Réglages › Texte et traduction › Packs de modèles."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShotの「設定」›「テキスト」›「モデルパック」で「数式」を修復してください。"
+            "value" : "OhMyShotの「設定」›「テキストと翻訳」›「モデルパック」で「数式」を修復してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在 OhMyShot 的“设置 › 文字 › 模型包”中修复“数学公式”模型包。"
+            "value" : "请在 OhMyShot 的“设置 › 文字与翻译 › 模型包”中修复“数学公式”模型包。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請在 OhMyShot 的「設定 › 文字 › 模型套件」中修復「數學公式」模型套件。"
+            "value" : "請在 OhMyShot 的「設定 › 文字與翻譯 › 模型套件」中修復「數學公式」模型套件。"
           }
         }
       }
@@ -15281,6 +15621,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "解析度"
+          }
+        }
+      }
+    },
+    "Restart OhMyShot now, or install the update when you quit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reinicia OhMyShot ahora o instala la actualización al salir de la app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relancez OhMyShot maintenant ou installez la mise à jour à la fermeture de l’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今すぐ OhMyShot を再起動するか、次回の終了時にインストールできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在重启 OhMyShot 以完成安装，或在退出应用时安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在重新啟動 OhMyShot 來完成安裝，或在結束 App 時安裝。"
           }
         }
       }
@@ -16829,36 +17203,36 @@
         }
       }
     },
-    "Set up a destination in Settings › Sharing." : {
+    "Set up a destination in Settings › Uploads & Sharing." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura un destino en Ajustes › Compartir."
+            "value" : "Configura un destino en Ajustes › Subir y compartir."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurez une destination dans Réglages › Partage."
+            "value" : "Configurez une destination dans Réglages › Envoi et partage."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「設定」›「共有」でアップロード先を設定してください。"
+            "value" : "「設定」›「アップロードと共有」でアップロード先を設定してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在“设置 › 共享”中设置上传目标。"
+            "value" : "请在“设置 › 上传与共享”中设置上传目标。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請在「設定」›「分享」中設定目的地。"
+            "value" : "請在「設定」›「上傳與分享」中設定目的地。"
           }
         }
       }
@@ -17439,6 +17813,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "軟體"
+          }
+        }
+      }
+    },
+    "Software Update" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualización de software"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise à jour du logiciel"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソフトウェアアップデート"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "软件更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "軟體更新"
           }
         }
       }
@@ -20880,40 +21288,6 @@
         }
       }
     },
-    "Update Now" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualizar ahora"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mettre à jour"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今すぐアップデート"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即更新"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即更新"
-          }
-        }
-      }
-    },
     "Update to Version %@…" : {
       "localizations" : {
         "es" : {
@@ -21424,6 +21798,40 @@
         }
       }
     },
+    "Verifying and preparing OhMyShot %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando y descomprimiendo OhMyShot %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification et décompression d’OhMyShot %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot %@ を検証して展開しています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在验证并解压 OhMyShot %@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證並解壓縮 OhMyShot %@。"
+          }
+        }
+      }
+    },
     "Video bitrate" : {
       "localizations" : {
         "es" : {
@@ -21902,6 +22310,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你可以編輯影像在記錄中顯示的副本。現有標註無法修改，原始截圖會保持不變。"
+          }
+        }
+      }
+    },
+    "You can keep working. Choose when to restart after the download." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puedes seguir trabajando. Cuando termine la descarga, elige cuándo reiniciar la app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pouvez continuer à travailler. Choisissez quand relancer l’app après le téléchargement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード中も使えます。完了後にアプリを再起動するタイミングを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载时可继续使用。下载完成后，由你选择何时重启应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載時可以繼續使用。下載完成後，再選擇何時重新啟動 App。"
           }
         }
       }

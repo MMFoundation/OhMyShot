@@ -70,6 +70,7 @@ struct RecordingSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.recordingControls, first: true)
             SettingsRow(String(localized: "Countdown", bundle: .module), help: [
                 HelpTopic(String(localized: "Show controls", bundle: .module), Text("The control bar shows the time and recording controls and stays out of the video. Click the time in the menu bar to stop while recording or open the controls while paused.", bundle: .module)),
                 HelpTopic(String(localized: "Hide", bundle: .module), Text("Recordings of an area or a display leave out the menu bar or the Dock, with the wallpaper in their place. They stay on your screen, and a window’s recording never has them.", bundle: .module)),
@@ -133,7 +134,7 @@ struct RecordingSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.pointer)
 
             SettingsRow(String(localized: "Clicks", bundle: .module), help: [
                 HelpTopic(String(localized: "Clicks", bundle: .module), Text("Show Clicks marks clicks with system circles or accent rings. A standard single-window recording uses system circles. Studio and cursor-camera recordings draw their own effects. You can edit them in Studio.", bundle: .module)),
@@ -196,7 +197,7 @@ struct RecordingSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.videoQuality)
 
             SettingsRow(String(localized: "Frame rate", bundle: .module), help: [
                 HelpTopic(String(localized: "Frame rate", bundle: .module), Text("Low Power Mode records at 30.", bundle: .module)),
@@ -267,7 +268,7 @@ struct RecordingSettingsView: View {
                 frameRatePicker(SettingsStore.recordingGIFFrameRates, $settings.recordingGIFFrameRate, label: Text("GIF frame rate", bundle: .module))
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.replay)
 
             SettingsRow(String(localized: "Instant Replay", bundle: .module), help: [
                 HelpTopic(String(localized: "Buffer length", bundle: .module), Text("This is how far back you can save. Choose a shorter clip in the replay panel without changing this limit.", bundle: .module)),
@@ -368,7 +369,7 @@ struct RecordingSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.afterRecording)
 
             SettingsRow(String(localized: "After recording", bundle: .module), help: [
                 HelpTopic(String(localized: "After recording", bundle: .module), hasDestination

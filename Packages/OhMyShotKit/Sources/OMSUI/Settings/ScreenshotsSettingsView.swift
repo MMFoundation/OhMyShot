@@ -14,6 +14,7 @@ struct ScreenshotsSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.afterCapture, first: true)
             SettingsRow(String(localized: "After screenshot", bundle: .module), help: [
                 HelpTopic(String(localized: "After screenshot", bundle: .module), hasDestination
                     ? Text("Copy puts the capture on the clipboard. Quick Access shows it as a card in the corner of the screen, to copy, save, or drag into another app. Save puts it in the folder chosen in General. Upload sends it to your default destination.", bundle: .module)
@@ -54,7 +55,7 @@ struct ScreenshotsSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.imageOutput)
 
             SettingsRow(String(localized: "Format", bundle: .module), help: [
                 HelpTopic(String(localized: "Format", bundle: .module), Text("Screenshots you save, drag out, upload, or hand to a shortcut are written in this format; the slider sets how much JPEG and HEIC give up for size. History keeps every capture as a PNG, so editing and reading text are never affected. JPEG has no transparency, so a window’s clear corners turn white. With Freeze the screen and Convert to sRGB off, a HEIC saved as the screenshot is taken also keeps the brightness of an HDR display.", bundle: .module)),
@@ -179,7 +180,7 @@ struct ScreenshotsSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.filenames)
 
             SettingsRow(String(localized: "File name", bundle: .module), help: FileNameSettings.help + [
                 HelpTopic(String(localized: "Clipboard", bundle: .module), Text("File and picture also puts the file on the clipboard, in the format above, so Finder, Mail, and chat apps paste the file while image editors paste the picture. Some apps paste the file where you wanted the picture.", bundle: .module)),

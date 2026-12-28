@@ -36,6 +36,7 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Updates", bundle: .module), terms: [
                     String(localized: "Check for updates automatically", bundle: .module),
                     String(localized: "Check Now", bundle: .module),
+                    String(localized: "Show Update…", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_UPDATES", defaultValue: "upgrade, new version, latest version, release notes", bundle: .module)),
                 SettingsSearchRow(String(localized: "Menu bar", bundle: .module), terms: [
                     String(localized: "Show icon", bundle: .module),
@@ -51,38 +52,42 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Sound", bundle: .module), terms: [
                     String(localized: "Play sounds", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_SOUND", defaultValue: "shutter sound, mute, silent", bundle: .module)),
-                SettingsSearchRow(String(localized: "Save to", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_SAVE_TO", defaultValue: "folder, location, directory, path, desktop, export", bundle: .module)),
-                SettingsSearchRow(String(localized: "Deleting", bundle: .module), terms: [
-                    String(localized: "Delete captures immediately", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_DELETING", defaultValue: "trash, permanently, erase, remove, skip the trash, delete forever", bundle: .module)),
+                SettingsSearchRow(String(localized: "Save to", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_SAVE_TO", defaultValue: "folder, location, directory, path, desktop, export, save folder, save location, screenshot folder, recording folder", bundle: .module)),
                 SettingsSearchRow(String(localized: "Keep captures", bundle: .module), terms: [
                     String(localized: "Open Capture History", bundle: .module),
                     String(localized: "Keep Forever", bundle: .module),
                 ] + HistoryRetention.allCases.map(\.title), keywords: String(localized: "SEARCH_KEYWORDS_KEEP_CAPTURES", defaultValue: "retention, history, delete old captures, expire, disk space", bundle: .module)),
+                SettingsSearchRow(String(localized: "Deleting", bundle: .module), terms: [
+                    String(localized: "Delete captures immediately", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_DELETING", defaultValue: "trash, permanently, erase, remove, skip the trash, delete forever", bundle: .module)),
                 SettingsSearchRow(String(localized: "Usage Data", bundle: .module), terms: [
                     String(localized: "Send optional usage data", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_USAGE_DATA", defaultValue: "telemetry, analytics, statistics, privacy", bundle: .module)),
-                SettingsSearchRow(String(localized: "Reset", bundle: .module), terms: [
-                    String(localized: "Reset to Default Settings…", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_RESET", defaultValue: "defaults, factory settings, restore", bundle: .module)),
                 SettingsSearchRow(String(localized: "Getting Started", bundle: .module), terms: [
                     String(localized: "Show the Getting Started Guide…", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_GETTING_STARTED", defaultValue: "onboarding, tutorial, guide, welcome, help", bundle: .module)),
+                SettingsSearchRow(String(localized: "Reset", bundle: .module), terms: [
+                    String(localized: "Reset to Default Settings…", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_RESET", defaultValue: "defaults, factory settings, restore", bundle: .module)),
             ]
         case .capture:
             [
-                SettingsSearchRow(String(localized: "Selecting", bundle: .module), terms: [
+                SettingsSearchRow(String(localized: "On Screen", bundle: .module), terms: [
                     String(localized: "Freeze the screen", bundle: .module),
                     String(localized: "Show the pointer in screenshots", bundle: .module),
+                    String(localized: "Hide desktop icons while capturing", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTURE_DISPLAY", defaultValue: "cursor, mouse, desktop icons", bundle: .module)),
+                SettingsSearchRow(String(localized: "Selecting", bundle: .module), terms: [
                     String(localized: "Shift keeps", bundle: .module),
                     String(localized: "A square", bundle: .module),
                     String(localized: "Snap to windows and panels", bundle: .module),
                     String(localized: "Snap the selection to text", bundle: .module),
                     String(localized: "Find QR codes and barcodes", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "aspect ratio, ratio, scan code", bundle: .module)),
+                SettingsSearchRow(String(localized: "Previous Selection", bundle: .module), terms: [
                     String(localized: "All-In-One remembers the last area", bundle: .module),
                     String(localized: "Capture Area remembers Area or Window", bundle: .module),
-                    String(localized: "Hide desktop icons while capturing", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "cursor, mouse, aspect ratio, ratio, scan code, desktop icons", bundle: .module)),
+                ]),
                 SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
                     String(localized: "Go straight to Mark Up", bundle: .module),
                     String(localized: "Customize Toolbar…", bundle: .module),
@@ -136,7 +141,7 @@ extension SettingsTab {
                     "PNG",
                     "JPEG",
                     "HEIC",
-                ], keywords: String(localized: "SEARCH_KEYWORDS_FORMAT", defaultValue: "JPG, file type, image format, compression", bundle: .module)),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_FORMAT", defaultValue: "JPG, file type, image format, compression, screenshot format", bundle: .module)),
                 SettingsSearchRow(String(localized: "Pictures", bundle: .module), terms: [
                     String(localized: "Save Retina screenshots at 1×", bundle: .module),
                     String(localized: "Convert to sRGB", bundle: .module),
@@ -403,6 +408,10 @@ extension SettingsTab {
     /// commands, where no one row is meant.
     var searchKeywords: [String] {
         switch self {
+        case .recording:
+            SettingsSearchRow.words(in: String(
+                localized: "SEARCH_KEYWORDS_RECORDING_PANE", defaultValue: "screen recording, screen recorder, record video", bundle: .module
+            ))
         case .shortcuts:
             SettingsSearchRow.words(in: String(
                 localized: "SEARCH_KEYWORDS_SHORTCUTS", defaultValue: "hotkeys, keyboard shortcuts, key bindings, global shortcuts", bundle: .module
@@ -413,15 +422,20 @@ extension SettingsTab {
 
     /// Whether a search finds the pane by its title, or by a word it is known by.
     private func isNamed(by query: String) -> Bool {
-        title.localizedStandardContains(query) || searchKeywords.contains { $0.localizedStandardContains(query) }
+        title.localizedStandardContains(query) || paneTitle.localizedStandardContains(query)
+            || searchKeywords.contains { $0.localizedStandardContains(query) }
     }
+
+    // Labels and aliases change with the app language at relaunch. Visibility is
+    // evaluated separately on every search, including when destinations or packs change.
+    private static let searchIndex = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.searchRows) })
 
     /// The rows the pane draws now: all but those `hidden`, as Sharing hides Recent uploads until an upload finishes.
     private func drawnRows(hiding hidden: Set<String>) -> [SettingsSearchRow] {
         let upload = String(localized: "Upload", bundle: .module)
         let customizeMenu = String(localized: "Customize Menu Bar", bundle: .module)
         let customizeToolbar = String(localized: "Customize Toolbar…", bundle: .module)
-        return searchRows.compactMap { row in
+        return (Self.searchIndex[self] ?? []).compactMap { row in
             guard !hidden.contains(row.title) else { return nil }
             // The All-In-One shortcut is independent of the Capture pane's optional toolbar row.
             if self == .capture, hidden.contains(customizeToolbar), row.terms.contains(customizeToolbar) { return nil }
@@ -444,50 +458,87 @@ extension SettingsTab {
         return self == .sharing && hidden.contains(upload) && query.localizedCaseInsensitiveCompare(upload) == .orderedSame
     }
 
-    /// The rows whose title or controls show what a search typed.
-    private func rowsShowing(_ query: String, hiding hidden: Set<String>) -> [SettingsSearchRow] {
-        drawnRows(hiding: hidden).filter { row in ([row.title] + row.terms).contains { $0.localizedStandardContains(query) } }
-    }
-
-    /// The rows a search finds only by a word they are known by, which they don't show.
-    private func rowsKnownBy(_ query: String, hiding hidden: Set<String>) -> [SettingsSearchRow] {
-        let showing = Set(rowsShowing(query, hiding: hidden).map(\.title))
-        return drawnRows(hiding: hidden).filter { row in
-            !showing.contains(row.title) && row.keywords.contains { $0.localizedStandardContains(query) }
+    /// Index a matching control under its actual row. A row with several
+    /// matching controls still has just one scroll target in the sidebar.
+    private func results(for query: String, hiding hidden: Set<String>) -> SettingsSearchGroup? {
+        guard !query.isEmpty else { return nil }
+        if let direct = matchingGroup(query, hiding: hidden) { return direct }
+        // A path copied from a guide, or a pane followed by a setting, should work
+        // without giving a partial match priority over the full control name.
+        guard query.contains(where: { $0.isWhitespace || $0 == "›" }) else { return nil }
+        for name in [paneTitle, title] + searchKeywords {
+            guard let prefix = query.range(of: name, options: [.anchored, .caseInsensitive, .diacriticInsensitive], locale: .current),
+                  let next = query[prefix.upperBound...].first, next.isWhitespace || next == "›" else { continue }
+            let rest = query[prefix.upperBound...].drop(while: { $0.isWhitespace || $0 == "›" })
+            if !rest.isEmpty, let group = matchingGroup(String(rest), hiding: hidden) { return group }
         }
+        return nil
     }
 
-    /// The rows a search finds in the pane, as the sidebar lists them under its name, or nil when it finds neither
-    /// them nor the pane: first what it found that the pane shows (a row's title, a control's name), then the titles
-    /// of the rows it found only by a word they are known by, as that word is never shown. Rows the pane doesn't draw
-    /// now (`hidden`, by title) aren't found.
+    private func matchingGroup(_ query: String, hiding hidden: Set<String>) -> SettingsSearchGroup? {
+        if findsAddDestination(query, hiding: hidden) {
+            return SettingsSearchGroup(tab: self, rank: .pane, hits: [
+                .init(row: String(localized: "Destinations", bundle: .module),
+                      label: String(localized: "Add Destination", bundle: .module))
+            ])
+        }
+        var visible: [SettingsSearchHit] = []
+        var aliases: [SettingsSearchHit] = []
+        for row in drawnRows(hiding: hidden) {
+            if row.title.localizedStandardContains(query) {
+                visible.append(.init(row: row.title, label: row.title))
+            } else if let term = row.terms.first(where: { $0.localizedStandardContains(query) }) {
+                visible.append(.init(row: row.title, label: term))
+            } else if row.keywords.contains(where: { $0.localizedStandardContains(query) }) {
+                aliases.append(.init(row: row.title, label: row.title))
+            }
+        }
+        let named = isNamed(by: query)
+        if !named && visible.isEmpty {
+            // Prefer an existing control (Instant Replay) over its group, and
+            // an exact heading (Video Quality) over a hidden keyword for a single row.
+            let headings = SettingsSections.titles(in: self, hiding: hidden).filter {
+                aliases.isEmpty ? $0.localizedStandardContains(query) : $0.localizedCaseInsensitiveCompare(query) == .orderedSame
+            }
+            if !headings.isEmpty {
+                return SettingsSearchGroup(tab: self, rank: .row, hits: headings.map(SettingsSearchHit.init(section:)))
+            }
+            guard !aliases.isEmpty else { return nil }
+        }
+        let rank: SettingsSearchGroup.Rank = named ? .pane : visible.isEmpty ? .keyword : .row
+        return SettingsSearchGroup(tab: self, rank: rank, hits: visible + aliases)
+    }
+
+    /// Accept the full path shown in help, including localized menus like 「設定」›「テキストと翻訳」.
+    private static func searchText(_ typed: String) -> String {
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.contains("›") else { return query }
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "「」“”"))
+        var parts = query.components(separatedBy: "›").map { $0.trimmingCharacters(in: trim) }
+        let root = String(localized: "Settings…", bundle: .module).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+        if parts.first?.localizedCaseInsensitiveCompare(root) == .orderedSame { parts.removeFirst() }
+        return parts.joined(separator: " › ")
+    }
+
     func matches(_ query: String, hiding hidden: Set<String> = []) -> [String]? {
-        if findsAddDestination(query, hiding: hidden) { return [String(localized: "Add Destination", bundle: .module)] }
-        var seen = Set<String>()
-        let shown = drawnRows(hiding: hidden).flatMap { [$0.title] + $0.terms }.filter { $0.localizedStandardContains(query) }
-        let found = (shown + rowsKnownBy(query, hiding: hidden).map(\.title)).filter { seen.insert($0).inserted }
-        return found.isEmpty && !isNamed(by: query) ? nil : found
+        results(for: Self.searchText(query), hiding: hidden)?.rows
     }
 
-    /// The panes a search finds, with the rows it found in each: first those it found by their title or a word the
-    /// pane is known by ("text" lists Text before Capture's "Snap the selection to text"), then those with a row that
-    /// shows what was typed, then those found only by a word a row is known by; each in the sidebar's order. Return
-    /// opens the first. Spaces around what was typed don't count, as the sidebar leaves them out.
-    static func found(_ typed: String, hiding hidden: Set<String> = []) -> [(tab: SettingsTab, rows: [String])] {
-        let query = typed.trimmingCharacters(in: .whitespaces)
-        let found = allCases.compactMap { tab in tab.matches(query, hiding: hidden).map { (tab: tab, rows: $0) } }
-        func tier(_ tab: SettingsTab) -> Int {
-            tab.isNamed(by: query) || tab.findsAddDestination(query, hiding: hidden) ? 0 : tab.rowsShowing(query, hiding: hidden).isEmpty ? 2 : 1
-        }
-        return (0...2).flatMap { level in found.filter { tier($0.tab) == level } }
+    /// Prefer a named pane, then visible controls and finally their aliases.
+    /// Keep the existing tie order so a tool precedes its keyboard shortcut.
+    static func found(_ typed: String, hiding hidden: Set<String> = []) -> [SettingsSearchGroup] {
+        let query = searchText(typed)
+        guard !query.isEmpty else { return [] }
+        let groups = allCases.compactMap { $0.results(for: query, hiding: hidden) }
+        return SettingsSearchGroup.Rank.allCases.flatMap { rank in groups.filter { $0.rank == rank } }
     }
 
-    /// The title of the row opening the pane from a search lands on: the first that shows what was typed, else the
-    /// first known by it. Spaces around what was typed don't count.
+    func anchor(matching typed: String, hiding hidden: Set<String> = []) -> SettingsAnchor? {
+        results(for: Self.searchText(typed), hiding: hidden)?.hits.first?.id
+    }
+
     func row(matching typed: String, hiding hidden: Set<String> = []) -> String? {
-        let query = typed.trimmingCharacters(in: .whitespaces)
-        if findsAddDestination(query, hiding: hidden) { return String(localized: "Destinations", bundle: .module) }
-        return (rowsShowing(query, hiding: hidden).first ?? rowsKnownBy(query, hiding: hidden).first)?.title
+        anchor(matching: typed, hiding: hidden)?.row
     }
 }
 
@@ -502,6 +553,46 @@ extension Permission {
         case .inputMonitoring: String(localized: "SEARCH_KEYWORDS_INPUT_MONITORING", defaultValue: "keyboard, keystrokes, privacy, permission", bundle: .module)
         }
     }
+}
+
+/// Rows and headings can have the same localized title.
+enum SettingsAnchor: Hashable, Sendable {
+    case row(String)
+    case section(String)
+
+    var row: String? {
+        if case .row(let name) = self { return name }
+        return nil
+    }
+}
+
+struct SettingsSearchHit: Identifiable, Equatable {
+    let id: SettingsAnchor
+    let label: String
+
+    init(row: String, label: String) {
+        id = .row(row)
+        self.label = label
+    }
+
+    init(section: String) {
+        id = .section(section)
+        label = section
+    }
+}
+
+struct SettingsSearchGroup: Identifiable {
+    enum Rank: CaseIterable { case pane, row, keyword }
+    let tab: SettingsTab
+    let rank: Rank
+    let hits: [SettingsSearchHit]
+    var id: SettingsTab { tab }
+    var rows: [String] { hits.map(\.label) }
+}
+
+struct SettingsDestination: Hashable {
+    let tab: SettingsTab
+    let anchor: SettingsAnchor?
 }
 
 /// A row of a settings pane as a search finds it.
@@ -533,15 +624,44 @@ final class SettingsSearchTarget {
     struct Request: Equatable {
         let id = UUID()
         let tab: SettingsTab
-        let row: String
+        let destination: SettingsAnchor
+        var row: String? { destination.row }
     }
 
     private(set) var request: Request?
+    private(set) var sections: [SettingsTab: [String]] = [:]
+    private var scrollingPanes: Set<SettingsTab> = []
     /// Counts requests to present the Menu Bar customization sheet immediately in General settings.
     var menuBarCustomizeRequest = 0
 
     func land(on row: String?, in tab: SettingsTab) {
-        request = row.map { Request(tab: tab, row: $0) }
+        land(at: row.map(SettingsAnchor.row), in: tab)
+    }
+
+    func land(at anchor: SettingsAnchor?, in tab: SettingsTab) {
+        request = anchor.map { Request(tab: tab, destination: $0) }
+    }
+
+    func setSections(_ names: [String], for tab: SettingsTab) {
+        var seen: Set<String> = []
+        let unique = names.filter { seen.insert($0).inserted }
+        if sections[tab] != unique { sections[tab] = unique }
+    }
+
+    func setScrollable(_ scrollable: Bool, for tab: SettingsTab) {
+        guard scrollable != scrollingPanes.contains(tab) else { return }
+        if scrollable { scrollingPanes.insert(tab) }
+        else { scrollingPanes.remove(tab) }
+    }
+
+    func menuSections(for tab: SettingsTab) -> [String] {
+        guard scrollingPanes.contains(tab), let names = sections[tab], names.count > 1 else { return [] }
+        return names
+    }
+
+    func jump(to section: String, in tab: SettingsTab) {
+        guard sections[tab]?.contains(section) == true else { return }
+        land(at: .section(section), in: tab)
     }
 
     func request(for tab: SettingsTab?) -> Request? {
@@ -588,13 +708,17 @@ final class SettingsNavigator {
     private(set) var tab: SettingsTab = .general {
         didSet {
             if tab != oldValue {
+                selection = nil
                 target.clear()
                 onChange?(tab)
             }
         }
     }
 
-    var query = ""
+    var query = "" {
+        didSet { if oldValue != query { selection = nil } }
+    }
+    private(set) var selection: SettingsDestination?
     /// Where a search sends the pane it opens.
     let target = SettingsSearchTarget()
 
@@ -618,6 +742,8 @@ final class SettingsNavigator {
 
     /// Shows a pane with no history either side of it.
     func start(at tab: SettingsTab) {
+        query = ""
+        selection = nil
         target.clear()
         back.removeAll()
         forward.removeAll()
@@ -638,8 +764,24 @@ final class SettingsNavigator {
 
     /// Opens a pane the search found, on the first row it found there.
     func open(_ tab: SettingsTab, searchedFor query: String) {
-        go(to: tab)
-        target.land(on: tab.row(matching: query, hiding: hiddenRows()), in: tab)
+        open(SettingsDestination(tab: tab, anchor: tab.anchor(matching: query, hiding: hiddenRows())))
+    }
+
+    func openFirstResult() {
+        guard let first = SettingsTab.found(query, hiding: hiddenRows()).first else { return }
+        open(SettingsDestination(tab: first.tab, anchor: first.hits.first?.id))
+    }
+
+    func jump(to section: String) {
+        guard target.sections[tab]?.contains(section) == true else { return }
+        query = ""
+        target.jump(to: section, in: tab)
+    }
+
+    func open(_ destination: SettingsDestination) {
+        go(to: destination.tab)
+        selection = destination
+        target.land(at: destination.anchor, in: destination.tab)
     }
 }
 
@@ -667,8 +809,28 @@ struct SettingsRootView: View {
             SettingsPaneHost(controller: pane(navigator.tab))
                 .id(navigator.tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(navigator.tab.title)
+                .navigationTitle(navigator.tab.paneTitle)
                 .toolbar {
+                    let sections = navigator.target.menuSections(for: navigator.tab)
+                    if !sections.isEmpty {
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                ForEach(sections, id: \.self) { section in
+                                    Button {
+                                        navigator.jump(to: section)
+                                    } label: {
+                                        Text(verbatim: section)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "list.bullet")
+                                    Text("Jump to Section", bundle: .module)
+                                }
+                            }
+                            .help(Text("Jump to Section", bundle: .module))
+                        }
+                    }
                     ToolbarItemGroup(placement: .navigation) {
                         Button {
                             navigator.goBack()
@@ -691,11 +853,7 @@ struct SettingsRootView: View {
         }
         .searchable(text: $navigator.query, placement: .sidebar, prompt: Text("Search", bundle: .module))
         .searchFocused($isSearching)
-        .onSubmit(of: .search) {
-            if let first = SettingsTab.found(navigator.query, hiding: navigator.hiddenRows()).first {
-                navigator.open(first.tab, searchedFor: navigator.query)
-            }
-        }
+        .onSubmit(of: .search) { navigator.openFirstResult() }
         .background {
             // Command-F goes to the search field, as in System Settings.
             Button { isSearching = true } label: { EmptyView() }
@@ -753,45 +911,37 @@ private struct FixedSidebar: NSViewRepresentable {
     }
 }
 
-/// The panes down the window's left side: in groups, or while searching, those the search finds with the rows it
-/// found in each.
+/// Browse related tasks or go directly to a matching row, including when
+/// several matches belong to the same pane.
 private struct SettingsSidebar: View {
-    @Bindable var navigator: SettingsNavigator
+    let navigator: SettingsNavigator
 
     var body: some View {
-        let query = navigator.query.trimmingCharacters(in: .whitespaces)
-        let selection = Binding<SettingsTab?>(get: { navigator.tab }, set: { tab in
-            guard let tab else { return }
-            // A pane chosen from what a search found opens on the row it found.
-            if query.isEmpty { navigator.go(to: tab) } else { navigator.open(tab, searchedFor: query) }
-        })
+        let query = navigator.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
-            List(selection: selection) {
-                ForEach(SettingsTab.groups.indices, id: \.self) { index in
+            List(selection: Binding<SettingsTab?>(
+                get: { navigator.tab },
+                set: { if let tab = $0 { navigator.go(to: tab) } }
+            )) {
+                ForEach(SettingsCategory.allCases, id: \.self) { category in
                     Section {
-                        ForEach(SettingsTab.groups[index], id: \.self) { tab in
+                        ForEach(category.tabs, id: \.self) { tab in
                             SettingsSidebarRow(tab: tab).tag(tab)
                         }
+                    } header: {
+                        Text(verbatim: category.title)
                     }
+                    .collapsible(false)
                 }
             }
         } else {
-            let results = SettingsTab.found(query, hiding: navigator.hiddenRows())
-            if results.isEmpty {
+            let groups = SettingsTab.found(query, hiding: navigator.hiddenRows())
+            if groups.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                List(selection: selection) {
-                    ForEach(results, id: \.tab) { tab, rows in
-                        SettingsSidebarRow(tab: tab, found: rows)
-                            .tag(tab)
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(TapGesture().onEnded {
-                                if navigator.tab == tab {
-                                    navigator.open(tab, searchedFor: query)
-                                }
-                            })
-                    }
-                }
+                // A different query can replace every section in the outline.
+                // Begin at the top with fresh native selection and expansion state.
+                SettingsResultsList(navigator: navigator, groups: groups).id(query)
             }
         }
     }
@@ -799,24 +949,75 @@ private struct SettingsSidebar: View {
 
 private struct SettingsSidebarRow: View {
     let tab: SettingsTab
-    /// The rows a search found in the pane, listed under its title.
-    var found: [String] = []
 
     var body: some View {
         Label {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(tab.title)
-                if !found.isEmpty {
-                    Text(found.formatted(.list(type: .and, width: .narrow)))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
+            Text(verbatim: tab.paneTitle)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         } icon: {
             SettingsIcon(tab: tab)
         }
+        .padding(.vertical, 1)
+    }
+}
+
+private struct SettingsResultsList: View {
+    let navigator: SettingsNavigator
+    let groups: [SettingsSearchGroup]
+
+    var body: some View {
+        List(selection: Binding<SettingsDestination?>(
+            get: { navigator.selection },
+            set: { if let destination = $0 { navigator.open(destination) } }
+        )) {
+            ForEach(groups) { group in
+                if group.hits.isEmpty {
+                    selectable(SettingsSidebarRow(tab: group.tab), in: group.tab, anchor: nil)
+                } else {
+                    Section {
+                        ForEach(group.hits) { hit in
+                            selectable(SettingsResultRow(hit: hit), in: group.tab, anchor: hit.id)
+                        }
+                    } header: {
+                        Label {
+                            Text(verbatim: group.tab.paneTitle)
+                        } icon: {
+                            SettingsIcon(tab: group.tab, size: 16)
+                        }
+                    }
+                    .collapsible(false)
+                }
+            }
+        }
+    }
+
+    private func selectable(_ content: some View, in tab: SettingsTab, anchor: SettingsAnchor?) -> some View {
+        let destination = SettingsDestination(tab: tab, anchor: anchor)
+        let selected = navigator.selection == destination
+        return content
+            .tag(destination)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                // A second click on the selected result should scroll and highlight again.
+                if selected { navigator.open(destination) }
+            })
+    }
+}
+
+private struct SettingsResultRow: View {
+    let hit: SettingsSearchHit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: hit.label).lineLimit(2)
+            if let row = hit.id.row, hit.label != row {
+                Text(verbatim: row).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .help(Text(verbatim: hit.label))
     }
 }
 

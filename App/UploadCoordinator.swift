@@ -79,7 +79,7 @@ final class UploadCoordinator {
 
     /// Said where an upload was asked for and nothing can receive it.
     static var noDestinationMessage: String {
-        String(localized: "Set up a destination in Settings › Sharing.")
+        String(localized: "Set up a destination in Settings › Uploads & Sharing.")
     }
 
     convenience init(settings: SettingsStore, quickAccess: QuickAccessController, records: UploadRecordStore = .standard()) {

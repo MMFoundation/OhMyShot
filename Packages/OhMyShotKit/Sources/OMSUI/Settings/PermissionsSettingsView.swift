@@ -9,6 +9,7 @@ struct PermissionsSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.devices, first: true)
             PermissionRow(permission: .screenRecording, permissions: permissions)
             if permissions.status(of: .screenRecording) != .granted {
                 SettingsRow {
@@ -23,9 +24,11 @@ struct PermissionsSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            PermissionRow(permission: .microphone, permissions: permissions)
+            PermissionRow(permission: .camera, permissions: permissions)
 
-            ForEach([Permission.microphone, .camera, .accessibility, .inputMonitoring]) { permission in
+            SettingsHeading(title: SettingsSections.keyboard)
+            ForEach([Permission.accessibility, .inputMonitoring]) { permission in
                 PermissionRow(permission: permission, permissions: permissions)
                 if permission == .inputMonitoring, permissions.status(of: .inputMonitoring) != .granted {
                     SettingsRow {

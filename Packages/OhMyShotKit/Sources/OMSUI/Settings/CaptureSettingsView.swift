@@ -15,16 +15,16 @@ struct CaptureSettingsView: View {
 
     var body: some View {
         SettingsPane {
-            SettingsRow(String(localized: "Selecting", bundle: .module), help: [
+            SettingsHeading(title: SettingsSections.selection, first: true)
+            SettingsRow(String(localized: "On Screen", bundle: .module), help: [
                 HelpTopic(String(localized: "Freeze the screen", bundle: .module), Text("Hover states and open menus stay in place until the capture is taken.", bundle: .module)),
                 HelpTopic(String(localized: "Show the pointer in screenshots", bundle: .module), Text("The pointer is in the picture where it was when you took it. With the screen frozen, that is where it was when you pressed the shortcut; All-In-One leaves it out then.", bundle: .module)),
+                HelpTopic(String(localized: "Hide desktop icons while capturing", bundle: .module), Text("Covers desktop icons with the wallpaper while taking a capture or recording, then shows them again as soon as it finishes.", bundle: .module)),
                 HelpTopic(String(localized: "Shift keeps", bundle: .module), Text("Hold Shift while you drag out an area to keep its shape. Press Tab while choosing an area to type its width and height in pixels; a shape you choose there is the one Shift keeps from then on.", bundle: .module)),
                 HelpTopic(String(localized: "Snap to windows and panels", bundle: .module), Text("Before you drag out an area, the window, panel, list, or button under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole window and into smaller parts. Dragging still chooses any area. Without Accessibility, only whole windows are found.", bundle: .module)),
                 HelpTopic(String(localized: "Snap the selection to text", bundle: .module), Text("On a frozen screen, the edges of a selection snap to paragraphs, lists, code, and tables near them, with a little room around. Hold Command while dragging to place the edges freely.", bundle: .module)),
                 HelpTopic(String(localized: "All-In-One remembers the last area", bundle: .module), Text("All-In-One opens with the area it last took, framed to adjust or take again. Without it, All-In-One opens with nothing chosen, and L brings back the last area you took since OhMyShot opened.", bundle: .module)),
                 HelpTopic(String(localized: "Capture Area remembers Area or Window", bundle: .module), Text("Capture Area opens the way you last left it: dragging out an area, or clicking a window (Space or Window). Without it, Capture Area always opens on an area. Screen takes the whole display at once, so it isn’t remembered; Capture Fullscreen has its own shortcut.", bundle: .module)),
-                HelpTopic(String(localized: "Hide desktop icons while capturing", bundle: .module), Text("Covers desktop icons with the wallpaper while taking a capture or recording, then shows them again as soon as it finishes.", bundle: .module)),
-                HelpTopic(String(localized: "Magnifier", bundle: .module), Text("What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Magnified enlarges the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays.", bundle: .module)),
             ]) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $settings.freezeScreen) {
@@ -33,6 +33,13 @@ struct CaptureSettingsView: View {
                     Toggle(isOn: $settings.screenshotShowsCursor) {
                         Text("Show the pointer in screenshots", bundle: .module)
                     }
+                    Toggle(isOn: $settings.hidesDesktopIconsWhileCapturing) {
+                        Text("Hide desktop icons while capturing", bundle: .module)
+                    }
+                }
+            }
+            SettingsRow(String(localized: "Selecting", bundle: .module)) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("Shift keeps", bundle: .module)
                         Picker(selection: $settings.areaShape) {
@@ -64,17 +71,20 @@ struct CaptureSettingsView: View {
                     Toggle(isOn: $settings.showsCodesInSelection) {
                         Text("Find QR codes and barcodes", bundle: .module)
                     }
+                }
+            }
+            SettingsRow(String(localized: "Previous Selection", bundle: .module)) {
+                VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $settings.allInOneRemembersArea) {
                         Text("All-In-One remembers the last area", bundle: .module)
                     }
                     Toggle(isOn: $settings.remembersCaptureMethod) {
                         Text("Capture Area remembers Area or Window", bundle: .module)
                     }
-                    Toggle(isOn: $settings.hidesDesktopIconsWhileCapturing) {
-                        Text("Hide desktop icons while capturing", bundle: .module)
-                    }
                 }
             }
+
+            SettingsHeading(title: SettingsSections.captureControls)
             if let allInOneToolbar {
                 SettingsRow(String(localized: "All-In-One", bundle: .module), help: [
                     HelpTopic(String(localized: "Go straight to Mark Up", bundle: .module), Text("In All-In-One, a window you click or an area you drag opens in Mark Up right away, as it would with Mark Up chosen, without framing it first. Windows chosen with Shift are marked up together with the one you click. An area All-In-One brings back, with L or because it remembers it, is still framed, and with All-In-One captures a window in one click on, a click still captures the window. Without it, what you choose is framed so you can choose what to do with it.", bundle: .module)),
@@ -95,7 +105,10 @@ struct CaptureSettingsView: View {
                     }
                 }
             }
-            SettingsRow(String(localized: "Magnifier", bundle: .module)) {
+            SettingsRow(String(localized: "Magnifier", bundle: .module), help: [
+                HelpTopic(String(localized: "Magnifier", bundle: .module), Text("What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Magnified enlarges the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays.", bundle: .module)),
+                HelpTopic(String(localized: "Shortcut Hints", bundle: .module), Text("A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone.", bundle: .module)),
+            ]) {
                 HStack(spacing: 6) {
                     Picker(selection: $settings.captureLoupeStyle) {
                         ForEach(CaptureLoupeStyle.allCases, id: \.self) { style in
@@ -119,9 +132,7 @@ struct CaptureSettingsView: View {
                     }
                 }
             }
-            SettingsRow(String(localized: "Shortcut Hints", bundle: .module), help: [
-                HelpTopic(String(localized: "Shortcut Hints", bundle: .module), Text("A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone.", bundle: .module)),
-            ]) {
+            SettingsRow(String(localized: "Shortcut Hints", bundle: .module)) {
                 Picker(selection: $settings.shortcutHints) {
                     ForEach(ShortcutHints.allCases, id: \.self) { hints in
                         Text(verbatim: hints.title).tag(hints)
@@ -144,7 +155,7 @@ struct CaptureSettingsView: View {
                 .fixedSize()
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.windows)
 
             SettingsRow(String(localized: "Windows", bundle: .module), help: [
                 HelpTopic(String(localized: "Windows", bundle: .module), Text("Include window shadow captures the window’s native shadow; Background around windows is added outside the captured window. Screenshot background uses the automatic background from Screenshots, except Rounded corners and shadow is skipped because windows already have native rounded corners and a separately controlled native shadow. Hold Option as you click a window to toggle the chosen background off or on (a saved preset becomes transparent); in All-in-One, Shift adds or removes windows from the selection.", bundle: .module)),
@@ -169,7 +180,7 @@ struct CaptureSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.markup)
 
             SettingsRow(String(localized: "Mark Up", bundle: .module), help: [
                 HelpTopic(String(localized: "Start with", bundle: .module), Text("The tool in hand when Mark Up starts on a chosen area, from Annotate Area or All-In-One. With Select, a drag inside the area moves it and its edges resize it until you pick a tool. Last tool used starts with the tool you last used in Mark Up. The editor’s window always opens with the tool you last used in it.", bundle: .module)),

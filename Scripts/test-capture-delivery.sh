@@ -28,9 +28,10 @@ for option in "$@"; do
         --debug-scrolling) check=Scripts/tests/DebugScrollingChecks.swift ;;
         --text) check=Scripts/tests/TextCaptureChecks.swift ;;
         --capture-routing) check=Scripts/tests/CaptureRoutingChecks.swift ;;
+        --updates) check=Scripts/tests/UpdateFlowChecks.swift ;;
         --capture-settings) check=Scripts/tests/CaptureSettingsChecks.swift ;;
         --no-build) buildFirst=false ;;
-        *) echo "Usage: $0 [--intel] [--live-production|--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings] [--no-build]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--intel] [--live-production|--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings|--updates] [--no-build]" >&2; exit 2 ;;
     esac
 done
 if "$buildFirst"; then "$builder" Debug; fi
@@ -55,4 +56,8 @@ for bundle in "$products"/OhMyShotKit_*.bundle "$products"/OhMyShotRuntime_*.bun
     ln -s "$bundle" "$work/"
 done
 mkdir "$work/home"
+if [ "$check" = Scripts/tests/UpdateFlowChecks.swift ]; then
+    export OMS_TEST_ICON="$products/OhMyShot Dev.app/Contents/Resources/AppIcon.icns"
+    export OMS_TEST_SIGN_UPDATE="$(dirname "$build")/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+fi
 HOME="$work/home" CFFIXED_USER_HOME="$work/home" "$work/check"

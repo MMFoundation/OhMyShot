@@ -59,7 +59,7 @@ struct CustomShortcutEditorRegressionTests {
         #expect(warning(.oneWeek) == String(localized: "Captures go only to History.", bundle: .module))
         #expect(warning(.never) == String(localized: "This shortcut has no output. Turn on an action such as Copy or Save to keep the capture.", bundle: .module))
         draft.afterCapture.upload = true
-        #expect(warning(.oneWeek) == String(localized: "This shortcut requires an upload destination. Add one in Settings › Sharing or turn off Upload.", bundle: .module))
+        #expect(warning(.oneWeek) == String(localized: "This shortcut requires an upload destination. Add one in Settings › Uploads & Sharing or turn off Upload.", bundle: .module))
         #expect(warning(.oneWeek, destination: true) == nil)
         draft.afterCapture.copy = true
         #expect(warning(.oneWeek) != nil)

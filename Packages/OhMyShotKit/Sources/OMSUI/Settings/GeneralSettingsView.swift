@@ -52,6 +52,7 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.startup, first: true)
             SettingsRow(String(localized: "Language", bundle: .module), help: help) {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker(selection: $language) {
@@ -108,7 +109,9 @@ struct GeneralSettingsView: View {
             if let updates {
                 UpdatesRow(settings: settings, updates: updates)
             }
-            SettingsRow(String(localized: "Menu bar", bundle: .module)) {
+
+            SettingsHeading(title: SettingsSections.appearance)
+            SettingsRow(String(localized: "Menu bar", bundle: .module), help: interfaceHelp) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         Toggle(isOn: $settings.showMenuBarIcon) {
@@ -161,17 +164,12 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.files)
 
             SaveFolderRow(settings: settings, help: [
                 HelpTopic(String(localized: "Save to", bundle: .module), Text("Screenshots, recordings, and text you save go to this folder.", bundle: .module)),
                 HelpTopic(String(localized: "Delete captures immediately", bundle: .module), Text("Permanently deletes captures. Quick Access allows Undo only if a delay is set. History allows Undo for one capture and asks for confirmation for a batch. Deleting from a card also removes its own unchanged saved copy.", bundle: .module)),
             ])
-            SettingsRow(String(localized: "Deleting", bundle: .module)) {
-                Toggle(isOn: $settings.deletesCapturesImmediately) {
-                    Text("Delete captures immediately", bundle: .module)
-                }
-            }
             SettingsRow(String(localized: "Keep captures", bundle: .module)) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -194,8 +192,13 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+            SettingsRow(String(localized: "Deleting", bundle: .module)) {
+                Toggle(isOn: $settings.deletesCapturesImmediately) {
+                    Text("Delete captures immediately", bundle: .module)
+                }
+            }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.privacy)
 
             SettingsRow(String(localized: "Usage Data", bundle: .module), help: [
                 HelpTopic(
@@ -208,18 +211,16 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            SettingsDivider()
-
-            SettingsRow(String(localized: "Reset", bundle: .module)) {
-                Button {
-                    confirmsReset = true
-                } label: {
-                    Text("Reset to Default Settings…", bundle: .module)
-                }
-            }
             SettingsRow(String(localized: "Getting Started", bundle: .module)) {
                 Button(action: showOnboarding) {
                     Text("Show the Getting Started Guide…", bundle: .module)
+                }
+            }
+            SettingsRow(String(localized: "Reset", bundle: .module)) {
+                Button(role: .destructive) {
+                    confirmsReset = true
+                } label: {
+                    Text("Reset to Default Settings…", bundle: .module)
                 }
             }
         }
@@ -250,6 +251,11 @@ struct GeneralSettingsView: View {
     private var help: [HelpTopic] {
         var topics = [HelpTopic(String(localized: "Language", bundle: .module), Text("OhMyShot can show itself in a language other than the system’s. Missing your language? Translations are welcome on GitHub.", bundle: .module))]
         if updates != nil { topics.append(UpdatesRow.help) }
+        return topics
+    }
+
+    private var interfaceHelp: [HelpTopic] {
+        var topics = [HelpTopic]()
         topics.append(HelpTopic(String(localized: "Show icon", bundle: .module), Text("With the icon hidden, open OhMyShot again from Finder or Spotlight to come back here.", bundle: .module)))
         if SettingsWindowGlass.isAvailable {
             topics.append(HelpTopic(String(localized: "Liquid Glass background", bundle: .module), Text("The Settings window shows what’s behind it through Liquid Glass, as the capture menu in the menu bar does. It stays opaque while Reduce Transparency or Increase Contrast is on in System Settings › Accessibility › Display.", bundle: .module)))

@@ -2,11 +2,19 @@
 
 Every key OhMyShot answers once something of it is open. The shortcuts that start a capture are your own: set
 them in Settings › Shortcuts, where this page is linked at the foot. While you choose an area, a small panel in a
-corner of the screen lists the keys that work at that moment, each with a few words (Settings › Capture › Shortcut
+corner of the screen lists the keys that work at that moment, each with a few words (Settings › Capture Setup › Shortcut
 Hints shows it always, when you press **?**, or never). Press **?** to see the keys of what you are doing in full
 sentences beside the screen's edge; Escape or any other key puts them away.
 
 Keys marked *held* do their work while held down, during a drag or as it ends.
+
+## Settings
+
+Press **Command-F** to search for a pane, a section such as “Video Quality”, an option, or a path
+such as “Settings › Recording & Replay › Frame rate”.
+Press **Return** for the first result, or choose a specific setting under its pane. **Command-[** and
+**Command-]** go back and forward between panes. On a long page, **Jump to Section** in the toolbar
+takes you directly to a group such as Instant Replay or Annotation Editor.
 
 ## Capture overlay
 
@@ -23,7 +31,7 @@ in System Settings › Keyboard or assign different keys in OhMyShot › Setting
 | Key | What it does |
 | --- | --- |
 | Arrows | Move the crosshair one captured pixel, ten with Shift. During a drag, they move the corner being dragged. |
-| Shift *held* | Keeps the area to a square, or to the shape set in Settings › Capture › Selecting › Shift keeps. |
+| Shift *held* | Keeps the area to a square, or to the shape set in Settings › Capture Setup › Selecting › Shift keeps. |
 | Option *held* | Grows the area from its center. In Capture Text, held as the drag ends, opens the OCR panel instead. |
 | Command *held* | With Snap the selection to text on, places the edges freely until the mouse button goes up. |
 | Space | Before a drag, switches between choosing an area and choosing a window. During a drag, moves the area. |
@@ -35,7 +43,7 @@ in System Settings › Keyboard or assign different keys in OhMyShot › Setting
 | ? | Shows these keys in full sentences, or puts them away. With Shortcut Hints set to When ? Is Pressed, the first ? shows the shortcut panel. |
 | Escape | Cancels. |
 
-**Snap to windows and panels** (Settings › Capture › Selecting, off by default): before a drag, the panel, list,
+**Snap to windows and panels** (Settings › Capture Setup › Selecting, off by default): before a drag, the panel, list,
 button, or window under the pointer is highlighted, and a click takes it. The scroll wheel goes out to the whole
 window and into smaller parts. A drag still chooses any area. If Accessibility is unavailable or an app
 shares no parts, the highlight covers the whole window. OhMyShot leaves other apps’ accessibility settings alone.
@@ -96,7 +104,7 @@ where the drag began. Drag inside to move it or drag an edge or corner to resize
 
 ## All-In-One
 
-In Auto, All-In-One highlights the window under the pointer. Click to frame that window, or drag to frame a screen area. Space and the Auto button keep the selected purpose. With Settings › Capture › All-In-One › Go straight to Mark Up on, the window or area is marked up in place instead of framed, and the Annotate Area (in place) keys below apply.
+In Auto, All-In-One highlights the window under the pointer. Click to frame that window, or drag to frame a screen area. Space and the Auto button keep the selected purpose. With Settings › Capture Setup › All-In-One › Go straight to Mark Up on, the window or area is marked up in place instead of framed, and the Annotate Area (in place) keys below apply.
 
 | Key | What it does |
 | --- | --- |
@@ -131,7 +139,7 @@ Once an area is framed:
 | ? | Shows these keys. |
 | Escape | Ends an adjustment, then cancels. |
 
-A mode or a chip left out of All-In-One's bars (Settings › Capture › All-In-One › Customize Toolbar…) keeps its key.
+A mode or a chip left out of All-In-One's bars (Settings › Capture Setup › All-In-One › Customize Toolbar…) keeps its key.
 Two optional actions have no default shortcut. **Copy & Close** respects your history and clipboard preferences.
 **Copy Without History** puts only the rendered image on the clipboard, even with File and picture selected.
 It skips the history record, OCR index, Quick Access card, automatic file save and upload for this capture.
@@ -140,7 +148,7 @@ Clipboard managers can still read the image. This action does not erase older ca
 ## Capture Text
 
 As the capture overlay: drag over text, or Space to choose a window. By default, recognized text is copied to the
-clipboard; turn on **Open in Recognized Text window** in Settings › Text to open the full window by default instead
+clipboard; turn on **Open in Recognized Text window** in Settings › Text & Translation to open the full window by default instead
 (or bind **Capture Text in Window** in Settings › Shortcuts). Holding Option while selecting flips whichever mode is
 active. Escape cancels.
 
@@ -231,7 +239,7 @@ Screen shortcut again to stop.
 
 ## Instant Replay
 
-On macOS 15 or later, enable Instant Replay in Settings › Recording. **Buffer length** and **Quick save length**
+On macOS 15 or later, enable Instant Replay in Settings › Recording & Replay. **Buffer length** and **Quick save length**
 each default to 30 seconds. The buffer can hold 15 seconds to 5 minutes. Set the Quick Save Replay shortcut
 in the replay panel to save the most recent part, up to the time available. The menu bar’s Quick Save Replay
 command uses the same length. The [URL command, Shortcuts action, and Raycast command](automation.md#instant-replay)
@@ -310,7 +318,7 @@ A right-click on the tool rail lists every tool with its key.
 
 A tool that is put down after one mark (Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, Magnifier)
 stays in hand after a double-click on its chip, which then carries a ring; its tooltip says so. A click on the chip,
-another tool, or Escape puts it down. The same holds in place. With Settings › Capture › Mark Up › Keep tools in hand
+another tool, or Escape puts it down. The same holds in place. With Settings › Capture Setup › Mark Up › Keep tools in hand
 on, each stays in hand, ring and all, as soon as it is picked up, and its tooltip leaves the double-click out.
 
 | Key | What it does |
@@ -338,7 +346,7 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | Space *held* | Drag to move around the picture. Given an action in Settings, Space pressed and let go with no click, scroll, or zoom in between does that action. |
 | Escape | Backs out one step per press. It finishes text, cancels a drag, resets or leaves Crop, leaves Background, clears the selection, or puts down a tool chosen since opening. With nothing left to cancel, it closes the window like Command-W. |
 
-Turn on **Settings › Capture › Mark Up › Close after Copy or Save** to close the editor after a successful
+Turn on **Settings › Capture Setup › Mark Up › Close after Copy or Save** to close the editor after a successful
 Copy, Save, or Save As. This setting is off by default. Cancelling, an error, or further edits keep the window
 open. **Copy Without Closing** and **Save a Copy as Project…** always leave it open.
 

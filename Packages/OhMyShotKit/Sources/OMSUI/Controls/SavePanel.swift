@@ -291,7 +291,7 @@ final class PDFPageSizeView: NSView {
         )
         textOption.setAccessibilityHelp(textOption.toolTip)
         let note = NSTextField(wrappingLabelWithString: String(
-            localized: "One screenshot a page, in the order History shows them, written as Settings › Screenshots writes every copy.",
+            localized: "One screenshot per page, in History order, using the options in Settings › Screenshot Output.",
             bundle: .module
         ))
         note.textColor = .secondaryLabelColor

@@ -4,13 +4,42 @@ import KeyboardShortcuts
 import OMSCore
 import SwiftUI
 
+/// Organize by task without changing the identifiers used in preferences URLs.
+enum SettingsCategory: CaseIterable {
+    case app, capture, tools, system
+
+    var title: String {
+        switch self {
+        case .app: String(localized: "Application", bundle: .module)
+        case .capture: String(localized: "Capture & Recording", bundle: .module)
+        case .tools: String(localized: "Tools & Sharing", bundle: .module)
+        case .system: String(localized: "System", bundle: .module)
+        }
+    }
+
+    var tabs: [SettingsTab] {
+        switch self {
+        case .app: [.general, .shortcuts]
+        case .capture: [.capture, .screenshots, .recording, .quickAccess]
+        case .tools: [.text, .tools, .sharing]
+        case .system: [.automation, .permissions, .about]
+        }
+    }
+}
+
 extension SettingsTab {
-    /// The sidebar's groups, in order.
-    static let groups: [[SettingsTab]] = [
-        [.general, .capture, .screenshots, .quickAccess, .recording, .text, .tools],
-        [.sharing, .shortcuts, .automation],
-        [.permissions, .about],
-    ]
+    /// Keep the short names as search aliases for existing guides and older versions.
+    var paneTitle: String {
+        switch self {
+        case .capture: String(localized: "Capture Setup", bundle: .module)
+        case .screenshots: String(localized: "Screenshot Output", bundle: .module)
+        case .recording: String(localized: "Recording & Replay", bundle: .module)
+        case .text: String(localized: "Text & Translation", bundle: .module)
+        case .tools: String(localized: "Color, Measure & Pins", bundle: .module)
+        case .sharing: String(localized: "Uploads & Sharing", bundle: .module)
+        default: title
+        }
+    }
 
     var title: String {
         switch self {
@@ -249,7 +278,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         let window = SettingsWindow(contentViewController: content)
         // SwiftUI hands the window a title only when it changes, so the pane the window opens on would leave it
         // "Untitled".
-        window.title = navigator.tab.title
+        window.title = navigator.tab.paneTitle
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
@@ -292,6 +321,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// Shows `tab`, scrolled to the row titled `row` and lighting it up for a moment, as a search does.
     public func show(_ tab: SettingsTab, landingOn row: String? = nil) {
         // Opened afresh, the window starts at the pane asked for with nothing to go back to.
+        navigator.query = ""
         if window?.isVisible == true { navigator.go(to: tab) } else { navigator.start(at: tab) }
         navigator.target.land(on: row, in: tab)
         if windowLease == nil {
@@ -322,8 +352,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
     /// Opens the first pane the search found, as Return in the search field does, for scripted checks.
     public func debugOpenFirstResult() {
-        guard let first = SettingsTab.found(navigator.query, hiding: navigator.hiddenRows()).first else { return }
-        navigator.open(first.tab, searchedFor: navigator.query)
+        navigator.openFirstResult()
     }
 
     /// For scripted screenshots that show nothing: the window behind the wallpaper in the middle of the main

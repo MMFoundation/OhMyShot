@@ -29,6 +29,7 @@ struct QuickAccessSettingsView: View {
 
     var body: some View {
         SettingsPane {
+            SettingsHeading(title: SettingsSections.cardLayout, first: true)
             SettingsRow(String(localized: "Position", bundle: .module), help: [
                 HelpTopic(String(localized: "Move and resize the cards", bundle: .module), Text("Hold Option and drag a card to put the cards anywhere on the screen: they keep to the nearest corner, coming in from its side and growing away from it, and Position shows Custom. Drag a card’s inner edge, the side away from the screen’s edge, to make the cards any width; Size then shows Custom. Choosing a position or a size here puts them back.", bundle: .module)),
                 HelpTopic(String(localized: "Show on the display with the pointer", bundle: .module), Text("Cards normally appear on the display you captured. Turn this on to use the display under the pointer when the card appears.", bundle: .module)),
@@ -89,7 +90,7 @@ struct QuickAccessSettingsView: View {
                 }
             }
 
-            SettingsDivider()
+            SettingsHeading(title: SettingsSections.closing)
 
             SettingsRow(String(localized: "Close cards", bundle: .module), help: [
                 HelpTopic(String(localized: "Close cards", bundle: .module), Text("A card waits while the pointer is over it, its menu is open, it is being dragged, Quick Look shows it, it has the keyboard, the editor has its capture open, or its upload is going. It then has at least 4 seconds more, or the selected delay if shorter. Close leaves the capture in Capture History, unless History is set to Never in General, when a card that was not saved takes its capture with it; Save and Close also saves a copy to the folder chosen in General, without asking for a name, and keeps the card if that fails.", bundle: .module)),

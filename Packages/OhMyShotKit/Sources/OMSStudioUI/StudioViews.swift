@@ -1048,7 +1048,7 @@ struct StudioInspector: View {
                         }
                         .disabled(!document.project.showsKeys)
                         // What was typed is in the project, as typed: Settings can keep shortcuts only, or no keys.
-                        Text("What you typed is kept with this recording, on this Mac. Settings › Recording can keep shortcuts only, or no keys.", bundle: .module)
+                        Text("What you typed is kept with this recording, on this Mac. Settings › Recording & Replay can keep shortcuts only, or no keys.", bundle: .module)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     } else if document.telemetry.keystrokeMode == .shortcuts {

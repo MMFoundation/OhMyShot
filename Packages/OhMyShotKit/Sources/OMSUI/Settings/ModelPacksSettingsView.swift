@@ -464,7 +464,7 @@ private struct ModelPackConsent: View {
                 }
             }
             .font(.callout)
-            Text("Checked before it’s used and kept on this Mac; nothing you capture is sent. Remove it any time in Settings › Text.", bundle: .module)
+            Text("Checked before it’s used and kept on this Mac; nothing you capture is sent. Remove it any time in Settings › Text & Translation.", bundle: .module)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

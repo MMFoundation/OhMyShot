@@ -5464,36 +5464,36 @@
         }
       }
     },
-    "The API key is missing from the Keychain. Open the model in Settings › Text and enter it again." : {
+    "The API key is missing from the Keychain. Open the model in Settings › Text & Translation and enter it again." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Falta la clave de API en el Llavero. Abre el modelo en Ajustes › Texto y vuelve a introducirla."
+            "value" : "Falta la clave de API en el Llavero. Abre el modelo en Ajustes › Texto y traducción y vuelve a introducirla."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La clé d’API est absente du trousseau. Ouvrez le modèle dans Réglages › Texte et saisissez-la à nouveau."
+            "value" : "La clé d’API est absente du trousseau. Ouvrez le modèle dans Réglages › Texte et traduction et saisissez-la à nouveau."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "APIキーがキーチェーンにありません。「設定」›「テキスト」でモデルを開いて、もう一度入力してください。"
+            "value" : "APIキーがキーチェーンにありません。「設定」›「テキストと翻訳」でモデルを開いて、もう一度入力してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "钥匙串中没有这个 API 密钥。请在“设置 › 文字”中打开该模型并重新输入。"
+            "value" : "钥匙串中没有这个 API 密钥。请在“设置 › 文字与翻译”中打开该模型并重新输入。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "鑰匙圈中沒有這個 API 密鑰。請在「設定」›「文字」中打開該模型並重新輸入。"
+            "value" : "鑰匙圈中沒有這個 API 密鑰。請在「設定」›「文字與翻譯」中打開該模型並重新輸入。"
           }
         }
       }
@@ -5975,36 +5975,36 @@
         }
       }
     },
-    "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text." : {
+    "The model’s answer had no translation in it. Try again, or choose another model in Settings › Text & Translation." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La respuesta del modelo no incluía ninguna traducción. Vuelve a intentarlo o elige otro modelo en Ajustes › Texto."
+            "value" : "La respuesta del modelo no incluía ninguna traducción. Vuelve a intentarlo o elige otro modelo en Ajustes › Texto y traducción."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La réponse du modèle ne contenait aucune traduction. Réessayez, ou choisissez un autre modèle dans Réglages › Texte."
+            "value" : "La réponse du modèle ne contenait aucune traduction. Réessayez, ou choisissez un autre modèle dans Réglages › Texte et traduction."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "モデルの回答に翻訳が含まれていませんでした。もう一度試すか、「設定」›「テキスト」で別のモデルを選んでください。"
+            "value" : "モデルの回答に翻訳が含まれていませんでした。もう一度試すか、「設定」›「テキストと翻訳」で別のモデルを選んでください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "模型的回答里没有译文。请再试一次，或在“设置 › 文字”中选择其他模型。"
+            "value" : "模型的回答里没有译文。请再试一次，或在“设置 › 文字与翻译”中选择其他模型。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "模型的回答裡沒有譯文。請再試一次，或在「設定」›「文字」中選擇其他模型。"
+            "value" : "模型的回答裡沒有譯文。請再試一次，或在「設定」›「文字與翻譯」中選擇其他模型。"
           }
         }
       }
@@ -6531,36 +6531,36 @@
         }
       }
     },
-    "The service doesn’t know this address or model. Check both in Settings › Text." : {
+    "The service doesn’t know this address or model. Check both in Settings › Text & Translation." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El servicio no reconoce esta dirección o este modelo. Comprueba ambos en Ajustes › Texto."
+            "value" : "El servicio no reconoce esta dirección o este modelo. Comprueba ambos en Ajustes › Texto y traducción."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le service ne connaît pas cette adresse ou ce modèle. Vérifiez les deux dans Réglages › Texte."
+            "value" : "Le service ne connaît pas cette adresse ou ce modèle. Vérifiez les deux dans Réglages › Texte et traduction."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サービスはこのアドレスまたはモデルを認識しません。「設定」›「テキスト」で両方を確認してください。"
+            "value" : "サービスはこのアドレスまたはモデルを認識しません。「設定」›「テキストと翻訳」で両方を確認してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "服务不认识这个地址或模型。请在“设置 › 文字”中检查两者。"
+            "value" : "服务不认识这个地址或模型。请在“设置 › 文字与翻译”中检查两者。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "服務不認得這個位址或模型。請在「設定」›「文字」中檢查兩者。"
+            "value" : "服務不認得這個位址或模型。請在「設定」›「文字與翻譯」中檢查兩者。"
           }
         }
       }

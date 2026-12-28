@@ -16,15 +16,61 @@ extension EnvironmentValues {
     @Entry var settingsTab: SettingsTab?
 }
 
-/// A settings pane in the classic two-column layout: short labels right-aligned in the first column,
-/// controls in the second, and groups split by dividers. Explanations wait behind one help button for each
-/// group, at the end of its first row, rather than sitting under every row. The pane fills the window beside the sidebar, its rows at the top, and
-/// scrolls when they are taller than the window.
+private struct SettingsSectionNames: PreferenceKey {
+    static var defaultValue: [String] { [] }
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension View {
+    /// Derive the toolbar menu from what this pane actually renders, including
+    /// conditional groups such as installed model packs and shortcut groups.
+    func settingsSection(_ title: String) -> some View {
+        id(SettingsAnchor.section(title))
+            .preference(key: SettingsSectionNames.self, value: [title])
+    }
+}
+
+/// Both a form heading and a shortcut group can be a jump destination.
+struct SettingsSectionLabel: View {
+    let title: String
+    var isSearchRow = false
+    @Environment(SettingsSearchTarget.self) private var target: SettingsSearchTarget?
+    @Environment(\.settingsTab) private var tab
+
+    var body: some View {
+        let request = target?.request(for: tab)
+        let highlighted = request?.destination == .section(title) || (isSearchRow && request?.row == title)
+        Text(verbatim: title)
+            .font(.headline)
+            .foregroundStyle(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A heading spans the grid without changing the width of either form column.
+struct SettingsHeading: View {
+    let title: String
+    var first = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SettingsSectionLabel(title: title).fixedSize()
+            Rectangle().fill(.separator).frame(height: 1)
+        }
+        .padding(.top, first ? 0 : 7)
+        .gridCellUnsizedAxes(.horizontal)
+        .settingsSection(title)
+    }
+}
+
+/// One grid keeps labels, controls and help buttons aligned across the visible sections.
 struct SettingsPane<Rows: View>: View {
     /// How a row's label lines up with its controls: on the first line of text by default, or centered
     /// for controls without text, such as shortcut recorders.
     var alignment: Alignment = .leadingFirstTextBaseline
-    var spacing: CGFloat = 12
+    var spacing: CGFloat = 10
     @ViewBuilder var rows: Rows
     /// Where the sidebar's search sends the pane (absent in a pane shown on its own).
     @Environment(SettingsSearchTarget.self) private var target: SettingsSearchTarget?
@@ -38,11 +84,24 @@ struct SettingsPane<Rows: View>: View {
                 Grid(alignment: alignment, horizontalSpacing: 10, verticalSpacing: spacing) {
                     rows
                 }
+                .frame(maxWidth: paneWidth + 80)
                 .padding(.horizontal, 24)
-                .padding(.vertical, 22)
+                .padding(.top, 16)
+                .padding(.bottom, 20)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                // The bottom padding can run below the fold without hiding a setting.
+                geometry.contentSize.height - 20 > geometry.containerSize.height
+            } action: { [target, tab] _, scrollable in
+                guard let target, let tab else { return }
+                target.setScrollable(scrollable, for: tab)
+            }
+            .onPreferenceChange(SettingsSectionNames.self) { [target, tab] titles in
+                guard let target, let tab else { return }
+                target.setSections(titles, for: tab)
+            }
             .task(id: request) {
                 guard let target, let request else { return }
                 do {
@@ -51,7 +110,12 @@ struct SettingsPane<Rows: View>: View {
                         try await Task.sleep(for: .milliseconds(delay))
                         guard target.request == request else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                            proxy.scrollTo(request.row, anchor: .center)
+                            switch request.destination {
+                            case .section(let section):
+                                proxy.scrollTo(SettingsAnchor.section(section), anchor: .top)
+                            case .row(let row):
+                                proxy.scrollTo(row, anchor: .center)
+                            }
                         }
                     }
                     try await Task.sleep(for: .milliseconds(1600))
@@ -92,19 +156,31 @@ struct SettingsRow<Content: View>: View {
     }
 
     var body: some View {
+        let useFormWidth = tab != nil && tab != .shortcuts && labelWidth == nil
+        let highlighted = anchor != nil && target?.request(for: tab)?.row == anchor
         GridRow {
             Group {
                 if let labelWidth {
                     (label ?? Text(verbatim: "")).frame(width: labelWidth, alignment: .trailing)
                 } else {
-                    label ?? Text(verbatim: "")
+                    (label ?? Text(verbatim: ""))
+                        .frame(minWidth: useFormWidth ? 92 : nil, alignment: .trailing)
                 }
             }
             // The row a search opened the pane on says so in the accent for a moment, as a selection would.
-            .foregroundStyle(anchor != nil && target?.request(for: tab)?.row == anchor ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .foregroundStyle(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
             .id(anchor)
             .gridColumnAlignment(.trailing)
             content
+                .frame(maxWidth: useFormWidth ? .infinity : nil, alignment: .leading)
+                .background {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(.tint.opacity(0.10))
+                            .padding(.horizontal, -5).padding(.vertical, -3)
+                            .allowsHitTesting(false)
+                    }
+                }
             if !help.isEmpty {
                 GroupHelp(help)
             }

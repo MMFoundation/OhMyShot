@@ -14,8 +14,10 @@ tag, and CI builds every push to main the way it does (Releasing from CI, below)
 - Release builds check `https://www.ohmyshot.org/updates/appcast`. The website Worker streams the original signed
   GitHub appcast unchanged. Its `/updates/download/v<version>/OhMyShot-<version>.zip` endpoint streams the archive,
   including byte-range requests, so neither request redirects the user's Mac to GitHub. The app retries transport
-  failures once through GitHub directly. For a manual check or download, dismiss Sparkle’s error alert to start
-  that retry; a retried download asks for installation confirmation again. Signature failures are not retried through a different source.
+  failures once through GitHub directly. Only report an error if the retry also fails. A download can continue
+  without a second prompt only when both signed feeds identify the same version, build, archive URL, byte count
+  and EdDSA signature. A different enclosure needs fresh consent. Never retry a cancellation, offline condition,
+  signature failure or validation failure on another source.
 - Deploy the companion website change **before shipping this app**. The update routes have no new secrets or storage
   dependencies. This removes the user's direct GitHub dependency; Cloudflare's international network is not a mainland
   CDN SLA. Check the feed and a complete archive download on mainland networks without VPN before release. A dedicated
@@ -25,15 +27,29 @@ tag, and CI builds every push to main the way it does (Releasing from CI, below)
   Never rewrite a signed feed at the proxy. Release publishing stays the same; no second upload is necessary.
 - The system background activity scheduler checks every six hours (± one hour). Enabling checks also checks at launch
   unless the last check was less than 4.5 hours ago. Automatic checks remain on by default and can be disabled in Settings.
-- A found version is persisted by build number and stays at the top of the status menu, with an arrow beside its icon,
-  until that version is installed or skipped. Settings also shows the version. Dismissing Sparkle leaves the reminder in place.
-  A reminder offers Update Now, Remind Me Tomorrow and Skip This Version at most once per version per day, when no
-  capture, recording, editor or modal is active. If busy, the menu remains available and the app retries after a capture,
-  on activation or on a scheduled wake. Skipping clears the pending update and stops automatic reminders for that version.
-  A manual check can still find it.
-- Downloads and installation still require confirmation. The updater never forces a restart during a capture.
+- The menu bar arrow, the first menu entry and Settings › General show the pending version. A version saved on
+  disk is a hint. Only a live Sparkle offer can start a download. A scheduled check holds its original reply while
+  capture, recording, live production, editing, onboarding or a modal window prevents showing the reminder.
+- A modeless window offers **Download Update**, **Remind Me Tomorrow** and **Skip This Version**. It shows the
+  installed and offered versions, download size when known, and expandable release notes from the signed feed.
+  It takes no keyboard focus on automatic presentation. Closing the offer is equivalent to reminding tomorrow.
+  The 24-hour reminder interval is measured from presentation or explicit dismissal. Background polling does
+  not extend it. Skipping suppresses that build. A manual check can still find it.
+- Download Update replies to the existing session directly. The same window shows progress and Cancel, then
+  preparation, then **Install and Relaunch** and **Install on Quit**. Closing a download cancels it. Closing
+  the ready window leaves installation for normal quit. Reopening through the menu or Settings focuses the
+  existing transfer. Busy work disables immediate relaunch. Becoming idle only reenables that choice.
+- Sparkle retains responsibility for feed and archive validation, extraction, installation, and its standard
+  dialogs for special updates, errors and the up-to-date result.
 - Debug builds have no production feed. `ohmyshot-dev://debug/updates-preview` shows a **simulated** 0.2.0 menu reminder
   and the Unreleased notes for visual QA, without checking or downloading an update.
+
+### Local update interaction checks
+
+Run `Scripts/test-capture-delivery.sh --updates` on a Mac. Add `--no-build` to reuse a current Debug build.
+The check links the app’s own code into a temporary host and serves an ephemeral signed feed on loopback.
+It exercises the real deferred offer, single-click download request, cancellation, snooze, skip bookkeeping,
+and restart decisions without installing a release or using production signing material.
 
 ### Mainland distribution acceptance
 
@@ -548,8 +564,8 @@ python3 -m http.server 19020 --bind 127.0.0.1 --directory /tmp/feed/archives
 | Hook | What it does |
 | --- | --- |
 | `ohmyshot-dev://debug/updates-start?feed=<url>` | The updater against that feed (default `http://127.0.0.1:19020/appcast.xml`); a version found always waits in the menu |
-| `debug/updates-check` | A look, as the daily one does, without skipping a recent one |
-| `debug/updates-schedule?on=1` | The daily background activity on (`on=0` off) |
+| `debug/updates-check` | A look, as the scheduled check does, without skipping a recent one |
+| `debug/updates-schedule?on=1` | The six-hour background activity on (`on=0` off) |
 | `debug/updates-state` | Logs the waiting version, the last look, and the menu's title |
 | `debug/updates-render` | Settings › General behind the wallpaper, as `updates-general.png` in the debug snapshots |
 | `debug/updates-stop` | No updater, as before |
