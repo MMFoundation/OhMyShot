@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-28
+
+### Production en direct
+
+- **Arrêt et mise en sourdine.** Arrêter la diffusion annule immédiatement les reconnexions en attente. Les échantillons captés en sourdine restent inaudibles, même s’ils arrivent en retard. Vous pouvez annuler le lancement sans interrompre l’enregistrement.
+- **Reprise après une coupure.** L’encodeur demande une nouvelle image clé dès la reconnexion. La perte d’une image ne coupe plus le son. La connexion reste ouverte si le serveur continue à recevoir les données sans répondre aux requêtes de présence.
+- **Vérifiez la diffusion avant de commencer.** Choisissez **Tester l’encodeur** pour un essai local avec des médias de synthèse. Vérifiez le programme, les entrées audio et les sources manquantes. La clé enregistrée est remplacée seulement après acceptation de la diffusion par le serveur.
+- **Changez de serveur sans interrompre l’enregistrement.** Choisissez **Modifier le serveur…** entre deux diffusions. La barre des menus permet d’arrêter séparément la diffusion et l’enregistrement. Les **Statistiques de diffusion** indiquent les blocages vidéo, les pertes audio et les reconnexions.
+- Meilleure fidélité des couleurs et lecture améliorée des scènes 4K détaillées. Des tampons séparés pour l’enregistrement et la diffusion préservent la fluidité du programme. Pour les scènes 4K exigeantes, essayez l’encodage matériel.
+
 ## [0.13.1] - 2026-12-28
 
 ### Caméra virtuelle et captures d’écran

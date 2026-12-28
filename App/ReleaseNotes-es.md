@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-28
+
+### Producción en directo
+
+- **Detención y silencio más precisos.** Al detener la emisión se cancelan de inmediato las reconexiones pendientes. El audio captado durante el silencio se descarta aunque llegue tarde. Puedes cancelar el inicio de la emisión sin detener la grabación.
+- **Recuperación tras un corte.** Al reconectar, se solicita un nuevo fotograma clave. La pérdida de un fotograma ya no silencia el audio. Se mantiene la conexión con los servidores que siguen recibiendo datos sin responder a los mensajes de comprobación.
+- **Comprueba la emisión antes de empezar.** Usa **Probar codificador** con contenido generado en tu Mac. Revisa Programa, las entradas de audio y las fuentes ausentes. La clave guardada solo se sustituye cuando el servidor acepta la emisión.
+- **Cambia de servidor mientras grabas.** Elige **Editar servidor…** entre emisiones. La barra de menús permite detener la emisión y la grabación por separado. Las **Estadísticas de emisión** muestran bloqueos de vídeo, pérdidas de audio y reconexiones.
+- Mejoran la fidelidad del color y la reproducción de escenas 4K detalladas. La grabación y la emisión usan búferes separados para que Programa responda mejor. Para escenas 4K exigentes, prueba la codificación por hardware.
+
 ## [0.13.1] - 2026-12-28
 
 ### Cámara virtual y capturas de pantalla

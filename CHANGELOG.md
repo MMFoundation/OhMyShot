@@ -9,6 +9,18 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-28
+
+### Live Production
+
+- **Stop and Mute now respect capture time.** Stopping a stream cancels pending reconnects immediately. Audio captured while muted stays muted even if it arrives late. You can cancel a pending start without stopping your recording.
+- **Recover from interruptions.** Video requests a fresh keyframe after reconnecting. A dropped picture no longer silences audio, and servers that keep receiving media without replying to pings stay connected.
+- **Check before going live.** Use **Test Encoder** with generated media, review Program and audio inputs, and confirm any missing sources. A saved stream key is replaced only after the server accepts the stream.
+- **Keep recording while you change servers.** Use **Edit Server…** between broadcasts. The menu bar keeps separate stop controls, and **Streaming Statistics** shows stalled video, audio loss and reconnects.
+- Improved color fidelity and playback for detailed 4K scenes. Recording and streaming now use separate buffers to keep Program responsive. For demanding 4K sessions, try hardware encoding.
+
+[Live Production guide](https://github.com/MMFoundation/OhMyShot/blob/v0.13.2/Docs/recording-roadmap.md) · [Changes in this release][0.13.2 changes]
+
 ## [0.13.1] - 2026-12-28
 
 ### Virtual camera and screenshots
@@ -822,7 +834,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.2
+[0.13.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.1
 [0.13.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.0
