@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-28
+
+### Producción en directo y capturas más ágiles
+
+- **Identifica la escena de cada salida.** Previsualización y Programa tienen marcadores distintos. La grabación, la cámara virtual y la emisión cuentan con indicadores propios. Los niveles de audio se leen mejor mientras ajustas la mezcla.
+- **Menos uso de CPU al supervisar la imagen.** Si la imagen no cambia, se reutiliza el último fotograma. Al minimizar la ventana, se pausa el dibujo de los monitores y continúan la grabación, la emisión y la cámara virtual.
+- **Cambia de escena con confianza.** Tras un fundido, las salidas solo se pueden iniciar cuando Programa muestra por completo la nueva escena. Los ajustes de posición, recorte y opacidad se ven al instante y se guardan al soltar el regulador.
+- **Controla la emisión desde la barra de menús.** Producción en directo muestra el estado de la emisión desde que empieza a prepararse. La tecla que detiene una emisión ya no puede detener la siguiente por accidente.
+- **Trabaja con historiales grandes.** El menú comprueba más rápido si hay capturas disponibles. Anotar la última captura busca el archivo en segundo plano y la selección de capturas tras aplicar filtros es más ágil.
+
 ## [0.13.2] - 2026-12-28
 
 ### Producción en directo

@@ -9,6 +9,18 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-28
+
+### Live Production and faster capture tools
+
+- **See what’s going out.** Preview and Program have separate scene markers. Recording, the virtual camera and a live broadcast each have their own indicator. Audio levels stay readable while you adjust the mix.
+- **Use less CPU while monitoring.** Unchanged pictures reuse their last render. Minimize the desk to pause monitor drawing while your recording, stream and virtual camera keep running.
+- **Switch scenes with confidence.** After a dissolve, starting an output waits for a clean Program frame. Position, crop and opacity update as you drag and save when you finish.
+- **Keep control from the menu bar.** Live Production shows the stream status, including during startup. A keyboard command to stop one broadcast can no longer carry over to the next.
+- **Work faster with large capture histories.** The menu checks for a screenshot more quickly. Annotate Latest Capture looks up the file in the background, and selecting captures in a filtered grid takes less work.
+
+[Live Production guide](https://github.com/MMFoundation/OhMyShot/blob/v0.13.3/Docs/recording-roadmap.md) · [Changes in this release][0.13.3 changes]
+
 ## [0.13.2] - 2026-12-28
 
 ### Live Production
@@ -834,7 +846,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.3
+[0.13.3 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.2
 [0.13.2 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.1

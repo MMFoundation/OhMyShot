@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-28
+
+### Production en direct et outils de capture plus réactifs
+
+- **Repérez la scène de chaque sortie.** L’Aperçu et le Programme ont chacun leur repère. Des indicateurs distincts signalent l’enregistrement, la caméra virtuelle et la diffusion. Les niveaux audio restent lisibles pendant le mixage.
+- **Réduisez la charge du processeur.** Les moniteurs réutilisent la dernière image tant qu’elle reste identique. Réduire la fenêtre suspend leur affichage et laisse fonctionner l’enregistrement, la diffusion et la caméra virtuelle.
+- **Changez de scène en toute confiance.** Après un fondu enchaîné, le démarrage d’une sortie attend que le Programme affiche entièrement la nouvelle scène. Les réglages de position, de recadrage et d’opacité sont visibles immédiatement et enregistrés dès que vous relâchez le curseur.
+- **Suivez le direct dans la barre des menus.** Production en direct indique l’état de la diffusion dès sa préparation. Une touche utilisée pour arrêter une diffusion ne peut plus interrompre la suivante par erreur.
+- **Parcourez les grands historiques plus facilement.** Le menu vérifie plus vite si une capture est disponible. Annoter la dernière capture recherche le fichier en arrière-plan. La sélection est aussi plus fluide après filtrage.
+
 ## [0.13.2] - 2026-12-28
 
 ### Production en direct
