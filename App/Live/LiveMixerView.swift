@@ -40,10 +40,16 @@ private struct LiveInputStrip: View {
                     .toggleStyle(.button).disabled(!enabled)
                 Button("Effects…") { showEffects = true }
             }
+            if input == .microphone && enabled, let device = model.hub.microphoneName {
+                Text(verbatim: device)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .help(Text(verbatim: device))
+            }
             LiveMeterView(level: model.levels[input] ?? LiveMeter(), label: name)
             LiveGain(label: String(localized: "Gain"), value: channel.gainDB, limits: -60...12)
             HStack {
-                Slider(value: channel.balance, in: -1...1, step: 0.01) { Text("Balance") }
+                LiveMixSlider(label: String(localized: "Balance"), value: channel.balance,
+                              limits: -1...1, divisions: 100)
                 Button("Center", systemImage: "arrow.counterclockwise") { channel.balance.wrappedValue = 0 }
                     .labelStyle(.iconOnly).help("Center")
             }
@@ -69,6 +75,32 @@ private struct LiveMeterView: View {
     }
 }
 
+/// A discrete AppKit slider draws one tick per position. At 201 positions the
+/// ticks obscure the track. Round the binding instead, with the same control steps.
+private struct LiveMixSlider: View {
+    let label: String
+    @Binding var value: Float
+    let limits: ClosedRange<Float>
+    let divisions: Float
+
+    private func set(_ proposed: Float) {
+        let rounded = (proposed * divisions).rounded() / divisions
+        value = min(limits.upperBound, max(limits.lowerBound, rounded))
+    }
+
+    var body: some View {
+        Slider(value: Binding(get: { value }, set: set), in: limits) { Text(label) }
+            .accessibilityValue(Text(verbatim: divisions == 1 ? "\(Int(value)) dB" : "\(Int((value * 100).rounded()))%"))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: set(value + 1 / divisions)
+                case .decrement: set(value - 1 / divisions)
+                @unknown default: break
+                }
+            }
+    }
+}
+
 private struct LiveGain: View {
     let label: String
     @Binding var value: Float
@@ -77,7 +109,7 @@ private struct LiveGain: View {
 
     var body: some View {
         HStack {
-            Slider(value: $value, in: limits, step: 1) { Text(label) }
+            LiveMixSlider(label: label, value: $value, limits: limits, divisions: 1)
             Group {
                 if value == off { Text("Off") }
                 else { Text(verbatim: "\(Int(value)) dB") }

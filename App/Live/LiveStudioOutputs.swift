@@ -10,7 +10,7 @@ extension LiveStudioModel {
     func beginRecording(to url: URL) {
         guard canStart, !recording, !audioBusy else { return }
         guard !FileManager.default.fileExists(atPath: url.path) else {
-            notice = String(localized: "Choose a new file name. The existing recording is unchanged.")
+            notices[.recording] = String(localized: "Choose a new file name. The existing recording is unchanged.")
             return
         }
         perform(.recording, { [self] in
@@ -50,61 +50,10 @@ extension LiveStudioModel {
 
     func endRecording() {
         guard recording else { return }
+        engine.requestStopRecording()
         perform(.recording, { [self] in
             guard await finishMovie() else { throw CocoaError(.fileWriteUnknown) }
         }, failure: String(localized: "Couldn’t finish the recording. Check the file before closing this window."))
-    }
-
-    /// The caller shows the exact server and asks for Go Live. Check it again after any Keychain dialog.
-    func goLive(profile: LiveProfile, key: String, remember: Bool) {
-        guard canStart, !streaming, !audioBusy, (!remember || libraryReadable),
-              profile == desk.profile, let destination = profile.destination,
-              let approved = desk.program.current, work[.key] == nil else { return }
-        perform(.streaming, { [self] in
-            let field = Self.credentialField
-            let secrets = secrets
-            let value = try await Task.detached {
-                let entered = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                let streamKey: String
-                if entered.isEmpty {
-                    guard let stored = LiveStreamCredential.read(secrets.secret(field, of: profile.id), for: destination)
-                    else { throw LiveEngineError.missingDestination }
-                    streamKey = stored
-                } else {
-                    streamKey = entered
-                }
-                try LivePublisher.validate(server: destination.server, key: streamKey)
-                if remember && !entered.isEmpty {
-                    let bound = try LiveStreamCredential.storedValue(key: streamKey, for: destination)
-                    try secrets.setSecret(bound, field: field, of: profile.id)
-                }
-                return streamKey
-            }.value
-            guard !closing, canStart, approved == desk.program.current, profile == desk.profile,
-                  !Task.isCancelled else { throw CancellationError() }
-            try await engine.publish(to: destination, key: value, audio: !enabledAudio.isEmpty || !reconnectable.isEmpty)
-            streaming = true
-            updateEngine()
-        }, failure: String(localized: "Couldn’t start the stream. Check the stream key, Keychain access, program and encoder."))
-    }
-
-    func forgetKey(for profile: LiveProfile, removingProfile: Bool = false) {
-        guard !locked, !removingProfile || desk.library.profiles.count > 1 else { return }
-        perform(.key, { [self] in
-            let field = Self.credentialField
-            let secrets = secrets
-            let removed = await Task.detached { secrets.removeSecretIfPresent(field, of: profile.id) }.value
-            guard removed else { throw LiveEngineError.missingDestination }
-            if removingProfile { removeProfileAfterKeyDeletion(profile.id) }
-        }, failure: String(localized: "Keychain couldn’t remove the key. The profile is unchanged."))
-    }
-
-    func endStream() {
-        guard streaming else { return }
-        perform(.streaming, { [self] in
-            defer { streaming = false; updateEngine() }
-            try await engine.stopStreaming()
-        }, failure: String(localized: "The stream stopped with an encoder error."))
     }
 
     func manageCamera(install: Bool) {
@@ -141,7 +90,11 @@ extension LiveStudioModel {
 
     /// Revoke the outputs synchronously. A pending Keychain or permission dialog cannot delay privacy stops.
     func stopForPrivacy() {
+        guard !closing else { return }
+        closing = true
         engine.stopForPrivacy()
+        endStream()
+        for (action, job) in work where action != .recording && action != .streaming && action != .key { job.cancel() }
         clearSensitivePreview()
         hub.stopAll()
         camera.stop()
@@ -149,25 +102,21 @@ extension LiveStudioModel {
 
     func shutdown() async -> Bool {
         if let shutdownTask { return await shutdownTask.value }
-        closing = true
         stopForPrivacy()
         let task = Task { [self] in
             let pending = work
-            for (action, job) in pending where action != .recording && action != .streaming && action != .key { job.cancel() }
             // An output can be starting or finishing. Its own job is the authoritative result.
             // An existing stream is already cut and no pending start can pass the engine's terminal gate.
             let movieJob = pending[.recording]
             let streamJob = pending[.streaming]
             if recording && movieJob == nil { _ = await finishMovie() }
-            if streaming && streamJob == nil { try? await engine.stopStreaming(); streaming = false }
             await movieJob?.value
             await streamJob?.value
             await pending[.key]?.value
             if recording { _ = await finishMovie() }
-            if streaming { try? await engine.stopStreaming() }
+            for job in Array(keyWrites.values) { await job.task.value }
             engine.clearPreview()
             sendingCamera = false
-            streaming = false
             return !lastRecordingFailed
         }
         shutdownTask = task

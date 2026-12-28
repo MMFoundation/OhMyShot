@@ -82,6 +82,14 @@ final class LiveAAC {
         throw .audioEncoder
     }
 
+    /// AAC-LC at 48 kHz, stereo. This format is fixed at converter creation, even
+    /// if the first input block is still waiting for the capture delay.
+    func emitConfiguration(at timestamp: UInt32) {
+        guard !sentConfiguration else { return }
+        sentConfiguration = true
+        emit(LivePacket(kind: .audio, timestampMS: timestamp, payload: Data([0xaf, 0, 0x11, 0x90]), isConfiguration: true))
+    }
+
     private func emitPacket() throws(LiveEncodingError) {
         // AAC-LC has 1024 PCM frames per packet. Skip only packets consisting entirely of
         // encoder delay. FLV has neither negative timestamps nor an edit list for that delay.
@@ -91,11 +99,7 @@ final class LiveAAC {
         guard size > 0, size <= destination.maximumPacketSize else { throw .audioEncoder }
         let sampleIndex = origin + max(0, outputOffset)
         let timestamp = UInt32(truncatingIfNeeded: (sampleIndex + 24) / 48)
-        if !sentConfiguration {
-            // SoundFormat AAC, stereo, AudioSpecificConfig for AAC-LC at 48 kHz, 2 channels.
-            emit(LivePacket(kind: .audio, timestampMS: timestamp, payload: Data([0xaf, 0, 0x11, 0x90]), isConfiguration: true))
-            sentConfiguration = true
-        }
+        emitConfiguration(at: timestamp)
         var body = Data([0xaf, 1])
         body.append(destination.data.assumingMemoryBound(to: UInt8.self), count: size)
         emit(LivePacket(kind: .audio, timestampMS: timestamp, payload: body))

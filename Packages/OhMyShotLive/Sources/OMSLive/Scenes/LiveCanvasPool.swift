@@ -6,13 +6,15 @@ struct LiveCanvasPool {
     static let limit = 8
 
     private let pool: CVPixelBufferPool
-    private let auxiliary = [kCVPixelBufferPoolAllocationThresholdKey as String: limit] as CFDictionary
+    private let auxiliary: CFDictionary
     let size: CGSize
 
-    init(width: Int, height: Int) throws {
+    init(width: Int, height: Int, pixelFormat: OSType = kCVPixelFormatType_32BGRA,
+         maximumBuffers: Int = Self.limit) throws {
         size = CGSize(width: width, height: height)
+        auxiliary = [kCVPixelBufferPoolAllocationThresholdKey as String: maximumBuffers] as CFDictionary
         let attributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
             kCVPixelBufferWidthKey as String: width,
             kCVPixelBufferHeightKey as String: height,
             kCVPixelBufferMetalCompatibilityKey as String: true,

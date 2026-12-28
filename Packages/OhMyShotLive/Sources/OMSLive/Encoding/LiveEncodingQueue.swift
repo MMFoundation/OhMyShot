@@ -6,12 +6,19 @@ import VideoToolbox
 
 enum LiveEncodingError: Error, Equatable {
     case invalidFormat, invalidFrame, invalidAudio, noVideo
-    case videoEncoder, audioEncoder, writer, audioOverrun
+    case videoEncoder, audioEncoder, writer, audioOverrun, oversizedFrame
     case invalidDestination
 }
 
 extension LiveFormat {
     var frameInterval: CMTime { CMTime(value: 1, timescale: CMTimeScale(framesPerSecond)) }
+
+    /// Four outstanding UHD BGRA frames retain about 127 MiB of the shared Program pool.
+    /// When a software stream would exceed 64 MiB, keep one frame in flight and the newest
+    /// pending frame. Smaller streams and the local movie keep the usual burst capacity.
+    var prefersLatestStreamFrame: Bool {
+        encoder == .software && isValid && width * height * 4 * 4 > 64 * 1024 * 1024
+    }
 
     var encoderSpecification: [String: Bool] {
         switch encoder {
@@ -34,6 +41,7 @@ protocol LiveEncodingTarget: AnyObject, Sendable {
 final class LiveEncodingQueue: Sendable {
     private struct State {
         var videoCount = 0
+        var pendingVideo: [(LiveFrame, CMTime)] = []
         var audioCount = 0
         var pendingSamples = 0
         var dropped = 0
@@ -50,16 +58,20 @@ final class LiveEncodingQueue: Sendable {
     private let target: any LiveEncodingTarget
     private let format: LiveFormat
     private let audioEnabled: Bool
+    private let preferLatestVideo: Bool
 
-    init(label: String, target: any LiveEncodingTarget, format: LiveFormat, audio: Bool) {
+    init(label: String, target: any LiveEncodingTarget, format: LiveFormat, audio: Bool,
+         preferLatestVideo: Bool = false) {
         worker = DispatchQueue(label: label, qos: .userInitiated, autoreleaseFrequency: .workItem)
         self.target = target
         self.format = format
+        self.preferLatestVideo = preferLatestVideo
         audioEnabled = audio
     }
 
     var droppedFrames: Int { state.withLock { $0.dropped } }
-    var failed: Bool { state.withLock { $0.failure != nil } || target.failed }
+    var failure: LiveEncodingError? { state.withLock { $0.failure } }
+    var failed: Bool { failure != nil || target.failed }
 
     // The lock protects admission and enqueueing together. No frame can slip behind close().
     func append(video: LiveFrame, at seconds: Double) {
@@ -71,7 +83,7 @@ final class LiveEncodingQueue: Sendable {
                 state.failure = .invalidFrame
                 return
             }
-            guard state.videoCount < 4, Self.valid(seconds) else {
+            guard Self.valid(seconds) else {
                 state.dropped += 1
                 return
             }
@@ -80,12 +92,24 @@ final class LiveEncodingQueue: Sendable {
                 state.dropped += 1
                 return
             }
+            if state.videoCount >= (preferLatestVideo ? 2 : 4) {
+                // Only replace a picture the worker has not started. The very first picture
+                // and queued audio stay in order. A replaced picture counts as an encoder drop.
+                if preferLatestVideo, !state.pendingVideo.isEmpty {
+                    state.pendingVideo[state.pendingVideo.count - 1] = (video, time)
+                    state.lastVideo = time
+                }
+                state.dropped += 1
+                return
+            }
             state.lastVideo = time
+            state.pendingVideo.append((video, time))
             state.videoCount += 1
             worker.async { [self] in
+                let (picture, timestamp) = self.state.withLock { $0.pendingVideo.removeFirst() }
                 defer { self.state.withLock { $0.videoCount -= 1 } }
                 do throws(LiveEncodingError) {
-                    if try !target.write(video, at: time) {
+                    if try !target.write(picture, at: timestamp) {
                         self.state.withLock { $0.dropped += 1 }
                     }
                 } catch { fail(error) }

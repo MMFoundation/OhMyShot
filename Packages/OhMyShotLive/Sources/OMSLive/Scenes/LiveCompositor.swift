@@ -62,6 +62,12 @@ private final class Renderer {
         destination.isFlipped = true
         let task = try context.startTask(toRender: image, from: bounds, to: destination, at: .zero)
         _ = try task.waitUntilCompleted()
+        // The compositor works in sRGB. Keep that transfer and the shared Rec.709 primaries
+        // explicit so both encoders can apply the same RGB-to-video conversion.
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+                              .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB,
+                              .shouldPropagate)
         return LiveFrame(buffer)
     }
 }

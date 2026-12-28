@@ -103,7 +103,7 @@ final class LiveScreenSamples: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         case (.audio, .audio(.computer)):
             guard sample.isValid, sample.numSamples > 0 else { return }
             do {
-                if let block = try audio.convert(sample) { lease.deliver(block) }
+                try lease.deliver(sample, using: audio)
             } catch { lease.fail() }
         default: break
         }

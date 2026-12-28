@@ -46,6 +46,18 @@ public struct LivePCM: Sendable {
     public let hostTime: Double
     public var frames: Int { samples.count / 2 }
 
+    /// Source timing on the absolute mixer grid. Only a sink crossing its own
+    /// start or stop boundary needs to account for retiming and resampler history.
+    struct CaptureTiming: Sendable {
+        var range: Range<Int>
+        var capturedAt: Double
+        var advance: Int
+        var delay: Int
+        var tail: Int
+        var through: Int { range.upperBound + tail }
+    }
+    var captureTiming: [CaptureTiming] = []
+
     public init(samples: [Float], hostTime: Double) {
         self.samples = samples
         self.hostTime = hostTime

@@ -19,10 +19,23 @@ struct RTMPServer {
               let scheme = components.scheme?.lowercased(), scheme == "rtmp" || scheme == "rtmps",
               components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
               let host = server.host(percentEncoded: false), Self.validHost(host),
-              !server.absoluteString.contains("%"), !server.absoluteString.hasSuffix(":" + components.percentEncodedPath),
-              let portNumber = UInt16(exactly: server.port ?? (scheme == "rtmps" ? 443 : 1935)),
-              portNumber != 0, let port = NWEndpoint.Port(rawValue: portNumber),
-              components.path.first == "/" else { throw LivePublishError.invalidServer }
+              !server.absoluteString.contains("%"), components.path.first == "/",
+              let serialized = components.string, let hostRange = components.rangeOfHost,
+              let pathRange = components.rangeOfPath, hostRange.upperBound <= pathRange.lowerBound
+        else { throw LivePublishError.invalidServer }
+        // Foundation can return nil for both a missing port and an overflowing one.
+        // Use the exact authority suffix, keeping any IPv6 colons inside the host.
+        let suffix = serialized[hostRange.upperBound..<pathRange.lowerBound]
+        let number: UInt16
+        if suffix.isEmpty {
+            number = scheme == "rtmps" ? 443 : 1935
+        } else {
+            let digits = suffix.dropFirst()
+            guard suffix.first == ":", !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let value = UInt16(digits), value != 0 else { throw LivePublishError.invalidServer }
+            number = value
+        }
+        guard let port = NWEndpoint.Port(rawValue: number) else { throw LivePublishError.invalidServer }
         var app = components.path.dropFirst()
         if app.hasSuffix("/") { app = app.dropLast() }
         guard !app.isEmpty, app != ".", app != "..", app.utf8.count <= 128,
@@ -32,8 +45,8 @@ struct RTMPServer {
         self.tls = scheme == "rtmps"
         self.application = String(app)
         let authority = self.host.contains(":") ? "[\(self.host)]" : self.host
-        let suffix = server.port.map { ":\($0)" } ?? ""
-        self.tcURL = "\(scheme)://\(authority)\(suffix)/\(app)"
+        let explicitPort = suffix.isEmpty ? "" : ":\(number)"
+        self.tcURL = "\(scheme)://\(authority)\(explicitPort)/\(app)"
     }
 
     private static func validHost(_ host: String) -> Bool {

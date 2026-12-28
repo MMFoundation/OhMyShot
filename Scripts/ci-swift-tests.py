@@ -17,7 +17,11 @@ SUITES = (
 
 LIVE_SUITES = (
     'LiveFormatTests', 'LiveDeskTests', 'LiveProfileTests', 'LiveTimelineTests', 'LiveMixerTests', 'LiveEffectsTests',
-    'LiveInputPrivacyTests', 'LiveInputSnapshotTests', 'LiveInputLifecycleTests', 'LiveInputAudioTests', 'RTMPWireTests',
+    'LiveInputPrivacyTests', 'LiveInputSnapshotTests', 'LiveInputLifecycleTests', 'LiveInputAudioTests',
+    'LiveInputConcurrencyTests', 'LiveMuteBoundaryTests', 'LiveProfileAdviceTests',
+    # Local TCP test peers and synthetic packets need neither an encoder nor external network access.
+    'LivePublishTransportTests', 'LivePublisherLifecycleTests', 'LivePublisherTests',
+    'RTMPWireTests', 'RTMPCreditTests', 'RTMPFlowTests', 'RTMPMediaRecoveryTests', 'RTMPSessionTests',
 )
 
 

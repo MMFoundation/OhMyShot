@@ -9,6 +9,7 @@ struct LiveOutputBar: View {
     let model: LiveStudioModel
     @State private var editing: LiveProfile?
     @State private var confirmLive = false
+    @State private var editAfterConfirmation = false
     @State private var confirmCamera = false
     @State private var confirmRemoval = false
 
@@ -24,19 +25,23 @@ struct LiveOutputBar: View {
             .frame(maxWidth: 290)
             .disabled(model.locked)
             Menu("Manage Profiles", systemImage: "slider.horizontal.3") {
-                Button("Edit Profile…") { editing = model.desk.profile }
-                Button("New Profile…") { editing = LiveProfile(name: model.desk.availableProfileName(String(localized: "New Profile"))) }
-                Button("Duplicate Profile…") {
-                    let name = String(localized: "Copy of \(model.desk.profile.name)")
-                    editing = model.desk.profile.duplicate(name: model.desk.availableProfileName(name))
+                if model.locked {
+                    Button("Edit Server…") { editing = model.desk.profile }
+                } else {
+                    Button("Edit Profile…") { editing = model.desk.profile }
+                    Button("New Profile…") { editing = LiveProfile(name: model.desk.availableProfileName(String(localized: "New Profile"))) }
+                    Button("Duplicate Profile…") {
+                        let name = String(localized: "Copy of \(model.desk.profile.name)")
+                        editing = model.desk.profile.duplicate(name: model.desk.availableProfileName(name))
+                    }
+                    Divider()
+                    Button("Forget Stream Key") { model.forgetKey(for: model.desk.profile) }
+                    Button("Delete Profile…", role: .destructive) { confirmRemoval = true }
+                        .disabled(model.desk.library.profiles.count < 2)
                 }
-                Divider()
-                Button("Forget Stream Key") { model.forgetKey(for: model.desk.profile) }
-                Button("Delete Profile…", role: .destructive) { confirmRemoval = true }
-                    .disabled(model.desk.library.profiles.count < 2)
             }
             .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
-            .help("Manage Profiles").disabled(model.locked)
+            .help("Manage Profiles").disabled(!model.canEditServer)
             Spacer(minLength: 0)
             if model.sendingCamera {
                 Button("Stop Virtual Camera", systemImage: "video.slash") { model.stopCamera() }
@@ -54,10 +59,11 @@ struct LiveOutputBar: View {
                 Button("Record…", systemImage: "record.circle") { chooseFile() }
                     .disabled(!model.canStart || model.audioBusy || model.work[.recording] != nil)
             }
-            if model.streaming {
-                Button("Stop Streaming", systemImage: "stop.fill") { model.endStream() }
+            if model.streamSession != nil {
+                Button(model.isPreparingStream ? String(localized: "Cancel Stream Start") : String(localized: "Stop Streaming"),
+                       systemImage: "stop.fill") { model.endStream() }
                     .buttonStyle(.borderedProminent).tint(.red)
-                    .disabled(model.work[.streaming] != nil)
+                    .disabled(!model.canStopStream)
             } else {
                 Button("Go Live…", systemImage: "antenna.radiowaves.left.and.right") {
                     if model.desk.profile.destination == nil { editing = model.desk.profile }
@@ -67,7 +73,13 @@ struct LiveOutputBar: View {
             }
         }
         .sheet(item: $editing) { profile in LiveProfileEditor(model: model, profile: profile) }
-        .sheet(isPresented: $confirmLive) { LiveStreamSheet(model: model, profile: model.desk.profile) }
+        .sheet(isPresented: $confirmLive, onDismiss: {
+            if editAfterConfirmation && model.canEditServer { editing = model.desk.profile }
+            editAfterConfirmation = false
+        }) {
+            LiveStreamSheet(model: model, profile: model.desk.profile) { editAfterConfirmation = true }
+                .id(model.desk.profile.destination?.server)
+        }
         .sheet(isPresented: $confirmCamera) { LiveCameraSheet(model: model) }
         .confirmationDialog("Delete the profile and its saved stream key?", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("Delete Profile", role: .destructive) { model.forgetKey(for: model.desk.profile, removingProfile: true) }
@@ -88,19 +100,21 @@ private struct LiveProfileEditor: View {
     let model: LiveStudioModel
     @State private var draft: LiveProfile
     @State private var address: String
+    @State private var serverOnly: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(model: LiveStudioModel, profile: LiveProfile) {
         self.model = model
         _draft = State(initialValue: profile)
         _address = State(initialValue: profile.destination?.server.absoluteString ?? "")
+        _serverOnly = State(initialValue: model.locked)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Output Profile").font(.title2.bold())
             Form {
-                TextField("Profile name", text: $draft.name)
+                TextField("Profile name", text: $draft.name).disabled(serverOnly || model.locked)
                 if draft.isValid && !model.desk.accepts(draft) {
                     Text("Choose a different profile name.").foregroundStyle(.red)
                 }
@@ -128,7 +142,7 @@ private struct LiveProfileEditor: View {
                         Text("Software").tag(LiveEncoderMode.software)
                     }
                 }
-                .disabled(model.locked)
+                .disabled(serverOnly || model.locked)
                 Divider()
                 HStack {
                     Button("YouTube") { address = LiveDestination.youtube.server.absoluteString }
@@ -137,17 +151,25 @@ private struct LiveProfileEditor: View {
                 }
                 TextField("Server", text: $address, prompt: Text(verbatim: "rtmps://server/app"))
                     .disableAutocorrection(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Enter the RTMP or RTMPS server and application only. Leave blank for local recording. Enter the key separately when going live.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !address.isEmpty && LiveDestination(address) == nil {
                     Text("Check the server address and remove any stream key or query.").foregroundStyle(.red)
                 }
+                if !serverOnly && !model.locked {
+                    LiveProfileAdvice(format: draft.format, destination: LiveDestination(address))
+                }
+            }
+            if !serverOnly && !model.locked {
+                LiveEncoderRehearsalView(format: draft.format)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !serverOnly { draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
                     draft.destination = LiveDestination(address)
                     model.saveProfile(draft)
                     dismiss()
@@ -161,38 +183,118 @@ private struct LiveProfileEditor: View {
 private struct LiveStreamSheet: View {
     let model: LiveStudioModel
     let profile: LiveProfile
+    let editServer: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var remember = false
     @State private var allowInsecure = false
+    @State private var acknowledgedMissing: Set<UUID> = []
 
     var body: some View {
         if let destination = profile.destination {
+            let missing = model.missingProgramSources
             VStack(alignment: .leading, spacing: 12) {
-                Text("Start Streaming?").font(.title2.bold())
-                Text(verbatim: profile.name).font(.headline)
-                Text(verbatim: destination.server.absoluteString).textSelection(.enabled)
-                Text("Program and all enabled audio inputs will be sent to this server.")
+                HStack {
+                    Text("Start Streaming?").font(.title2.bold())
+                    Spacer()
+                    Button("Edit Server…") {
+                        key = ""
+                        allowInsecure = false
+                        editServer()
+                        dismiss()
+                    }
+                }
+                preflight(destination)
+                if !missing.isEmpty {
+                    Toggle("Stream with the missing Program sources covered", isOn: Binding(
+                        get: { acknowledgedMissing == missing },
+                        set: { acknowledgedMissing = $0 ? missing : [] }
+                    )).tint(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 if !destination.encrypted {
                     Toggle("Send video, audio and the key over unencrypted RTMP", isOn: $allowInsecure)
-                        .foregroundStyle(.orange)
+                        .tint(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField("Stream key", text: $key)
                 Text("Leave blank to use the key saved for this profile and server.")
                     .foregroundStyle(.secondary).font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle("Save the key in Keychain", isOn: $remember).disabled(key.isEmpty || !model.libraryReadable)
                 HStack {
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button("Go Live") {
-                        model.goLive(profile: profile, key: key, remember: remember)
+                        model.goLive(profile: profile, key: key, remember: remember, acknowledgedMissing: acknowledgedMissing)
                         key = ""
                         dismiss()
                     }.buttonStyle(.borderedProminent).tint(.red)
-                        .disabled(!model.canStart || (!destination.encrypted && !allowInsecure))
+                        .disabled(!model.canStart || model.audioBusy || missing != acknowledgedMissing ||
+                                  (!destination.encrypted && !allowInsecure))
                 }
-            }.padding(22).frame(width: 465)
+            }
+            .onChange(of: missing) { acknowledgedMissing = [] }
+            .onChange(of: key.isEmpty) { if key.isEmpty { remember = false } }
+            .onDisappear {
+                key = ""
+                remember = false
+                allowInsecure = false
+                acknowledgedMissing = []
+            }
+            .padding(22).frame(width: 490)
         }
+    }
+
+    private func preflight(_ destination: LiveDestination) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: profile.name).font(.headline).lineLimit(1)
+            Label {
+                let server = Text(verbatim: destination.server.absoluteString).textSelection(.enabled)
+                ViewThatFits(in: .horizontal) {
+                    server.fixedSize()
+                    ScrollView {
+                        server.fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 76)
+                }
+            } icon: {
+                Image(systemName: destination.encrypted ? "lock.fill" : "lock.open")
+            }
+            Text("Program and all enabled audio inputs will be sent to this server.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                ZStack {
+                    Color.black
+                    if let frame = model.programFrame {
+                        LiveVideoSurface(frame: frame)
+                    }
+                }
+                .frame(width: 128, height: 72)
+                .clipShape(.rect(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("Program") { Text(verbatim: model.desk.program.current?.name ?? "—") }
+                    LabeledContent("Computer Audio") { Text(audioStatus(.computer)) }
+                    LabeledContent(model.hub.microphoneName ?? String(localized: "Microphone")) { Text(audioStatus(.microphone)) }
+                }
+                .lineLimit(1)
+            }
+            if model.monitor.renderingFailed {
+                Text("Couldn’t render the picture.").foregroundStyle(.orange)
+            } else if model.monitor.programBusy {
+                Text("Rendering is busy. Waiting for a video frame…").foregroundStyle(.secondary)
+            } else if !model.canStart {
+                Text("Check Program and reconnect a source before streaming.").foregroundStyle(.orange)
+            }
+            LiveProfileAdvice(format: profile.format, destination: destination)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func audioStatus(_ input: LiveAudioInput) -> String {
+        if model.reconnectable.contains(input) { return String(localized: "Disconnected") }
+        if !model.enabledAudio.contains(input) { return String(localized: "Off") }
+        return model.channels[input]?.muted == true ? String(localized: "Muted") : String(localized: "On")
     }
 }
 

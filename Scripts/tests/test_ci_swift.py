@@ -27,6 +27,9 @@ class SwiftSuiteChecks(unittest.TestCase):
         report = self.report(ci.LIVE_SUITES).getvalue().replace('OMSCoreTests.', 'OMSLiveTests.')
         counts = ci.verify(StringIO(report), ci.LIVE_SUITES, 'OMSLiveTests')
         self.assertEqual(set(counts), set(ci.LIVE_SUITES))
+        for required in ('LiveInputConcurrencyTests', 'LiveMuteBoundaryTests', 'LivePublisherLifecycleTests',
+                         'LivePublisherTests', 'RTMPMediaRecoveryTests', 'RTMPCreditTests', 'RTMPSessionTests'):
+            self.assertGreater(counts[required], 0)
         with self.assertRaises(ValueError):
             ci.verify(StringIO(report), ci.LIVE_SUITES)
         with patch.object(ci, 'run_package') as run:

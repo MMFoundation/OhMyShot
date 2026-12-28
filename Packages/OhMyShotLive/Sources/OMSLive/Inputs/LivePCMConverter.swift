@@ -8,10 +8,15 @@ final class LivePCMConverter {
     private var converter: AVAudioConverter?
     private var expectedInput: Double?
     private var timeline = LivePCMClock()
+    private var filterFrames = 0
+    private var pendingFrames = 0.0
+    private var pendingStart: Double?
+    private var boundary = LiveAudioBoundary()
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(LivePCM.rate),
                                        channels: 2, interleaved: true)
 
-    func convert(_ sample: CMSampleBuffer, clock: CMClock? = nil) throws -> LivePCM? {
+    func convert(_ sample: CMSampleBuffer, clock: CMClock? = nil,
+                 boundary: LiveAudioBoundary = LiveAudioBoundary()) throws -> LivePCM? {
         let host = CMClockGetHostTimeClock()
         let pts = sample.presentationTimeStamp
         let time = clock.map { CMSyncConvertTime(pts, from: $0, to: host) } ?? pts
@@ -20,19 +25,50 @@ final class LivePCMConverter {
               asbd.mFormatID == kAudioFormatLinearPCM, (8_000...384_000).contains(asbd.mSampleRate),
               (1...32).contains(asbd.mChannelsPerFrame), (1...256).contains(asbd.mBytesPerFrame),
               (1...32_768).contains(sample.numSamples), let target else { throw LiveInputError.invalidFormat }
+        if self.boundary != boundary {
+            // Only the serial sample queue touches the converter. A rapid mute/unmute
+            // between callbacks must also discard the previous resampling filter tail.
+            self.boundary = boundary
+            converter = nil
+            expectedInput = nil
+            timeline = LivePCMClock()
+        }
+        guard !boundary.muted else { return nil }
+        // Remove the private prefix at its native sample rate. Filtering a complete
+        // block before trimming would carry private samples into the allowed suffix.
+        var rate = asbd.mSampleRate
+        if let clock, let cutoff = boundary.notBefore, time.seconds < cutoff {
+            rate *= CMSyncGetRelativeRate(clock, relativeTo: host)
+            guard rate.isFinite, rate > 0 else { throw LiveInputError.invalidFormat }
+        }
+        let skip = boundary.skippedFrames(start: time.seconds, rate: rate, count: sample.numSamples)
+        guard skip < sample.numSamples else { return nil }
         let format = AVAudioFormat(cmAudioFormatDescription: description)
-        let input = try Self.copy(sample, format: format)
-        let stamp = time.seconds
+        let input = try Self.copy(sample, format: format, skipping: skip)
+        let stamp = time.seconds + Double(skip) / rate
         if converter?.inputFormat != format {
             guard let engine = AVAudioConverter(from: format, to: target) else { throw LiveInputError.invalidFormat }
             engine.primeMethod = .none
             engine.channelMap = format.channelCount == 1 ? [0, 0] : [0, 1]
+            // In real-time mode the trailing latency and the leading filter
+            // support can both bring earlier input into a new output packet.
+            filterFrames = 0
+            if format.sampleRate != target.sampleRate {
+                let prime = engine.primeInfo
+                let support = Double(prime.leadingFrames) + Double(prime.trailingFrames)
+                filterFrames = Int(ceil(support * target.sampleRate / format.sampleRate))
+                guard filterFrames <= LiveMixer.capacity else { throw LiveInputError.invalidFormat }
+            }
             converter = engine
+            pendingFrames = 0
+            pendingStart = nil
             timeline = LivePCMClock()
         }
         guard let converter else { throw LiveInputError.invalidFormat }
         if let expectedInput, abs(stamp - expectedInput) > 0.002 {
             converter.reset()
+            pendingFrames = 0
+            pendingStart = nil
             timeline = LivePCMClock()
         }
         expectedInput = stamp + Double(input.frameLength) / format.sampleRate
@@ -52,15 +88,61 @@ final class LivePCMConverter {
             return input
         }
         guard status != .error, error == nil else { throw LiveInputError.invalidFormat }
-        guard output.frameLength > 0, let data = output.floatChannelData?[0] else { return nil }
+        // Keep fractional phase and any buffered native input across callbacks.
+        // At some ratios a single conversion returns fewer frames than requested.
+        let buffered = max(0, pendingFrames)
+        pendingFrames += Double(input.frameLength) * target.sampleRate / format.sampleRate - Double(output.frameLength)
+        guard abs(pendingFrames) <= Double(LiveMixer.capacity) else { throw LiveInputError.invalidFormat }
+        guard output.frameLength > 0, let data = output.floatChannelData?[0] else {
+            if pendingStart == nil { pendingStart = Self.firstSignal(input, at: stamp, rate: rate) }
+            return nil
+        }
         let length = Int(output.frameLength)
         let span = try timeline.next(at: stamp, frames: length)
         // floatChannelData borrows the buffer's allocation. The pointer alone cannot
         // keep it alive across the interpolation and copy in an optimized build.
         return withExtendedLifetime(output) {
             let stereo = UnsafeBufferPointer(start: data, count: length * 2)
-            return LivePCM(samples: Self.samples(stereo, frames: span.frames), hostTime: span.hostTime)
+            var block = LivePCM(samples: Self.samples(stereo, frames: span.frames), hostTime: span.hostTime)
+            // The interpolator maps both endpoints. With expansion the first frame
+            // has the greatest advance, with compression the last frame does.
+            let first = Int((span.hostTime * target.sampleRate).rounded())
+            let advance = Int((stamp * target.sampleRate).rounded(.up)) - first + max(0, length - span.frames)
+            let delay = max(0, first - Int((stamp * target.sampleRate).rounded(.down)) + max(0, span.frames - length))
+            let history = filterFrames + Int(ceil(buffered))
+            let tail = filterFrames + max(0, Int(ceil(pendingFrames)))
+            let delayed = delay + history > 0 || tail > 0
+            guard advance > 0 || delayed else { return block }
+            let current = delayed ? Self.firstSignal(input, at: stamp, rate: rate) : stamp
+            // A partial conversion can return buffered samples at the next
+            // packet's timestamp. Keep their original capture boundary across that gap.
+            let signal = pendingStart ?? current
+            if pendingFrames < 1 { pendingStart = nil }
+            else { pendingStart = buffered > Double(length) ? signal : current }
+            guard advance > 0 || signal != nil else { return block }
+            block.captureTiming = [.init(range: first..<(first + span.frames), capturedAt: signal ?? stamp,
+                                         advance: max(0, advance), delay: signal == nil ? 0 : delay + history,
+                                         tail: signal == nil ? 0 : tail)]
+            return block
         }
+    }
+
+    /// Silence has no filter tail. Preserve an attack at the exact instant a sink
+    /// starts, even if the capture packet also contains an earlier silent prefix.
+    /// Check the native input: its last samples may still be inside the resampler.
+    private static func firstSignal(_ input: AVAudioPCMBuffer, at stamp: Double, rate: Double) -> Double? {
+        let bytes = Int(input.format.streamDescription.pointee.mBytesPerFrame)
+        guard input.format.commonFormat != .otherFormat, bytes > 0 else { return stamp }
+        var first = Int(input.frameLength)
+        for channel in UnsafeMutableAudioBufferListPointer(input.mutableAudioBufferList) {
+            guard let data = channel.mData, Int(channel.mDataByteSize) >= first * bytes else { return stamp }
+            let values = UnsafeRawBufferPointer(start: data, count: first * bytes)
+            if let index = values.firstIndex(where: { $0 != 0 }) {
+                first = index / bytes
+                if first == 0 { return stamp }
+            }
+        }
+        return first < input.frameLength ? stamp + Double(first) / rate : nil
     }
 
     /// Spread a clock correction over the packet instead of dropping or duplicating a
@@ -83,13 +165,13 @@ final class LivePCMConverter {
         return output
     }
 
-    private static func copy(_ sample: CMSampleBuffer, format: AVAudioFormat) throws -> AVAudioPCMBuffer {
-        let frames = AVAudioFrameCount(sample.numSamples)
+    private static func copy(_ sample: CMSampleBuffer, format: AVAudioFormat, skipping skip: Int) throws -> AVAudioPCMBuffer {
+        let frames = AVAudioFrameCount(sample.numSamples - skip)
         guard let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
             throw LiveInputError.invalidFormat
         }
         input.frameLength = frames
-        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames),
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: Int32(skip), frameCount: Int32(frames),
                                                           into: input.mutableAudioBufferList) == noErr else {
             throw LiveInputError.invalidFormat
         }

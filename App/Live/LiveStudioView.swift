@@ -38,7 +38,8 @@ private struct LiveScreens: View {
         @Bindable var model = model
         HStack(alignment: .center, spacing: 14) {
             LiveScreen(title: String(localized: "Preview"), scene: model.desk.preview.name,
-                       frame: model.previewFrame, active: false, format: model.desk.profile.format)
+                       frame: model.previewFrame, active: false, busy: model.monitor.previewBusy,
+                       failed: false, format: model.desk.profile.format)
             VStack(spacing: 12) {
                 Button { model.take(duration: 0) } label: {
                     Label(String(localized: "LIVE_CUT", defaultValue: "Cut"), systemImage: "arrow.right").frame(maxWidth: .infinity)
@@ -58,11 +59,12 @@ private struct LiveScreens: View {
                 .labelsHidden()
                 .controlSize(.small)
             }
-            .frame(width: 112)
-            .disabled(!model.canTake || (model.work[.streaming] != nil && !model.streaming)
-                      || (model.work[.recording] != nil && !model.recording))
+            .frame(minWidth: 112)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(!model.canTake || (model.work[.recording] != nil && !model.recording))
             LiveScreen(title: String(localized: "Program"), scene: model.desk.program.current?.name,
-                       frame: model.programFrame, active: model.active, format: model.desk.profile.format)
+                       frame: model.programFrame, active: model.active, busy: model.monitor.programBusy,
+                       failed: model.monitor.renderingFailed, format: model.desk.profile.format)
         }
     }
 }
@@ -72,7 +74,16 @@ private struct LiveScreen: View {
     let scene: String?
     let frame: LiveFrame?
     let active: Bool
+    let busy: Bool
+    let failed: Bool
     let format: LiveFormat
+
+    private var placeholder: String {
+        if scene == nil { return String(localized: "Use Cut to put the preview on program.") }
+        if failed { return String(localized: "Couldn’t render the picture.") }
+        if busy { return String(localized: "Rendering is busy. Waiting for a video frame…") }
+        return String(localized: "Add or reconnect a source.")
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -87,7 +98,7 @@ private struct LiveScreen: View {
                 if let frame {
                     LiveVideoSurface(frame: frame)
                 } else {
-                    Text(scene == nil ? String(localized: "Use Cut to put the preview on program.") : String(localized: "Add or reconnect a source."))
+                    Text(placeholder)
                         .foregroundStyle(.white).font(.callout).multilineTextAlignment(.center).padding()
                 }
             }
@@ -96,6 +107,7 @@ private struct LiveScreen: View {
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Color.red : .secondary.opacity(0.25), lineWidth: active ? 2 : 1) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text(title))
+            .accessibilityValue(Text(frame == nil ? placeholder : (scene ?? "")))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -138,10 +150,11 @@ struct LiveVideoSurface: NSViewRepresentable {
 
 private struct LiveFooter: View {
     let model: LiveStudioModel
+    @State private var details = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 if model.recording {
                     Label(duration(model.monitor.movieDuration), systemImage: "record.circle.fill")
                         .foregroundStyle(.red)
@@ -151,27 +164,37 @@ private struct LiveFooter: View {
                         Label("Show Recording", systemImage: "folder")
                     }.buttonStyle(.link)
                 }
-                if model.streaming {
-                    Label(connection, systemImage: "antenna.radiowaves.left.and.right")
-                    Text(verbatim: duration(model.monitor.streamDuration))
-                    Text("\(model.monitor.kbps) kb/s")
-                    Text("Missed \(model.monitor.missedFrames) · Encoder \(model.monitor.encoderDrops) · Network \(model.monitor.networkDrops)")
-                    Text("Reconnects \(model.monitor.reconnects)")
+                if model.streamSession != nil, let report = model.streamReport {
+                    Label(model.streamStatusTitle, systemImage: "antenna.radiowaves.left.and.right")
+                        .layoutPriority(1)
+                    Text(verbatim: duration(report.elapsed)).help("Session duration")
+                    if !model.isPreparingStream {
+                        Text("\(report.kbps) kb/s").help("Local send rate")
+                        Text("Missed \(report.missedFrames) · Encoder \(report.encoderDrops) · Network \(report.networkDrops)")
+                        Text("Reconnects \(report.reconnects)")
+                    }
                 } else if !model.recording {
                     Text("Only Program goes to the outputs. Audio changes take effect immediately.")
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if let report = model.streamReport {
+                    Button("Streaming Statistics", systemImage: "chart.xyaxis.line") { details = true }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).help("Streaming Statistics")
+                        .popover(isPresented: $details) { LiveStreamReportView(report: report) }
+                }
                 let format = model.desk.profile.format
                 Text(verbatim: "\(format.width) × \(format.height) · \(format.framesPerSecond) fps")
             }
             .monospacedDigit()
-            if let notice = model.notice {
-                HStack {
-                    Label(notice, systemImage: "exclamationmark.triangle")
-                    Spacer()
-                    Button("Dismiss", systemImage: "xmark") { model.notice = nil }
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
+            ForEach(LiveStudioModel.Notice.allCases, id: \.self) { scope in
+                if let notice = model.notices[scope] {
+                    HStack {
+                        Label(notice, systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        Button("Dismiss", systemImage: "xmark") { model.notices[scope] = nil }
+                            .labelStyle(.iconOnly).buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -181,14 +204,5 @@ private struct LiveFooter: View {
 
     private func duration(_ seconds: Double) -> String {
         Duration.seconds(max(0, seconds)).formatted(.time(pattern: .hourMinuteSecond))
-    }
-
-    private var connection: String {
-        switch model.monitor.connection {
-        case .idle, .connecting: String(localized: "Connecting…")
-        case .publishing: String(localized: "Live")
-        case .reconnecting: String(localized: "Reconnecting…")
-        case .failed, .rejected: String(localized: "Disconnected")
-        }
     }
 }

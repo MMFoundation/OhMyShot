@@ -202,7 +202,9 @@ System Settings › General › Login Items & Extensions › Sharing) and in Fin
 
 Open **Live Production…** from the menu bar to prepare a scene with images, windows, displays and cameras.
 Use **Cut** or **Dissolve** to put the preview on program, mix computer audio and microphone input,
-and record locally or broadcast to an RTMP or RTMPS server. Going live requires a separate confirmation.
+and record locally or broadcast to an RTMP or RTMPS server. Test the encoder locally with generated media
+before you go live. Review Program, audio and the destination in the confirmation sheet. The menu bar
+shows the stream state and **Streaming Statistics** in the desk reports connection and media health.
 The [walkthrough and test status](Docs/recording-roadmap.md) cover the remaining hardware and service checks.
 Official releases from 0.13.1 include the [virtual camera](Docs/virtual-camera.md). Open **Virtual Camera…** in Live Production to install it, then approve the extension in System Settings. Only Program video goes to the camera.
 

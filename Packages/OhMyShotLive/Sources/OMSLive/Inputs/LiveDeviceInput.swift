@@ -21,6 +21,8 @@ final class LiveDeviceInput: NSObject, LiveInputDriver, AVCaptureVideoDataOutput
         self.lease = lease
     }
 
+    @MainActor var microphoneName: String? { format == nil ? device.localizedName : nil }
+
     @MainActor func start() async throws {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
@@ -124,7 +126,7 @@ final class LiveDeviceInput: NSObject, LiveInputDriver, AVCaptureVideoDataOutput
             lease.publish(LiveFrame(buffer))
         } else if sample.numSamples > 0 {
             do {
-                if let pcm = try converter.convert(sample, clock: session.synchronizationClock) { lease.deliver(pcm) }
+                try lease.deliver(sample, using: converter, clock: session.synchronizationClock)
             } catch { lease.fail() }
         }
     }

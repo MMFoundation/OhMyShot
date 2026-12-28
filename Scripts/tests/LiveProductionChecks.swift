@@ -3,11 +3,13 @@ import AVFoundation
 import CoreImage
 import CoreMedia
 import CoreVideo
+import Darwin
 import Foundation
 import OMSCapture
 import OMSCore
 import OMSLive
 import SwiftUI
+import Synchronization
 @testable import OhMyShot
 
 /// Drive the real desk with temporary pictures, defaults and a private secret store. No device or account access.
@@ -140,6 +142,7 @@ enum LiveProductionChecks {
         let afterDeletion = LiveStudioModel(defaults: defaults, secrets: secrets)
         precondition(!afterDeletion.desk.library.profiles.contains { $0.id == profile.id })
         try await closeDuringFailedSave(model: afterDeletion, image: first, directory: folder)
+        try await checkStreamApproval(first, second, folder: folder)
         print("Live Production loaded two private pictures, took and dissolved scenes, saved the movie, and reopened offline.")
     }
 
@@ -222,6 +225,206 @@ enum LiveProductionChecks {
         while !ready() {
             precondition(ContinuousClock.now < deadline, "Live Production timed out")
             try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
+/// Two independently blocked reads. The optional loopback test exercises three writes in order:
+/// a refusal, a successful retry and a delayed replacement followed by Forget.
+private final class DelayedStreamSecrets: SecretStore {
+    let memory = InMemorySecretStore()
+    let reads = Mutex(0)
+    let writes = Mutex(0)
+    let deletedValue = Mutex<String?>(nil)
+    let allowReads = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
+    let allowWrite = DispatchSemaphore(value: 0)
+
+    func secret(_ field: String, of id: UUID) -> String? {
+        let index = reads.withLock { count in defer { count += 1 }; return count }
+        if allowReads.indices.contains(index) {
+            precondition(allowReads[index].wait(timeout: .now() + 20) == .success)
+        }
+        return memory.secret(field, of: id)
+    }
+
+    func setSecret(_ value: String, field: String, of id: UUID) throws {
+        let index = writes.withLock { count in count += 1; return count }
+        if index == 1 { throw CocoaError(.fileWriteNoPermission) }
+        if index == 3 { precondition(allowWrite.wait(timeout: .now() + 20) == .success) }
+        try memory.setSecret(value, field: field, of: id)
+    }
+
+    func removeSecret(_ field: String, of id: UUID) {
+        deletedValue.withLock { $0 = memory.secret(field, of: id) }
+        memory.removeSecret(field, of: id)
+    }
+}
+
+extension LiveProductionChecks {
+    private static func checkStreamApproval(_ background: URL, _ overlay: URL, folder: URL) async throws {
+        let suite = "StreamApproval-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DelayedStreamSecrets()
+        let model = LiveStudioModel(defaults: defaults, secrets: store)
+        var profile = LiveProfile(name: "Private streaming profile", format: LiveFormat(width: 640, height: 360),
+                                  destination: LiveDestination("rtmp://127.0.0.1/live"))
+        let field = LiveStudioModel.credentialField
+        let saved = try LiveStreamCredential.storedValue(key: UUID().uuidString, for: profile.destination!)
+        try store.memory.setSecret(saved, field: field, of: profile.id)
+        model.saveProfile(profile)
+        try await connect(background, to: model)
+        try await connect(overlay, to: model)
+        let foreground = model.desk.preview.layers.last!
+        model.layer(foreground.id) { $0.frame = CGRect(x: 0, y: 0, width: 1, height: 1) }
+        try await wait { model.canTake }
+        model.take(duration: 0)
+        try await wait { model.canStart }
+        let movie = folder.appending(path: "Continuous.mov")
+        model.beginRecording(to: movie)
+        await model.work[.recording]?.value
+        try await wait { model.monitor.movieDuration > 0.1 }
+        precondition(model.recording && model.canEditServer)
+        var changed = profile
+        changed.destination = LiveDestination("rtmp://127.0.0.1/changed")
+        precondition(model.acceptsProfile(changed))
+        changed.format.framesPerSecond = 60
+        precondition(!model.acceptsProfile(changed))
+
+        model.edit { $0.duplicateScene(name: "Private preview") }
+        try await connect(overlay, to: model, replacing: model.desk.preview.layers.last!.id)
+        let privateID = model.desk.preview.layers.last!.sourceID
+        model.goLive(profile: profile, key: "", remember: false)
+        try await wait { store.reads.withLock { $0 == 1 } }
+        let first = model.work[.streaming]!
+        precondition(model.canStopStream && model.isPreparingStream && !model.streaming && !model.canTake)
+        model.endStream()
+        precondition(first.isCancelled && !model.canStopStream && model.recording)
+        model.goLive(profile: profile, key: "", remember: false)
+        try await wait { store.reads.withLock { $0 == 2 } }
+        let second = model.work[.streaming]!
+        let currentID = model.streamSession!.attempt.id
+        store.allowReads[0].signal()
+        await first.value
+        model.hub.stop(privateID)
+        model.hub.onFailure?(privateID)
+        precondition(model.streamSession?.attempt.id == currentID && model.work[.streaming] != nil)
+        precondition(model.notices[.stream] == nil && model.isPreparingStream)
+
+        // The full-screen foreground disappears. A healthy lower layer is still completely covered.
+        model.hub.stop(foreground.sourceID)
+        model.hub.onFailure?(foreground.sourceID)
+        store.allowReads[1].signal()
+        await second.value
+        try await wait { model.canStart && model.missingProgramSources == [foreground.sourceID] }
+        precondition(model.streamSession == nil && model.notices[.stream] != nil && model.recording)
+        let candidate = UUID().uuidString
+        model.goLive(profile: profile, key: candidate, remember: true)
+        precondition(model.streamSession == nil)
+        model.goLive(profile: profile, key: candidate, remember: true, acknowledgedMissing: [privateID])
+        precondition(model.streamSession == nil)
+        let missing = model.missingProgramSources
+        model.goLive(profile: profile, key: candidate, remember: true, acknowledgedMissing: missing)
+        precondition(model.isPreparingStream && model.notices[.stream] == nil)
+        model.endStream()
+        model.goLive(profile: profile, key: "invalid key", remember: true, acknowledgedMissing: missing)
+        await model.work[.streaming]?.value
+        precondition(model.notices[.stream] != nil && model.streamSession == nil)
+        precondition(store.writes.withLock { $0 == 0 } && store.memory.secret(field, of: profile.id) == saved)
+
+        let interop = ProcessInfo.processInfo.environment["OMSLIVE_TEST_INTEROP"] == "1"
+        if interop {
+            for index in 1...3 {
+                profile.destination = LiveDestination("rtmp://127.0.0.1:\(try loopbackPort())/live")
+                model.saveProfile(profile)
+                precondition(model.desk.profile == profile && model.recording)
+                try await checkStreamReceiver(model, profile: profile, store: store, candidate: candidate,
+                                              folder: folder, index: index)
+                let value = store.memory.secret(field, of: profile.id)
+                if index == 1 { precondition(value == saved) }
+                if index == 2 { precondition(LiveStreamCredential.read(value, for: profile.destination!) == candidate) }
+            }
+        }
+        model.endRecording()
+        await model.work[.recording]?.value
+        precondition(model.savedFile == movie)
+        if interop {
+            // A delayed Save must never recreate the credential after Forget returns.
+            model.forgetKey(for: profile)
+            precondition(model.work[.key] != nil)
+            store.allowWrite.signal()
+            await model.work[.key]?.value
+            let deleted = store.deletedValue.withLock { $0 }
+            precondition(LiveStreamCredential.read(deleted, for: profile.destination!) == candidate)
+            precondition(store.writes.withLock { $0 == 3 } && store.memory.count == 0)
+            try store.memory.setSecret(saved, field: field, of: profile.id)
+        }
+        try await wait { model.canStart }
+        model.goLive(profile: profile, key: candidate, remember: true, acknowledgedMissing: missing)
+        precondition(model.isPreparingStream)
+        let closed = await model.shutdown()
+        precondition(closed && model.streamSession == nil && store.memory.secret(field, of: profile.id) == saved)
+        print("Stream approval: canceled stale reads, rechecked Program inputs and preserved the saved key on abort.")
+    }
+
+    private static func loopbackPort() throws -> UInt16 {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        var size = socklen_t(address.sin_len)
+        let assigned = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, size) == 0 && getsockname(descriptor, $0, &size) == 0
+            }
+        }
+        guard assigned else { throw POSIXError(.EADDRNOTAVAIL) }
+        return UInt16(bigEndian: address.sin_port)
+    }
+
+    private static func checkStreamReceiver(_ model: LiveStudioModel, profile: LiveProfile,
+                                             store: DelayedStreamSecrets, candidate: String, folder: URL, index: Int) async throws {
+        let file = folder.appending(path: "Generated-\(index).flv")
+        let server = profile.destination!.server.absoluteString
+        let receiver = Process()
+        receiver.executableURL = URL(filePath: "/usr/bin/env")
+        receiver.arguments = ["ffmpeg", "-nostdin", "-loglevel", "error", "-listen", "1", "-timeout", "8",
+                              "-i", server, "-c", "copy", file.path]
+        receiver.standardError = FileHandle.nullDevice
+        receiver.standardOutput = FileHandle.nullDevice
+        try receiver.run()
+        defer { if receiver.isRunning { receiver.terminate() } }
+        try await Task.sleep(for: .milliseconds(350))
+        model.goLive(profile: profile, key: candidate, remember: true, acknowledgedMissing: model.missingProgramSources)
+        try await wait {
+            model.monitor.hasSentVideo && (model.streamReport?.sending ?? 0) > 0.6
+                && store.writes.withLock { $0 == index }
+                && (model.notices[.credential] != nil) == (index == 1)
+        }
+        precondition(model.streaming && model.recording && model.monitor.streamAccepted && model.canTake)
+        precondition(model.notices[.stream] == nil && model.notices[.desk] != nil)
+        precondition(model.streamStatusTitle == String(localized: "Live"))
+        let summary = model.streamReport!.summary
+        precondition(!summary.contains(server) && !summary.contains(candidate) && !summary.contains(profile.name))
+        precondition(!String(decoding: model.defaults.data(forKey: LiveStudioModel.defaultsKey)!, as: UTF8.self).contains(candidate))
+        model.endStream()
+        precondition(model.isStoppingStream && !model.canStopStream && model.streamStatusTitle == String(localized: "Stopping…"))
+        await model.work[.streaming]?.value
+        precondition(!model.streaming && model.recording && model.streamReport?.firstVideoMS != nil)
+        try await wait { !receiver.isRunning }
+        precondition(receiver.terminationStatus == 0)
+        let decoder = Process()
+        decoder.executableURL = URL(filePath: "/usr/bin/env")
+        decoder.arguments = ["ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-i", file.path,
+                             "-map", "0:v:0", "-f", "null", "-"]
+        try decoder.run()
+        try await wait { !decoder.isRunning }
+        precondition(decoder.terminationStatus == 0)
+        if index == 3 {
+            print("Stream loopback: verified video, independent movie, scoped warnings and a redacted summary.")
         }
     }
 }

@@ -2,8 +2,9 @@ import Foundation
 
 /// RTMP 1.0 §§5.3–5.4. Only the message stream ID and a three-byte basic header's
 /// stream number are little endian. Everything else on the wire is big endian.
-enum RTMPError: Error {
-    case malformed, rejected
+enum RTMPError: Error, Equatable {
+    case malformed, rejected, nameInUse, invalidApplication
+    case connectionClosed, applicationShutdown, streamEnded, serverFailure
 }
 
 extension Data {
@@ -24,19 +25,51 @@ extension Data {
 }
 
 struct RTMPMessage {
+    static let outboundChunkSize = 4096
     var channel: Int
     var type: UInt8
     var stream: UInt32 = 0
     var timestamp: UInt32 = 0
     var payload: Data
 
+    /// Encoded size for the one-byte chunk stream IDs used by the publisher.
+    /// The final full chunk never requires a trailing continuation header.
+    static func wireLength(payloadSize: Int, timestamp: UInt32, chunkSize: Int = outboundChunkSize) -> Int {
+        let continuations = payloadSize > 0 ? (payloadSize - 1) / chunkSize : 0
+        let extended = timestamp >= 0xff_ffff
+        return payloadSize + (extended ? 16 : 12) + continuations * (extended ? 5 : 1)
+    }
+
+    /// Find a legal place to interleave a control message in one of our already
+    /// framed media transmissions. Skip entire messages (metadata and codec headers
+    /// may precede the picture) and compute the relevant chunk directly.
+    static func nextChunkBoundary(in wire: Data, atOrAfter offset: Int) -> Int {
+        var start = 0
+        while start < offset && wire.count - start >= 12 {
+            guard (2...63).contains(wire.rtmpField(start, 1)) else { return wire.count }
+            let timestamp = wire.rtmpField(start + 1, 3)
+            let length = Int(wire.rtmpField(start + 4, 3))
+            let end = start + wireLength(payloadSize: length, timestamp: timestamp)
+            guard end <= wire.count else { return wire.count }
+            if offset <= end {
+                let extra = timestamp == 0xff_ffff ? 4 : 0
+                let first = start + 12 + extra + outboundChunkSize
+                let step = 1 + extra + outboundChunkSize
+                let continuations = (max(0, offset - first) + step - 1) / step
+                return min(end, first + continuations * step)
+            }
+            start = end
+        }
+        return start == offset ? offset : wire.count
+    }
+
     /// Send a full header for each new message. A continuation repeats the extended
     /// timestamp even though its basic header is already type 3.
-    func encoded(chunkSize: Int = 4096) -> Data {
+    func encoded(chunkSize: Int = outboundChunkSize) -> Data {
         precondition((2...63).contains(channel) && payload.count <= 0xff_ffff && chunkSize > 0)
         let extended = timestamp >= 0xff_ffff
         var result = Data()
-        result.reserveCapacity(payload.count + 16 + payload.count / chunkSize * (extended ? 5 : 1))
+        result.reserveCapacity(Self.wireLength(payloadSize: payload.count, timestamp: timestamp, chunkSize: chunkSize))
         result.append(UInt8(channel))
         result.appendRTMP24(min(timestamp, 0xff_ffff))
         result.appendRTMP24(UInt32(payload.count))

@@ -25,6 +25,16 @@ extension CompositionRoot {
         ) { [weak self] in
             self?.handle(.togglePins, from: .menu)
         }
+        let streamControl = StatusItemController.Entry(
+            title: String(localized: "Stop Streaming"), systemImage: "stop.circle",
+            currentTitle: { [weak self] in
+                self?.liveStudio?.model.isPreparingStream == true
+                    ? String(localized: "Cancel Stream Start") : String(localized: "Stop Streaming")
+            },
+            isHidden: { [weak self] in self?.liveStudio?.model.canStopStream != true },
+            isActiveStatus: { [weak self] in self?.liveStudio?.model.canStopStream == true },
+            immediate: true
+        ) { [weak self] in self?.liveStudio?.model.endStream() }
         let captureEntries: [StatusItemController.Entry] = [
             .init(title: String(localized: "All-In-One"), systemImage: "camera.viewfinder", shortcut: .allInOne) { [weak self] in self?.handle(.allInOne, from: .menu) },
             .init(title: String(localized: "Capture Area"), systemImage: "rectangle.dashed", shortcut: .captureArea) { [weak self] in self?.handle(.captureArea, from: .menu) },
@@ -69,11 +79,7 @@ extension CompositionRoot {
                 id: "liveProduction", title: String(localized: "Live Production…"), systemImage: "video.badge.waveform",
                 isActiveStatus: { [weak self] in self?.liveStudio?.model.active == true }
             ) { [weak self] in self?.presentLiveStudio() },
-            .init(
-                title: String(localized: "Stop Streaming"), systemImage: "stop.circle",
-                isHidden: { [weak self] in self?.liveStudio?.model.streaming != true },
-                isActiveStatus: { [weak self] in self?.liveStudio?.model.streaming == true }
-            ) { [weak self] in self?.liveStudio?.model.endStream() },
+            streamControl,
             // While a Studio movie is exported after its window closed, it can be stopped from here.
             .init(
                 title: String(localized: "Cancel Studio Export"),
@@ -257,6 +263,7 @@ extension CompositionRoot {
             quit: { NSApp.terminate(nil) },
             debugEntries: debugMenuEntries()
         )
+        statusItem.streamControl = streamControl
         statusItem.onDrop = { [weak self] pasteboard in
             self?.usedFromMenu("captureText")
             return self?.textCapture.openPanel(from: pasteboard, source: String(localized: "Dropped Image")) ?? false

@@ -322,7 +322,10 @@ final class CompositionRoot {
     /// The invitation to support OhMyShot on Open Collective after sustained use, shown when idle.
     private let donationInvite = DonationInvite()
     private var donationInviteWindow: DonationInviteWindowController?
-    var liveStudio: LiveStudioWindow?
+    var liveStudio: LiveStudioWindow? {
+        didSet { observeLiveStudio() }
+    }
+    private var liveStatusObservation: Task<Void, Never>?
     var historyWindow: HistoryWindowController?
     /// Combine into Collage's window, while it is open.
     var collageWindow: CollageWindowController?
@@ -1304,8 +1307,32 @@ final class CompositionRoot {
         }
     }
 
+    private func observeLiveStudio() {
+        liveStatusObservation?.cancel()
+        guard let model = liveStudio?.model else {
+            liveStatusObservation = nil
+            statusItem?.setStreamStatus(nil)
+            retryUpdateReminderAfterActivity()
+            return
+        }
+        liveStatusObservation = Task { [weak self, weak model] in
+            var wasBusy = false
+            let changes = observeValuesUntilNil { [weak model] () -> (Bool, String?)? in
+                guard let model else { return nil }
+                return (model.locked, model.streamSession == nil ? nil : model.streamStatusTitle)
+            }
+            for await (busy, label) in changes {
+                guard !Task.isCancelled, let self, let model, model === liveStudio?.model else { return }
+                statusItem?.setStreamStatus(label)
+                if wasBusy && !busy { retryUpdateReminderAfterActivity() }
+                wasBusy = busy
+            }
+        }
+    }
+
     private var isBusyForUpdateReminder: Bool {
-        overlay.isActive || captures.isSelfTimerRunning || recordings.isRecording || recordings.isCountingDown
+        liveStudio?.model.locked == true
+            || overlay.isActive || captures.isSelfTimerRunning || recordings.isRecording || recordings.isCountingDown
             || scrolling.isCapturing || annotations.isEditing || !recordings.openRecordingIDs.isEmpty
             || onboardingWindow != nil || communityInviteWindow != nil || donationInviteWindow != nil
             || updates?.isShowingReleaseNotes == true

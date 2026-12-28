@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 
 public enum LiveEngineError: Error {
-    case noProgram, alreadyRunning, missingDestination
+    case noProgram, alreadyRunning, missingDestination, sourceChanged
 }
 
 public struct LiveMonitor: Sendable {
@@ -20,6 +20,33 @@ public struct LiveMonitor: Sendable {
     public fileprivate(set) var movieDrops = 0
     public fileprivate(set) var kbps = 0
     public fileprivate(set) var reconnects = 0
+    public fileprivate(set) var retryStreak = 0
+    public fileprivate(set) var pendingBytes = 0
+    public fileprivate(set) var queueAgeMilliseconds = 0
+    public fileprivate(set) var lastMediaAgeMilliseconds: Int?
+    public fileprivate(set) var lastVideoAgeMilliseconds: Int?
+    /// The first sync frame authorizes playback. A full second without a new
+    /// picture pauses the on-air counter, even if sound is still arriving.
+    public var isSendingVideo: Bool {
+        connection == .publishing && hasSentVideo && (lastVideoAgeMilliseconds ?? .max) < 1000
+    }
+    public fileprivate(set) var acknowledgedWireBytes: UInt64?
+    public fileprivate(set) var streamAttemptID: UUID?
+    public fileprivate(set) var streamAccepted = false
+    public fileprivate(set) var hasSentVideo = false
+    public fileprivate(set) var hasEverSentVideo = false
+    public fileprivate(set) var audioDropMilliseconds = 0
+    public fileprivate(set) var audioClockDropMilliseconds = 0
+    public fileprivate(set) var streamFailure: LivePublishFailure?
+    public fileprivate(set) var programBusy = false
+    public fileprivate(set) var previewBusy = false
+    public fileprivate(set) var surfaceDrops = 0
+    public fileprivate(set) var movieSurfaceDrops = 0
+    public fileprivate(set) var movieSurfaceDropsDuringStream = 0
+    // Immutable copies of the counters at the last monitor update, never the sinks.
+    fileprivate var streamClock: LiveTimeline?
+    fileprivate var movieClock: LiveTimeline?
+    fileprivate var writerDrops = 0
     public fileprivate(set) var connection: LivePublishState = .idle
     public fileprivate(set) var streamDuration: Double = 0
     public fileprivate(set) var movieDuration: Double = 0
@@ -28,24 +55,83 @@ public struct LiveMonitor: Sendable {
     public fileprivate(set) var renderingFailed = false
 
     public init() {}
+
+    fileprivate mutating func resetStream(_ attempt: LiveStreamAttempt) {
+        streamAttemptID = attempt.id
+        streamFailed = false
+        streamFailure = nil
+        streamAccepted = false
+        hasSentVideo = false
+        hasEverSentVideo = false
+        streamDuration = 0
+        connection = .connecting
+        kbps = 0
+        reconnects = 0
+        retryStreak = 0
+        pendingBytes = 0
+        queueAgeMilliseconds = 0
+        acknowledgedWireBytes = nil
+        lastMediaAgeMilliseconds = nil
+        lastVideoAgeMilliseconds = nil
+        streamClock = nil
+        movieSurfaceDropsDuringStream = 0
+        networkDrops = 0
+        encoderDrops = 0
+        missedFrames = 0
+        surfaceDrops = 0
+        audioDropMilliseconds = 0
+        audioClockDropMilliseconds = 0
+    }
+
+    fileprivate mutating func merge(_ stats: LivePublishStats, live: Bool) {
+        streamAccepted = stats.accepted
+        hasEverSentVideo = stats.hasEverSentVideo
+        networkDrops = stats.droppedFrames
+        audioDropMilliseconds = stats.audioDropMilliseconds
+        reconnects = stats.reconnects
+        retryStreak = stats.retryStreak
+        if streamFailure == nil { streamFailure = stats.failure }
+        streamFailed = streamFailure != nil || stats.state == .failed || stats.state == .rejected
+        guard live else { return }
+        connection = streamFailure == .sourceChanged ? .failed : stats.state
+        hasSentVideo = stats.hasSentVideo
+        pendingBytes = stats.pendingBytes
+        queueAgeMilliseconds = stats.queueAgeMilliseconds
+        lastMediaAgeMilliseconds = stats.lastMediaAgeMilliseconds
+        acknowledgedWireBytes = stats.acknowledgedWireBytes
+        lastVideoAgeMilliseconds = stats.lastVideoAgeMilliseconds
+        kbps = connection == .publishing ? stats.payloadKbps : 0
+    }
 }
 
 /// A single serial clock renders the public canvas once. Each sink owns its epoch, bounded queues and failure
 /// state. Finalizing a file or negotiating a connection must never hold up the other output.
 public final class LiveEngine: @unchecked Sendable {
-    public let mixer = LiveMixer()
+    private let audioBus = LiveAudioBus()
+    public var mixer: LiveMixer { audioBus.mixer }
     private let queue = DispatchQueue(label: "OhMyShot.Live.Render", qos: .userInitiated)
     private let frames: @Sendable (Set<UUID>) -> [UUID: LiveFrame]
     private let sendToCamera: @Sendable (LiveFrame) -> Void
     private struct Gate {
         var closed = false
+        var movie: LiveOutputLease?
+        var stream: LiveOutputLease?
         var publisher: LivePublisher?
+
+        subscript(_ kind: LiveOutputLease.Kind) -> LiveOutputLease? {
+            get { kind == .movie ? movie : stream }
+            set {
+                if kind == .movie { movie = newValue }
+                else { stream = newValue }
+            }
+        }
     }
 
     // A lock or session change must be able to cut the network even if the render queue is busy.
     private let gate = Mutex(Gate())
     private let displayLock = NSLock()
     private var display = LiveMonitor()
+    private var displayedAt: Double?
 
     // Only accessed on queue, including timer callbacks. One retained frame per monitor bounds UI backpressure.
     private var timer: DispatchSourceTimer?
@@ -55,19 +141,21 @@ public final class LiveEngine: @unchecked Sendable {
     private var program = LiveProgram()
     private var hasAudio = false
     private var cameraEnabled = false
-    private var audioClock = LiveAudioClock()
-    private var movieStarting = false
-    private var streamStarting = false
-    private var streamCutoff: Double?
+    private var audioDropBaseline = 0
+    private var movieStarting: LiveOutputLease?
+    private var streamStarting: LiveOutputLease?
+    private var approval: (scene: LiveScene, sources: Set<UUID>)?
+    private var sourceChanged = false
     private var streamAudio = false
     private var movie: LiveMovieRecorder?
-    private var movieCutoff: Double?
     private var movieAudio = false
     private var movieTimeline = LiveTimeline(fps: 30)
     private var stream: LiveStreamEncoder?
     private var streamTimeline = LiveTimeline(fps: 30)
     private var publisher: LivePublisher?
-    private var networkRate = LiveBitrate()
+    private var completedMovieSurfaceDrops = 0
+    private var movieDropsAtStreamStart = 0
+    private var totalMovieSurfaceDrops: Int { completedMovieSurfaceDrops + (movie?.surfaceDrops ?? 0) }
     private var monitor = LiveMonitor()
     private var lastMonitorTime = -Double.infinity
     private var failures = 0
@@ -82,15 +170,63 @@ public final class LiveEngine: @unchecked Sendable {
     }
 
     public static var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
-    public var snapshot: LiveMonitor { displayLock.withLock { display } }
+    public var snapshot: LiveMonitor {
+        let active = gate.withLock { state in
+            (closed: state.closed, movie: state.movie != nil, movieEnd: state.movie?.cutoff,
+             streamID: state.stream?.id, streamEnd: state.stream?.cutoff, client: state.publisher)
+        }
+        guard !active.closed else { return LiveMonitor() }
+        var reading = displayLock.withLock {
+            var value = display
+            let now = Self.now
+            guard let displayedAt, now - displayedAt > 0.5 else { return value }
+            // Read only the immutable timelines published with this picture. The
+            // same calculation at Stop prevents projected losses from disappearing.
+            if active.movie, let clock = value.movieClock, let origin = clock.origin {
+                let end = active.movieEnd ?? now
+                value.movieDuration = max(0, end - origin)
+                value.movieDrops = max(value.movieDrops, value.writerDrops + clock.missedBefore(end))
+            }
+            if let id = active.streamID, value.streamAttemptID == id,
+               let clock = value.streamClock, let origin = clock.origin {
+                let end = active.streamEnd ?? now
+                value.streamDuration = max(0, end - origin)
+                value.missedFrames = max(value.missedFrames, clock.missedBefore(end))
+            }
+            if value.program != nil {
+                value.program = nil
+                value.programBusy = true
+            }
+            if value.preview != nil {
+                value.preview = nil
+                value.previewBusy = true
+            }
+            return value
+        }
+        // A stranded renderer must not hide a rejection or keep showing Live after the socket
+        // closes. Read transport state outside both locks, then verify the same attempt still owns it.
+        guard let id = active.streamID, active.streamEnd == nil, reading.streamAttemptID == id,
+              let client = active.client else { return reading }
+        let stats = client.stats
+        let current = gate.withLock { state in
+            (closed: state.closed, matches: state.publisher === client && state.stream?.id == id && state.stream?.cutoff == nil)
+        }
+        guard !current.closed else { return LiveMonitor() }
+        guard current.matches else { return displayLock.withLock { display } }
+        reading.merge(stats, live: true)
+        return reading
+    }
 
     public func update(preview: LiveScene, program: LiveProgram, format: LiveFormat, hasAudio: Bool,
                        connected: Set<UUID>? = nil, applied: (@Sendable () -> Void)? = nil) {
         queue.async { [self] in
-            guard format.isValid else { return }
-            if movie == nil && stream == nil && !movieStarting && !streamStarting && !cameraEnabled { self.format = format }
+            guard format.isValid, !gate.withLock({ $0.closed }) else { return }
+            if movie == nil && stream == nil && movieStarting == nil && streamStarting == nil && !cameraEnabled {
+                self.format = format
+            }
             self.preview = preview
             self.program = program
+            if self.hasAudio != hasAudio { audioBus.monitor(hasAudio) }
             self.hasAudio = hasAudio
             visible = program.visibleSources(preview: preview)
             if let connected { visible.formIntersection(connected) }
@@ -99,92 +235,178 @@ public final class LiveEngine: @unchecked Sendable {
         }
     }
 
-    /// Opening a slow volume or initializing an encoder runs outside the render queue. Before attaching any
-    /// output, recheck the same program is still selected and that the desk didn't close while we waited.
-    private func reserve(recording: Bool) async throws -> (LiveFormat, LiveScene) {
-        try await perform { [self] in
-            guard let current = program.current, !gate.withLock({ $0.closed }) else { throw LiveEngineError.noProgram }
-            if recording {
-                guard movie == nil, !movieStarting else { throw LiveEngineError.alreadyRunning }
-                movieStarting = true
-            } else {
-                guard stream == nil, !streamStarting else { throw LiveEngineError.alreadyRunning }
-                streamStarting = true
+    /// Reserve synchronously before the first queue hop. A pending Stop then has an identity to
+    /// revoke even if the render worker is inside a slow lookup or encoder creation is suspended.
+    private func reserve(_ lease: LiveOutputLease) async throws -> (LiveFormat, LiveScene) {
+        try Task.checkCancellation()
+        try gate.withLock { state in
+            guard !state.closed else { throw LiveEngineError.noProgram }
+            guard state[lease.kind] == nil else { throw LiveEngineError.alreadyRunning }
+            try lease.claim()
+            state[lease.kind] = lease
+        }
+        do {
+            return try await perform { [self] in
+                guard let current = program.current else { throw LiveEngineError.noProgram }
+                try gate.withLock { state in
+                    guard !state.closed, state[lease.kind] === lease, lease.cutoff == nil else {
+                        throw CancellationError()
+                    }
+                }
+                if lease.kind == .movie { movieStarting = lease }
+                else { streamStarting = lease }
+                return (format, current)
             }
-            return (format, current)
+        } catch {
+            release(lease)
+            throw error
+        }
+    }
+
+    /// Keep a draining publisher reachable by the privacy stop until its final write is over.
+    /// A delayed cancellation or error from an older reservation cannot detach a newer one.
+    private func release(_ lease: LiveOutputLease) {
+        gate.withLock { state in
+            guard state[lease.kind] === lease else { return }
+            state[lease.kind] = nil
+            if lease.kind == .stream { state.publisher = nil }
+        }
+        queue.async { [self] in
+            if movieStarting === lease { movieStarting = nil }
+            if streamStarting === lease { streamStarting = nil }
         }
     }
 
     public func record(to url: URL, audio: Bool) async throws {
-        let (settings, scene) = try await reserve(recording: true)
+        let lease = LiveOutputLease(.movie)
+        let (settings, scene) = try await reserve(lease)
         do {
-            let writer = try await Task.detached(priority: .userInitiated) {
-                try LiveMovieRecorder(url: url, format: settings, audio: audio)
-            }.value
-            do {
+            try await withTaskCancellationHandler {
                 try Task.checkCancellation()
-                try await perform { [self] in
-                    guard program.current == scene, !gate.withLock({ $0.closed }) else { throw CancellationError() }
-                    movie = writer
-                    movieStarting = false
-                    movieCutoff = nil
-                    movieAudio = audio
-                    movieTimeline = LiveTimeline(fps: settings.framesPerSecond)
-                    monitor.movieFailed = false
-                    monitor.movieDuration = 0
-                    monitor.movieDrops = 0
-                    schedule()
+                let writer = try await Task.detached(priority: .userInitiated) {
+                    try LiveMovieRecorder(url: url, format: settings, audio: audio)
+                }.value
+                do {
+                    try Task.checkCancellation()
+                    try await perform { [self] in
+                        guard program.current == scene else { throw CancellationError() }
+                        try gate.withLock { state in
+                            guard !state.closed, state.movie === lease, lease.cutoff == nil else {
+                                throw CancellationError()
+                            }
+                            movie = writer
+                        }
+                        movieStarting = nil
+                        movieAudio = audio
+                        movieTimeline = LiveTimeline(fps: settings.framesPerSecond)
+                        monitor.movieFailed = false
+                        monitor.movieDuration = 0
+                        monitor.movieDrops = 0
+                        monitor.movieSurfaceDrops = 0
+                        monitor.movieClock = nil
+                        monitor.writerDrops = 0
+                        if stream == nil { monitor.surfaceDrops = 0 }
+                        schedule()
+                    }
+                } catch {
+                    try? await writer.finish()
+                    throw error
                 }
-            } catch {
-                try? await writer.finish()
-                throw error
+            } onCancel: {
+                self.requestStop(.movie, matching: lease)
             }
         } catch {
-            queue.async { [self] in movieStarting = false }
+            release(lease)
             throw error
+        }
+        if Task.isCancelled {
+            requestStop(.movie, matching: lease)
+            try? await finish(lease)
+            throw CancellationError()
         }
     }
 
-    public func publish(to destination: LiveDestination, key: String, audio: Bool) async throws {
+    public func publish(to destination: LiveDestination, key: String, audio: Bool,
+                        attempt: LiveStreamAttempt = LiveStreamAttempt()) async throws {
         try LivePublisher.validate(server: destination.server, key: key)
-        let (settings, scene) = try await reserve(recording: false)
+        let lease = attempt.lease
+        let (settings, scene) = try await reserve(lease)
         let client = LivePublisher()
         do {
-            let encoder = try await Task.detached(priority: .userInitiated) {
-                try LiveStreamEncoder(format: settings, audio: audio) { packet in client.send(packet) }
-            }.value
-            do {
+            try await withTaskCancellationHandler {
                 try Task.checkCancellation()
-                try await perform { [self] in
-                    guard program.current == scene else { throw CancellationError() }
-                    try gate.withLock { state in
-                        guard !state.closed else { throw CancellationError() }
-                        try client.start(server: destination.server, key: key)
-                        state.publisher = client
+                let encoder = try await Task.detached(priority: .userInitiated) {
+                    try LiveStreamEncoder(format: settings, audio: audio) { packet in client.send(packet) }
+                }.value
+                do {
+                    try Task.checkCancellation()
+                    try await perform { [self] in
+                        guard program.current == scene, lease.cutoff == nil else { throw CancellationError() }
+                        let approved = attempt.requiredSourceIDs
+                        if !approved.isEmpty {
+                            let requested = Self.programInputs(scene).intersection(visible)
+                            let available = Set(frames(requested).keys).intersection(requested)
+                            guard available == approved else { throw LiveEngineError.sourceChanged }
+                        }
+                        // This is the only place a new connection can become attached. Recheck
+                        // after all potentially slow work, including the source health check.
+                        try gate.withLock { state in
+                            guard !state.closed, state.stream === lease, lease.cutoff == nil else {
+                                throw CancellationError()
+                            }
+                            try client.start(server: destination.server, key: key, format: settings, audio: audio)
+                            state.publisher = client
+                            stream = encoder
+                            publisher = client
+                        }
+                        streamStarting = nil
+                        streamAudio = audio
+                        approval = approved.isEmpty ? nil : (scene, approved)
+                        sourceChanged = false
+                        streamTimeline = LiveTimeline(fps: settings.framesPerSecond)
+                        movieDropsAtStreamStart = totalMovieSurfaceDrops
+                        audioDropBaseline = audioBus.droppedMilliseconds
+                        monitor.resetStream(attempt)
+                        schedule()
                     }
-                    stream = encoder
-                    publisher = client
-                    streamStarting = false
-                    streamAudio = audio
-                    streamCutoff = nil
-                    streamTimeline = LiveTimeline(fps: settings.framesPerSecond)
-                    networkRate = LiveBitrate()
-                    monitor.streamFailed = false
-                    monitor.streamDuration = 0
-                    monitor.connection = .connecting
-                    monitor.networkDrops = 0
-                    monitor.encoderDrops = 0
-                    monitor.missedFrames = 0
-                    schedule()
+                } catch {
+                    try? await encoder.finish()
+                    throw error
                 }
-            } catch {
-                try? await encoder.finish()
-                throw error
+            } onCancel: {
+                self.requestStopStreaming(attempt: attempt)
             }
         } catch {
             client.stop()
-            queue.async { [self] in streamStarting = false }
+            release(lease)
             throw error
+        }
+        if Task.isCancelled {
+            try? await stopStreaming(attempt: attempt)
+            throw CancellationError()
+        }
+    }
+
+    /// These synchronous entry points belong directly in button and menu handlers. Performing
+    /// async teardown later cannot move the capture boundary or permit another network retry.
+    public func requestStopRecording() { requestStop(.movie) }
+
+    public func requestStopStreaming(attempt: LiveStreamAttempt? = nil) {
+        requestStop(.stream, matching: attempt?.lease)
+    }
+
+    @discardableResult
+    private func requestStop(_ kind: LiveOutputLease.Kind, matching lease: LiveOutputLease? = nil) -> LiveOutputLease? {
+        let instant = Self.now
+        return gate.withLock { state in
+            guard let target = lease ?? state[kind] else { return nil }
+            guard state[kind] === target else {
+                target.cancelPreparation(at: instant)
+                return nil
+            }
+            let first = target.stop(at: instant)
+            if first && kind == .stream { state.publisher?.beginGracefulStop() }
+            return target
         }
     }
 
@@ -193,13 +415,13 @@ public final class LiveEngine: @unchecked Sendable {
         let instant = Self.now
         gate.withLock { state in
             state.closed = true
+            state.movie?.stop(at: instant)
+            state.stream?.stop(at: instant)
             state.publisher?.stop()
-            state.publisher = nil
         }
+        audioBus.stopForPrivacy()
         queue.async { [self] in
             cameraEnabled = false
-            if movie != nil && movieCutoff == nil { movieCutoff = instant }
-            if stream != nil && streamCutoff == nil { streamCutoff = instant }
             timer?.cancel()
             timer = nil
             timerRate = 0
@@ -212,69 +434,72 @@ public final class LiveEngine: @unchecked Sendable {
 
     public func setCameraEnabled(_ enabled: Bool) {
         queue.async { [self] in
-            cameraEnabled = enabled && program.current != nil
+            cameraEnabled = enabled && program.current != nil && !gate.withLock { $0.closed }
             schedule()
         }
     }
 
     public func stopRecording() async throws {
-        let pending: (LiveMovieRecorder, Double, Bool)? = try await perform { [self] in
-            guard let movie else { return nil }
-            if movieTimeline.origin == nil { tick(at: Self.now) }
-            let end = movieCutoff ?? Self.now
-            movieCutoff = end
-            return (movie, end, movieAudio)
-        }
-        guard let (writer, end, audio) = pending else { return }
-        if audio {
-            // A microphone callback can arrive after Stop for audio captured before it. Keep rendering
-            // the other sinks and clip the file at the user's original stop time, even during Quit.
-            await withCheckedContinuation { reply in
-                queue.asyncAfter(deadline: .now() + LiveAudioClock.delay) { reply.resume() }
-            }
-        }
-        try await perform { [self] in
-            guard movie === writer else { return }
-            if audio { mix(through: end, draining: true) }
-            movie = nil
-            movieCutoff = nil
-            schedule()
-        }
-        try await writer.finish()
+        if let lease = requestStop(.movie) { try await finish(lease) }
     }
 
-    public func stopStreaming() async throws {
-        let pending: (LiveStreamEncoder, LivePublisher, Double, Bool, Bool)? = try await perform { [self] in
-            guard let stream, let publisher else { return nil }
-            let end = streamCutoff ?? Self.now
-            streamCutoff = end
-            let started = streamTimeline.origin != nil
-            if !started { publisher.stop() }
-            return (stream, publisher, end, started && streamAudio && !gate.withLock { $0.closed }, started)
-        }
-        guard let (encoder, client, end, audio, started) = pending else { return }
-        if audio {
-            await withCheckedContinuation { reply in
-                queue.asyncAfter(deadline: .now() + LiveAudioClock.delay) { reply.resume() }
+    public func stopStreaming(attempt: LiveStreamAttempt? = nil) async throws {
+        if let lease = requestStop(.stream, matching: attempt?.lease) { try await finish(lease) }
+    }
+
+    private func finish(_ lease: LiveOutputLease) async throws {
+        try await lease.finishOnce { [self] in
+            defer { release(lease) }
+            // No more video can enter this sink. The separate audio queue can still receive
+            // pre-cutoff samples while the renderer services another sink or a stalled lookup.
+            await audioBus.detach(lease)
+            switch lease.kind {
+            case .movie:
+                let writer: LiveMovieRecorder? = try await perform { [self] in
+                    guard gate.withLock({ $0.movie === lease }) else { return nil }
+                    let writer = movie
+                    if let writer, let end = lease.cutoff {
+                        updateMovie(writer, through: end, stopping: true)
+                        completedMovieSurfaceDrops += writer.surfaceDrops
+                    }
+                    movie = nil
+                    movieStarting = nil
+                    schedule()
+                    return writer
+                }
+                // An empty movie is an explicit failure. Never perform a fresh capture during Stop.
+                try await writer?.finish()
+            case .stream:
+                let sink: (LiveStreamEncoder, LivePublisher, Bool)? = try await perform { [self] in
+                    guard gate.withLock({ $0.stream === lease }) else { return nil }
+                    streamStarting = nil
+                    guard let stream, let publisher else { return nil }
+                    if let end = lease.cutoff {
+                        monitor.missedFrames = max(monitor.missedFrames, streamTimeline.missedBefore(end))
+                    }
+                    self.stream = nil
+                    self.publisher = nil
+                    approval = nil
+                    monitor.connection = .idle
+                    monitor.hasSentVideo = false
+                    monitor.kbps = 0
+                    schedule()
+                    return (stream, publisher, streamTimeline.origin != nil)
+                }
+                guard let (encoder, client, started) = sink else { return }
+                defer { client.stop() }
+                do { try await encoder.finish() }
+                catch LiveEncodingError.noVideo where !started {
+                    // Canceling an incomplete negotiation intentionally produces no video.
+                } catch {
+                    client.stop()
+                    try await finalStatistics(for: lease, stats: client.stats, encoder: encoder)
+                    throw error
+                }
+                await client.finish()
+                try await finalStatistics(for: lease, stats: client.stats, encoder: started ? encoder : nil)
             }
         }
-        try await perform { [self] in
-            guard stream === encoder else { return }
-            if audio { mix(through: end, draining: true) }
-            stream = nil
-            publisher = nil
-            streamCutoff = nil
-            monitor.connection = .idle
-            monitor.kbps = 0
-            schedule()
-        }
-        defer {
-            client.stop()
-            gate.withLock { if $0.publisher === client { $0.publisher = nil } }
-        }
-        do { try await encoder.finish() }
-        catch LiveEncodingError.noVideo where !started { return }
-        await client.finish()
     }
 
     /// Called after detaching outputs. This releases camera/display surfaces even while no window is visible.
@@ -285,6 +510,7 @@ public final class LiveEngine: @unchecked Sendable {
             program = LiveProgram()
             cameraEnabled = false
             hasAudio = false
+            audioBus.monitor(false)
             mixer.reset()
             monitor = LiveMonitor()
             schedule()
@@ -308,28 +534,35 @@ public final class LiveEngine: @unchecked Sendable {
         timer = nil
         timerRate = rate
         guard rate > 0 else {
-            audioClock = LiveAudioClock()
             failures = 0
             compositor.reset()
             previewCompositor.reset()
             visible = []
             monitor.preview = nil
             monitor.program = nil
+            monitor.programBusy = false
+            monitor.previewBusy = false
             displayLock.withLock { display = monitor }
             return
         }
         let clock = DispatchSource.makeTimerSource(queue: queue)
         clock.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / rate), leeway: .milliseconds(1))
-        clock.setEventHandler { [weak self] in self?.tick(at: Self.now) }
+        clock.setEventHandler { [weak self] in self?.tick() }
         timer = clock
         clock.resume()
     }
 
-    private func tick(at now: Double) {
+    private func tick() {
         guard !gate.withLock({ $0.closed }) else { return }
         let images = frames(visible)
+        // Date the retrieved images before variable GPU work. Admission is checked again
+        // after composition, so a lookup or draw spanning Stop still cannot enter that sink.
+        let now = Self.now
+        guard !gate.withLock({ $0.closed }) else { return }
+        validateApproval(images)
         let refresh = now - lastMonitorTime >= 1.0 / 15
         var rendered: LiveFrame?
+        var busy = false
         if let current = program.current {
             program.settle(at: now)
             do {
@@ -341,74 +574,156 @@ public final class LiveEngine: @unchecked Sendable {
                 monitor.renderingFailed = false
                 monitor.renderedFrames += 1
             } catch LiveCompositorError.busy {
-                // Backpressure is transient. LiveTimeline counts the missed slot on the next good frame.
-                // Never stop otherwise healthy outputs because a downstream consumer held extra surfaces.
+                // Count pressure now, even if a consumer never returns a surface. Clear the monitor
+                // rather than presenting stale pixels after a source loss or a scene change.
+                busy = true
+                monitor.surfaceDrops += 1
             } catch {
                 failures += 1
                 monitor.renderingFailed = failures >= max(2, timerRate * 2)
             }
         }
-        mix(through: now)
         guard refresh else { return }
         lastMonitorTime = now
         monitor.program = rendered
+        monitor.programBusy = busy
+        monitor.previewBusy = false
         monitor.programScene = program.current
         monitor.previewScene = preview
         monitor.shownSources = Set(images.keys)
         monitor.format = format
         if preview == program.current && program.previous == nil {
             monitor.preview = rendered
+            monitor.previewBusy = busy
         } else if let preview, !preview.layers.isEmpty {
             var thumbnail = format
             if format.width > 960 {
                 thumbnail.width = 960
                 thumbnail.height = max(90, Int(960.0 * Double(format.height) / Double(format.width)) / 2 * 2)
             }
-            monitor.preview = try? previewCompositor.render(preview, sources: images, format: thumbnail)
+            do {
+                monitor.preview = try previewCompositor.render(preview, sources: images, format: thumbnail)
+            } catch {
+                monitor.preview = nil
+                monitor.previewBusy = error as? LiveCompositorError == .busy
+            }
         } else {
             monitor.preview = nil
         }
-        refreshStatistics(at: now)
-        displayLock.withLock { display = monitor }
+        refreshStatistics(at: Self.now)
+        displayLock.withLock {
+            display = monitor
+            displayedAt = Self.now
+        }
+    }
+
+    private static func programInputs(_ scene: LiveScene) -> Set<UUID> {
+        Set(scene.layers.filter { $0.visible && $0.opacity > 0 }.map(\.sourceID))
+    }
+
+    /// Check the agreed picture through the first transmitted frame, including a missing source
+    /// that silently returns. Hidden layers and private Preview never authorize a public input.
+    private func validateApproval(_ images: [UUID: LiveFrame]) {
+        guard let approval, let publisher else { return }
+        if publisher.stats.hasEverSentVideo {
+            self.approval = nil
+            return
+        }
+        let available = Self.programInputs(approval.scene).intersection(images.keys)
+        guard program.current != approval.scene || available != approval.sources else { return }
+        gate.withLock { state in
+            guard state.stream?.stop(at: Self.now) == true else { return }
+            sourceChanged = true
+            publisher.stop()
+        }
+        self.approval = nil
     }
 
     private func publishFrame(_ frame: LiveFrame, at now: Double) {
-        guard !gate.withLock({ $0.closed }) else { return }
-        if let movie, movieCutoff == nil, let time = movieTimeline.video(at: now) { movie.append(video: frame, at: time) }
-        if let stream, streamCutoff == nil, streamTimeline.origin != nil || publisher?.stats.state == .publishing,
-           let time = streamTimeline.video(at: now) { stream.append(video: frame, at: time) }
-        if cameraEnabled { sendToCamera(frame) }
-    }
-
-    private func mix(through now: Double, draining: Bool = false) {
-        while let slice = audioClock.next(at: now, draining: draining) {
-            if hasAudio || movie != nil || stream != nil {
-                publishAudio(mixer.render(hostTime: slice.time, frames: slice.frames))
+        // Server acceptance permits the first frame, independently of the operator's Live state.
+        let ready = stream != nil && (streamTimeline.origin != nil || publisher?.stats.state == .publishing)
+        var candidate = streamTimeline
+        let streamTime = ready ? candidate.video(at: now) : nil
+        // Polling consumes the publisher's rate-limited request. Do not spend it on a duplicate
+        // timer slot, and never wait for the publisher while holding the admission gate.
+        let requestKeyframe = streamTime != nil && publisher?.needsKeyframe == true
+        let deliverCamera = gate.withLock { state in
+            guard !state.closed else { return false }
+            // Never rely on the tick's original timestamp. Retrieval and composition may have
+            // spanned Stop. Check the current authorization at the point of each queue admission.
+            if let movie, let lease = state.movie, lease.cutoff == nil, let time = movieTimeline.video(at: now) {
+                movie.append(video: frame, at: time)
+                if time == 0 && movieAudio {
+                    audioBus.attach(lease, origin: now, append: movie.append(audio:at:))
+                }
             }
+            if let time = streamTime, let stream, let lease = state.stream, lease.cutoff == nil {
+                streamTimeline = candidate
+                if requestKeyframe { stream.requestKeyframe() }
+                stream.append(video: frame, at: time)
+                if time == 0 && streamAudio {
+                    audioBus.attach(lease, origin: now, append: stream.append(audio:at:))
+                }
+            }
+            return cameraEnabled
         }
+        if deliverCamera { sendToCamera(frame) }
     }
 
-    private func publishAudio(_ audio: LivePCM) {
-        if let movie, let (block, time) = movieTimeline.audio(audio, until: movieCutoff) { movie.append(audio: block, at: time) }
-        if let stream, let (block, time) = streamTimeline.audio(audio, until: streamCutoff) { stream.append(audio: block, at: time) }
+    private func updateMovie(_ movie: LiveMovieRecorder, through end: Double, stopping: Bool) {
+        monitor.movieFailed = movie.failed
+        monitor.movieDuration = max(0, end - (movieTimeline.origin ?? end))
+        let missed = stopping ? movieTimeline.missedBefore(end)
+            : monitor.programBusy ? movieTimeline.missed(through: end) : movieTimeline.skipped
+        monitor.writerDrops = movie.droppedFrames
+        monitor.movieClock = movieTimeline
+        monitor.movieDrops = monitor.writerDrops + missed
+        monitor.movieSurfaceDrops = movie.surfaceDrops
     }
 
     private func refreshStatistics(at now: Double) {
+        let cutoffs = gate.withLock { ($0.movie?.cutoff, $0.stream?.cutoff) }
         if let movie {
-            monitor.movieFailed = movie.failed
-            monitor.movieDuration = now - (movieTimeline.origin ?? now)
-            monitor.movieDrops = movie.droppedFrames + movieTimeline.skipped
+            updateMovie(movie, through: min(now, cutoffs.0 ?? now), stopping: cutoffs.0 != nil)
         }
         if let stream, let stats = publisher?.stats {
-            networkRate.measure(bytes: stats.bytesSent, now: now)
-            monitor.connection = stats.state
-            monitor.kbps = networkRate.kilobitsPerSecond
-            monitor.networkDrops = stats.droppedFrames
-            monitor.reconnects = stats.reconnects
-            monitor.encoderDrops = stream.droppedFrames
-            monitor.missedFrames = streamTimeline.skipped
-            monitor.streamDuration = now - (streamTimeline.origin ?? now)
-            monitor.streamFailed = stream.failed || stats.state == .failed || stats.state == .rejected
+            let end = min(now, cutoffs.1 ?? now)
+            updateTotals(stats: stats, encoder: stream, through: end, live: true, stopping: cutoffs.1 != nil)
         }
     }
+
+    private func updateTotals(stats: LivePublishStats, encoder: LiveStreamEncoder?, through end: Double,
+                              live: Bool, stopping: Bool) {
+        monitor.streamClock = streamTimeline
+        monitor.movieSurfaceDropsDuringStream = max(0, totalMovieSurfaceDrops - movieDropsAtStreamStart)
+        monitor.audioClockDropMilliseconds = max(0, audioBus.droppedMilliseconds - audioDropBaseline)
+        monitor.encoderDrops = encoder?.droppedFrames ?? 0
+        let missed = stopping ? streamTimeline.missedBefore(end)
+            : monitor.programBusy ? streamTimeline.missed(through: end) : streamTimeline.skipped
+        monitor.missedFrames = live ? missed : max(monitor.missedFrames, missed)
+        monitor.streamDuration = max(0, end - (streamTimeline.origin ?? end))
+        if sourceChanged { monitor.streamFailure = .sourceChanged }
+        else if encoder?.oversizedFrame == true { monitor.streamFailure = .oversizedFrame }
+        else if encoder?.failed == true { monitor.streamFailure = .encoder }
+        else { monitor.streamFailure = stats.failure }
+        monitor.merge(stats, live: live)
+    }
+
+    /// A final network timeout can discard media after the last on-air poll. Merge only the
+    /// matching attempt's counters. Keep its last real queue, throughput and ACK observations.
+    private func finalStatistics(for lease: LiveOutputLease, stats: LivePublishStats,
+                                 encoder: LiveStreamEncoder?) async throws {
+        try await perform { [self] in
+            guard monitor.streamAttemptID == lease.id, let end = lease.cutoff,
+                  gate.withLock({ !$0.closed && $0.stream === lease }) else { return }
+            updateTotals(stats: stats, encoder: encoder, through: end, live: false, stopping: true)
+            displayLock.withLock { display = monitor }
+        }
+    }
+}
+
+private extension LiveTimeline {
+    /// At cutoff the slot being rendered can no longer be submitted. Only count
+    /// slots already missed before that slot, matching the next successful tick.
+    func missedBefore(_ end: Double) -> Int { max(skipped, missed(through: end) - 1) }
 }

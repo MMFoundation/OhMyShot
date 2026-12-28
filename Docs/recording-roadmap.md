@@ -38,23 +38,66 @@ OhMyShot 0.13.0 adds **Live Production…** to the menu bar as a preview. The ex
 
 ## Streaming
 
-Open **Manage Profiles**. Choose the resolution, frame rate, video bitrate and H.264 encoder.
-Use the [YouTube RTMPS](https://developers.google.com/youtube/data/live/guides/rtmps-ingestion) or
-[Twitch](https://dev.twitch.tv/docs/video-broadcast/reference/ingest) preset, or enter a custom
-URL such as `rtmps://example.org/live`. The server field accepts one application path component, with an
-optional port. Leave it blank for local use. If recording is already running, **Go Live…** lets you set a server
-without changing the current video format. Save the profile and choose **Go Live…** again to confirm.
+### Prepare the output
 
-Check the program, all enabled audio and the destination. **Go Live…** opens a confirmation sheet.
-Enter the stream key there. Saving it is optional. Saved keys live in Keychain and are bound to both
-the profile and the exact server. Duplicating a profile does not copy its key. **Forget Stream Key**
-removes the saved credential. Use RTMPS when possible. Plain RTMP sends the key and media unencrypted
-and requires an extra acknowledgement.
+1. Open **Manage Profiles** and choose a resolution, frame rate, video bitrate and H.264 encoder.
+   **Test Encoder** runs the selected format for two seconds using moving test pixels and silent stereo
+   audio. It uses no capture devices, server, credential or file. The result measures local encoding.
+   Rehearse with representative motion and check your uplink separately.
+2. Choose [YouTube RTMPS](https://developers.google.com/youtube/data/live/guides/rtmps-ingestion),
+   [Twitch](https://dev.twitch.tv/docs/video-broadcast/reference/ingest/) or a custom server such as
+   `rtmps://example.org/live`. The address accepts a single application path and an optional port
+   from 1 to 65535. Leave it blank for local recording. Put the key in the separate Go Live sheet.
+3. Review **Program**, the microphone name, enabled audio and mute states, and the exact destination.
+   A missing layer stays covered. If part of Program is missing, restore the source or explicitly
+   acknowledge the covered picture. If an approved input changes before the first transmission,
+   review the current inputs and confirm again. Losing a private Preview input does not change Program.
+4. Enter the stream key or leave it blank to use a saved one. Use RTMPS when possible. Plain RTMP
+   sends the key and media unencrypted and requires additional consent. **Cancel Stream Start** stops
+   pending preparation, even if a Keychain dialog is still open.
 
-Local recording and streaming can start and stop independently. The footer shows connection state,
-elapsed time, measured payload bitrate, reconnects and separate counters for missed render slots,
-encoder drops and network drops. Stop the stream in the window or from the menu bar. A transient
-connection failure triggers bounded retries. A rejected stream requires checking the destination and key.
+The [YouTube H.264 table](https://support.google.com/youtube/answer/2853702?hl=en) and
+[Twitch broadcasting guidelines](https://help.twitch.tv/s/article/broadcasting-guidelines?language=en_US)
+inform the optional rate hints. Neither preset silently replaces your format or bitrate. The stream uses
+an average video bitrate with a peak limit where supported, a two-second keyframe interval and explicit
+SDR color information. Large or rapidly changing scenes can still exceed the selected average. Lower
+the resolution or frame rate if the test loses frames, especially with a software encoder at 4K.
+
+### Change a server or key
+
+With a local movie or virtual camera running and the stream stopped, use **Manage Profiles › Edit Server…**
+or **Edit Server…** in the confirmation sheet. This keeps the format and other outputs running. Confirm
+the new destination with a fresh key or one already saved for that exact profile and server.
+
+Saving the key is optional. The app waits for the server to accept publication before replacing a saved
+value. A canceled or rejected start preserves the previous key. A Keychain write failure leaves the stream
+running. **Forget Stream Key** waits for an earlier save and then removes the credential. Duplicating a
+profile never copies its key.
+
+### Monitor and stop
+
+The desk and menu bar distinguish preparation, connection, waiting for video, live transmission,
+recovery and stopping. **Live** requires the local transport to process a complete sync picture on
+the current connection. Check the service's own dashboard for playback and ingest health.
+
+Open **Streaming Statistics** in the footer for session and sending times, time to first video, local
+payload bitrate, queue age, reconnects, server acknowledgements and separate audio and video loss.
+**Copy Summary** includes technical counters only. The byte count acknowledged by the server can
+include RTMP headers and control messages. A receiver that sends no acknowledgements shows a dash.
+
+- A transient outage uses retry delays of 1, 2 and 4 seconds. After 60 seconds of steady media
+  progress, a later outage gets a fresh retry budget. A receiver that keeps reading can be quiet.
+  A stalled writer, lost connection or exhausted acknowledgement window has a bounded timeout.
+- A new connection sends technical metadata, codec headers and a fresh keyframe. After a video drop
+  on an existing connection, valid audio can continue while the video waits for a new keyframe.
+- Select **Stop Streaming** in the window or menu bar. If the separate screen or audio recorder is
+  running, right-click the recording timer for both Stop actions. The item stays accessible during
+  output even if Settings normally hides it. The previous visibility preference returns afterward.
+- Stop cuts off new capture for that output immediately. Already eligible media may finish sending
+  on the accepted connection. No new connection is made during this drain. Closing, locking and sleep
+  use the immediate privacy shutdown. Mute also drops late blocks captured before Unmute.
+- Local recording and streaming stop independently. A busy recording writer has its own limited buffer
+  pool. The desk distinguishes resource pressure from a source that needs to be reconnected.
 
 Recordings use two-second movie fragments. A failed write is reported even if the stream is healthy.
 An interruption before the first fragment finishes can leave an unplayable file. Never rely on an
@@ -67,15 +110,15 @@ extension approval have separate acceptance steps.
 
 | Request | Verified locally | Still to check |
 | --- | --- | --- |
-| Live audio mixer | Independent levels, gain, balance, mute, clipping, clock drift and output timing with generated samples | Real devices and permission changes |
+| Live audio mixer | Generated audio, delay and clock skew, muted and straddling callbacks, decoded MOV and FLV | Real devices and permission changes |
 | Audio effects | Gate, compression, EQ response, bypass and per-input isolation | Listening test with real inputs |
 | Multiple video sources | Layer order, crops, transparency, missing sources, two images and an isolated ScreenCaptureKit window at two sizes | Live camera and mixed-scale displays |
 | Scene management | Create, rename, duplicate, switch, remove, persist and reopen without reconnecting | Physical display removal during capture |
 | Studio Mode | Private preview and separate program verified in the monitor and a decoded MOV | Extended live operation |
 | Scene transitions | Cuts, timed dissolves, shared sources and transitions in a saved movie | Drift during a long real-device session |
-| Streaming profiles | Format, encoder, destination, duplicate isolation and credential binding with an in-memory secret store | Login Keychain prompts on a signed build |
-| RTMP and RTMPS | Local receiver, authentication rejection, reconnection, cancellation, valid and invalid TLS chains in isolated tests | Private YouTube and Twitch sessions |
-| Streaming statistics | Throughput measurement, connection state, queue pressure, drops and reconnects | Throttled real uplink |
+| Streaming profiles | Local rehearsal, pending cancellation, server edits, accepted-only saves and delayed deletion with an in-memory store | Login Keychain prompts on a signed build |
+| RTMP and RTMPS | Quiet and responsive receivers, credit windows, typed rejections, recovery and test-only TLS chains | Private YouTube and Twitch sessions |
+| Streaming statistics | Local transport and acknowledgement counters, audio loss, reconnects and redacted summary | Throttled real uplink |
 | Simultaneous recording and streaming | Independent start and stop, decodable MOV and FLV, isolated file write failures | Long combined capture and network changes on hardware |
 | Virtual camera | Bundled extension, signing and provisioning, source and sink, generated frames and stale-frame handling | Signed installation, approval, Zoom and Meet interoperability, sharing and removal |
 
@@ -101,6 +144,21 @@ The system TLS client established encrypted connections to the YouTube and Twitc
 sending application data. This only checks transport. Neither service received a stream key or media,
 and authenticated end-to-end broadcasts remain unverified.
 
+### Regression checks for the current source
+
+On Apple silicon, a generated source published to a quiet Node-Media-Server 4.4.8 receiver across
+four 45-second health intervals. The full 195-second run used one connection. The receiver counted
+4,875 video frames and 9,141 AAC packets after the first video timestamp, with 40 ms and 22 ms maximum
+spacing respectively. A matched FFmpeg control used one connection. A second, responsive Go receiver
+also decoded the track configuration. The local TLS relay checked a valid temporary chain, an
+untrusted chain and a trusted chain with the wrong host. The negative cases sent no application bytes.
+
+The local timing fixtures vary read stalls and Stop boundaries. A single blocked video packet no longer
+withholds the following 92 eligible audio packets. With the source lookup held for over 700 ms, a
+post-Stop picture and tone appeared only on the other, still active output. Synthetic 4K tests exercise
+a flat-to-detailed cut and validate the H.264 color properties in hardware and software. Short stress
+tests can still overload a Mac. These observations do not establish sustained 4K60 performance.
+
 ## Reproduce the offline checks
 
 Run these from the repository root. The application check uses a temporary home, generated images and
@@ -113,12 +171,23 @@ Scripts/build-camera.sh --check Debug
 Scripts/build-camera.sh --check Release
 ```
 
-To exercise the local RTMP receiver and the TLS rejection test, install FFmpeg with libx264 and
-OpenSSL 3, then run the following in a terminal where both are on PATH.
+For full media checks use a Mac with both H.264 modes, FFmpeg with libx264, FFprobe and OpenSSL 3
+on PATH. This runs both package configurations, menu tests and the application fixture.
 
 ```sh
-OMSLIVE_TEST_INTEROP=1 swift test --package-path Packages/OhMyShotLive --jobs 2
+Scripts/test-live-production.sh
 ```
 
-The positive RTMPS integration check used a test-only loopback relay and a temporary trust anchor
-limited to the test connection. Production connections use system certificate and host validation.
+For a focused run, `OMSLIVE_TEST_INTEROP=1` enables the FFmpeg, audio boundary and untrusted TLS tests.
+Add `OMSLIVE_TEST_ENCODER_STRESS=1` separately for hardware and software 4K first-picture and cut
+checks. The application fixture also recognizes `OMSLIVE_TEST_INTEROP=1` for three local broadcasts
+with synthetic credential-store behavior.
+
+```sh
+OMSLIVE_TEST_INTEROP=1 swift test --package-path Packages/OhMyShotLive --jobs 2 --no-parallel
+OMSLIVE_TEST_INTEROP=1 Scripts/test-capture-delivery.sh --live-production
+```
+
+The external receiver comparisons and the trusted RTMPS relay are separate integration checks.
+Only the test connection uses the temporary trust anchor. Production connections use system
+certificate and hostname validation. No public service account or Keychain entry is required.

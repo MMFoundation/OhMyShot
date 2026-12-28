@@ -8,6 +8,7 @@ import OMSLive
 @MainActor @Observable
 final class LiveStudioModel {
     enum Work: Hashable { case video, computer, microphone, recording, streaming, camera, key }
+    enum Notice: CaseIterable { case stream, recording, credential, desk }
     private(set) var desk: LiveDesk
     private(set) var titles: [UUID: String] = [:]
     private(set) var enabledAudio: Set<LiveAudioInput> = []
@@ -16,7 +17,8 @@ final class LiveStudioModel {
     private(set) var work: [Work: Task<Void, Never>] = [:]
     var closing = false
     var recording = false
-    var streaming = false
+    var streamSession: LiveStreamSession?
+    var streamReport: LiveStreamReport?
     var sendingCamera = false
     var savedFile: URL?
     private(set) var monitor = LiveMonitor()
@@ -26,7 +28,8 @@ final class LiveStudioModel {
     private(set) var transitioning = false
     var selectedLayer: UUID?
     var seconds = 0.5
-    var notice: String?
+    var notices: [Notice: String] = [:]
+    var notice: String? { Notice.allCases.lazy.compactMap { self.notices[$0] }.first }
     var showChoices = false
     private(set) var reconnectable: Set<LiveAudioInput> = []
     @ObservationIgnored var recordingFinish: Task<Bool, Never>?
@@ -42,6 +45,8 @@ final class LiveStudioModel {
     @ObservationIgnored private(set) var libraryReadable = true
     @ObservationIgnored var movieURL: URL?
     @ObservationIgnored var shutdownTask: Task<Bool, Never>?
+    @ObservationIgnored var keyWrites: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var failedKeyProfile: UUID?
 
     static let defaultsKey = "LiveProductionLibrary.v1"
     static let credentialField = "live.stream"
@@ -64,39 +69,51 @@ final class LiveStudioModel {
         selectedLayer = desk.preview.layers.last?.id
         if library != nil && restored == nil {
             libraryReadable = false
-            notice = String(localized: "Saved layouts couldn’t be read. Changes in this window won’t replace them.")
+            notices[.desk] = String(localized: "Saved layouts couldn’t be read. Changes in this window won’t replace them.")
         }
         hub.onFailure = { [weak self] id in
             guard let self else { return }
             titles.removeValue(forKey: id)
+            if streamSession?.approval.sources.contains(id) == true { recheckPendingStream() }
             updateEngine()
-            notice = String(localized: "A source stopped. Select it again to restore its picture.")
+            notices[.desk] = String(localized: "A source stopped. Select it again to restore its picture.")
         }
         hub.onAudioFailure = { [weak self] input in
             guard let self else { return }
             if audioLocked && !closing { reconnectable.insert(input) }
             disconnectAudio(input)
-            notice = String(localized: "An audio source stopped. Check its permission and device.")
+            recheckPendingStream()
+            notices[.desk] = String(localized: "An audio source stopped. Check its permission and device.")
         }
     }
 
     var active: Bool { recording || streaming || sendingCamera }
-    var audioLocked: Bool { recording || streaming || work[.recording] != nil || work[.streaming] != nil || closing }
+    var audioLocked: Bool { recording || streamSession != nil || work[.recording] != nil || closing }
     var locked: Bool { audioLocked || sendingCamera || work[.camera] != nil || work[.key] != nil }
     /// A new scene label must never appear on an old frame. Block the take until this exact preview has
     /// rendered and new inputs have delivered a first picture. Cutting to intentional black remains possible.
     var previewFrame: LiveFrame? {
-        guard monitor.previewScene == desk.preview, monitor.format == desk.profile.format else { return nil }
+        guard monitor.previewScene == desk.preview, monitor.format == desk.profile.format,
+              pictureIsCurrent(desk.preview) else { return nil }
         return monitor.preview
     }
 
     var programFrame: LiveFrame? {
-        guard monitor.programScene == desk.program.current, monitor.format == desk.profile.format else { return nil }
+        guard let current = desk.program.current, monitor.programScene == current,
+              monitor.format == desk.profile.format, pictureIsCurrent(current) else { return nil }
+        if let previous = desk.program.previous, !pictureIsCurrent(previous) { return nil }
         return monitor.program
     }
 
+    /// A failed lease can be reported before the next render. Do not show its old picture for approval.
+    private func pictureIsCurrent(_ scene: LiveScene) -> Bool {
+        scene.layers.allSatisfy {
+            !$0.visible || $0.opacity <= 0 || !monitor.shownSources.contains($0.sourceID) || titles[$0.sourceID] != nil
+        }
+    }
+
     var canTake: Bool {
-        guard !closing, work[.video] == nil else { return false }
+        guard !closing, !awaitingFirstVideo, work[.video] == nil else { return false }
         let layers = desk.preview.layers.filter { $0.visible && $0.opacity > 0 }
         if layers.isEmpty { return true }
         return previewFrame != nil && layers.allSatisfy {
@@ -107,9 +124,11 @@ final class LiveStudioModel {
     /// A local movie or camera can keep running while the operator adds a destination.
     /// The canvas and codec remain fixed until the last output stops.
     func acceptsProfile(_ profile: LiveProfile) -> Bool {
-        guard desk.accepts(profile), !closing, !streaming, work[.streaming] == nil, work[.key] == nil else { return false }
-        return !locked || (profile.id == desk.profile.id && profile.format == desk.profile.format)
+        guard desk.accepts(profile), canEditServer else { return false }
+        return !locked || (profile.id == desk.profile.id && profile.name == desk.profile.name && profile.format == desk.profile.format)
     }
+
+    var canEditServer: Bool { !closing && streamSession == nil && work[.key] == nil }
 
     func saveProfile(_ profile: LiveProfile) {
         guard acceptsProfile(profile) else { return }
@@ -126,6 +145,9 @@ final class LiveStudioModel {
 
     func perform(_ action: Work, _ body: @escaping @MainActor () async throws -> Void, failure: String) {
         guard work[action] == nil, !closing else { return }
+        let scope: Notice = action == .recording ? .recording : (action == .key ? .credential : .desk)
+        if scope != .desk { notices[scope] = nil }
+        if scope == .credential { failedKeyProfile = nil }
         work[action] = Task { [self] in
             defer {
                 work.removeValue(forKey: action)
@@ -133,9 +155,15 @@ final class LiveStudioModel {
             }
             do { try Task.checkCancellation(); try await body() }
             catch LiveCameraError.restartRequired {
-                notice = String(localized: "Restart your Mac to finish changing the camera extension.")
-            } catch { if !closing { notice = failure } }
+                notices[scope] = String(localized: "Restart your Mac to finish changing the camera extension.")
+            } catch { if !closing { notices[scope] = failure } }
         }
+    }
+
+    /// A canceled key read can finish after a newer streaming task has started.
+    func setStreamWork(_ task: Task<Void, Never>?, for session: LiveStreamSession) {
+        guard streamSession === session else { return }
+        work[.streaming] = task
     }
 
     func edit(_ change: (inout LiveDesk) -> Void) {
@@ -154,7 +182,7 @@ final class LiveStudioModel {
         do { defaults.set(try JSONEncoder().encode(desk.library), forKey: Self.defaultsKey) }
         catch {
             libraryReadable = false
-            notice = String(localized: "Couldn’t save the layouts on this Mac.")
+            notices[.desk] = String(localized: "Couldn’t save the layouts on this Mac.")
         }
     }
 
@@ -283,11 +311,11 @@ final class LiveStudioModel {
         guard !audioLocked || (enabled && reconnectable.contains(input) && active) else { return }
         if !enabled { disconnectAudio(input); return }
         perform(input == .computer ? .computer : .microphone, { [self] in
-            let mixer = engine.mixer
-            try await hub.startAudio(input) { block in mixer.push(block, from: input) }
+            try await hub.startAudio(input, mixer: engine.mixer)
             guard !closing else { hub.stopAudio(input); return }
             enabledAudio.insert(input)
             reconnectable.remove(input)
+            recheckPendingStream()
             updateEngine()
         }, failure: String(localized: "Couldn’t start audio. Check the device and its privacy settings."))
     }
@@ -315,15 +343,10 @@ final class LiveStudioModel {
         }
         if monitor.renderingFailed && active {
             stopOutputs()
-            notice = String(localized: "Output stopped because the picture couldn’t be rendered.")
+            notices[.desk] = String(localized: "Output stopped because the picture couldn’t be rendered.")
             return
         }
         if recording && monitor.movieFailed { endRecording() }
-        if streaming && monitor.streamFailed {
-            endStream()
-            notice = monitor.connection == .rejected
-                ? String(localized: "The server rejected the stream. Check the stream key.")
-                : String(localized: "The stream stopped. Check the server and network connection.")
-        }
+        refreshStream(monitor)
     }
 }

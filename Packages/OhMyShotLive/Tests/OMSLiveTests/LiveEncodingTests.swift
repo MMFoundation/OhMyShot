@@ -46,6 +46,10 @@ struct LiveEncodingTests {
         #expect(video.map(\.timestampMS) == [0, 33, 67, 100])
         #expect(video.first?.isKeyframe == true)
         for unit in video { try checkNALUnits(unit) }
+        // The first picture may be larger than an ingest's initial probe limit.
+        // Both track descriptions must already be on the wire when it arrives.
+        #expect(packets.prefix(2).map(\.kind) == [.video, .audio])
+        #expect(packets.prefix(2).allSatisfy { $0.isConfiguration })
         let headers = packets.filter { $0.kind == .audio && $0.isConfiguration }
         #expect(headers.map(\.payload) == [Data([0xaf, 0, 0x11, 0x90])])
         let audio = packets.filter { $0.kind == .audio && !$0.isConfiguration }

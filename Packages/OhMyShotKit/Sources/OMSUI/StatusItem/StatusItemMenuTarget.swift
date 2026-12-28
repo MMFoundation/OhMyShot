@@ -66,7 +66,7 @@ final class StatusItemMenuTarget: NSObject, NSMenuItemValidation, NSMenuDelegate
         // Once the menu has closed: a window opened while it was still up went behind the app in front
         // again as the menu closed, and a capture began over the closing menu.
         willPerform?()
-        Task { @MainActor in entry.perform() }
+        entry.invokeFromMenu()
     }
 
     /// The item for a separator or a group's title.

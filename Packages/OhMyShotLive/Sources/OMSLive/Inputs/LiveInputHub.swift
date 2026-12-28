@@ -46,9 +46,14 @@ enum LiveInputError: Error {
 }
 
 protocol LiveInputDriver: AnyObject {
+    @MainActor var microphoneName: String? { get }
     @MainActor func start() async throws
     @MainActor func update(format: LiveFormat) async throws
     @MainActor func stop()
+}
+
+extension LiveInputDriver {
+    @MainActor var microphoneName: String? { nil }
 }
 
 /// Source discovery, permission requests and capture start only in response to explicit actions.
@@ -119,6 +124,8 @@ public final class LiveInputHub {
     isolated deinit { stopAll() }
 
     public private(set) var screenSourcesUnavailable = false
+    /// Session-only identity of the actual device. Reconnecting can pick a new system default.
+    public private(set) var microphoneName: String?
 
     public func choices() async throws -> [LiveInputChoice] {
         let current = scope
@@ -237,17 +244,28 @@ public final class LiveInputHub {
         }
     }
 
+    /// For continuous PCM consumers with independent controls. Route a live program
+    /// through startAudio(_:mixer:) so mute applies before sample-rate conversion.
     public func startAudio(_ input: LiveAudioInput, receive: @escaping @Sendable (LivePCM) -> Void) async throws {
+        try await startAudio(input, mixer: nil, receive: receive)
+    }
+
+    /// Use the program mixer's capture boundary before resampling either live input.
+    public func startAudio(_ input: LiveAudioInput, mixer: LiveMixer) async throws {
+        try await startAudio(input, mixer: mixer, receive: nil)
+    }
+
+    private func startAudio(_ input: LiveAudioInput, mixer: LiveMixer?, receive: (@Sendable (LivePCM) -> Void)?) async throws {
         switch input {
         case .computer:
-            try await activate(.audio(input), policy: .computer, receive: receive) { lease in
+            try await activate(.audio(input), policy: .computer, mixer: mixer, receive: receive) { lease in
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 guard lease.active, let display = content.displays.first else { throw LiveInputError.unavailable }
                 let filter = SCContentFilter(display: display, excludingApplications: Self.excludedApplications(in: content), exceptingWindows: [])
                 return try LiveScreenInput(filter: filter, format: nil, lease: lease)
             }
         case .microphone:
-            try await activate(.audio(input), policy: .microphone, receive: receive) { lease in
+            try await activate(.audio(input), policy: .microphone, mixer: mixer, receive: receive) { lease in
                 try await Self.requestAccess(for: .audio)
                 guard lease.active, let device = await Self.microphone(), lease.active, device.isConnected else {
                     throw LiveInputError.unavailable
@@ -295,11 +313,12 @@ public final class LiveInputHub {
 
     /// Reserve the slot before any await. A Stop during a permission sheet, image decode, or
     /// capture startup must win over that work, including a late failure from the old stream.
-    func activate(_ key: LiveInputKey, policy: LiveInputPolicy, format: LiveFormat? = nil, receive: (@Sendable (LivePCM) -> Void)? = nil,
+    func activate(_ key: LiveInputKey, policy: LiveInputPolicy, format: LiveFormat? = nil,
+                  mixer: LiveMixer? = nil, receive: (@Sendable (LivePCM) -> Void)? = nil,
                   make: @MainActor (LiveInputLease) async throws -> (any LiveInputDriver)?) async throws {
         try Task.checkCancellation()
         remove(key)
-        let lease = LiveInputLease(key: key, policy: policy, receive: receive) { [weak self] failed in
+        let lease = LiveInputLease(key: key, policy: policy, mixer: mixer, receive: receive) { [weak self] failed in
             Task { @MainActor in self?.failed(failed) }
         }
         let slot = Slot(lease: lease, format: format)
@@ -316,6 +335,7 @@ public final class LiveInputHub {
                 }
                 lease.started()
                 slot.started = true
+                if key == .audio(.microphone) { microphoneName = driver?.microphoneName }
                 inputs.put(lease)
                 slot.applyIfNeeded()
                 if policy.needsWatch { beginMonitoring() }
@@ -350,6 +370,7 @@ public final class LiveInputHub {
     private func remove(_ key: LiveInputKey, matching lease: LiveInputLease? = nil) {
         guard let slot = slots[key], lease == nil || slot.lease === lease else { return }
         slots[key] = nil
+        if key == .audio(.microphone) { microphoneName = nil }
         slot.stop()
         inputs.remove(key)
         if !slots.values.contains(where: { $0.started && $0.lease.policy.needsWatch }) {

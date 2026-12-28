@@ -34,6 +34,29 @@ struct LiveTimelineTests {
         #expect(sent?.0.frames == 1440)
     }
 
+    @Test(arguments: [0.25, 0.5, 0.75], [false, true])
+    func fractionalStopUsesTheSameSampleInTheMixerAndTheFinalDrain(phase: Double, draining: Bool) {
+        let rate = Double(LivePCM.rate)
+        let anchor = 12_345.0
+        let stop = anchor + (8_639 + phase) / rate
+        var clock = LiveAudioClock()
+        _ = clock.next(at: anchor)
+        var timeline = LiveTimeline(audioOrigin: anchor)
+        let mixer = LiveMixer()
+        // A late 40-ms block spans Stop. The first 20 ms must survive whether
+        // the last render comes from the ordinary timer or the final drain.
+        let signal = Array(repeating: Float(0.25), count: 1_920) + Array(repeating: Float(0.75), count: 1_920)
+        mixer.push(LivePCM(samples: signal, hostTime: stop - 0.02), from: .microphone)
+        var samples = [Float]()
+        let through = draining ? stop : stop + LiveAudioClock.delay + 0.02
+        while let slice = clock.next(at: through, draining: draining) {
+            let mix = mixer.render(hostTime: slice.time, frames: slice.frames)
+            if let (pcm, _) = timeline.audio(mix, until: stop) { samples.append(contentsOf: pcm.samples) }
+        }
+        #expect(samples.filter { $0 == 0.25 }.count == 1_920)
+        #expect(!samples.contains(0.75))
+    }
+
     @Test func aHalfSampleStartDoesNotRestartTheEncoder() {
         let anchor = 100_000.0
         let rate = Double(LivePCM.rate)

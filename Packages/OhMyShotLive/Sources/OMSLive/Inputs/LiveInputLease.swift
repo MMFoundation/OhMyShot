@@ -120,13 +120,16 @@ final class LiveInputLease: Sendable {
     let policy: LiveInputPolicy
     private let state = Mutex(State())
     private let audioDelivery = NSRecursiveLock()
+    private let mixer: LiveMixer?
     private let receive: (@Sendable (LivePCM) -> Void)?
     private let failure: @Sendable (LiveInputLease) -> Void
 
-    init(key: LiveInputKey, policy: LiveInputPolicy, receive: (@Sendable (LivePCM) -> Void)? = nil,
+    init(key: LiveInputKey, policy: LiveInputPolicy, mixer: LiveMixer? = nil,
+         receive: (@Sendable (LivePCM) -> Void)? = nil,
          failure: @escaping @Sendable (LiveInputLease) -> Void) {
         self.key = key
         self.policy = policy
+        self.mixer = mixer
         self.receive = receive
         self.failure = failure
     }
@@ -148,6 +151,20 @@ final class LiveInputLease: Sendable {
     }
 
     func deliver(_ block: LivePCM, at time: Double = LiveInputLease.now) {
+        deliver(block, at: time, convertedUnder: nil)
+    }
+
+    /// Each driver calls this on its own serial sample queue. Conversion runs outside
+    /// the delivery lock so a slow resampler cannot hold up source revocation.
+    func deliver(_ sample: CMSampleBuffer, using converter: LivePCMConverter, clock: CMClock? = nil,
+                 at time: Double = LiveInputLease.now) throws {
+        guard case .audio(let input) = key, state.withLock({ $0.active && $0.startedAt != nil }) else { return }
+        let boundary = mixer?.captureBoundary(for: input) ?? LiveAudioBoundary()
+        let block = try converter.convert(sample, clock: clock, boundary: boundary)
+        deliver(block, at: time, convertedUnder: boundary)
+    }
+
+    private func deliver(_ block: LivePCM?, at time: Double, convertedUnder boundary: LiveAudioBoundary?) {
         // Delivery is serialized with stop so the mixer can safely reset after stopAudio returns.
         audioDelivery.withLock {
             guard state.withLock({ state in
@@ -157,7 +174,13 @@ final class LiveInputLease: Sendable {
                 state.lastSample = time
                 return true
             }) else { return }
-            receive?(block)
+            // Valid callbacks keep the microphone watchdog alive even while muted.
+            guard let block else { return }
+            if let mixer, case .audio(let input) = key {
+                mixer.push(block, from: input, convertedUnder: boundary)
+            } else {
+                receive?(block)
+            }
         }
     }
 

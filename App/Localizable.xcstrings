@@ -483,6 +483,40 @@
         }
       }
     },
+    "A video frame is too large to stream. Lower the resolution or bitrate." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un fotograma es demasiado grande para emitirlo. Reduce la resolución o la tasa de bits."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une image est trop volumineuse pour la diffusion. Réduisez la résolution ou le débit."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フレームが大きすぎて配信できません。解像度かビットレートを下げてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视频帧过大，无法推流。请降低分辨率或码率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "影格過大，無法串流。請降低解析度或位元率。"
+          }
+        }
+      }
+    },
     "A window you chose was closed, so nothing was captured." : {
       "localizations" : {
         "es" : {
@@ -1268,6 +1302,40 @@
         }
       }
     },
+    "Audio lost to network / mixing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio perdido en red / mezcla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio perdu en réseau / mixage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声の欠落（通信 / ミックス）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音频丢失（网络 / 混音）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音訊遺失（網路 / 混音）"
+          }
+        }
+      }
+    },
     "Auto-scroll" : {
       "localizations" : {
         "es" : {
@@ -1744,6 +1812,40 @@
         }
       }
     },
+    "Cancel Stream Start" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar inicio de emisión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler le lancement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信開始をキャンセル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消开播"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消開始直播"
+          }
+        }
+      }
+    },
     "Cancel Studio Export" : {
       "localizations" : {
         "es" : {
@@ -1774,6 +1876,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消 Studio 輸出"
+          }
+        }
+      }
+    },
+    "Cancel Test" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar prueba"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler le test"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テストをキャンセル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消测试"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消測試"
           }
         }
       }
@@ -2634,6 +2770,40 @@
         }
       }
     },
+    "Check Program and reconnect a source before streaming." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa Programa y vuelve a conectar una fuente antes de emitir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez le programme et reconnectez une source avant la diffusion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本番映像を確認し、配信前にソースを再接続してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查播出画面，重新连接来源后再开始直播。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查播出畫面，重新連接來源後再開始直播。"
+          }
+        }
+      }
+    },
     "Check Screen Recording and microphone access for Instant Replay." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2738,6 +2908,40 @@
         }
       }
     },
+    "Check the application path in the server address." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba la ruta de la aplicación en la dirección del servidor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez le chemin de l’application dans l’adresse du serveur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバアドレスのアプリケーションパスを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查服务器地址中的应用路径。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查伺服器位址中的應用程式路徑。"
+          }
+        }
+      }
+    },
     "Check the camera extension in System Settings and try again." : {
       "localizations" : {
         "es" : {
@@ -2802,6 +3006,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請檢查伺服器位址，並移除串流金鑰或查詢參數。"
+          }
+        }
+      }
+    },
+    "Check the stream key for spaces or invalid characters." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba si la clave de emisión contiene espacios o caracteres no válidos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez si la clé de diffusion contient des espaces ou des caractères non valides."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ストリームキーに空白や無効な文字がないか確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查推流密钥中是否有空格或无效字符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查串流密鑰中是否有空格或無效字元。"
           }
         }
       }
@@ -3934,6 +4172,40 @@
         }
       }
     },
+    "Copied" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copié"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーしました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製"
+          }
+        }
+      }
+    },
     "Copied %@" : {
       "localizations" : {
         "es" : {
@@ -4173,6 +4445,40 @@
         }
       }
     },
+    "Copy Summary" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar resumen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier le résumé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概要をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制摘要"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製摘要"
+          }
+        }
+      }
+    },
     "Copy of %@" : {
       "localizations" : {
         "es" : {
@@ -4339,6 +4645,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法刪除。%@"
+          }
+        }
+      }
+    },
+    "Couldn’t find the streaming server. Check its name and your network." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró el servidor de emisión. Comprueba su nombre y tu conexión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveur de diffusion introuvable. Vérifiez son nom et votre connexion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信サーバが見つかりません。サーバ名とネットワークを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到推流服务器。请检查服务器名称和网络。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到串流伺服器。請檢查伺服器名稱與網路。"
           }
         }
       }
@@ -4655,6 +4995,40 @@
         }
       }
     },
+    "Couldn’t render the picture." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo generar la imagen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de générer l’image."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "映像をレンダリングできませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法渲染画面。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法算繪畫面。"
+          }
+        }
+      }
+    },
     "Couldn’t reopen OhMyShot" : {
       "localizations" : {
         "es" : {
@@ -4889,6 +5263,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法啟動虛擬相機。請確認已啟用延伸功能。"
+          }
+        }
+      }
+    },
+    "Couldn’t verify the secure connection. Check the server name and certificate." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo verificar la conexión segura. Comprueba el nombre y el certificado del servidor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier la connexion sécurisée. Vérifiez le nom et le certificat du serveur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全な接続を確認できませんでした。サーバ名と証明書を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法验证安全连接。请检查服务器名称和证书。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法驗證安全連線。請檢查伺服器名稱與憑證。"
           }
         }
       }
@@ -6160,6 +6568,40 @@
         }
       }
     },
+    "Edit Server…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar servidor…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier le serveur…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバを編集…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑服务器…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯伺服器…"
+          }
+        }
+      }
+    },
     "Edit a Flattened Copy" : {
       "localizations" : {
         "es" : {
@@ -6292,6 +6734,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請在 OhMyShot 的「設定 › 文字 › 模型套件」中啟用「數學公式」模型套件。"
+          }
+        }
+      }
+    },
+    "Encoded %lld of %lld frames locally." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se codificaron %lld de %lld fotogramas en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld images sur %lld encodées localement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全%2$lldフレームのうち%1$lldフレームをローカルでエンコードしました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在本机编码 %lld 帧，共 %lld 帧。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在本機編碼 %lld 個影格，共 %lld 個。"
+          }
+        }
+      }
+    },
+    "Encoder / network drops" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pérdidas del codificador / de la red"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pertes encodeur / réseau"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマ落ち（エンコーダ / 通信）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢帧（编码器 / 网络）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "掉格（編碼器 / 網路）"
+          }
+        }
+      }
+    },
+    "Encoder test failed. Check the format and encoder." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La prueba falló. Comprueba el formato y el codificador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec du test. Vérifiez le format et l’encodeur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テストに失敗しました。フォーマットとエンコーダを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编码测试失败。请检查格式和编码器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編碼測試失敗。請檢查格式與編碼器。"
           }
         }
       }
@@ -6666,6 +7210,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "垂直翻轉"
+          }
+        }
+      }
+    },
+    "For standard Twitch broadcasting, try 1080p or lower." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para la emisión estándar de Twitch, prueba con 1080p o menos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour une diffusion Twitch standard, essayez 1080p ou moins."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitchの標準配信では1080p以下をお試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Twitch 标准直播时，建议选择 1080p 或更低分辨率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Twitch 標準直播時，建議選擇 1080p 或更低的解析度。"
           }
         }
       }
@@ -8459,6 +9037,74 @@
         }
       }
     },
+    "Last media sent" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Último envío de contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dernier envoi de média"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後のメディア送信"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "距上次发送媒体"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "距上次傳送媒體"
+          }
+        }
+      }
+    },
+    "Last video frame sent" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Último fotograma enviado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dernière image envoyée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後の映像フレーム送信"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "距上次发送视频帧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "距上次傳送影格"
+          }
+        }
+      }
+    },
     "Leave blank to use the key saved for this profile and server." : {
       "localizations" : {
         "es" : {
@@ -8829,6 +9475,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本機錄影"
+          }
+        }
+      }
+    },
+    "Local send rate" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tasa de envío local"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Débit d’envoi local"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカル送信速度"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机发送速率"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機傳送速率"
           }
         }
       }
@@ -9413,6 +10093,40 @@
         }
       }
     },
+    "Missed frames / busy surfaces" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotogramas omitidos / búferes ocupados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images manquées / surfaces occupées"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欠落フレーム / バッファ不足"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渲染丢帧 / 缓冲区忙"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "算繪掉格 / 緩衝區忙碌"
+          }
+        }
+      }
+    },
     "Mix" : {
       "localizations" : {
         "es" : {
@@ -9681,6 +10395,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "靜音"
+          }
+        }
+      }
+    },
+    "Muted" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silenciado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En sourdine"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消音中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已静音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已靜音"
           }
         }
       }
@@ -9993,6 +10741,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有可恢復的最近關閉的卡片。"
+          }
+        }
+      }
+    },
+    "No saved key is available for this server. Enter a stream key or check Keychain access." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay una clave disponible para este servidor. Introduce una clave de emisión o comprueba el acceso al llavero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune clé enregistrée n’est disponible pour ce serveur. Saisissez une clé de diffusion ou vérifiez l’accès au trousseau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このサーバで使える保存済みのキーがありません。ストリームキーを入力するか、キーチェーンへのアクセスを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此服务器没有可用的已存密钥。请输入推流密钥，或检查钥匙串访问权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此伺服器沒有可用的已儲存密鑰。請輸入串流密鑰，或檢查鑰匙圈的存取權限。"
           }
         }
       }
@@ -10665,6 +11447,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "OhMyShot 需要「螢幕錄製」權限。請在「系統設定」›「隱私權與安全性」中開啟，然後再試一次。"
+          }
+        }
+      }
+    },
+    "On" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟"
           }
         }
       }
@@ -11793,6 +12609,40 @@
         }
       }
     },
+    "Preparing…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備…"
+          }
+        }
+      }
+    },
     "Preview" : {
       "localizations" : {
         "es" : {
@@ -11993,6 +12843,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "播出畫面和所有已啟用的音訊輸入都會傳送到此伺服器。"
+          }
+        }
+      }
+    },
+    "Program or its audio changed. Review the inputs and choose Go Live again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Han cambiado Programa o el audio. Revisa las entradas y vuelve a seleccionar Emitir en directo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme ou l’audio a changé. Vérifiez les entrées et choisissez à nouveau Diffuser en direct."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本番映像または音声が変更されました。入力を確認し、もう一度「配信を開始」を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播出画面或音频已更改。请检查输入，再次选择“开始直播”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播出畫面或音訊已更改。請檢查輸入，再次選擇「開始直播」。"
+          }
+        }
+      }
+    },
+    "Queued data" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datos en cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Données en attente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信待ちデータ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排队数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "佇列資料"
           }
         }
       }
@@ -12677,6 +13595,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新連線 %lld 次"
+          }
+        }
+      }
+    },
+    "Reconnects / consecutive retries" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconexiones / reintentos seguidos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnexions / tentatives consécutives"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再接続 / 連続再試行"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重连次数 / 连续重试"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新連線 / 連續重試"
           }
         }
       }
@@ -13447,6 +14399,40 @@
         }
       }
     },
+    "Recording surface drops" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pérdidas de búfer de grabación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pertes de tampon d’enregistrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収録バッファ不足によるコマ落ち"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录像缓冲区丢帧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄影緩衝區掉格"
+          }
+        }
+      }
+    },
     "Recording. Click the time in the menu bar to stop." : {
       "localizations" : {
         "es" : {
@@ -13647,6 +14633,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已還原中斷的錄影。"
+          }
+        }
+      }
+    },
+    "Recovering…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuperando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rétablissement…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復旧中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在復原…"
           }
         }
       }
@@ -13852,6 +14872,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新命名場景"
+          }
+        }
+      }
+    },
+    "Rendering is busy. Waiting for a video frame…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El renderizado está ocupado. Esperando un fotograma…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendu occupé. En attente d’une image…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レンダリングが混み合っています。フレームを待機中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渲染繁忙，正在等待视频帧…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "算繪忙碌，正在等待影格…"
           }
         }
       }
@@ -15569,6 +16623,40 @@
         }
       }
     },
+    "Sending video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envío de vídeo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi de la vidéo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "映像送信時間"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视频发送时长"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "影片傳送時間"
+          }
+        }
+      }
+    },
     "Server" : {
       "localizations" : {
         "es" : {
@@ -15599,6 +16687,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "伺服器"
+          }
+        }
+      }
+    },
+    "Server acknowledged" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmado por el servidor"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Données confirmées par le serveur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバ確認済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器已确认"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器已確認"
+          }
+        }
+      }
+    },
+    "Session duration" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración de la sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée de la session"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション時間"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话时长"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作階段時間"
           }
         }
       }
@@ -16797,6 +17953,40 @@
         }
       }
     },
+    "Stopping…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deteniendo…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêt…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在停止…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在停止…"
+          }
+        }
+      }
+    },
     "Stream key" : {
       "localizations" : {
         "es" : {
@@ -16827,6 +18017,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "串流金鑰"
+          }
+        }
+      }
+    },
+    "Stream with the missing Program sources covered" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emitir con las fuentes ausentes de Programa ocultas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diffuser en masquant les sources manquantes du programme"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本番映像の欠けたソースを覆ったまま配信する"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持遮盖播出画面中缺失的来源并继续直播"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持遮蓋播出畫面中缺少的來源並繼續直播"
+          }
+        }
+      }
+    },
+    "Streaming Statistics" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estadísticas de emisión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistiques de diffusion"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信統計"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直播统计"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直播統計"
           }
         }
       }
@@ -17065,6 +18323,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統音訊已停止傳入。"
+          }
+        }
+      }
+    },
+    "Test Encoder" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probar codificador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tester l’encodeur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンコーダをテスト"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试编码器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測試編碼器"
+          }
+        }
+      }
+    },
+    "Testing with generated video and audio…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probando con vídeo y audio generados…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test avec vidéo et audio de synthèse…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テスト用の映像と音声で確認中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在使用生成的音视频测试…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在使用產生的影音測試…"
           }
         }
       }
@@ -18228,6 +19554,40 @@
         }
       }
     },
+    "The server closed the stream." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor cerró la emisión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur a interrompu la diffusion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバが配信を終了しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器已关闭直播。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器已關閉直播。"
+          }
+        }
+      }
+    },
     "The server rejected the stream. Check the stream key." : {
       "localizations" : {
         "es" : {
@@ -18258,6 +19618,142 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "伺服器拒絕串流。請檢查串流金鑰。"
+          }
+        }
+      }
+    },
+    "The server rejected the stream. Check your access and stream key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor rechazó la emisión. Comprueba tus permisos y la clave de emisión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur a refusé la diffusion. Vérifiez vos droits d’accès et la clé de diffusion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバが配信を拒否しました。アクセス権とストリームキーを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器拒绝了推流。请检查访问权限和推流密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器拒絕了串流。請檢查存取權限與串流密鑰。"
+          }
+        }
+      }
+    },
+    "The server returned an unexpected RTMP response. Check the server address." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor devolvió una respuesta RTMP inesperada. Comprueba su dirección."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réponse RTMP inattendue. Vérifiez l’adresse du serveur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバから予期しないRTMP応答を受信しました。サーバアドレスを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器返回了意外的 RTMP 响应。请检查服务器地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器傳回非預期的 RTMP 回應。請檢查伺服器位址。"
+          }
+        }
+      }
+    },
+    "The stream key couldn’t be saved. Enter it again next time." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar la clave de emisión. Introdúcela de nuevo la próxima vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’enregistrer la clé de diffusion. Saisissez-la à nouveau la prochaine fois."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ストリームキーを保存できませんでした。次回もう一度入力してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存推流密钥。下次请重新输入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法儲存串流密鑰。下次請重新輸入。"
+          }
+        }
+      }
+    },
+    "The stream stalled. Check your upload speed or lower the bitrate." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La emisión se ha bloqueado. Comprueba la velocidad de subida o reduce la tasa de bits."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La diffusion s’est bloquée. Vérifiez votre débit montant ou réduisez le débit vidéo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信が滞っています。アップロード速度を確認するか、ビットレートを下げてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推流停滞。请检查上传速度或降低码率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串流停滯。請檢查上傳速度或降低位元率。"
           }
         }
       }
@@ -18326,6 +19822,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "直播已停止。請檢查伺服器和網路連線。"
+          }
+        }
+      }
+    },
+    "The streaming server didn’t respond in time." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor de emisión no respondió a tiempo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur de diffusion n’a pas répondu à temps."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信サーバが時間内に応答しませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推流服务器响应超时。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串流伺服器回應逾時。"
+          }
+        }
+      }
+    },
+    "The streaming server reported an error. Try again later." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor de emisión informó de un error. Inténtalo de nuevo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur de diffusion a signalé une erreur. Réessayez plus tard."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配信サーバでエラーが発生しました。しばらくしてからやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推流服务器出错。请稍后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串流伺服器發生錯誤。請稍後再試。"
           }
         }
       }
@@ -18534,6 +20098,40 @@
         }
       }
     },
+    "This stream is already in use. Stop the other broadcast or use a different key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta emisión ya está en uso. Detén la otra emisión o usa otra clave."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette diffusion est déjà utilisée. Arrêtez l’autre diffusion ou utilisez une autre clé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このストリームは使用中です。ほかの配信を停止するか、別のキーを使用してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此直播流已在使用中。请停止另一场直播或使用其他密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此串流正在使用中。請停止其他直播或使用其他密鑰。"
+          }
+        }
+      }
+    },
     "This update includes improvements and fixes." : {
       "localizations" : {
         "es" : {
@@ -18666,6 +20264,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此版本的 OhMyShot 未包含虛擬相機延伸功能。允許取用相機也無法安裝此延伸功能。"
+          }
+        }
+      }
+    },
+    "Time to first video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo hasta el primer fotograma"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Délai avant la première image"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初の映像までの時間"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首帧耗时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首格畫面時間"
+          }
+        }
+      }
+    },
+    "Times are estimates. Server acknowledgements include RTMP overhead and don’t confirm playback." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los tiempos son aproximados. Los datos confirmados incluyen el tráfico de control RTMP y no garantizan la reproducción."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les durées sont estimées. Les accusés de réception incluent les données de contrôle RTMP et ne garantissent pas la lecture."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間は目安です。サーバの確認済みデータにはRTMPのオーバーヘッドが含まれ、再生を保証するものではありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间为估算值。服务器确认的字节数包含 RTMP 协议开销，不代表观众已成功播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間為估計值。伺服器確認的位元組數包含 RTMP 通訊協定額外負荷，不代表觀眾已成功播放。"
           }
         }
       }
@@ -18806,6 +20472,40 @@
         }
       }
     },
+    "Try a lower resolution or frame rate." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba con una resolución o frecuencia de fotogramas menor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essayez de réduire la résolution ou la fréquence d’images."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解像度かフレームレートを下げてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请降低分辨率或帧率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請降低解析度或影格率。"
+          }
+        }
+      }
+    },
     "Try saving again in a moment." : {
       "localizations" : {
         "es" : {
@@ -18938,6 +20638,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Twitch"
+          }
+        }
+      }
+    },
+    "Twitch suggests %lld kb/s for this format." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitch recomienda %lld kb/s para este formato."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitch suggère %lld kb/s pour ce format."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitchはこの形式に%lld kb/sを推奨しています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitch 建议此格式使用 %lld kb/s。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twitch 建議此格式使用 %lld kb/s。"
           }
         }
       }
@@ -19656,6 +21390,40 @@
         }
       }
     },
+    "Uses generated media. Nothing is captured or sent." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa contenido generado. No captura ni envía nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilise des médias de synthèse. Aucune capture ni aucun envoi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テスト用の映像と音声を使います。収録や送信は行いません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用生成的音视频，不采集或发送任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用產生的影音，不擷取或傳送任何內容。"
+          }
+        }
+      }
+    },
     "Video bitrate" : {
       "localizations" : {
         "es" : {
@@ -19788,6 +21556,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬相機…"
+          }
+        }
+      }
+    },
+    "Waiting for video…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando vídeo…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de vidéo…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "映像を待機中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待视频…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待影像…"
           }
         }
       }
@@ -20168,6 +21970,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "YouTube"
+          }
+        }
+      }
+    },
+    "YouTube lists at least %lld kb/s for this format." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube indica un mínimo de %lld kb/s para este formato."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube indique au moins %lld kb/s pour ce format."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTubeでのこの形式の最低ビットレートは%lld kb/sです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube 列出的此格式最低码率为 %lld kb/s。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube 所列的此格式最低位元率為 %lld kb/s。"
           }
         }
       }

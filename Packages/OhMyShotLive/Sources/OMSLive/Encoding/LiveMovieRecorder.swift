@@ -3,19 +3,24 @@ import CoreMedia
 import CoreVideo
 import Darwin
 import Foundation
+import Synchronization
 import VideoToolbox
 
 /// Records the program independently of the network connection. The caller owns the destination URL.
 public final class LiveMovieRecorder: Sendable {
     private let queue: LiveEncodingQueue
+    private let output: MovieOutput
 
     public init(url: URL, format: LiveFormat, audio: Bool) throws {
         guard format.isValid else { throw LiveEncodingError.invalidFormat }
         let target = try MovieOutput(url: url, format: format, audio: audio)
+        output = target
         queue = LiveEncodingQueue(label: "org.ohmyshot.live.movie", target: target, format: format, audio: audio)
     }
 
     public var droppedFrames: Int { queue.droppedFrames }
+    /// The subset of droppedFrames caused by the movie writer retaining its entire surface pool.
+    public var surfaceDrops: Int { output.surfaceDrops }
     public var failed: Bool { queue.failed }
 
     public func append(video: LiveFrame, at seconds: Double) { queue.append(video: video, at: seconds) }
@@ -23,7 +28,8 @@ public final class LiveMovieRecorder: Sendable {
     public func finish() async throws { try await queue.finish() }
 }
 
-// The encoding queue owns the inputs. The only cross-queue read is the writer's atomic status.
+// The encoding queue owns the inputs and transfer session. Cross-queue statistics use the
+// writer's atomic status and an independent counter.
 private final class MovieOutput: LiveEncodingTarget, @unchecked Sendable {
     private let writer: AVAssetWriter
     private let destination: URL
@@ -32,6 +38,8 @@ private final class MovieOutput: LiveEncodingTarget, @unchecked Sendable {
     private let audio: AVAssetWriterInput?
     private let pcm: CMAudioFormatDescription?
     private let frameInterval: CMTime
+    private let surfaces: LiveMovieSurfaces
+    private let busyFrames = Mutex(0)
     private var wroteVideo = false
     private var videoDescription: CMVideoFormatDescription?
 
@@ -43,6 +51,7 @@ private final class MovieOutput: LiveEncodingTarget, @unchecked Sendable {
             guard let path else { return false }
             return lstat(path, &info) != 0 && errno == ENOENT
         }) else { throw LiveEncodingError.invalidDestination }
+        surfaces = try LiveMovieSurfaces(format: format)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
         frameInterval = format.frameInterval
@@ -58,6 +67,11 @@ private final class MovieOutput: LiveEncodingTarget, @unchecked Sendable {
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: format.width, AVVideoHeightKey: format.height,
             AVVideoCompressionPropertiesKey: compression, AVVideoEncoderSpecificationKey: format.encoderSpecification,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: kCVImageBufferTransferFunction_sRGB as String,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
         ]
         video = try Self.add(.video, to: writer, settings: settings)
         if audio {
@@ -91,22 +105,27 @@ private final class MovieOutput: LiveEncodingTarget, @unchecked Sendable {
     }
 
     var failed: Bool { writer.status == .failed }
+    var surfaceDrops: Int { busyFrames.withLock { $0 } }
 
     func write(_ frame: LiveFrame, at time: CMTime) throws(LiveEncodingError) -> Bool {
         guard try ready(video, timeout: wroteVideo ? .milliseconds(10) : .milliseconds(500)) else {
             guard wroteVideo else { throw .videoEncoder }
             return false
         }
-        if videoDescription.map({ CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: frame.buffer) }) != true {
+        guard let picture = try surfaces.copy(frame.buffer) else {
+            busyFrames.withLock { $0 += 1 }
+            return false
+        }
+        if videoDescription.map({ CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: picture) }) != true {
             guard CMVideoFormatDescriptionCreateForImageBuffer(
-                allocator: nil, imageBuffer: frame.buffer, formatDescriptionOut: &videoDescription
+                allocator: nil, imageBuffer: picture, formatDescriptionOut: &videoDescription
             ) == noErr else { throw .invalidFrame }
         }
         guard let videoDescription else { throw .invalidFrame }
         var timing = CMSampleTimingInfo(duration: frameInterval, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(
-            allocator: nil, imageBuffer: frame.buffer, formatDescription: videoDescription,
+            allocator: nil, imageBuffer: picture, formatDescription: videoDescription,
             sampleTiming: &timing, sampleBufferOut: &sample
         ) == noErr, let sample, video.append(sample) else { throw .writer }
         wroteVideo = true

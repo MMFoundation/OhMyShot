@@ -82,6 +82,8 @@ final class LiveStudioWindow: NSWindowController, NSWindowDelegate {
             return
         }
         completing = true
+        // The confirmed Stop and Close action owns the cutoff, even if finishing the movie has to wait.
+        model.stopForPrivacy()
         Task { [self] in
             let finished = await model.shutdown()
             if !finished && !forced {
@@ -103,7 +105,8 @@ final class LiveStudioWindow: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
-        if !model.closing {
+        if model.shutdownTask == nil {
+            model.stopForPrivacy()
             Task { [model] in _ = await model.shutdown() }
         }
         didClose()
